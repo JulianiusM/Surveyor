@@ -96,10 +96,9 @@ export async function updatePackingListTitle(listId: string, title: string) {
     await updatePackingListProperties(listId, {title}, AppDataSource.manager);
 }
 
-/** Keep permanent deletion the existing repository operation. A caller-owned
- * transaction can retain its root lock; archival never selects this operation. */
-export async function deletePackingList(listId: string, manager: EntityManager = AppDataSource.manager) {
-    await manager.getRepository(PackingList).delete(listId);
+/** Delete the selected list on the feature operation's manager. */
+export async function deletePackingList(listId: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
+    await manager.getRepository(PackingList).delete({id: listId});
 }
 
 export async function getPackingListById(listId: string) {

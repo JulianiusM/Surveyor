@@ -54,6 +54,7 @@ import {PackingItem} from '../modules/database/entities/packing/PackingItem';
 import {PackingList} from '../modules/database/entities/packing/PackingList';
 
 import * as packingService from '../modules/database/services/PackingService';
+import {deleteRootWithPermissionState} from '../modules/permissions/cleanup';
 import * as lifecycleService from '../modules/database/services/EntityLifecycleService';
 import * as adminService from '../modules/database/services/EntityAdminService';
 
@@ -190,13 +191,13 @@ export async function fetchForDuplicate(list: PackingList) {
     return await packingService.getPackingItems(list.id);
 }
 
-/** The common hard-delete owner checks profile ownership before the simple
- * repository deletion. A supplied manager retains the versioned caller's lock. */
+/** Check existing ownership and compose permission cleanup with this feature's deletion DBAL. */
 export async function deleteEntity(list: PackingList, session: SessionLike, manager?: EntityManager) {
     // Deletion is profile-owned, including guest owners; an administrator's full
     // permission mask does not transfer ownership. Both transports use this check.
     if (!isOwner(session, list.ownerId)) throw new APIError('Forbidden', {}, 403);
-    return await packingService.deletePackingList(list.id, manager);
+    return deleteRootWithPermissionState({type: 'packing', id: list.id},
+        function removeStoredList(transaction) { return packingService.deletePackingList(list.id, transaction); }, manager);
 }
 
 // ---------- API ----------

@@ -5,8 +5,8 @@ import type {
     PermissionAudienceInitializer, PermissionCell, PermissionCreationDefaults, PermissionInheritanceDefaults,
     PermissionListPlanResourceType, PermissionPolicyDraft,
 } from '../../../types/PermissionDraftTypes';
-import {getPermissionCapabilities, isPermissionCapabilityApplicable, PERMISSION_AUDIENCES,
-    PERMISSION_RESPONSIBILITIES} from './catalogue';
+import {getPermissionCapabilities, isPermissionCapabilityApplicable} from './catalogue';
+import {PERMISSION_AUDIENCES, PERMISSION_RESPONSIBILITIES} from './values';
 
 // This explicit snapshot implements the current D1 coordinator direction and MG01–MG03's
 // finite common coverage. Reading future catalogue entries must not expand these choices.
@@ -26,7 +26,7 @@ const commonCreationUse: readonly PermissionCapabilityId[] = [
     'resource.duplicate', 'connections.read', 'connections.manage',
 ];
 
-const moduleCreationCapabilities: Readonly<Record<PermissionListPlanResourceType, readonly PermissionCapabilityId[]>> = {
+const moduleCreationCapabilities: Readonly<Partial<Record<PermissionResourceType, readonly PermissionCapabilityId[]>>> = {
     packing: ['packing.items.order', 'packing.items.capacity', 'packing.requiredByAll.edit'],
     drivers: ['drivers.items.order', 'drivers.items.capacity', 'drivers.assignments.ownOffers.manage'],
     activity: ['activity.slots.order', 'activity.slots.capacity', 'activity.slots.times.edit',
@@ -69,13 +69,16 @@ function knownCreationStarter(resourceType: PermissionResourceType, pair: Permis
             || pair.capability === 'connections.read' || pair.capability === 'connections.manage');
     }
 
+    const moduleCapabilities = moduleCreationCapabilities[resourceType];
+    if (!moduleCapabilities) return false;
+
     // MG01–MG03 select Inherit independently across the current finite list/plan policy keys,
     // including semantic-only shared cells. They select no unaddressed Event management values.
     if (pair.responsibility !== 'use') {
         return currentSharedCapabilities.includes(pair.capability)
-            || moduleCreationCapabilities[resourceType].includes(pair.capability);
+            || moduleCapabilities.includes(pair.capability);
     }
-    if (commonCreationUse.includes(pair.capability) || moduleCreationCapabilities[resourceType].includes(pair.capability)) {
+    if (commonCreationUse.includes(pair.capability) || moduleCapabilities.includes(pair.capability)) {
         return true;
     }
     return resourceType === 'activity' ? pair.capability === 'resource.export' : pair.capability === 'self.contribute';
@@ -90,6 +93,11 @@ function knownCreationStarter(resourceType: PermissionResourceType, pair: Permis
  */
 export function createPermissionCreationDefaults(resourceType: PermissionResourceType): PermissionCreationDefaults {
     const capabilities = getPermissionCapabilities(resourceType);
+    // A universal policy identity does not select new module-owned creation behavior.
+    // Only the explicitly chosen recipes may initialize saved authority at creation.
+    if (resourceType !== 'event' && !moduleCreationCapabilities[resourceType]) {
+        throw new RangeError('Permission creation defaults have not been selected for this resource.');
+    }
     const allowedByAudience = creationAllows(resourceType);
     const unresolved: PermissionPair[] = [];
     const policies: PermissionPolicyDraft[] = [];

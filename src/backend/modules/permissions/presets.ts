@@ -1,12 +1,14 @@
 import type {
     PermissionCapabilityId, PermissionLocalValue, PermissionPair, PermissionPolicyTarget, PermissionResponsibility,
+    PermissionResourceType,
 } from '../../../types/PermissionPolicyTypes';
 import type {
-    PermissionBulkResult, PermissionCell, PermissionPolicyDraft, PermissionPolicyPatch, PermissionPresetResourceType,
+    PermissionBulkResult, PermissionCell, PermissionPolicyDraft, PermissionPolicyPatch,
     PermissionPresetResult, PermissionTaskPreset, PermissionTaskPresetId,
 } from '../../../types/PermissionDraftTypes';
-import {getPermissionCapabilities, isPermissionCapabilityApplicable, isPermissionResourceType, PERMISSION_AUDIENCES,
-    PERMISSION_RESPONSIBILITIES, PERMISSION_LOCAL_VALUES} from './catalogue';
+import {getPermissionCapabilities, isPermissionCapabilityApplicable} from './catalogue';
+import {PERMISSION_AUDIENCES, PERMISSION_RESPONSIBILITIES, PERMISSION_LOCAL_VALUES} from './values';
+import {isEntityType, sameUuid} from '../lib/util';
 
 const basicReading: readonly PermissionCapabilityId[] = ['resource.read', 'description.read'];
 
@@ -15,11 +17,11 @@ function samePair(left: PermissionPair, right: PermissionPair): boolean {
     return left.capability === right.capability && left.responsibility === right.responsibility;
 }
 
-/** Compare opaque local draft selections without depending on object member order or an ORM lookup. */
+/** Use application UUID identity for saved selections while leaving opaque draft text unchanged. */
 function sameTarget(left: PermissionPolicyTarget, right: PermissionPolicyTarget): boolean {
     if (left.kind === 'audience') return right.kind === 'audience' && left.audience === right.audience;
-    if (left.kind === 'personal') return right.kind === 'personal' && left.profileId === right.profileId;
-    return right.kind === 'group' && left.groupId === right.groupId;
+    if (left.kind === 'personal') return right.kind === 'personal' && sameUuid(left.profileId, right.profileId);
+    return right.kind === 'group' && sameUuid(left.groupId, right.groupId);
 }
 
 /** Reject contradictory or inapplicable caller data before preparing any part of a transformation. */
@@ -44,7 +46,7 @@ function assertApplicablePairs(draft: PermissionPolicyDraft, pairs: readonly Per
 function assertDraft(draft: PermissionPolicyDraft): void {
     // An empty draft still belongs to a finite root and exactly one selected local policy.
     // Check these before cell iteration so absence cannot hide unsupported scope.
-    if (!isPermissionResourceType(draft.resourceType)) throw new RangeError('The permission resource type is invalid.');
+    if (!isEntityType(draft.resourceType)) throw new RangeError('The permission resource type is invalid.');
     if (draft.resourceId !== undefined && (typeof draft.resourceId !== 'string' || !draft.resourceId.length)) {
         throw new RangeError('The selected permission resource identity is invalid.');
     }
@@ -75,7 +77,7 @@ function assertDraft(draft: PermissionPolicyDraft): void {
  * Return the complete declared Use-only task for its supported module. Fixed contents are
  * never filtered down to an actor's editable subset, and Event receives no inferred preset.
  */
-export function getPermissionTaskPreset(resourceType: PermissionPresetResourceType,
+export function getPermissionTaskPreset(resourceType: PermissionResourceType,
     id: PermissionTaskPresetId): PermissionTaskPreset {
     if (resourceType !== 'packing' && resourceType !== 'drivers' && resourceType !== 'activity') {
         throw new RangeError('Manual permission task presets are not defined for this resource.');
@@ -109,7 +111,6 @@ export function preparePermissionTaskPreset(draft: PermissionPolicyDraft, id: Pe
     editable: readonly PermissionPair[]): PermissionPresetResult {
     assertDraft(draft);
     assertApplicablePairs(draft, editable);
-    if (draft.resourceType === 'event') throw new RangeError('Manual permission task presets are not defined for Events.');
     const preset = getPermissionTaskPreset(draft.resourceType, id);
     const requested: PermissionPair[] = preset.capabilities.map(capability => ({capability, responsibility: 'use'}));
 
@@ -156,7 +157,7 @@ export function preparePermissionBulkChange(draft: PermissionPolicyDraft, respon
 export function applyPermissionPolicyPatch(draft: PermissionPolicyDraft, patch: PermissionPolicyPatch): PermissionPolicyDraft {
     assertDraft(draft);
     assertApplicablePairs(draft, patch.changes);
-    if (draft.resourceType !== patch.resourceType || draft.resourceId !== patch.resourceId
+    if (draft.resourceType !== patch.resourceType || (draft.resourceId !== patch.resourceId && !sameUuid(draft.resourceId, patch.resourceId))
         || !sameTarget(draft.target, patch.target)) {
         throw new RangeError('The permission patch belongs to another selected policy.');
     }

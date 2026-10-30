@@ -54,8 +54,9 @@ export async function createEventTx(
     });
 }
 
-export async function deleteEvent(eventId: string) {
-    await AppDataSource.getRepository(Event).delete(eventId);
+/** Delete the selected Event on the feature operation's manager. */
+export async function deleteEvent(eventId: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
+    await manager.getRepository(Event).delete({id: eventId});
 }
 
 export async function getEventById(eventId: string, manager: EntityManager = AppDataSource.manager) {

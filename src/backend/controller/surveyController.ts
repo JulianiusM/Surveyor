@@ -25,6 +25,7 @@ import {Survey} from '../modules/database/entities/surveys/Survey';
 import {SurveyCombination} from '../modules/database/entities/surveys/SurveyCombination';
 
 import * as surveyService from '../modules/database/services/SurveyService';
+import {deleteRootWithPermissionState} from '../modules/permissions/cleanup';
 import {ValidationError} from '../modules/lib/errors';
 import {checkNewImage, performImageSwap, removeImage} from '../modules/lib/fileCommons';
 import {ApiProblem} from '../modules/api/problem';
@@ -148,9 +149,10 @@ async function fetchForDuplicate(survey: Survey) {
     return await surveyService.getCombinationsBySurveyId(survey.id);
 }
 
-/** Preserve standalone deletion after the calling adapter has admitted the Survey. */
+/** Compose cleanup with standalone deletion after the adapter has admitted the Survey. */
 export async function deleteEntity(survey: Survey) {
-    return await surveyService.deleteSurvey(survey.id);
+    return deleteRootWithPermissionState({type: 'survey', id: survey.id},
+        function removeStoredSurvey(manager) { return surveyService.deleteSurvey(survey.id, manager); });
 }
 
 async function updateHeaderImg(entity: EntityBase, file?: Express.Multer.File) {

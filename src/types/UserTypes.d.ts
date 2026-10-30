@@ -166,3 +166,13 @@ export type GuestLinkData = Guest & { link: string }
 
 /** Shared document admission; attached roots are checked before standalone guest entry. */
 export type EntityViewAdmission = 'render' | 'guest' | 'event-registration-required';
+
+/** Minimal current identity references retained by an operation before its resource/FK locks. */
+export interface ProfileReferenceFact {
+    readonly id: string;
+    readonly userId: number | null;
+    readonly guestId: string | null;
+}
+
+/** Mechanical reference-scope failures are interpreted by the owning feature, not by DBAL. */
+export type ProfileReferenceScopeFailure = 'missing-profile' | 'unplanned-owner' | 'unplanned-profile' | 'ambiguous-profile' | 'ambiguous-owner';

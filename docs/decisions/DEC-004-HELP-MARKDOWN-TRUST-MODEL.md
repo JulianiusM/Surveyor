@@ -5,9 +5,9 @@ documentation-metadata
 audience: maintainers; documentation contributors; operators
 owner: application maintainers and documentation maintainers
 status: current
-last-verified: 2026-10-14
+last-verified: 2026-10-30
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: active trusted-content decision and original enforcement history retained; selected reviewed corpora and complete English fallback aligned with shared Help owner; no runtime change
+verification-scope: scoped Help-policy owner routing relocated; original trust/localization decisions and enforcement history retained; no runtime change or new execution certification
 source-anchors: src/backend/controller/helpController.ts; .github/workflows/release.yml; tests/integration/controller-smoke-workflows.spec.ts; tests/e2e/public-availability.spec.ts; docs/policies/DOCUMENTATION_POLICY.md; docs/backlog/documentation-remediation-history.yml; scripts/check-help-documentation.mjs; tests/unit/help-documentation.spec.ts; tests/e2e/help-experience.spec.ts; src/frontend/; src/backend/routes/api/v1/
 next-review: help-source-or-trust-boundary-change
 -->
@@ -125,8 +125,10 @@ Separate Help roots were not authorized. This correction grants no untrusted con
 The canonical parent and trust decision remain unchanged. Each selected reviewed corpus owns its articles and
 assets; the original flat English layout is not a permanent source requirement. Missing locale, article or required
 figure selects only a complete reviewed English article with its own assets. Direct assets never independently
-fall back across languages. The [Documentation Policy](../policies/DOCUMENTATION_POLICY.md#localized-help)
-owns authoring and fallback rules; existing unsafe or unreadable sources retain their rejection boundary.
+fall back across languages. Under the explicit 2026-10-30 universal-policy direction, the corresponding
+[Help profile](../help-authoring/PROFILE.md#localized-help) owns these scoped authoring and fallback rules;
+existing unsafe or unreadable sources retain their rejection boundary. The global Documentation Policy continues
+to own classification and advisory reporting.
 
 ## Cutover source reconciliation (2026-10-25)
 

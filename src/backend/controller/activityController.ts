@@ -88,6 +88,7 @@ import Joi from 'joi';
 import {ActivityPlan} from '../modules/database/entities/activity/ActivityPlan';
 import {ActivitySlot} from '../modules/database/entities/activity/ActivitySlot';
 import * as activityService from '../modules/database/services/ActivityService';
+import {deleteRootWithPermissionState} from '../modules/permissions/cleanup';
 import * as eventService from '../modules/database/services/EventService';
 
 import {APIError, ValidationError} from '../modules/lib/errors';
@@ -452,11 +453,12 @@ async function fetchForDuplicate(plan: ActivityPlan, _session: Request['session'
 }
 
 /**
- * Delete the selected plan through its existing persistence owner.
+ * Compose cleanup with the selected plan's existing persistence owner.
  */
 
 export async function deleteEntity(plan: ActivityPlan, _session: Request['session']) {
-    return await activityService.deleteActivityPlan(plan.id);
+    return deleteRootWithPermissionState({type: 'activity', id: plan.id},
+        function removeStoredPlan(manager) { return activityService.deleteActivityPlan(plan.id, manager); });
 }
 
 // ---------- API ----------

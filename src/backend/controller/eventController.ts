@@ -55,6 +55,7 @@ import {invoicePresentation} from '../modules/invoice/presentation';
 import {isParticipantSubmissionPool} from '../modules/invoice/state';
 
 import * as eventService from '../modules/database/services/EventService';
+import {deleteRootWithPermissionState} from '../modules/permissions/cleanup';
 import * as adminService from '../modules/database/services/EntityAdminService';
 
 import * as lifecycleService from '../modules/database/services/EntityLifecycleService';
@@ -284,7 +285,8 @@ export async function fetchForView(event: Event, req: Request) {
 }
 
 async function deleteEntity(event: Event, _session: Request['session']) {
-    return await (eventService as any).deleteEvent(event.id);
+    return deleteRootWithPermissionState({type: 'event', id: event.id},
+        function removeStoredEvent(manager) { return eventService.deleteEvent(event.id, manager); });
 }
 
 /** Coordinate admitted attendance with its captured actor and explicit token context. */

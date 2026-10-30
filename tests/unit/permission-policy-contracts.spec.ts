@@ -1,14 +1,16 @@
 import {describe, expect, expectTypeOf, it} from 'vitest';
 import {getPermissionCapabilities, getPermissionCapability, getPermissionOperation, isPermissionCapabilityApplicable,
-    getPermissionManagementResponsibility, PERMISSION_AUDIENCES, PERMISSION_LOCAL_VALUES,
-    PERMISSION_RESPONSIBILITIES} from '../../src/backend/modules/permissions/catalogue';
+    getPermissionManagementResponsibility} from '../../src/backend/modules/permissions/catalogue';
+import {PERMISSION_AUDIENCES, PERMISSION_LOCAL_VALUES, PERMISSION_RESPONSIBILITIES} from '../../src/backend/modules/permissions/values';
 import {createPermissionCreationDefaults, createPermissionInheritanceDefaults} from '../../src/backend/modules/permissions/defaults';
 import {applyPermissionPolicyPatch, getPermissionTaskPreset, preparePermissionBulkChange,
     preparePermissionTaskPreset} from '../../src/backend/modules/permissions/presets';
+import {ENTITIES} from '../../src/backend/modules/lib/util';
 import type {PermissionCapabilityId, PermissionEffectiveValue, PermissionEvaluationRequest, PermissionEvaluationResult, PermissionLocalValue,
     PermissionOperationAvailability, PermissionPair, PermissionPairResult, PermissionPolicyTarget, PermissionResourceType,
     PermissionRecipient, PermissionSourceLoad} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionCell, PermissionPolicyDraft, PermissionTaskPresetId} from '../../src/types/PermissionDraftTypes';
+import type {PermissionCell, PermissionListPlanResourceType, PermissionPolicyDraft, PermissionTaskPresetId} from '../../src/types/PermissionDraftTypes';
+import type {EntityType} from '../../src/types/UtilTypes';
 import {createPermissionPolicyFixture, expectedCommonPermissionCapabilities, expectedPermissionPresets,
     expectedProfileCreationAllows, expectedUnselectedCreationUses,
     settledPermissionResourceTypes} from '../factories/permissionPolicyFactory';
@@ -27,6 +29,10 @@ function explicitCell(draft: PermissionPolicyDraft, capability: PermissionCapabi
 }
 
 describe('finite permission catalogue contracts', () => {
+    it('uses the application-wide host identity contract for reusable permissions', () => {
+        expectTypeOf<PermissionResourceType>().toEqualTypeOf<EntityType>();
+    });
+
     it('keeps the four independent responsibilities and three local values explicit', () => {
         expect(PERMISSION_RESPONSIBILITIES).toEqual(['use', 'share', 'appoint', 'pass']);
         expect(PERMISSION_LOCAL_VALUES).toEqual(['inherit', 'allow', 'deny']);
@@ -56,7 +62,7 @@ describe('finite permission catalogue contracts', () => {
         expectTypeOf<Exclude<PermissionRecipient, {accountKind: 'anonymous'}>['profileId']>().toEqualTypeOf<string>();
     });
 
-    it.each(['packing', 'drivers', 'activity', 'event'] as const)('keeps shared policy identities valid at %s independently of host operations', resourceType => {
+    it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s independently of host operations', resourceType => {
         const capabilities = getPermissionCapabilities(resourceType);
         expect(capabilities.filter(capability => getPermissionCapability(capability).owner === 'common').sort())
             .toEqual([...expectedCommonPermissionCapabilities].sort());
@@ -98,7 +104,7 @@ describe('finite permission catalogue contracts', () => {
         ] as const) {
             expect(getPermissionCapability(capacity).owner).toBe(resourceType);
             expect(getPermissionCapability(order).owner).toBe(resourceType);
-            for (const other of ['packing', 'drivers', 'activity', 'event'] as const) {
+            for (const other of Object.values(ENTITIES)) {
                 expect(isPermissionCapabilityApplicable(other, capacity)).toBe(other === resourceType);
                 expect(isPermissionCapabilityApplicable(other, order)).toBe(other === resourceType);
             }
@@ -119,9 +125,13 @@ describe('finite permission catalogue contracts', () => {
             expect(() => getPermissionOperation('event', capability as PermissionCapabilityId)).toThrow(RangeError);
         });
 
-    it('rejects unsupported resources and invalid responsibilities instead of defaulting to empty scope or Pass', () => {
-        expect(() => getPermissionCapabilities('survey' as PermissionResourceType)).toThrow(RangeError);
-        expect(() => createPermissionCreationDefaults('survey' as PermissionResourceType)).toThrow(RangeError);
+    it('keeps generic Survey validity separate from finite approved creation recipes and invalid runtime input', () => {
+        expect([...getPermissionCapabilities('survey')].sort()).toEqual([...expectedCommonPermissionCapabilities].sort());
+        expect(isPermissionCapabilityApplicable('survey', 'items.own.manage')).toBe(true);
+        expect(isPermissionCapabilityApplicable('survey', 'activity.sharedText.read')).toBe(false);
+        expect(getPermissionOperation('survey', 'items.own.manage')).toBeNull();
+        expect(() => getPermissionCapabilities('unknown-host' as PermissionResourceType)).toThrow(RangeError);
+        expect(() => createPermissionCreationDefaults('survey')).toThrow(RangeError);
         expect(() => getPermissionManagementResponsibility('owner' as PermissionPair['responsibility'])).toThrow(RangeError);
     });
 
@@ -319,8 +329,8 @@ describe('enabled finite new-association inheritance defaults', () => {
     });
 
     it('refuses unsupported new-association hosts instead of treating them as existing-association conversion', () => {
-        expect(() => createPermissionInheritanceDefaults('event' as Exclude<PermissionResourceType, 'event'>)).toThrow(RangeError);
-        expect(() => createPermissionInheritanceDefaults('survey' as Exclude<PermissionResourceType, 'event'>)).toThrow(RangeError);
+        expect(() => createPermissionInheritanceDefaults('event' as PermissionListPlanResourceType)).toThrow(RangeError);
+        expect(() => createPermissionInheritanceDefaults('survey' as PermissionListPlanResourceType)).toThrow(RangeError);
     });
 });
 
@@ -372,7 +382,7 @@ describe('finite manual task presets', () => {
 
     it('does not restore retired or unspecified Event manual presets', () => {
         expect(() => getPermissionTaskPreset('packing', 'ADMIN' as PermissionTaskPresetId)).toThrow(RangeError);
-        expect(() => getPermissionTaskPreset('event' as Exclude<PermissionResourceType, 'event'>, 'basic-reading')).toThrow(RangeError);
+        expect(() => getPermissionTaskPreset('event', 'basic-reading')).toThrow(RangeError);
     });
 });
 
@@ -452,6 +462,32 @@ describe('scoped bulk and sparse local draft changes', () => {
         expect(draft.cells).toEqual([]);
     });
 
+    it.each(['personal', 'group'] as const)('compares actual %s and resource UUIDs through the shared identity owner', kind => {
+        const resourceId = 'aabbccdd-1234-5678-9012-aabbccddeeff';
+        const subjectId = '11223344-aabb-ccdd-eeff-123456789abc';
+        const target: PermissionPolicyTarget = kind === 'personal'
+            ? {kind, profileId: subjectId} : {kind, groupId: subjectId};
+        const changedTarget: PermissionPolicyTarget = kind === 'personal'
+            ? {kind, profileId: subjectId.toUpperCase()} : {kind, groupId: subjectId.toUpperCase()};
+        const draft = createPermissionPolicyFixture('packing', [], target, resourceId);
+        const before = structuredClone(draft);
+        const next = applyPermissionPolicyPatch(draft, {resourceType: 'packing', resourceId: resourceId.toUpperCase(),
+            target: changedTarget, changes: [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]});
+        expect(explicitCell(next, 'resource.read')?.value).toBe('allow');
+        expect(next.resourceId).toBe(resourceId);
+        expect(next.target).toEqual(target);
+        expect(draft).toEqual(before);
+    });
+
+    it('does not case-fold opaque creation-selection text while comparing UUID identities', () => {
+        const draft = createPermissionPolicyFixture('packing', [], {kind: 'personal', profileId: 'Profile-A'}, 'Root-A');
+        const changes: PermissionCell[] = [{capability: 'resource.read', responsibility: 'use', value: 'allow'}];
+        expect(() => applyPermissionPolicyPatch(draft, {resourceType: 'packing', resourceId: 'Root-A',
+            target: {kind: 'personal', profileId: 'profile-a'}, changes})).toThrow(RangeError);
+        expect(() => applyPermissionPolicyPatch(draft, {resourceType: 'packing', resourceId: 'root-a',
+            target: draft.target, changes})).toThrow(RangeError);
+    });
+
     it('binds prepared preset/bulk patches to the exact existing root and keeps creation scope distinct', () => {
         const draft = createPermissionPolicyFixture('packing', [], {kind: 'audience', audience: 'profile'}, 'root-a');
         const editable: PermissionPair[] = [{capability: 'resource.read', responsibility: 'use'},
@@ -481,8 +517,19 @@ describe('scoped bulk and sparse local draft changes', () => {
         expect(draft.cells).toEqual([]);
     });
 
-    it('rejects an empty unsupported root instead of treating the absence of cells as valid scope', () => {
-        const draft = createPermissionPolicyFixture('survey' as PermissionResourceType);
+    it('prepares generic Survey policy cells without adopting a creation recipe or business operation', () => {
+        const draft = createPermissionPolicyFixture('survey');
+        const editable = [{capability: 'resource.read', responsibility: 'use'}] as const;
+        const prepared = preparePermissionBulkChange(draft, 'use', 'allow', editable);
+        expect(prepared.patch.resourceType).toBe('survey');
+        expect(applyPermissionPolicyPatch(draft, prepared.patch).cells).toEqual([
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+        ]);
+        expect(getPermissionOperation('survey', 'items.own.manage')).toBeNull();
+    });
+
+    it('rejects an unknown root instead of treating the absence of cells as valid scope', () => {
+        const draft = createPermissionPolicyFixture('unknown-host' as PermissionResourceType);
         expect(() => preparePermissionBulkChange(draft, 'use', 'allow', [])).toThrow(RangeError);
         expect(() => applyPermissionPolicyPatch(draft, {resourceType: draft.resourceType, target: draft.target, changes: []})).toThrow(RangeError);
     });

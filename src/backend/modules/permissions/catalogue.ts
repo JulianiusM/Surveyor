@@ -1,24 +1,21 @@
 import type {
-    PermissionAudience,
     PermissionCapabilityDefinition,
     PermissionCapabilityId,
     PermissionContext,
-    PermissionLocalValue,
     PermissionOperationDefinition,
     PermissionReadRequirement,
     PermissionResourceType,
     PermissionResponsibility,
 } from '../../../types/PermissionPolicyTypes';
+import {isEntityType} from '../lib/util';
 
 // These declarations describe the dormant target model. The active permissionEngine
 // still owns mask-based runtime authorization until a separately authorized cutover.
-export const PERMISSION_RESPONSIBILITIES = Object.freeze(['use', 'share', 'appoint', 'pass'] as const);
-export const PERMISSION_RESOURCE_TYPES = Object.freeze(['packing', 'drivers', 'activity', 'event'] as const);
-export const PERMISSION_AUDIENCES = Object.freeze(['everyone', 'profile', 'guest', 'fullAccount', 'participant'] as const satisfies readonly PermissionAudience[]);
-export const PERMISSION_LOCAL_VALUES = Object.freeze(['inherit', 'allow', 'deny'] as const satisfies readonly PermissionLocalValue[]);
 
-const roots: readonly PermissionResourceType[] = ['packing', 'drivers', 'activity', 'event'];
-const itemRoots: readonly PermissionResourceType[] = ['packing', 'drivers', 'activity'];
+// These finite bindings describe only operations actually traced at the present hosts.
+// They neither define resource identity nor limit the common policy model to these hosts.
+const adoptedRootOperations: readonly PermissionResourceType[] = ['packing', 'drivers', 'activity', 'event'];
+const adoptedItemOperations: readonly PermissionResourceType[] = ['packing', 'drivers', 'activity'];
 const ordinary: readonly PermissionContext[] = ['ordinary'];
 const information: readonly PermissionContext[] = ['ordinary', 'sourceInspection', 'retainedOwn'];
 const ordinaryRead: readonly PermissionReadRequirement[] = [{context: 'ordinary', capabilities: ['resource.read']}];
@@ -63,59 +60,59 @@ function defineCapability(definition: PermissionCapabilityDefinition): Permissio
 export const PERMISSION_CAPABILITIES = Object.freeze({
     'resource.read': defineCapability({owner: 'common', kind: 'admission',
         label: 'Read resource', help: 'Open this resource as the actual viewer; protected information and actions have separate checks.',
-        operations: defineOperations(roots, ordinary, [])}),
+        operations: defineOperations(adoptedRootOperations, ordinary, [])}),
     'description.read': defineCapability({owner: 'common', kind: 'information',
         label: 'Read general description', help: 'Read the full general description inside an independently permitted context; this does not open the resource.',
-        operations: defineOperations(roots, information, ordinaryRead, 'description')}),
+        operations: defineOperations(adoptedRootOperations, information, ordinaryRead, 'description')}),
     'participants.read': defineCapability({owner: 'common', kind: 'information',
         label: 'Read participants', help: 'Read local participant relationships; Event attendance, contacts and dietary information remain separate.',
-        operations: defineOperations(roots, ['ordinary', 'sourceInspection'], ordinaryRead, 'participants')}),
+        operations: defineOperations(adoptedRootOperations, ['ordinary', 'sourceInspection'], ordinaryRead, 'participants')}),
     'self.contribute': defineCapability({owner: 'common', kind: 'action',
         label: 'Contribute for oneself', help: 'Use the supported self-contribution action at this host with current permission, eligibility and business validation.',
         operations: defineOperations(['packing', 'drivers'], ordinary, ordinaryRead)}),
     'items.add': defineCapability({owner: 'common', kind: 'action',
         label: 'Add items', help: 'Create a complete valid entry; later-field edit rights are separate and Packing needed-by-everyone has its own check.',
-        operations: defineOperations(itemRoots, ordinary, ordinaryRead)}),
+        operations: defineOperations(adoptedItemOperations, ordinary, ordinaryRead)}),
     'items.title.edit': defineCapability({owner: 'common', kind: 'action',
         label: 'Edit item titles', help: 'Edit stored item titles without changing participant Profile names or other fields.',
-        operations: defineOperations(itemRoots, ordinary, ordinaryRead)}),
+        operations: defineOperations(adoptedItemOperations, ordinary, ordinaryRead)}),
     'items.description.edit': defineCapability({owner: 'common', kind: 'action',
         label: 'Edit item descriptions', help: 'Edit existing entry descriptions independently of the resource general description.',
-        operations: defineOperations(itemRoots, ordinary, ordinaryRead)}),
+        operations: defineOperations(adoptedItemOperations, ordinary, ordinaryRead)}),
     'items.remove': defineCapability({owner: 'common', kind: 'action',
         label: 'Remove items', help: 'Remove a whole entry with its existing dependent-record effects; this does not authorize deleting the resource.',
-        operations: defineOperations(itemRoots, ordinary, ordinaryRead)}),
+        operations: defineOperations(adoptedItemOperations, ordinary, ordinaryRead)}),
     'items.own.manage': defineCapability({owner: 'common', kind: 'action',
         label: 'Manage own items', help: 'Author and remove actually owned entries through finite host alternatives; collection-wide actions and assignment coordination remain separate.',
-        operations: defineOperations(itemRoots, ordinary, ordinaryRead, undefined, 'itemOwner')}),
+        operations: defineOperations(adoptedItemOperations, ordinary, ordinaryRead, undefined, 'itemOwner')}),
     'assignments.others.manage': defineCapability({owner: 'common', kind: 'action',
         label: 'Manage other people\'s assignments', help: 'Use existing assignment removal; Activity additionally supports current-assignee roles and its recommendation workflow. No new impersonation or transfer is added.',
-        operations: defineOperations(itemRoots, ordinary, ordinaryRead)}),
+        operations: defineOperations(adoptedItemOperations, ordinary, ordinaryRead)}),
     'resource.title.edit': defineCapability({owner: 'common', kind: 'action',
         label: 'Edit resource title', help: 'Edit the containing resource title, independently of item titles.',
-        operations: defineOperations(roots, ordinary, ordinaryRead)}),
+        operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead)}),
     'resource.description.edit': defineCapability({owner: 'common', kind: 'action',
         label: 'Edit general description', help: 'Edit the full readable general description; this does not authorize other metadata.',
-        operations: defineOperations(roots, ordinary, descriptionRead)}),
+        operations: defineOperations(adoptedRootOperations, ordinary, descriptionRead)}),
     'resource.header.edit': defineCapability({owner: 'common', kind: 'action',
         label: 'Maintain header image', help: 'Upload, replace or remove the header through the existing guarded file operation.',
-        operations: defineOperations(roots, ordinary, ordinaryRead)}),
+        operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead)}),
     'resource.archive.manage': defineCapability({owner: 'common', kind: 'action',
         label: 'Manage archival', help: 'Archive, restore and manage supported independent scheduling; this does not delete records or override parent archival.',
-        operations: defineOperations(roots, ordinary, ordinaryRead)}),
+        operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead)}),
     'resource.duplicate': defineCapability({owner: 'common', kind: 'action',
         label: 'Duplicate resource', help: 'Duplicate only readable supported source content through normal full-account destination creation and destination defaults.',
-        operations: defineOperations(roots, ordinary, ordinaryRead)}),
+        operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead)}),
     'resource.export': defineCapability({owner: 'common', kind: 'action',
         label: 'Export data', help: 'Export supported current data; each protected output still needs its own Read and the host defines the available format.',
         operations: [...defineOperations(['activity'], ordinary, ordinaryRead),
             ...defineOperations(['event'], ordinary, [...ordinaryRead, {context: 'ordinary', capabilities: ['participants.read']}])]}),
     'connections.read': defineCapability({owner: 'common', kind: 'information',
         label: 'Read Event connections', help: 'Inspect the approved actual title, type, relationship and owner display only; this grants no ordinary content access.',
-        operations: defineOperations(roots, ['connection'], [], 'connections')}),
+        operations: defineOperations(adoptedRootOperations, ['connection'], [], 'connections')}),
     'connections.manage': defineCapability({owner: 'common', kind: 'action',
         label: 'Manage Event connections', help: 'Use independently authorized attach, replace or unlink operations; required consent and the real association remain source-owned.',
-        operations: defineOperations(roots, ['connection'], [{context: 'connection', capabilities: ['connections.read']}])}),
+        operations: defineOperations(adoptedRootOperations, ['connection'], [{context: 'connection', capabilities: ['connections.read']}])}),
     'packing.items.order': defineCapability({owner: 'packing', kind: 'action',
         label: 'Arrange Packing items', help: 'Reorder the Packing collection; owning its entries does not grant ordering.',
         operations: defineOperations(['packing'], ordinary, ordinaryRead)}),
@@ -204,8 +201,8 @@ export const PERMISSION_CAPABILITIES = Object.freeze({
 
 /** Return policy-valid finite keys, independently of whether this host has an adopted business operation. */
 export function getPermissionCapabilities(resourceType: PermissionResourceType): readonly PermissionCapabilityId[] {
-    if (!isPermissionResourceType(resourceType)) throw new RangeError('Unknown permission resource type');
-    // Common semantics remain valid on every adopted root; specialized definitions stay with their owner.
+    if (!isEntityType(resourceType)) throw new RangeError('Unknown permission resource type');
+    // Common semantics remain valid on every application root; specialized definitions stay with their owner.
     return Object.keys(PERMISSION_CAPABILITIES).filter(key => {
         const definition = PERMISSION_CAPABILITIES[key as PermissionCapabilityId];
         return definition.owner === 'common' || definition.owner === resourceType;
@@ -221,7 +218,7 @@ export function getPermissionCapability(capability: PermissionCapabilityId): Per
 
 /** Check policy validity; no current operation binding is required for a reusable shared identity. */
 export function isPermissionCapabilityApplicable(resourceType: PermissionResourceType, capability: PermissionCapabilityId): boolean {
-    if (!isPermissionResourceType(resourceType)) throw new RangeError('Unknown permission resource type');
+    if (!isEntityType(resourceType)) throw new RangeError('Unknown permission resource type');
     const definition = getPermissionCapability(capability);
     return definition.owner === 'common' || definition.owner === resourceType;
 }
@@ -232,13 +229,8 @@ export function getPermissionOperation(
     resourceType: PermissionResourceType,
     capability: PermissionCapabilityId,
 ): PermissionOperationDefinition | null {
-    if (!isPermissionResourceType(resourceType)) throw new RangeError('Unknown permission resource type');
+    if (!isEntityType(resourceType)) throw new RangeError('Unknown permission resource type');
     return getPermissionCapability(capability).operations.find(operation => operation.resourceType === resourceType) ?? null;
-}
-
-/** Recognize only supported target roots; an unsupported resource must not become an empty valid policy. */
-export function isPermissionResourceType(value: unknown): value is PermissionResourceType {
-    return typeof value === 'string' && PERMISSION_RESOURCE_TYPES.includes(value as PermissionResourceType);
 }
 
 /** Select the independent management responsibility needed for a policy-value change. */

@@ -33,6 +33,7 @@ import {requireSessionProfileId} from '../lib/session';
 import {APIError} from '../lib/errors';
 import * as eventService from '../database/services/EventService';
 import * as lifecycleService from '../database/services/EntityLifecycleService';
+import {clearPermissionAcceptedPairs} from '../database/services/PermissionStorageService';
 import {invalidateGeneratedRecommendations} from '../database/services/ActivityRecommendationService';
 import {archiveKey} from '../archive/policy';
 import {getArchivePresentations, requireLockedArchiveRoot} from '../entityArchival';
@@ -331,6 +332,9 @@ export async function changeEntityEvent<Result>(type: EntityType, entity: Entity
             // If persistence later rolls back, conservative cancellation cannot corrupt saved work.
             invalidateContext?.(root.id);
             await lifecycleService.updateEventAssociation(manager, reference, eventId);
+            // The real relationship feature owns this consequence. Both writes
+            // remain on its locked transaction, so an old selection cannot revive.
+            await clearPermissionAcceptedPairs(manager, {resourceType: type, resourceId: root.id});
             if (type === 'activity') await invalidateGeneratedRecommendations(manager, root.id);
             resultingRoot = {...root, eventId};
         }

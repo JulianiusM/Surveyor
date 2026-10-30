@@ -5,9 +5,9 @@ documentation-metadata
 audience: maintainers; documentation contributors; AI agents
 owner: documentation maintainers
 status: current
-last-verified: 2026-10-28
+last-verified: 2026-10-30
 verification-baseline: docs-baseline-2026-09-06-ci-repair
-verification-scope: 2026-10-28 backlog-only classification and completed frontend cutover amendments; direct prose plans, final-answer questions, approval provenance and runtime Help boundaries retained
+verification-scope: universal policy scope and optional-profile ownership clarified; classification, review and final-answer approval provenance retained
 source-anchors: docs/policies/DEVELOPMENT_POLICY.md; scripts/check-documentation.mjs; scripts/tests/documentation-check.test.mjs; repository-tree; src/backend/controller/helpController.ts; src/frontend/features/help/; src/common/locales/; .github/workflows/release.yml; docs/decisions/DEC-004-HELP-MARKDOWN-TRUST-MODEL.md; docs/policies/documentation-check.json; docs/backlog/documentation-remediation.yml; scripts/check-help-documentation.mjs; docs/features/help/HELP_VISUALS.md; tests/unit/help-documentation.spec.ts; tests/unit/help-localization.spec.ts
 next-review: documentation-pipeline-or-help-trust-boundary-change
 -->
@@ -28,9 +28,9 @@ Documentation standards remain useful maintainer guidance. Record discrepancies 
 findings or call an unexecuted check successful. Historical references to a documentation "gate" now mean
 advisory review evidence only; they do not override this policy.
 
-Application correctness is separate: authentication, authorization, database safety, and help-renderer security tests
-continue to protect executable behavior. Help-runtime tests use synthetic fixtures, not maintained guide text or images.
-The runtime rejection of unsafe help content is unchanged by the advisory reporting policy.
+Application correctness is separate: authentication, authorization, database safety and runtime security tests
+continue to protect executable behavior. Tests of runtime boundaries use appropriate stable fixtures; advisory
+documentation reporting does not relax or replace application security controls.
 
 ## Policy authority and changes
 
@@ -48,6 +48,14 @@ Every policy or design decision change requires explicit approval in the convers
 decision, infer approval from a cleanup request, or bury implementation plans or approval requests in documentation.
 After approval, retain the original choice and record one concise dated amendment with its scope and provenance.
 Editorial corrections and authorized relocation do not reopen unchanged technical decisions.
+
+**Critical-review and retrospective-authority amendment (2026-10-30):** apply the Development Policy's
+[substantive independent review](DEVELOPMENT_POLICY.md#substantive-independent-review-2026-10-30) and
+[retention/retrospective decision rule](DEVELOPMENT_POLICY.md#authorization-and-task-boundaries) to actual source
+and decisions. A document author's rationale, review label or passing report cannot establish authority for an
+already implemented deviation. A later decision does not erase the earlier violation or revive affected review
+acceptance. Keep scoped evidence and decision history at their classified owners; this routing adds no competing
+review procedure, documentation delivery gate or guarantee of future compliance.
 
 Before each individual approval question, apply the complete
 [required change explanation](DEVELOPMENT_POLICY.md#required-change-explanation-2026-10-13).
@@ -117,9 +125,9 @@ answer under the Development Policy; repository files cannot substitute for that
 current evidence, acceptance criteria and concise resolution with that item. Unique durable material must be
 classified into its canonical owner before removing misplaced copies.
 
-**Completed-cutover amendment (2026-10-28):** the frontend cutover is complete. Current application documentation
-describes the implemented application; it must not impose a migration state or comparison with a former frontend.
-Apply the Development Policy's current-source amendment when reviewing application behavior.
+Describe the applicable current implementation and actual authorized target without assuming a migration state.
+Any task-specific baseline, completed phase or preservation exception belongs in the corresponding profile and is
+applied only within its declared scope.
 
 ## Document roles and optional task profiles
 
@@ -159,10 +167,15 @@ Authorized retirement clears that expectation. This task-scoped check does not c
 registry or turn initial absence into an error. If bootstrap tooling is unavailable, report that limit and perform
 the same discovery, source reading and context review directly; required rules still apply.
 
-Each applied profile owns its temporary instructions, guide-reference preservation, staging and retirement rules.
-Keep those rules in that profile's directory; do not copy them into active governance or production guides. Read its
-referenced working material only after activation. Pass the applicable profile, current authorization and unresolved
-conflicts to delegated agents. Its staging area is never a runtime Help source or a duplicate policy/AI owner.
+Global policies must be usable without assuming a particular task, feature, work phase, handover or design document
+exists. A rule with a narrower activation condition belongs in its corresponding profile. Determine that condition
+from the actual request and available evidence, not an assumed artifact. Do not expand a profile's authority merely
+because it is discovered or linked.
+
+Each applied profile owns its scoped instructions, decision history, guide-reference preservation, staging and
+retirement rules. Keep those rules in that profile's directory; do not copy them into global policies or production
+guides. Read its referenced working material only after activation. Pass the applicable profile, current authorization
+and unresolved conflicts to delegated agents. Its staging area never replaces a canonical published-content or policy/AI owner.
 
 Approved changes outside a profile's implementation scope can still affect its documentation inputs. Identify the
 affected staged guidance and its existing maintainer without importing unrelated temporary implementation rules into
@@ -176,50 +189,18 @@ advisory under the delivery policy above.
 
 ## User-facing content boundary
 
-For every change, identify the affected end-user, maintainer, operator and AI guidance; update it appropriately or
-record a follow-up. Verify exact labels and available actions against rendered views and browser behavior. Help is
-task-first: give novices the shortest successful procedure before recovery, privacy, roles and advanced details.
-Preserve deliberate feature exceptions rather than infer capabilities from peer modules.
+For every change, identify affected end-user, maintainer, operator and AI guidance; update it appropriately or record
+a follow-up. Match the content to its actual audience and verify observable labels/actions against the relevant
+implementation. Preserve deliberate feature differences. Put feature-specific presentation, trust, localization
+or asset rules in the corresponding profile and apply them only when that feature is affected.
 
-Help prose, captions, alt text and picture pixels in every language explain tasks, observable behavior and exact
-visible labels. Do not expose framework/architecture/API details, source paths, storage keys, permission identifiers
-or how the application/illustration was generated or verified. Describe access through recognizable roles/actions.
-Keep provenance, source references and verification evidence in maintainer records or ignored authoring artifacts.
-The hidden metadata comment may contain maintainer anchors and must remain absent from rendered Help. Inspect each
-language's text and pictures independently; a translation does not establish the suitability of its original.
+## Runtime-content trust boundary
 
-## In-app help trust boundary
-
-The in-app guides are trusted, application-shipped content. The help controller selects reviewed corpora within the
-fixed `docs/user-guide/` tree, and the release workflow packages those files with the application. Surveyor does not
-treat this tree as a user-editable knowledge base, upload destination, tenant content store, or remote feed.
-
-Because converted Markdown is inserted into the help view as HTML, changes to the user guides are security-sensitive and
-must receive the same review as source changes. Only reviewed content shipped with the matching release may be placed in
-that directory. Operators must not overlay it with storage writable by ordinary users, guests, organizers, tenants, or
-an untrusted service.
-
-Authors should use Markdown. The required `documentation-metadata` HTML comment is allowed; active raw HTML, scripts,
-event-handler attributes, embedded documents, executable forms, active styling, and unsafe URI schemes are not part of
-the authoring contract. Generated or AI-assisted content still requires maintainer review before release.
-
-Runtime sanitization is not the controlling boundary while the source remains trusted application content. Any proposal
-to load help from uploads, a database, an administrator editor, a tenant-managed directory, a network source, or a plugin
-must first reopen [DEC-004](../decisions/DEC-004-HELP-MARKDOWN-TRUST-MODEL.md) and implement an appropriate sanitization and
-URI-allowlist strategy before enabling that source.
-
-## Localized Help
-
-Prefer complete reviewed articles, stable anchors, search text, raster images, captions and alt descriptions in the
-selected language. If its corpus, article or required figure is missing, select only the complete corresponding
-reviewed English article with all of its English assets. Keep the chosen interface language and visibly disclose
-the fallback, actual article/contents language and English navigation/search entries. Available translations remain
-preferred; missing topics enter results once.
-
-Each article's authored local references stay in its own corpus. An individual image request cannot independently
-borrow another language. Unsafe, malformed or unreadable existing translated content fails its normal validation/read
-instead of disappearing behind English fallback. Article, navigation and search projections use the same complete
-source selection; a complete English replacement must itself satisfy the trusted-content rules.
+When documentation is rendered by an application, identify its actual source, trust boundary and rendering path
+before changing that content or its source. Do not assume that a file format, repository location or existing
+validation makes arbitrary content safe. Preserve the applicable approved boundary; a new content source or trust
+model requires explicit review and suitable runtime controls before activation. Feature-specific source,
+sanitization, URI and fallback contracts belong in their corresponding profiles.
 
 ## Evidence and documentation contract
 
@@ -258,10 +239,10 @@ Before creating a defect, check whether the difference is intentional. A confirm
 stable behavior and must not remain in the defect register. If neither intent nor a coherent working contract can be
 established, keep the behavior decision open and do not make the affected product documentation authoritative.
 
-The only source exception is an explicitly scoped change to the in-app help integration itself. Such a change must be
-named in the active package before source files are edited; a general documentation package does not imply permission
-to modify application source, runtime tests, environment examples, configuration defaults, package files, builds, or
-workflows.
+Any source change accompanying documentation work must be explicitly authorized at its actual scope before
+editing. A documentation package alone does not authorize application source, runtime tests, environment examples,
+configuration defaults, package files, builds or workflows. Apply any genuinely relevant scoped exception only
+through its corresponding profile; do not assume that an exception exists.
 
 ## Required document metadata
 
@@ -375,7 +356,7 @@ backlog items themselves. They are relocated here under the 2026-10-28 classific
 3. Establish the feature-specific working contract from implementation evidence and any explicit maintainer decision, or keep the decision open.
 4. Classify each difference as intentional behavior, a transient defect, or unresolved; do not infer uniformity from peer features alone.
 5. Record transient defects in the central backlog without copying them into product documentation.
-6. Change the smallest coherent documentation set; edit source only for an explicitly authorized in-app help integration change.
+6. Change the smallest coherent documentation set; edit application source only within separate explicit authorization.
 7. Use optional structural and semantic reports as review evidence; log anything not run.
 8. Update document metadata and concise current dispositions in the machine-readable backlog.
 9. Record completed work and remaining review items truthfully, without making the package a delivery prerequisite.
@@ -388,21 +369,3 @@ and rules in policies. Superseded runs, repeated failures, file inventories and 
 are transient evidence in ignored artifacts, not maintained backlog content. Transfer unique behavioral contracts
 to their canonical owners before removing misplaced material. Editorial cleanup does not authorize changed behavior
 or changing an approved technical decision.
-
-## In-app help authoring reports and runtime protection
-
-The application renders only the reviewed Markdown files under `docs/user-guide/`, following the trusted-content model recorded in [DEC-004](../decisions/DEC-004-HELP-MARKDOWN-TRUST-MODEL.md):
-
-- The documentation metadata comment is the only raw HTML permitted in an in-app guide, and the renderer removes it before producing HTML.
-- Active raw HTML, protocol-relative URLs, control characters, and URI schemes other than HTTP, HTTPS, mailto, and tel are rejected.
-- Markdown links to another guide must target a maintained Markdown file directly inside the selected reviewed corpus.
-- Images must use non-empty alt text and a reviewed raster file directly inside that corpus's `assets/` directory;
-  remote images, data URIs, SVG, and images in subdirectories below `assets/` are not accepted.
-- Authored local references remain within their article's corpus. Request input cannot select an arbitrary source root.
-- Unreferenced or unsupported help assets are reported for maintainer review.
-- `npm run docs:check:help` reports these rules without a database or application server. The normal and strict reports also include this advisory check.
-- The release workflow attempts the copy and byte comparison in a separate non-blocking step.
-
-These checks reject content outside the repository’s authoring contract; they are not a general-purpose sanitizer for arbitrary Markdown. Adding an editor, upload, database, tenant, plugin, or remote help source requires reopening DEC-004 and defining sanitization, URI allowlisting, provenance, and review before that source is enabled.
-
-Maintained interface maps follow the ownership and accessibility rules in [In-App Help Visuals](../features/help/HELP_VISUALS.md).

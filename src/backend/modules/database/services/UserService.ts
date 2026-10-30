@@ -16,12 +16,12 @@
 
 import bcrypt from 'bcryptjs';
 import {TypeormStore} from 'connect-typeorm';
-import {EntityManager, Equal, In, Like, MoreThan, Raw, type DeepPartial, type FindOptionsWhere, type ObjectLiteral, type SelectQueryBuilder} from 'typeorm';
+import {EntityManager, Equal, In, Like, MoreThan, Raw, type DeepPartial, type FindOptionsWhere, type ObjectLiteral, type QueryRunner, type SelectQueryBuilder} from 'typeorm';
 import type {ArchiveReference, PersonalVisibility} from '../../../../types/ArchiveTypes';
-import type {Entity, OverviewCollection, OverviewQuery, OverviewReadResult} from '../../../../types/UserTypes';
+import type {Entity, OverviewCollection, OverviewQuery, OverviewReadResult, ProfileReferenceFact, ProfileReferenceScopeFailure} from '../../../../types/UserTypes';
 import type {EntityType} from '../../../../types/UtilTypes';
 import {archiveKey} from '../../archive/policy';
-import {convertEntity, generateUniqueToken} from '../../lib/util';
+import {convertEntity, generateUniqueToken, isUuidIdentity, uuidKey} from '../../lib/util';
 import {AppDataSource} from '../dataSource';
 import {Guest} from '../entities/user/Guest';
 import {Profile} from '../entities/user/Profile';
@@ -281,13 +281,19 @@ export async function withIdentitySessionTransaction<Result>(sessionId: string,
     async function createWithSession(manager: EntityManager): Promise<Result> {
         // Session writers use this same SQL row. Retain its lock through the
         // account/guest/profile or token writes, output preparation and optional session write.
-        const stored = await manager.getRepository(Session).findOne({
-            where: {id: sessionId}, lock: {mode: 'pessimistic_write'},
-        });
+        const stored = await lockIdentitySession(manager, sessionId);
         return operation(manager, stored);
     }
 
     return AppDataSource.transaction('READ COMMITTED', createWithSession);
+}
+
+/** Retain the existing Session row first on its owning transaction; no admission or Session write occurs here. */
+export async function lockIdentitySession(manager: EntityManager, sessionId: string): Promise<Session | null> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Session identity locking requires an active transaction');
+    if (typeof sessionId !== 'string' || !sessionId.length) throw new TypeError('A Session identity is required');
+    if (profileReferenceEntries.has(manager)) throw new Error('Session identity locking must precede Profile reference locking');
+    return manager.getRepository(Session).findOne({where: {id: sessionId}, lock: {mode: 'pessimistic_write'}});
 }
 
 export async function getGuestByToken(token: string, guestId: string, manager: EntityManager = AppDataSource.manager) {
@@ -989,10 +995,10 @@ export async function lockProfileForOwner(profileId: string, manager: EntityMana
     // FK writes. Stable User order also serializes reciprocal transfers.
     const userIds = [...new Set([source?.userId, recipientId].filter((id): id is number => typeof id === 'number'))].sort((a, b) => a - b);
     for (const id of userIds) {
-        await manager.getRepository(User).findOne({where: {id}, lock: {mode: 'pessimistic_write'}});
+        await lockIdentityOwner({userId: id}, manager);
     }
     if (source?.guestId) {
-        await manager.getRepository(Guest).findOne({where: {id: source.guestId}, lock: {mode: 'pessimistic_write'}});
+        await lockIdentityOwner({guestId: source.guestId}, manager);
     }
     return manager.getRepository(Profile).findOne({where: {id: profileId}, lock: {mode: 'pessimistic_write'}});
 }
@@ -1009,6 +1015,166 @@ export async function lockIdentityOwner(profile: Pick<Profile, 'userId' | 'guest
         return manager.getRepository(Guest).findOne({where: {id: profile.guestId}, lock: {mode: 'pessimistic_write'}});
     }
     return null;
+}
+
+/** Mechanical scope failure; the feature owns any request error, status and deliberate-review response. */
+export class ProfileReferenceScopeError extends Error {
+    readonly reason: ProfileReferenceScopeFailure;
+
+    constructor(reason: ProfileReferenceScopeFailure) {
+        super(reason === 'missing-profile' ? 'Profile reference scope contains a missing Profile'
+            : reason === 'unplanned-owner' ? 'Profile reference moved to an unplanned owner'
+                : reason === 'ambiguous-profile' ? 'Profile references have ambiguous UUID identity'
+                    : reason === 'ambiguous-owner' ? 'Profile references have ambiguous owner identity' : 'Profile reference is outside the admitted command scope');
+        this.name = 'ProfileReferenceScopeError';
+        this.reason = reason;
+    }
+}
+
+/** Keep discovery and current re-reads on the same minimal owner-fact projection. */
+function profileReferenceQuery(manager: EntityManager): SelectQueryBuilder<Profile> {
+    return manager.getRepository(Profile).createQueryBuilder('profile')
+        .select('profile.id', 'id').addSelect('profile.user_id', 'userId').addSelect('profile.guest_id', 'guestId');
+}
+
+/** Missing owner columns are failed evidence, never an apparently detached Profile. */
+function normalizeProfileReference(row: ProfileReferenceFact): ProfileReferenceFact {
+    const validUser = row.userId === null || typeof row.userId === 'number' && Number.isSafeInteger(row.userId);
+    const validGuest = row.guestId === null || isUuidIdentity(row.guestId);
+    if (!isUuidIdentity(row.id) || !validUser || !validGuest) throw new Error('Profile reference facts are incomplete');
+    return {id: row.id, userId: row.userId, guestId: row.guestId};
+}
+
+/** Merge real persisted identities, refusing two textual keys that spell the same application UUID. */
+function collectProfileReferences(result: Map<string, ProfileReferenceFact>, rows: readonly ProfileReferenceFact[]): void {
+    for (const row of rows) {
+        const fact = normalizeProfileReference(row);
+        const key = uuidKey(fact.id);
+        const previous = result.get(key);
+        if (previous && previous.id !== fact.id) throw new ProfileReferenceScopeError('ambiguous-profile');
+        result.set(key, fact);
+    }
+}
+
+/**
+ * Resolve minimal Profile facts on the caller's snapshot, retaining exact stored key spelling.
+ * Native/canonical keys use indexed predicates. A bounded missing-key fallback supports historical
+ * binary-collated text keys without rewriting their identity or silently choosing an observed alias.
+ */
+export async function getProfileReferences(manager: EntityManager, profileIds: readonly string[]): Promise<readonly ProfileReferenceFact[]> {
+    if (!Array.isArray(profileIds)) throw new TypeError('Profile references must be an array');
+    for (const id of profileIds) if (!isUuidIdentity(id)) throw new TypeError('Profile references require complete UUID identities');
+    const ids = [...new Set(profileIds.map(uuidKey))].sort();
+    const candidates = [...new Set(profileIds.flatMap(id => [id, uuidKey(id), uuidKey(id).toUpperCase()]))];
+    const result = new Map<string, ProfileReferenceFact>();
+    // Do not wrap the usual PK predicate in LOWER: ordinary/native lookups keep their index path.
+    for (let offset = 0; offset < candidates.length; offset += 100) {
+        const rows = await profileReferenceQuery(manager)
+            .where('profile.id IN (:...ids)', {ids: candidates.slice(offset, offset + 100)}).getRawMany<ProfileReferenceFact>();
+        collectProfileReferences(result, rows);
+    }
+    const missing = ids.filter(id => !result.has(id));
+    // Only unresolved legacy spellings pay for case-folded discovery, before any owner/Profile locks.
+    for (let offset = 0; offset < missing.length; offset += 100) {
+        const rows = await profileReferenceQuery(manager)
+            .where('LOWER(profile.id) IN (:...ids)', {ids: missing.slice(offset, offset + 100)}).getRawMany<ProfileReferenceFact>();
+        collectProfileReferences(result, rows);
+    }
+    return ids.flatMap(id => result.has(id) ? [result.get(id)!] : []);
+}
+
+/**
+ * Retain the complete admitted Profile-reference scope before resource locks or Profile FK writes.
+ * Existing actor/Session admission precedes this operation. It owns no transaction and must run
+ * at the command's entry, never as a late correction inside an already resource/FK-locked callback.
+ * Only actual Profile facts/FKs belong in this scope; immutable creator UUID evidence alone does not.
+ */
+export async function lockProfileReferences(manager: EntityManager, profileIds: readonly string[]): Promise<readonly ProfileReferenceFact[]> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Profile reference locking requires an active transaction');
+    const discovered = await getProfileReferences(manager, profileIds);
+    const ids = [...new Set(profileIds.map(uuidKey))].sort();
+    if (discovered.length !== ids.length) throw new ProfileReferenceScopeError('missing-profile');
+    const byId = new Map(discovered.map(profile => [uuidKey(profile.id), profile]));
+
+    // Use the actual identity-owner primitive and established User-before-Guest order.
+    // Sorting the entire owner set first avoids reciprocal multi-owner lock acquisition.
+    const users = new Set(discovered.flatMap(profile => profile.userId === null ? [] : [profile.userId]));
+    const guests = new Map<string, string>();
+    for (const profile of discovered) {
+        if (profile.guestId === null) continue;
+        const key = uuidKey(profile.guestId);
+        const previous = guests.get(key);
+        // Canonical ordering cannot merge distinct binary-text owner keys. Refuse
+        // observed ambiguity before locking rather than silently dropping a fence.
+        if (previous !== undefined && previous !== profile.guestId) throw new ProfileReferenceScopeError('ambiguous-owner');
+        guests.set(key, profile.guestId);
+    }
+    for (const userId of [...users].sort((left, right) => left - right)) await lockIdentityOwner({userId}, manager);
+    for (const guestKey of [...guests.keys()].sort()) await lockIdentityOwner({guestId: guests.get(guestKey)!}, manager);
+
+    const current: ProfileReferenceFact[] = [];
+    // Shared Profile reads are current even after stale discovery. A control change to
+    // another planned owner is revalidated normally; never chase an unplanned owner late.
+    for (const id of ids) {
+        const row = await profileReferenceQuery(manager)
+            .where('profile.id = :id', {id: byId.get(id)!.id}).setLock('pessimistic_read').getRawOne<ProfileReferenceFact>();
+        if (!row) throw new ProfileReferenceScopeError('missing-profile');
+        const fact = normalizeProfileReference(row);
+        if (fact.userId !== null && !users.has(fact.userId)
+            || fact.guestId !== null && guests.get(uuidKey(fact.guestId)) !== fact.guestId) {
+            throw new ProfileReferenceScopeError('unplanned-owner');
+        }
+        current.push(fact);
+    }
+    return current;
+}
+
+// This private callback registry admits only the exact reference set whose SQL owner/Profile
+// locks were just acquired. It is not authorization, a Session mirror or a substitute for locks.
+const profileReferenceScopes = new WeakMap<EntityManager, {runner: QueryRunner; facts: ReadonlyMap<string, ProfileReferenceFact>}>();
+// Entry reservation rejects overlap before the asynchronous locking phase. It contains
+// no facts and never satisfies a reference assertion or claims that SQL locks exist.
+const profileReferenceEntries = new WeakSet<EntityManager>();
+
+/**
+ * Compose the actual reference locks with the command's body on one transaction/connection.
+ * The transaction owner controls commit/rollback; this callback must not commit, restart or
+ * nest its transaction or mutate Profiles. Profile edits retain their existing identity owner.
+ */
+export async function withProfileReferenceLocks<Result>(manager: EntityManager, profileIds: readonly string[],
+    action: (facts: readonly ProfileReferenceFact[]) => Promise<Result>): Promise<Result> {
+    if (profileReferenceEntries.has(manager)) throw new Error('Profile reference scopes cannot be nested, overlapped or extended');
+    const runner = manager.queryRunner;
+    if (!runner?.isTransactionActive || runner.isReleased) throw new Error('Profile reference locking requires an active transaction');
+    profileReferenceEntries.add(manager);
+    try {
+        const locked = await lockProfileReferences(manager, profileIds);
+        if (manager.queryRunner !== runner || !runner.isTransactionActive || runner.isReleased) {
+            throw new Error('Profile reference locking requires the same active transaction');
+        }
+        const facts = locked.map(fact => Object.freeze({...fact}));
+        // Register only after the real database locks exist, never from caller flags or structural evidence.
+        profileReferenceScopes.set(manager, {runner, facts: new Map(facts.map(fact => [uuidKey(fact.id), fact]))});
+        return await action(Object.freeze(facts));
+    } finally {
+        // The callback lifetime cannot admit later writes when a manager/connection is reused.
+        profileReferenceScopes.delete(manager);
+        profileReferenceEntries.delete(manager);
+    }
+}
+
+/** Verify mechanical containment in the real entry's retained reference set; this never grants permission. */
+export function assertProfileReferenceScope(manager: EntityManager, profileIds: readonly string[]): readonly ProfileReferenceFact[] {
+    const scope = profileReferenceScopes.get(manager);
+    if (!scope || manager.queryRunner !== scope.runner || !scope.runner.isTransactionActive || scope.runner.isReleased) {
+        throw new ProfileReferenceScopeError('unplanned-profile');
+    }
+    // Empty sets still require the actual entry callback; a root-only legacy transaction is not an entry.
+    if (!Array.isArray(profileIds)) throw new ProfileReferenceScopeError('unplanned-profile');
+    for (const id of profileIds) {
+        if (!isUuidIdentity(id) || !scope.facts.has(uuidKey(id))) throw new ProfileReferenceScopeError('unplanned-profile');
+    }
+    return profileIds.map(id => scope.facts.get(uuidKey(id))!);
 }
 
 export async function addProfileToUser(profileId: string, userId: number, em?: EntityManager) {

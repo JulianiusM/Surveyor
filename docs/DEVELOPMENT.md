@@ -4,9 +4,9 @@ documentation-metadata
 audience: developers; maintainers; AI agents
 owner: developer-experience maintainers
 status: current
-last-verified: 2026-10-29
+last-verified: 2026-10-30
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: shared receipt preparation, cache retention, Sass composition and session-store persistence owners reconciled; existing cleanup, readiness, feedback, identity and proof guidance retained without deployment or exhaustive verification claim
+verification-scope: scoped Help-policy owner link relocated; prior shared receipt, cache, Sass and session ownership verification retained; no new deployment or exhaustive guide verification claim
 source-anchors: package.json; src/backend/app.ts; src/backend/server.ts; src/backend/modules/frontendAssets.ts; src/backend/modules/frontendRenderer.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/check-development-policy.mjs; scripts/watch-frontend-inputs.mjs; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
 next-review: development-workflow-or-help-tooling-change
 -->
@@ -1781,7 +1781,7 @@ read. Its execution receipt is separate from this source contract.
 One fixed `docs/user-guide/` tree contains reviewed catalog-selected corpora and adjacent assets packaged with the
 application. Only the trusted reviewed Help source is searched/read/served. Runtime source/security tests use
 independently specified synthetic fixtures, not maintained prose or expectations taken from the selector under test.
-The [Documentation Policy](policies/DOCUMENTATION_POLICY.md#localized-help) owns source/fallback authoring rules.
+The [Help profile](help-authoring/PROFILE.md#localized-help) owns source/fallback authoring rules when that responsibility is affected.
 
 Prefer complete localized articles, stable anchors, search text and raster images/captions/alt descriptions.
 Missing corpus/article/required figure selects the complete reviewed English article and its own assets, with

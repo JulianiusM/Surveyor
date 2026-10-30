@@ -18,14 +18,14 @@ function migrationValue(value: unknown): unknown {
  * changes, lost payloads and new records, rather than trusting migration return values. */
 export async function snapshotMigrationDatabase(runner: QueryRunner) {
     const tables = await runner.query(`SELECT TABLE_NAME AS name FROM information_schema.TABLES
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME`) as Array<{name: string}>;
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY BINARY TABLE_NAME`) as Array<{name: string}>;
     const triggers = await runner.query(`SELECT EVENT_OBJECT_TABLE AS tableName, TRIGGER_NAME AS name,
         EVENT_MANIPULATION AS event, ACTION_TIMING AS timing, ACTION_STATEMENT AS statement,
         ACTION_ORIENTATION AS orientation, DEFINER AS definer, SQL_MODE AS sqlMode,
         CHARACTER_SET_CLIENT AS characterSet, COLLATION_CONNECTION AS connectionCollation,
         DATABASE_COLLATION AS databaseCollation, CAST(CREATED AS CHAR) AS created
         FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()
-        ORDER BY EVENT_OBJECT_TABLE, TRIGGER_NAME`) as Array<Record<string, unknown>>;
+        ORDER BY BINARY EVENT_OBJECT_TABLE, BINARY TRIGGER_NAME`) as Array<Record<string, unknown>>;
     const snapshot = [];
     // Identifiers come only from same-schema metadata; escape any literal backtick
     // before the SQL identifier position, never interpolate a selected database.

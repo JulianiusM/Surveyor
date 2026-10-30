@@ -6,6 +6,7 @@
  */
 
 import type {EntityType} from './UtilTypes';
+import type {EntityManager} from 'typeorm';
 
 /**
  * Identity of an overview root; nested records follow their owning root's lifecycle.
@@ -44,6 +45,13 @@ export interface ArchiveMetadataPatch {
     archivedAt?: Date | null;
     autoArchivePaused?: boolean;
 }
+
+/** Nullable current root facts retained on the lifecycle DBAL's transaction. */
+export type LockedRootOperation<Result> = (manager: EntityManager, root: ArchiveTarget | null) => Promise<Result>;
+
+/** Current child facts after its primary-row lock; the feature interprets source changes or absence. */
+export type LockedEventChildOperation = (manager: EntityManager, reference: ArchiveReference,
+    root: ArchiveTarget | null) => Promise<void>;
 
 /** Raw root and optional parent columns read in one database snapshot, before policy. */
 export interface ArchiveSnapshotEntry {

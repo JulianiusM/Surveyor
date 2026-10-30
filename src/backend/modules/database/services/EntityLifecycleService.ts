@@ -6,10 +6,10 @@
  */
 
 import {EntityManager, EntityTarget, Equal, In, IsNull, LessThanOrEqual, MoreThan, Repository, type ObjectLiteral, type SelectQueryBuilder} from 'typeorm';
-import type {ArchiveMetadataPatch, ArchiveReference, ArchiveSnapshotEntry, ArchiveTarget, LockedArchiveContext} from '../../../../types/ArchiveTypes';
+import type {ArchiveMetadataPatch, ArchiveReference, ArchiveSnapshotEntry, ArchiveTarget, LockedArchiveContext, LockedEventChildOperation, LockedRootOperation} from '../../../../types/ArchiveTypes';
 import type {EntityType} from '../../../../types/UtilTypes';
 import {archiveKey} from '../../archive/policy';
-import {uuidKey} from '../../lib/util';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/util';
 import {AppDataSource} from '../dataSource';
 import {BaseEntity} from '../entities/abstract/BaseEntity';
 import {ActivityPlan} from '../entities/activity/ActivityPlan';
@@ -21,7 +21,7 @@ import {Survey} from '../entities/surveys/Survey';
 // This is the archive service's closed list of overview roots. The descriptor
 // records schema differences once: only linked roots have event_id, and only dated
 // roots have end_date/auto_archive_paused. Callers pass a type instead of choosing
-// tables or reproducing those differences. Domain services retain actual deletion.
+// tables or reproducing those differences. Domain deletion adapters use this same root owner.
 const roots: Record<EntityType, {entity: EntityTarget<BaseEntity>; linked: boolean; dated: boolean}> = {
     event: {entity: Event, linked: false, dated: true},
     activity: {entity: ActivityPlan, linked: true, dated: true},
@@ -41,6 +41,18 @@ function getRootDescriptor(type: EntityType) {
 /** Share repository selection with the existing profile-overview membership queries. */
 export function getRootRepository(manager: EntityManager, type: EntityType): Repository<BaseEntity> {
     return manager.getRepository(getRootDescriptor(type).entity);
+}
+
+/** Resolve the actual source-owned Event relationship for shared lifecycle reads and writes. */
+export function getRootEventColumn(manager: EntityManager, type: EntityType): string | null {
+    // Read the same source-owned relationship used by updateEventAssociation. An
+    // unrelated Event FK must not silently replace that relationship.
+    const relation = getRootRepository(manager, type).metadata.findRelationWithPropertyPath('event');
+    if (!relation) return null;
+    if (relation.inverseEntityMetadata.target !== Event || relation.joinColumns.length !== 1) {
+        throw new Error('Unsupported root Event relationship metadata');
+    }
+    return relation.joinColumns[0]!.databaseName;
 }
 
 /**
@@ -90,7 +102,7 @@ async function loadArchiveTargets(manager: EntityManager, type: EntityType, ids:
         .getRawMany<ArchiveTarget>();
 }
 
-async function lockTarget(manager: EntityManager, ref: ArchiveReference): Promise<ArchiveTarget | null> {
+export async function lockTarget(manager: EntityManager, ref: ArchiveReference): Promise<ArchiveTarget | null> {
     // Called only inside a transaction. The row lock lasts through its write/commit;
     // ordinary UPDATE and DELETE statements on this root must wait for it as well.
     const target = await archiveTargetQuery(manager, ref.type)
@@ -113,6 +125,7 @@ export async function withLockedArchiveTarget<T>(
     ref: ArchiveReference,
     action: (manager: EntityManager, context: LockedArchiveContext) => Promise<T>,
     additionalEventIds: string[] = [],
+    enterTransaction?: (manager: EntityManager, acquireRootLocks: () => Promise<T>) => Promise<T>,
 ): Promise<T> {
     /** Discover parents, lock them deterministically, then pass the locked root to policy. */
     async function lockAndRun(manager: EntityManager): Promise<T> {
@@ -129,8 +142,14 @@ export async function withLockedArchiveTarget<T>(
         const root = await lockTarget(manager, ref);
         return action(manager, {initialEventId: initial?.eventId, root, parents});
     }
+    /** Keep optional existing admission/reference coordination before all source row locks on this connection. */
+    async function enter(manager: EntityManager): Promise<T> {
+        // The transaction is fresh here; no supplied manager can retrofit this phase
+        // after resource/FK writes. The wrapper retains its real locks through the callback.
+        return enterTransaction ? enterTransaction(manager, () => lockAndRun(manager)) : lockAndRun(manager);
+    }
     // Locking reads after a wait must see the committed relationship, not discovery's snapshot.
-    return AppDataSource.transaction('READ COMMITTED', lockAndRun);
+    return AppDataSource.transaction('READ COMMITTED', enter);
 }
 
 /** Persist controller-normalized lifecycle columns on the caller's locked transaction. */
@@ -138,9 +157,61 @@ export async function updateLifecycleMetadata(manager: EntityManager, ref: Archi
     await getRootRepository(manager, ref.type).update(ref.id, patch);
 }
 
-/** Persist only the relationship. The controller coordinates any affected domain records. */
+/** Persist only the actual relationship on the caller's transaction; the feature owns its consequences. */
 export async function updateEventAssociation(manager: EntityManager, ref: ArchiveReference, eventId: string | null): Promise<void> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Relationship persistence requires an active transaction');
+    if (!ref || !Object.hasOwn(roots, ref.type) || !isUuidIdentity(ref.id) || (eventId !== null && !isUuidIdentity(eventId))) {
+        throw new TypeError('Complete source and destination identities are required');
+    }
+    const column = getRootEventColumn(manager, ref.type);
+    if (!column) throw new Error('Resource has no Event relationship');
+    const current = await getRootRepository(manager, ref.type).createQueryBuilder('root')
+        .select(`root.${column}`, 'eventId').where({id: Equal(ref.id)}).setLock('pessimistic_write')
+        .getRawOne<{eventId: string | null}>();
+    if (!current) throw new Error('Relationship root does not exist');
+    // Preserve an unchanged relationship even for direct DBAL callers.
+    if (current.eventId === eventId || sameUuid(current.eventId, eventId)) return;
     await manager.createQueryBuilder().relation(getRootDescriptor(ref.type).entity, 'event').of(ref.id).set(eventId);
+}
+
+/** Visit child discovery and current locked facts while the caller retains the Event lock. */
+export async function forEachLockedEventChild(manager: EntityManager, eventId: string, operation: LockedEventChildOperation): Promise<void> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Child locking requires an active transaction');
+    // The existing root owner and real relationship metadata determine physical
+    // child tables. Features interpret the current facts after each primary-row lock.
+    for (const type of (Object.keys(roots) as EntityType[]).sort()) {
+        const repository = getRootRepository(manager, type);
+        const eventColumn = getRootEventColumn(manager, type);
+        if (!eventColumn) continue;
+        let previous: string | undefined;
+        while (true) {
+            const query = repository.createQueryBuilder('child').select('child.id', 'id')
+                .where(`child.${manager.connection.driver.escape(eventColumn)} = :eventId`, {eventId})
+                .orderBy('child.id', 'ASC').limit(BATCH_SIZE);
+            if (previous) query.andWhere({id: MoreThan(previous)});
+            const children = await query.getRawMany<{id: string}>();
+            if (!children.length) break;
+
+            // Retain each primary-row lock through the caller's transaction. Discovery
+            // alone does not establish that the child still has the same parent.
+            for (const child of children) {
+                const reference = {type, id: child.id};
+                const current = await lockTarget(manager, reference);
+                await operation(manager, reference, current);
+            }
+            previous = children.at(-1)!.id;
+        }
+    }
+}
+
+/** Retain a current root or its exact-PK absence on one short repeatable-read transaction. */
+export async function withLockedRootReference<Result>(ref: ArchiveReference, operation: LockedRootOperation<Result>): Promise<Result> {
+    if (!ref || !Object.hasOwn(roots, ref.type) || !isUuidIdentity(ref.id)) throw new TypeError('An exact root identity is required');
+    /** REPEATABLE READ also fences a missing PK until the feature finishes its operation. */
+    async function readLocked(manager: EntityManager): Promise<Result> {
+        return operation(manager, await lockTarget(manager, ref));
+    }
+    return AppDataSource.transaction('REPEATABLE READ', readLocked);
 }
 
 /**

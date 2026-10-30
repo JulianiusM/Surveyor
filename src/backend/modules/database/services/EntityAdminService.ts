@@ -25,6 +25,54 @@ import {EventRegistration} from '../entities/event/EventRegistration';
 import {Event} from '../entities/event/Event';
 import {PackingList} from '../entities/packing/PackingList';
 import {lockEvent} from './EventService';
+import type {PermissionCell} from '../../../../types/PermissionDraftTypes';
+import type {PermissionResourceReference} from '../../../../types/PermissionPolicyTypes';
+import type {PermissionAccessStorage, PermissionHeaderTarget, PermissionInputStorage, PermissionPolicyHandle, PermissionStoredDecision, PermissionStoredPolicy, PermissionWriteAction, PermissionWriteOptions} from '../../../../types/PermissionStorageTypes';
+import type {ProfileReferenceFact} from '../../../../types/UserTypes';
+import type {LockedArchiveContext} from '../../../../types/ArchiveTypes';
+import {groupByUuid, uuidKey} from '../../lib/util';
+import {PERMISSION_AUDIENCES} from '../../permissions/values';
+import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
+import {PermissionAudiencePolicy} from '../entities/permissions/PermissionAudiencePolicy';
+import {PermissionPersonalDecision} from '../entities/permissions/PermissionPersonalDecision';
+import {PermissionAudienceDecision} from '../entities/permissions/PermissionAudienceDecision';
+import {PermissionGroup} from '../entities/permissions/PermissionGroup';
+import {PermissionGroupMember} from '../entities/permissions/PermissionGroupMember';
+import {PermissionGroupDecision} from '../entities/permissions/PermissionGroupDecision';
+import {PermissionAcceptance} from '../entities/permissions/PermissionAcceptance';
+import {normalizePermissionResource, readPermissionResourceRows, requirePermissionResource, requirePermissionWriteResource, withPermissionWriteResource, writePermissionCells} from './PermissionStorageService';
+import {getRootEventColumn, getRootRepository, withLockedArchiveTarget} from './EntityLifecycleService';
+import {assertProfileReferenceScope, lockIdentitySession, withProfileReferenceLocks} from './UserService';
+
+/**
+ * Own one complete normalized Save's reference/source coordination. Admission has already selected its scope;
+ * it is not authorization. A fresh existing source transaction prevents retrofitting this phase after root/FK
+ * locks. Only callers already owning Session admission select that existing first stage; no Session is saved.
+ */
+export function withLockedPermissionWrite<T>(reference: PermissionResourceReference, profileIds: readonly string[],
+    action: PermissionWriteAction<T>, options?: PermissionWriteOptions): Promise<T> {
+    const ref = normalizePermissionResource(reference);
+    if (options && (typeof options !== 'object' || Object.keys(options).some(key => key !== 'additionalEventIds' && key !== 'session'))) {
+        throw new TypeError('Permission writes require their transaction entry, not a supplied or already locked manager');
+    }
+    let profiles: readonly ProfileReferenceFact[] = [];
+    /** Preserve existing actor/Session order, then retain every declared owner/Profile before any source lock. */
+    async function enter(manager: EntityManager, acquireRootLocks: () => Promise<T>): Promise<T> {
+        if (options?.session) {
+            const stored = await lockIdentitySession(manager, options.session.id);
+            await options.session.validate(stored);
+        }
+        return withProfileReferenceLocks(manager, profileIds, async function retainReferences(facts) {
+            profiles = facts;
+            return acquireRootLocks();
+        });
+    }
+    /** Bind root containment only after the actual source lock owner has completed its SQL phase. */
+    async function write(manager: EntityManager, context: LockedArchiveContext): Promise<T> {
+        return withPermissionWriteResource(manager, ref, () => action(manager, {...context, profileReferences: profiles}));
+    }
+    return withLockedArchiveTarget({type: ref.resourceType, id: ref.resourceId}, write, [...(options?.additionalEventIds ?? [])], enter);
+}
 
 /**
  * Share overview membership between full discovery and a single-target visibility write.
@@ -345,4 +393,245 @@ async function withEntityAclWrite<T>(type: CombEntityType, id: string, manager: 
         return write(transaction);
     }
     return active ? persistAcl(manager) : AppDataSource.transaction(persistAcl);
+}
+
+/** Refuse incomplete or wrong-kind subjects before an ignored undefined predicate can broaden a lookup. */
+function requirePermissionTarget(target: PermissionHeaderTarget): PermissionHeaderTarget {
+    if (target?.kind === 'personal' && typeof target.profileId === 'string' && target.profileId.length) {
+        return {kind: 'personal', profileId: uuidKey(target.profileId)};
+    }
+    if (target?.kind === 'audience' && PERMISSION_AUDIENCES.includes(target.audience)) return target;
+    throw new TypeError('An exact personal or audience policy target is required');
+}
+
+/** Preserve separate existing header ownership, tracking and creator attribution in the dormant target store. */
+export async function ensurePermissionPolicy(manager: EntityManager, reference: PermissionResourceReference,
+    selected: PermissionHeaderTarget, createdBy?: number): Promise<PermissionPolicyHandle> {
+    const target = requirePermissionTarget(selected);
+    const ref = await requirePermissionWriteResource(manager, reference);
+    // Personal and audience numeric IDs can coincide; choose their actual repositories explicitly.
+    if (target.kind === 'personal') {
+        if (createdBy !== undefined && !Number.isSafeInteger(createdBy)) throw new TypeError('Creator attribution must be a numeric User identity');
+        const repository = manager.getRepository(PermissionPersonalPolicy);
+        const [profile] = assertProfileReferenceScope(manager, [target.profileId]);
+        // Filtering the physical FK avoids a relation JOIN whose FOR UPDATE would
+        // upgrade our shared Profile lock after taking the resource lock.
+        let header = await repository.createQueryBuilder('policy')
+            .where('policy.resource_type = :type AND policy.resource_id = :id AND policy.profile_id = :profileId',
+                {type: ref.resourceType, id: ref.resourceId, profileId: profile!.id})
+            .setLock('pessimistic_write').getOne();
+        if (!header) {
+            header = repository.create({...ref, profile: {id: profile!.id}, createdBy: createdBy ?? null});
+            await repository.save(header);
+        }
+        return {kind: 'personal', id: header.id};
+    }
+    const repository = manager.getRepository(PermissionAudiencePolicy);
+    const where = {...ref, audience: target.audience};
+    let header = await repository.findOne({where, lock: {mode: 'pessimistic_write'}});
+    if (!header) {
+        header = repository.create(where);
+        await repository.save(header);
+    }
+    return {kind: 'audience', id: header.id};
+}
+
+/** Persist selected cells through the same scalar writer as groups; Inherit never removes a header. */
+export async function writePermissionDecisions(manager: EntityManager, ref: PermissionResourceReference,
+    target: PermissionHeaderTarget, cells: readonly PermissionCell[]): Promise<void> {
+    const header = await ensurePermissionPolicy(manager, ref, target);
+    await writePermissionCells(manager, header, cells);
+}
+
+/** Explicit removal is scoped by the real root and selected subject, never by an ambiguous numeric ID. */
+export async function removePermissionPolicy(manager: EntityManager, reference: PermissionResourceReference,
+    selected: PermissionHeaderTarget): Promise<void> {
+    const target = requirePermissionTarget(selected);
+    const ref = await requirePermissionWriteResource(manager, reference);
+    // Real header FKs retire only that subject's children. Unrelated sources and legacy evidence remain.
+    if (target.kind === 'personal') {
+        const [profile] = assertProfileReferenceScope(manager, [target.profileId]);
+        await manager.getRepository(PermissionPersonalPolicy).createQueryBuilder().delete()
+            .where('resource_type = :type AND resource_id = :id AND profile_id = :profileId',
+                {type: ref.resourceType, id: ref.resourceId, profileId: profile!.id}).execute();
+    } else await manager.getRepository(PermissionAudiencePolicy).delete({...ref, audience: target.audience});
+}
+
+/** Batch scalar rows only for already selected headers, keeping the two numeric namespaces separate. */
+async function readPolicyDecisions(manager: EntityManager, kind: 'personal' | 'audience', ids: readonly number[], current: boolean): Promise<Map<number, PermissionStoredDecision[]>> {
+    const repository = manager.getRepository<PermissionPersonalDecision | PermissionAudienceDecision>(kind === 'personal' ? PermissionPersonalDecision : PermissionAudienceDecision);
+    const result = new Map<number, PermissionStoredDecision[]>();
+    // No empty IN fallback, one query per bounded header batch, and no per-cell ORM fetches.
+    for (let offset = 0; offset < ids.length; offset += 100) {
+        const rows = await repository.find({where: {policyId: In(ids.slice(offset, offset + 100))},
+            select: {policyId: true, capability: true, responsibility: true, value: true}, lock: current ? {mode: 'pessimistic_read'} : undefined});
+        for (const row of rows) {
+            const decisions = result.get(row.policyId) ?? [];
+            decisions.push({capability: row.capability, responsibility: row.responsibility, value: row.value});
+            result.set(row.policyId, decisions);
+        }
+    }
+    return result;
+}
+
+/** Materialize only policy facts, not ORM tracking/navigation or issuer/recipient information. */
+async function readStoredPolicies(manager: EntityManager, refs: readonly PermissionResourceReference[],
+    profileId: string | null | undefined, current: boolean): Promise<{personal: PermissionStoredPolicy[][]; audiences: PermissionStoredPolicy[][]}> {
+    const personal = profileId === null ? [] : await readPermissionResourceRows(manager, PermissionPersonalPolicy, refs,
+        profileId === undefined ? undefined : query => query.andWhere('LOWER(stored.profile_id) = :recipientProfileId', {recipientProfileId: uuidKey(profileId)}), current);
+    const audiences = await readPermissionResourceRows(manager, PermissionAudiencePolicy, refs, undefined, current);
+    const [personalCells, audienceCells] = await Promise.all([
+        readPolicyDecisions(manager, 'personal', personal.map(row => row.id), current),
+        readPolicyDecisions(manager, 'audience', audiences.map(row => row.id), current),
+    ]);
+    const personalByResource = groupByUuid(personal, permissionResourceKey);
+    const audienceByResource = groupByUuid(audiences, permissionResourceKey);
+    // Preserve empty headers and fail malformed stored subjects rather than inventing an audience or dropping data.
+    return {
+        personal: refs.map(ref => (personalByResource.get(permissionResourceKey(ref)) ?? []).map(row => {
+            if (!row.profileId) throw new Error('Stored personal policy has no Profile identity');
+            return {kind: 'personal', id: row.id, target: {kind: 'personal', profileId: row.profileId}, decisions: personalCells.get(row.id) ?? []};
+        })),
+        audiences: refs.map(ref => (audienceByResource.get(permissionResourceKey(ref)) ?? []).map(row => ({
+            kind: 'audience', id: row.id, target: {kind: 'audience', audience: row.audience}, decisions: audienceCells.get(row.id) ?? [],
+        }))),
+    };
+}
+
+/** One application key for exact polymorphic identity; UUID spelling never creates another resource. */
+function permissionResourceKey(ref: PermissionResourceReference): string {
+    return `${ref.resourceType}:${uuidKey(ref.resourceId)}`;
+}
+
+/** Normalize one requested set before any storage access. */
+function permissionReferences(refs: readonly PermissionResourceReference[]): PermissionResourceReference[] {
+    return [...new Map(refs.map(normalizePermissionResource).map(ref => [permissionResourceKey(ref), ref])).values()];
+}
+
+/** Read group decisions in bounded batches without transferring entity/navigation details to the feature. */
+async function readGroupDecisions(manager: EntityManager, ids: readonly string[], current: boolean): Promise<Map<string, PermissionStoredDecision[]>> {
+    const result = new Map<string, PermissionStoredDecision[]>();
+    for (let offset = 0; offset < ids.length; offset += 100) {
+        const rows = await manager.getRepository(PermissionGroupDecision).find({where: {groupId: In(ids.slice(offset, offset + 100))},
+            select: {groupId: true, capability: true, responsibility: true, value: true}, lock: current ? {mode: 'pessimistic_read'} : undefined});
+        // Group identity keys use the same UUID normalization as selected direct memberships.
+        for (const row of rows) {
+            const decisions = result.get(uuidKey(row.groupId)) ?? [];
+            decisions.push({capability: row.capability, responsibility: row.responsibility, value: row.value});
+            result.set(uuidKey(row.groupId), decisions);
+        }
+    }
+    return result;
+}
+
+/** Share the exact Access projection between an owned snapshot and the existing source's locked connection. */
+function permissionAccessReader(references: readonly PermissionResourceReference[], current: boolean): (manager: EntityManager) => Promise<PermissionAccessStorage[]> {
+    const refs = permissionReferences(references);
+    /** Full member rosters belong only to this explicit internal review contract, never ordinary evaluation. */
+    async function read(manager: EntityManager): Promise<PermissionAccessStorage[]> {
+        const policies = await readStoredPolicies(manager, refs, undefined, current);
+        const groups = await readPermissionResourceRows(manager, PermissionGroup, refs, undefined, current);
+        const decisions = await readGroupDecisions(manager, groups.map(row => row.id), current);
+        const members: PermissionGroupMember[] = [];
+        for (let offset = 0; offset < groups.length; offset += 100) {
+            members.push(...await manager.getRepository(PermissionGroupMember).find({where: {groupId: In(groups.slice(offset, offset + 100).map(row => row.id))},
+                select: {groupId: true, profileId: true}, lock: current ? {mode: 'pessimistic_read'} : undefined}));
+        }
+        const accepted = await readPermissionResourceRows(manager, PermissionAcceptance, refs, undefined, current);
+        const groupsByResource = groupByUuid(groups, permissionResourceKey);
+        const membersByGroup = groupByUuid(members, row => row.groupId);
+        const acceptedByResource = groupByUuid(accepted, permissionResourceKey);
+        // Explicit projection excludes links/tokens and accidental future ORM columns.
+        return refs.map((resource, index) => ({resource, personal: policies.personal[index]!, audiences: policies.audiences[index]!,
+            groups: (groupsByResource.get(permissionResourceKey(resource)) ?? []).map(group => ({id: group.id, name: group.name,
+                memberProfileIds: (membersByGroup.get(uuidKey(group.id)) ?? []).map(member => member.profileId), decisions: decisions.get(uuidKey(group.id)) ?? []})),
+            acceptedPairs: (acceptedByResource.get(permissionResourceKey(resource)) ?? []).map(pair => ({capability: pair.capability, responsibility: pair.responsibility})),
+        }));
+    }
+    return read;
+}
+
+/** Share minimal queries without a second interpreter or a public caller-selected isolation mode. */
+function permissionInputReader(references: readonly PermissionResourceReference[], profileId: string | null | undefined,
+    current: boolean): (manager: EntityManager) => Promise<PermissionInputStorage[]> {
+    const refs = permissionReferences(references);
+    if (profileId !== undefined && profileId !== null && (typeof profileId !== 'string' || !profileId.length)) throw new TypeError('Profile identity is invalid');
+    /** Root source metadata, local policy rows and direct memberships all use this one repeatable snapshot. */
+    async function read(manager: EntityManager): Promise<PermissionInputStorage[]> {
+        // Read recipient identity from the root-scoped child FKs themselves. A parent
+        // lookup could be stale on a previously pinned snapshot; locking it here would
+        // invert the command's Profile-before-root order. Case folding supports retained
+        // binary-text UUID spelling without rewriting the real key or loading a roster.
+        const recipient = profileId ? uuidKey(profileId) : null;
+        const policies = await readStoredPolicies(manager, refs, recipient, current);
+        const matchingGroups: {groupId: string; resourceType: string; resourceId: string}[] = [];
+        // Filter membership in SQL before reading decisions: a large unrelated roster is never hydrated.
+        if (recipient) {
+            for (let offset = 0; offset < refs.length; offset += 100) {
+                const query = manager.getRepository(PermissionGroup).createQueryBuilder('sourceGroup')
+                    .innerJoin(PermissionGroupMember, 'member', 'member.group_id = sourceGroup.id AND LOWER(member.profile_id) = :profileId', {profileId: recipient})
+                    .select('sourceGroup.id', 'groupId').addSelect('sourceGroup.resource_type', 'resourceType').addSelect('sourceGroup.resource_id', 'resourceId')
+                    .where(refs.slice(offset, offset + 100));
+                if (current) query.setLock('pessimistic_read');
+                matchingGroups.push(...await query.getRawMany());
+            }
+        }
+        const groupDecisions = await readGroupDecisions(manager, matchingGroups.map(row => row.groupId), current);
+        const accepted = await readPermissionResourceRows(manager, PermissionAcceptance, refs, undefined, current);
+        const roots = new Map<string, {ownerProfileId: string | null; eventId: string | null}>();
+        // Read each actual host in bounded batches; Survey has no fabricated Event column.
+        for (const references of groupByUuid(refs, ref => ref.resourceType).values()) {
+            const type = references[0]!.resourceType;
+            const repository = getRootRepository(manager, type);
+            const column = getRootEventColumn(manager, type);
+            for (let offset = 0; offset < references.length; offset += 100) {
+                const query = repository.createQueryBuilder('root').select('root.id', 'id').addSelect('root.owner_id', 'ownerProfileId')
+                    .addSelect(column ? `root.${column}` : 'NULL', 'eventId')
+                    .where('root.id IN (:...ids)', {ids: references.slice(offset, offset + 100).map(ref => ref.resourceId)});
+                if (current) query.setLock('pessimistic_read');
+                const rows = await query.getRawMany<{id: string; ownerProfileId: string | null; eventId: string | null}>();
+                for (const row of rows) roots.set(permissionResourceKey({resourceType: type, resourceId: row.id}), row);
+            }
+        }
+        const groupsByResource = groupByUuid(matchingGroups, group => `${group.resourceType}:${uuidKey(group.resourceId)}`);
+        const acceptedByResource = groupByUuid(accepted, permissionResourceKey);
+        const result: PermissionInputStorage[] = [];
+        // Index once before assembling each root; no repeated scan of every source for every requested resource.
+        for (const [index, ref] of refs.entries()) {
+            const root = roots.get(permissionResourceKey(ref));
+            result.push({resource: ref, exists: !!root, ownerProfileId: root?.ownerProfileId ?? null, eventId: root?.eventId ?? null,
+                personal: policies.personal[index]![0] ?? null, audiences: policies.audiences[index]!,
+                groups: (groupsByResource.get(permissionResourceKey(ref)) ?? [])
+                    .map(group => ({id: group.groupId, decisions: groupDecisions.get(uuidKey(group.groupId)) ?? []})),
+                acceptedPairs: (acceptedByResource.get(permissionResourceKey(ref)) ?? []).map(pair => ({capability: pair.capability, responsibility: pair.responsibility})),
+            });
+        }
+        return result;
+    }
+    return read;
+}
+
+/** Public snapshot reads own their isolation; any ambient transaction cannot silently weaken consistency. */
+export function readPermissionAccess(references: readonly PermissionResourceReference[]): Promise<PermissionAccessStorage[]> {
+    return AppDataSource.transaction('REPEATABLE READ', permissionAccessReader(references, false));
+}
+
+/** Minimum recipient sources omit all link secrets, other personal policies and unrelated membership rosters. */
+export function readPermissionInputs(references: readonly PermissionResourceReference[], profileId?: string | null): Promise<PermissionInputStorage[]> {
+    return AppDataSource.transaction('REPEATABLE READ', permissionInputReader(references, profileId, false));
+}
+
+/** Reuse the actual source operation's transaction and retain the selected real root before current reads. */
+export async function readCurrentPermissionAccess(manager: EntityManager, reference: PermissionResourceReference): Promise<PermissionAccessStorage> {
+    const ref = await requirePermissionResource(manager, reference);
+    const rows = await permissionAccessReader([ref], true)(manager);
+    return rows[0]!;
+}
+
+/** Current source facts bypass a pre-lock discovery snapshot without opening a second connection or lock plan. */
+export async function readCurrentPermissionInputs(manager: EntityManager, reference: PermissionResourceReference,
+    profileId?: string | null): Promise<PermissionInputStorage> {
+    const ref = await requirePermissionResource(manager, reference);
+    const rows = await permissionInputReader([ref], profileId, true)(manager);
+    return rows[0]!;
 }

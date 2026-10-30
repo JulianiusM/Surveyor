@@ -1,13 +1,16 @@
 import type {PERMISSION_CAPABILITIES} from '../backend/modules/permissions/catalogue';
+import type {EntityType} from './UtilTypes';
+import type {PERMISSION_AUDIENCES, PERMISSION_LOCAL_VALUES, PERMISSION_RESPONSIBILITIES} from '../backend/modules/permissions/values';
 
-/** Root resources currently adopted by the shared rework; items never own target policies. */
-export type PermissionResourceType = 'packing' | 'drivers' | 'activity' | 'event';
+/** Shared policy identity follows the application's root identity, independently of host adoption.
+ * Future root kinds extend EntityType once; items never become independent policy owners. */
+export type PermissionResourceType = EntityType;
 export type PermissionCapabilityId = keyof typeof PERMISSION_CAPABILITIES;
-export type PermissionResponsibility = 'use' | 'share' | 'appoint' | 'pass';
-export type PermissionLocalValue = 'inherit' | 'allow' | 'deny';
+export type PermissionResponsibility = typeof PERMISSION_RESPONSIBILITIES[number];
+export type PermissionLocalValue = typeof PERMISSION_LOCAL_VALUES[number];
 export type PermissionExplicitValue = Exclude<PermissionLocalValue, 'inherit'>;
 export type PermissionEffectiveValue = 'allow' | 'unavailable';
-export type PermissionAudience = 'everyone' | 'profile' | 'guest' | 'fullAccount' | 'participant';
+export type PermissionAudience = typeof PERMISSION_AUDIENCES[number];
 export type PermissionContext = 'ordinary' | 'access' | 'connection' | 'retainedOwn' | 'sourceInspection' | 'initialClaim';
 export type PermissionReadCapabilityId = 'resource.read' | 'description.read' | 'participants.read'
     | 'connections.read' | 'activity.sharedText.read' | 'event.attendance.read' | 'event.contacts.read'
@@ -37,7 +40,7 @@ export interface PermissionOperationDefinition {
     readonly requiredRelationship?: 'itemOwner' | 'offerOwner' | 'slotOwner';
 }
 
-/** Common identities are policy-valid on every adopted root; specialized identities stay at their owner.
+/** Common identities are policy-valid on every application root; specialized identities stay at their owner.
  * A missing host operation does not invalidate a shared setting or create a new business operation. */
 export interface PermissionCapabilityDefinition {
     readonly owner: 'common' | PermissionResourceType;
@@ -96,7 +99,6 @@ export interface PermissionSourceFacts {
 }
 
 export interface PermissionEventSourceFacts {
-    readonly associationId: string;
     readonly event: Omit<PermissionSourceFacts, 'resource' | 'eventSource'> & {
         readonly resource: PermissionResourceReference & {readonly resourceType: 'event'};
         readonly eventSource: null;

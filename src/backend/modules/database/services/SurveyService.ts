@@ -111,8 +111,9 @@ export function getSurveyParticipationQuery(profileId: string, manager: EntityMa
         );
 }
 
-export async function deleteSurvey(id: string) {
-    await AppDataSource.getRepository(Survey).delete({id});
+/** Delete the selected Survey on the feature operation's manager. */
+export async function deleteSurvey(id: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
+    await manager.getRepository(Survey).delete({id});
 }
 
 // Responses

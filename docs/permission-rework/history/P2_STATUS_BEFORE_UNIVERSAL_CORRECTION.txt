@@ -1,0 +1,101 @@
+# P2 correction: approved boundaries and verification
+<!--
+documentation-metadata
+audience: permission rework maintainers; AI coding agents
+owner: permission rework maintainers
+status: current
+last-verified: 2026-10-30
+verification-baseline: docs-baseline-2026-09-06-d14
+verification-scope: explicit rejection of unapproved domain counters and hierarchy bypass; correction using existing tracked bases and unchanged domain schema
+source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/PROFILE.md; docs/permission-rework/IMPLEMENTATION_PLAN.md; src/backend/migrations/1793318400000-AddNormalizedPermissionStorage.ts; src/backend/modules/database/entities/abstract/TrackedBase.ts; src/backend/modules/database/services/PermissionStorageService.ts; src/backend/modules/database/services/PermissionStorageReadService.ts; src/types/PermissionStorageTypes.d.ts; tests/integration/permission-storage.spec.ts; tests/integration/permission-storage-migration.spec.ts
+next-review: authorized-next-phase-or-source-change
+-->
+
+## Rejection and actual authority
+
+The maintainer explicitly rejects the untracked permission hierarchy and business-root permission counters as
+serious unapproved development/approval policy violations, directs reverting them and implementing P2 properly,
+and requires the permission-rework profile to enforce that boundary. This is the binding decision. The earlier
+P2 completion and root/independent approval conclusions are withdrawn. Their tests did not establish authority.
+The exact earlier record is preserved as [rejected delivery history](history/P2_STATUS_REJECTED_DELIVERY.txt),
+SHA-256 `f916c1c584212fa59277d4d67edacdd2b0c2c45ac6fe951aa61287067a0aa802`.
+That history is evidence of the rejected delivery, not a competing current design or acceptance record.
+
+The original permission rework remains authorized within the handover's normalized-storage and pure DBAL scope.
+No evaluator, guarded administration, API/UI, conversion, notices, dependency or deployment is activated. A general
+phase request, an assistant-authored plan or a passing review cannot authorize a separate architecture decision.
+The [current profile procedure](PROFILE.md#current-correction-rejected-p2-additions--2026-10-30) requires source and
+approval provenance review before implementation and independent inspection of the resulting diff and evidence.
+
+## Correction and existing owners
+
+All four business-root entities are restored to their exact baseline definitions. Permission revision columns,
+their migration/preflight/rollback logic, DBAL compare/increment operation and declaration contracts are removed.
+No counter is moved or renamed and no mirror, trigger, registry or replacement tracking store is introduced.
+Ordinary entity tracking timestamps are not repurposed as permission revisions.
+
+Permission resource records and association identities inherit the existing `UuidBase`. Scalar/composite decision,
+pair and membership records inherit `TrackedBase`, retaining their composite keys without an extra generated ID.
+The existing base classes are unchanged. The frozen migration matches their inherited tracking columns without
+importing mutable entity definitions. Nine normalized permission tables retain the handover's headers, scalar
+decisions, resource groups/direct membership, current association acceptance and fixed links/selected pairs.
+Inherit remains decision absence with stable header identity; accepted personal settings have no link-origin or
+issuer dependency. No generic item policy or claim history is created.
+
+The existing lifecycle DBAL continues to own root repository selection and source-owned relationships. Permission
+DBAL locks existing Event rows before children and Profile facts, reuses supplied transactions, and returns actual
+current source inputs. Reads require an active transaction; current reads bypass an older REPEATABLE READ
+snapshot, while nonlocking snapshot reads require the caller's REPEATABLE READ boundary. Root fields are read and
+locked, not extended or written. Future P4 feature operations retain actual conflict rejection and authorization;
+P2 supplies persistence and lock-time evidence, not a replacement comparison protocol or effective evaluator.
+Consumers import the read implementation directly from its owner, without forwarding exports.
+
+The additive migration creates only permission tables, indices, references and the supported subject constraint.
+Preflight rejects incompatible shapes, unknown checks/triggers and unresolved references without cleanup. Retry
+reconciles compatible partial DDL; rollback refuses even empty headers and any other normalized rows before
+dropping schema. Existing business schema, rows, files, identities and legacy policy evidence remain unchanged.
+The corrected source migration has not been applied to an installed schema; previous runs were disposable only.
+
+## Verification and review
+
+The explicit correction is implemented and freshly verified at the dormant P2 storage boundary. Prior 21-case
+results certify only the rejected subject and are not reused as acceptance of this correction.
+The new isolated MariaDB 10.11.14 container/schema/account is restricted to
+`surveyor_permission_p2_test`; its actual target, strict SQL mode and grants were checked before tests. No shared
+or installed database is used. Generation is database-free; generated and other ignored outputs are not committed.
+
+Executed evidence for the correction:
+
+- `npm run generate`: passed without database access; generated outputs remain ignored. The index contains 47
+  entity classes and 26 migrations; API/localization generation completed through existing scripts.
+- `npx vitest run --config vitest.config.mts --project integration tests/integration/permission-storage-migration.spec.ts tests/integration/permission-storage.spec.ts`:
+  **21/21 passed** in 76.70 seconds: 13 storage and 8 actual migration cases. Whole-existing-database snapshots
+  include table definitions, triggers and rows outside the nine new permission tables. Actual migration up/down,
+  repeated/partial up and rejection cases preserve that existing state. Stored tracking and composite identities,
+  current reads despite an older snapshot, root-lock serialization and rollback behavior are exercised through
+  production DBAL and real MariaDB metadata.
+- The existing tracking case was then strengthened with explicit prototype assertions against the actual
+  `UuidBase`/`TrackedBase` classes, covering four UUID records and five composite/pair/member records. Its focused
+  rerun with `-t 'hydrates inherited tracking'` **passed** (1 case, 12 deliberately skipped, 13.85 seconds).
+- `npx tsc --project tsconfig.server.json --noEmit` and
+  `npx vue-tsc --project tsconfig.test.json --noEmit`: passed. The test compiler was rerun after the added
+  existing-base assertions. `npm run check:development`: 0 findings over the full working-tree scope; separate
+  staged delta empty. `git diff --check`: passed, with only Git's LF-to-CRLF notices.
+- Direct `git diff` inspection of the four business-root entity files is empty against HEAD. Source/declaration/
+  migration/test searches contain no rejected permission fields, CAS API or replacement revision contracts.
+- `npm run docs:check`: no broken links or metadata errors; Help-authoring diagnostics clean. The changed source
+  fingerprint and the existing architecture reference to the absent subscribers directory remain two advisory
+  findings. Neither is a task-created location violation or a delivery gate.
+
+Independent nonauthors and root reviewed the complete correction against both general policies, the handover and
+the explicit rejection, including source/migration ownership, actual inherited bases, DRY, transaction lifetimes,
+the full authored diff and approval provenance. Their source review found no remaining correction blocker;
+passing tests are behavior evidence, not substitute approval. The permission-rework profile now requires these
+pre-edit provenance checks and post-edit source/migration/base-adoption verification before acceptance. No new
+documentation or CI gate is introduced, and no automatic guarantee of future agent obedience is claimed.
+
+No installed schema was migrated, and no frontend, E2E, deployment or installed-operator rehearsal is claimed.
+Tests use Node.js 24.13.0 and MariaDB 10.11.14; CI's documented Node.js runtime is 24.15.0. Historical text-UUID
+installations and installed row distributions were not inspected or rehearsed; baseline conversion remains P10.
+The ordinary current-state conflict/admission workflow remains the existing owners' responsibility in P4, without
+a newly selected protocol in this correction. Runtime Help and active permission reference behavior are unchanged.

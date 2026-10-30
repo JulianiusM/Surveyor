@@ -200,10 +200,15 @@ export function generateUniqueId() {
 // UUID validity. Do not impose version bits or reinterpret non-UUID/opaque text.
 const UUID_IDENTITY_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
+/** Recognize application UUID identity spelling without coercing opaque text or imposing version bits. */
+export function isUuidIdentity(value: unknown): value is string {
+    return typeof value === 'string' && UUID_IDENTITY_SHAPE.test(value);
+}
+
 /** Key a stored/admitted UUID independently of ASCII letter case, without
  * trimming, coercion or changing another identifier/token's spelling. */
 export function uuidKey(id: string): string {
-    return UUID_IDENTITY_SHAPE.test(id) ? id.toLowerCase() : id;
+    return isUuidIdentity(id) ? id.toLowerCase() : id;
 }
 
 /** Compare two present resource references. Absence is never identity evidence;
@@ -484,6 +489,11 @@ export const ENTITIES: Record<string, EntityType> = {
     EVENT: 'event',
     PACKING: 'packing',
     SURVEY: 'survey',
+}
+
+/** Application root identity has one runtime owner, independent of any feature's adopted operations. */
+export function isEntityType(value: unknown): value is EntityType {
+    return typeof value === 'string' && Object.values(ENTITIES).includes(value as EntityType);
 }
 
 export const ENTITY_ITEMS: Record<string, EntityItemType> = {

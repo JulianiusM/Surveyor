@@ -56,7 +56,7 @@ export async function updateDriversListTitle(listId: string, title: string): Pro
     await AppDataSource.getRepository(DriversList).update({id: listId}, {title});
 }
 
-/** Delete the root directly; existing foreign-key cascades retain their role. */
+/** Delete the selected list on the feature operation's manager. */
 export async function deleteDriversList(listId: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
     await manager.getRepository(DriversList).delete({id: listId});
 }

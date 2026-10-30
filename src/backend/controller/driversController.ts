@@ -54,6 +54,7 @@ import {DriversItem} from '../modules/database/entities/drivers/DriversItem';
 import {DriversList} from '../modules/database/entities/drivers/DriversList';
 
 import * as driverService from '../modules/database/services/DriverService';
+import {deleteRootWithPermissionState} from '../modules/permissions/cleanup';
 import * as lifecycleService from '../modules/database/services/EntityLifecycleService';
 import * as adminService from '../modules/database/services/EntityAdminService';
 
@@ -135,7 +136,8 @@ export async function fetchForView(list: DriversList, req: Request) {
 }
 
 export async function deleteEntity(list: DriversList, session: SessionLike, manager?: EntityManager) {
-    return await driverService.deleteDriversList(list.id, manager);
+    return deleteRootWithPermissionState({type: 'drivers', id: list.id},
+        function removeStoredList(transaction) { return driverService.deleteDriversList(list.id, transaction); }, manager);
 }
 
 // ---------- API ----------

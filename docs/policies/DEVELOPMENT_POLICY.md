@@ -4,9 +4,9 @@ documentation-metadata
 audience: maintainers; developers; AI coding agents
 owner: project maintainers
 status: current
-last-verified: 2026-10-29
+last-verified: 2026-10-30
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: explicit 2026-10-29 R1–R6 convention approvals and separate R7 registration-settings rollback correction recorded; earlier ownership, lifecycle, direct prose plan and individual approval requirements retained
+verification-scope: universally applicable review and engineering rules; task-specific assumptions and authority relocated to corresponding optional profiles
 source-anchors: AGENTS.md; docs/policies/DOCUMENTATION_POLICY.md; docs/policies/development-check.json; scripts/check-development-policy.mjs; scripts/tests/development-policy-check.test.mjs; docs/DEVELOPMENT.md; docs/ARCHITECTURE.md; docs/TESTING_GUIDE.md; docs/DATABASE.md; src/; tests/; package.json
 next-review: explicit-maintainer-policy-amendment
 -->
@@ -25,7 +25,9 @@ authorization, files, UI, tests and documentation boundaries, then make the smal
 Apply the documentation policy's [optional task-profile context procedure](DOCUMENTATION_POLICY.md#document-roles-and-optional-task-profiles)
 before dependent edits and when scope or governing instructions change. Use its shared bootstrap, explicit selection
 and continuation/delegation evidence; missing profiles are normal. An applicable profile supplements these rules
-within its declared scope. Temporary boundaries do not belong in permanent guidance or supply additional approval.
+within its declared scope. Global policies must apply without assuming a particular feature, work phase or
+supporting artifact exists. Put narrower requirements, task history and exceptions only in their corresponding
+profile; apply them only when that profile's declared scope matches. Profile selection supplies no approval.
 
 Treat explicit maintainer decisions and approved designs as constraints. Code is evidence of current behavior, not
 permission to rewrite the policy to match an implementation defect. Resolve conflicting instructions directly with
@@ -34,14 +36,24 @@ prepare concrete reviewable work within the authorized scope and ask in the fina
 [question presentation rule](#questions-belong-in-the-final-answer-2026-10-26), never inside a document.
 Do not infer approval from elapsed time, delegation, an existing defect or an editorial cleanup request.
 
-Before dependent edits, compare the request with the actual canonical paths, policy and design anchors. If they
-disagree, state both sources directly and obtain explicit resolution even when the newer wording appears deliberate.
+Before dependent edits, compare the request with applicable canonical paths, policies and other available governing
+references. If they disagree, state both sources directly and obtain explicit resolution even when the newer wording
+appears deliberate.
 Only a decision that explicitly identifies and resolves the conflict authorizes the override. Apply this rule equally
 to documentation names, technology choices, architecture, coding patterns and existing behavior.
 
 Preserve existing behavior unless a change is explicitly authorized or directly required by accepted implementation
 instructions. Shared callers use the existing backend business owners. Record bounded approved exceptions without
 broadening them into an unrelated redesign.
+
+**Retention and retrospective decisions (2026-10-30):** the maintainer explicitly requires individual decisions for
+deviations outside actual authorization or applicable governing requirements, including choices already implemented.
+Keeping such a choice is a decision requiring the same smallest-scope explanation and explicit approval as a
+planned departure. Audit or reassessment authority does not approve either retention or replacement. Distinguish
+what was actually approved from an author's interpretation, and present each outstanding decision under the
+required change explanation and final-answer rules below. A later approval governs its stated future scope; it
+does not validate the earlier unauthorized action, erase the violation, approve neighboring choices or reinstate
+a review that missed it. Preserve the original evidence and record the dated decision with its actual provenance.
 
 **Authorized enforcement correction (2026-10-15; amended below on 2026-10-28):** compare each touched responsibility with its accepted
 requirements and explicit amendments. Before editing, explain the intended owner,
@@ -51,12 +63,10 @@ interceptor, lock or persistence from common admission requires review of those 
 before dependent implementation. Existing scoped operations, middleware expiry/touch and feedback retain their
 approved behavior; this rule does not authorize their removal or a general backend redesign.
 
-**Current-source and completed-cutover amendment (2026-10-28):** the maintainer explicitly confirms that the frontend
-cutover has happened and the application is no longer in migration. Review the currently implemented application,
-its callers and tests; do not consult past commits or require comparison with a former frontend or "native"
-implementation. This supersedes historical-baseline comparison and migration-preservation requirements for current
-application work. Explicit approved requirements still govern intended behavior; obsolete migration framing does
-not supply an additional behavior to preserve. Working-tree diffs remain useful for reviewing the current change.
+**Current-source review:** inspect the currently implemented owners, callers and tests relevant to the request.
+Use actual authorization and applicable requirements to decide which behavior must be preserved. Consult historical
+evidence only where it is relevant to that scope; do not impose an assumed migration state or an unselected earlier
+baseline. Working-tree diffs support review but do not establish approval.
 
 ### Scope of separately authorized work
 
@@ -196,116 +206,51 @@ decision. Delegation or successful checks cannot grant approval or certify the q
 Tests establish their exercised behavior, not design authorization. An agent-authored amendment, backlog closure or
 review claim cannot supply missing conversational approval or retroactively authorize its own implementation.
 
-### Task-scoped architecture remediation authority (2026-10-26)
-
-The maintainer explicitly approved **R3**, authorizing completion of the already reviewed, behavior-preserving
-architecture remediation in IMP-137 through IMP-146 and IMP-148 through IMP-158, plus retirement of the unused
-session validator identified under ARCH-005. For this effort only, those equivalent refactors and confirmed
-readability corrections do not require another individual implementation approval. The original approval rules
-above remain authoritative outside this exception, which expires when this recorded remediation is complete.
-
-Classify heuristic warnings before correcting debt. Apply scoped implementation, actual caller adoption,
-independent nonauthor and root source review, and appropriate checks throughout. Preserve observable behavior,
-security, identity/session rules, error statuses, reads/writes, transaction and lock order, file lifetimes,
-database schema and wire compatibility. Any required change to those, or conflict with another approved design,
-still needs its own complete approval request in the final answer. Broader session redesign and unrelated remedies
-remain outside this authority.
-
-The maintainer separately approved **R4**, lifting the explicit IMP-070 deferral for its matching administrator and
-default-permission orchestration. That bounded consolidation may proceed under R3 through the existing shared
-administration controller with actual adoption by Packing, Drivers, Event and Activity. Feature controllers retain
-admission; existing DBAL services retain transaction/lock ownership. Preserve grants, private projections, comparison
-tokens, validation order, zero versus absent grants and every feature's lock/commit order. The rejected earlier
-attempt and rollback remain historical; this amendment neither accepts that patch retrospectively nor authorizes
-changed administration rules or other excluded backend remedies.
-
-**Further direct maintainer instruction (2026-10-26):** after rejecting incomplete shared ownership, the maintainer
-instructs implementation of the renewed review's proposals, including IMP-159 through IMP-174 and incomplete
-original remedies. The maintainer explicitly approves R5 for all frontend validation, broadens IMP-154 to every
-feature-specific shared contract and the root OpenAPI operation ownership, and requires reuse of existing owners.
-Review already created modules and consolidate overlapping responsibilities into their actual existing owner;
-create a module only when no existing module has the same or a similar job. This authorizes the reviewed current
-ownership corrections and the separately identified identifier/ORM corrections, not copying implementations,
-forwarding facades or a blanket future redesign. Preserve original decisions and deliberate feature differences;
-R4's matching permission administration remains in its existing shared controller. New consequences outside these
-specified proposals still follow the ordinary individual decision rules.
-
-**Subsequent explicit decisions (2026-10-27):** the maintainer approves R6/IMP-175 with the requirement that UUID
-identity handling have one shared implementation rather than controller copies. Adopt it throughout the confirmed
-scope, lookup, ordering, submitted-reference and Activity job paths using existing owners. Preserve grants, foreign
-and missing-row checks, transaction/lock order, numeric identifiers and case-sensitive opaque security evidence;
-the generic job coordinator retains its own responsibility. The maintainer separately approves R7/IMP-176:
-the existing recommendation resolver uses its assignment-detail match when a supplied row ID is unrecognized,
-preserving saved provenance and legitimate new manual proposals. Current-plan ownership remains authoritative;
-an unknown submitted ID supplies no authority over another plan's saved row. These decisions supersede the two
-pending requests, not unrelated exclusions or the ordinary approval rules for future consequences.
-
-**Further architecture implementation decisions (2026-10-27):** the maintainer explicitly approves all **R1–R20**
-from the complete implementation-plan answer immediately preceding that approval. These identifiers belong to that
-answer, not earlier uses of R1–R7. The scope is IMP-177 through IMP-191, the concrete retained-export actor finding
-under ARCH-005, and the separately approved IMP-013, IMP-016 and IMP-079 remedies. The existing backlog records the
-individual mapping and acceptance evidence. This authority includes the reviewed proof ledger/entity/migration and
-offline historical reconciliation tooling; it does not authorize deployment or unspecified real-installation file actions.
-
-The maintainer expressly requires **R2** to preserve complete role removal from both frontend and backend, including
-an empty selection. For **R3 and R7–R20**, reuse established procedures and existing modules with the same or similar
-responsibility; moving or copying an implementation alone is insufficient. Frontend controls must be reusable shared
-implementations without duplicate copies. Adopt the actual owner at all live callers and retire obsolete implementations.
-All previously recorded decisions remain historical. Broader session/flash redesign and unrelated operational remedies
-remain excluded; the specifically approved proof cleanup boundary and historical reconciliation retain their plan scope.
-
-**Additional explicit decision (2026-10-27):** the maintainer approves **R21**, the independently reviewed Event flag
-checkbox proposal from the preceding final answer. Extend the existing `FormField` owner with a separate controlled
-boolean checked channel and adopt it in both Event flag presentations and the dietary choice renderer. Preserve the
-existing string model API, native flag names/default values/unchecked omission, dietary submitted values, layout,
-labels/icons, disabled behavior and feature-owned drafts. This resolves IMP-192's pending approval; it does not
-authorize unrelated checkbox, backend or form-behavior changes.
-
 ### Approved convention decisions (2026-10-29)
 
-The maintainer explicitly approves each **R1–R6** from the immediately preceding convention-review final answer.
-These identifiers refer to that explanation, not earlier requests using the same identifiers. The following
-bounded amendments preserve the original decisions above and resolve the named conflicts:
+For runtime persistence, use native TypeORM repository methods first and structured query builders otherwise.
+Where TypeORM has no equivalent API, short SQL expressions with supplied values bound as parameters and composition
+of ORM-generated queries are permitted. Handwritten complete queries and direct raw execution are prohibited outside
+migrations. Preserve the operation's existing identities, query boundaries and connection-held locks.
 
-- **R1 — Runtime persistence:** database access stays in Services, using native TypeORM repository methods first
-  and structured query builders otherwise. Where TypeORM has no equivalent API, short SQL expressions with supplied
-  values bound as parameters and composition of ORM-generated queries are permitted. Handwritten complete queries
-  and direct raw execution are prohibited outside migrations. Preserve exact provider/proof identity, coherent
-  Overview grouping/counts/paging and the connection-held proof-maintenance lock.
-- **R2 — Migrations:** use explicit QueryRunner SQL and the existing shared guards for migration schema writes.
-  The earlier keep-unchanged requirement for committed `1789603200000-AddOrganizerInvoices.ts` is lifted solely for
-  equivalent conversion to this style. Preserve migration identities, statement order, physical attributes, data,
-  timestamps, foreign keys, triggers, retry guards and rollback refusals; verify affected up/down paths with
-  disposable historical-schema fixtures. Do not replay applied migrations, alter their records or rewrite installed
-  archives. Permanent operator-rehearsal deferrals remain in force.
-- **R3 — Personal visibility:** the existing `entityArchival` feature owns locked membership/write decisions;
-  `userController` retains input admission and response preparation. Keep the same callback point, manager, target
-  lock, membership guard and precommit receipt preparation, including direct callers' existing completion behavior.
-- **R4 — Source formatting:** authored TypeScript, JavaScript and Vue script blocks use four-space code indentation
-  and module import paths enclosed in single quotes. This narrowly supersedes local-format preservation for those
-  mechanical edits. Preserve parsed behavior and literal values, prose, generated files, template/JSON syntax,
-  meaningful wrapping and names; add no formatter dependency, hook or delivery prerequisite. The protected migration
-  remains subject to R2's equivalent-conversion boundary.
-- **R5 — Profile selection:** the existing `identity` feature owns account-profile ownership checks and selection
-  of an explicit default or the oldest profile. Controllers retain Session replacement, context rotation, save,
-  completion and the existing transition callback. Preserve query order, supplied manager, errors, empty-roster
-  behavior and account/guest separation; introduce no additional identity transaction.
-- **R6 — Permission administration:** the existing `permissionEngine` owns the remaining administrator/default-grant
-  business decisions. This supersedes only the business placement in the October 26 retained-controller assignment.
-  Shared controller adapters for Packing, Drivers, Event and Activity retain decoding, admission and comparison
-  projection; shared item-request coordination stays separate. Reuse existing collectors and DBAL owners, preserving
-  validation order, omitted/zero grants, tokens, managers, locks and rollback behavior.
+For migration schema writes, use explicit QueryRunner SQL and applicable shared guards. Preserve the migration
+identity and intended statement order, physical attributes, data, tracking, foreign keys, triggers, retry guards and
+rollback refusals. Verify affected up/down paths on guarded disposable fixtures. Do not replay applied migrations,
+alter their records or rewrite installed archives.
 
-**Registration-settings rollback correction (2026-10-29, R7):** following the convention-review answer, the
-maintainer explicitly approves correcting the three `evente` rollback targets in
-`1786335515684-AddRegistrationDeadlineSettings.ts` to `events`. Unlike R2's equivalent conversion, this intentionally
-removes the three registration date-change, cancellation and dietary-change settings columns, including their stored
-values, when rollback is explicitly invoked. Preserve Event and Activity rows, unrelated columns/tables, the other
-rollback statement, migration identity and existing guards; verify actual up/down behavior on disposable historical
-schemas, including an unrelated `evente` sentinel. This source correction does not replay applied migrations or
-rewrite installed archives. Operator rehearsals remain permanently deferred.
+Authored TypeScript, JavaScript and Vue script blocks use four-space code indentation and module import paths
+enclosed in single quotes. Preserve parsed behavior, literal values, prose, generated files, template/JSON syntax,
+meaningful wrapping and names; add no formatter dependency, hook or delivery prerequisite without authorization.
+
+These are general engineering conventions. They supply no task-specific implementation approval or exception.
+Use optional profile discovery for any actually applicable scoped decisions; a past task's authority does not
+become a rule or authorization for another task.
 
 ## Implementation principles
+
+### Shared ownership, universal contracts and conflict reuse (2026-10-30)
+
+Reuse existing shared types, runtime definitions, entity bases and implementations at their actual owners. Do not
+create a competing local definition of an application-wide concept. Where a subsystem is required to be extensible,
+keep its general contract separate from deliberate finite adapters, recipes or supported operations. Adding a
+consumer must not require editing duplicate identity lists or schema constraints without a real domain reason.
+
+Before changing shared infrastructure, inspect its actual owners, callers and deliberate exceptions. Explain the
+reused owner and the scope of any remaining finite set. Matching labels, forwarding wrappers and relocated copies
+do not establish shared adoption. For persistence work, keep historical migration definitions independent of live
+implementation owners while preserving the intended upgrade and bootstrap contracts.
+
+Where conflict handling is required, reuse the application's applicable comparison and recovery owners. Define
+the compared state, authorization order, failure, atomicity and deliberate resubmission behavior. Distinguish
+current-value comparisons from historical revisions. Locks and passing persistence tests do not alone establish
+conflict rejection, and a general implementation request does not authorize a new protocol or persistence coupling.
+
+Apply the approval procedure to any changed responsibility or consequence outside actual authorization. Review
+the concrete reuse, extension path and required-but-unimplemented behavior. A plan, phase label or passing check
+does not establish authority or completion. Task-specific requirements and decision history belong in the
+corresponding optional profile, never in these global rules.
+
+### Existing engineering principles
 
 - Human readability, DRY, separation of concerns, a single source of truth and information hiding are acceptance
   criteria. Follow neighboring patterns; reuse an existing controller, service or middleware whose responsibility
@@ -368,12 +313,12 @@ fixture into E2E coverage. Isolated built-browser checks belong only to the clie
 server workflows remain integration evidence and must not be labeled built-application E2E. Preserve the original
 full-workflow boundary rather than broadening it to accommodate an incorrectly classified test.
 
-The maintainer's 2026-10-14 conditional decision admits the Express/Vite fixture as genuine integration: it combines
-the actual development middleware, shared SSR renderer and HTTP asset delivery instead of replacing those components
-with mocks. Such isolated server-rendering/development-asset checks belong in `tests/integration/` and use the existing
-database-free runner selection without initializing a schema they never access. A mocked HTTP response alone is not
-this boundary. Database-backed integration retains real ORM metadata and its guarded schema; unit/client limits and
-the built-application E2E requirement remain unchanged.
+Integration tests combine actual production components at the boundary they claim to exercise. When persistence
+is outside that boundary, use the appropriate database-free runner without initializing a schema the test never
+accesses. A mocked HTTP response alone does not establish integration of the server components it replaces.
+Database-backed integration retains real ORM metadata and its guarded schema; unit/client limits and the
+built-application E2E requirement remain unchanged. Exact fixture approvals and their history belong in the
+corresponding scoped profile.
 
 Test production behavior, not test-only helpers or private implementation details. Persistence tests use real ORM
 metadata and the disposable database rather than repository/core-service mocks. A narrow replacement at a true
@@ -402,7 +347,8 @@ policy compliance and truthful evidence; a passing helper test or a comment alon
 Use the following task procedure; a repeated statement that policies were followed is not evidence:
 
 1. Obtain current task context through the documentation policy's shared bootstrap and read both policies and affected
-   canonical/design sources before editing. Refresh selected profile identities on continuation or scope changes.
+   applicable canonical references and other available governing inputs before editing. Refresh selected profile
+   identities on continuation or scope changes.
    Inspect the working tree and identify the exact task-owned files, existing user
    changes, active profile scope, existing behavior and approval boundaries. Trace current implemented owners and
    explicit approved requirements; identify any proposed change in reads, writes, authority or lifecycle before editing.
@@ -426,9 +372,62 @@ Use the following task procedure; a repeated statement that policies were follow
 5. Inspect the advisory documentation/classification report and resolve task-created location violations. Preserve
    its nonblocking delivery policy. Run the appropriate production checks, then obtain an independent review of
    approval provenance, semantic boundaries, readability and behavior preservation where the task changes those risks.
+   Apply the [substantive independent-review procedure](#substantive-independent-review-2026-10-30) below;
+   a general PASS or an author's account of their own review does not satisfy it.
 6. Report actual findings, evidence, scope and limitations. Review the actual final answer for all outstanding
    questions and complete approval explanations under the question presentation rule. Resolve violations in owned
    changes or seek a direct decision there; do not declare an incomplete review or a skipped check successful.
+
+### Substantive independent review (2026-10-30)
+
+For substantive design, persistence, authorization or shared-owner changes, use the following observable review
+procedure. A reviewer must not have authored the implementation or proposed decision being independently reviewed.
+A proposal author cannot independently review their own approval request; editing a policy or review record does
+not certify the underlying design. Root review remains a separate responsibility and cannot supply a missing
+nonauthor review merely by repeating its conclusion.
+
+1. **Reconstruct requirements and authority first.** The nonauthor reads the request, applicable policies, current
+   production owners and other available governing inputs relevant to the scope. Record the expected contract and
+   unresolved authority before evaluating the author's rationale or proposed dispositions. Disclose prior exposure to that
+   rationale; it cannot replace independent reconstruction. Trace amendments and their actual scope instead of
+   treating assistant-authored plans, historical PASS reports, hashes or tests as approval.
+2. **Account for the complete substantive delta.** Record material findings at an existing authorized task owner
+   when present, or in the task conversation otherwise, following the Documentation Policy. Do not require or create
+   a task document merely to perform this review. Each material proposed or already implemented choice records
+   its requirement/source anchors, actual approval or explicit unknown, current and proposed owners/behavior,
+   evidence, alternatives, risk and disposition. Inspect complete changed/new source, including untracked files
+   and separately staged changes, plus affected production owners and callers; author-selected snippets and tests
+   are insufficient. For persistence, trace IDs, attribution, tracking, keys/uniqueness, physical types/nullability,
+   foreign-key actions, lifetimes and transaction/lock order. Compare actual migration SQL and ORM/database
+   metadata using authorized evidence, not TypeScript navigation annotations or schema synchronization alone.
+   Do not imply an installed database was inspected when only source or disposable fixtures were available.
+3. **Try to disprove the implementation.** Trace actual shared adoption, information boundaries and lifecycle
+   behavior. Exercise relevant adverse cases and challenge a plausible alternative, such as extending the existing
+   owner instead of introducing a new one. For a universal subsystem, examine an actual case outside its current
+   consumer set; initial-host tests cannot establish universality. Record source-supported findings, accepted
+   limits and reasons for finding no defect in an examined boundary. No arbitrary case quota, label or overall
+   PASS substitutes for those observations. Existing test-selection and database-safety rules still apply.
+4. **Assess maintenance consequences.** For a substantial design, compare its expected extension, upgrades and
+   operation over its expected maintenance period: ownership/DRY, identity and migration compatibility, query/index
+   behavior, concurrency, deletion/retention and recovery as relevant. Separate observed evidence from assumptions and
+   unknown installed distributions. Retain sound existing choices and identify required correction versus optional
+   improvement; future-risk language supplies no approval for a preferred redesign.
+5. **Reconcile before acceptance.** The nonauthor reports concrete findings with source evidence, what was not
+   reviewed, unrun checks and the boundaries where work must stop. Root checks the actual source and each material
+   finding against the recorded requirements and review evidence. Resolve it through an authorized fix or an explicit
+   individual decision before declaring the affected work complete; a tracker disposition cannot grant authority. Preserve valid exclusions
+   and deferrals at their actual scope, and continue independent authorized work while a decision is pending.
+6. **Invalidate missed acceptance.** A newly discovered material omission or unauthorized deviation invalidates
+   the affected earlier review acceptance. After correction or the actual decision, obtain a fresh nonauthor
+   review of that responsibility and its callers using current evidence. Renaming a report, changing metadata or
+   carrying forward the old PASS is insufficient. An agent who authors the correction cannot serve as its
+   independent nonauthor reviewer.
+
+Review records state their actual subject and limits; they do not promise future agent obedience. Existing
+engineering checks, typechecks, tests and context receipts support this procedure but cannot prove its semantic
+work occurred or establish approval. This amendment creates no new automated checker, documentation delivery gate,
+CI prerequisite or operator rehearsal, and grants no authority to mutate a database for review. The Documentation
+Policy continues to own evidence locations and its nonblocking reporting rules.
 
 [`development-check.json`](development-check.json) owns the machine-readable boundary inventory and human-review
 criteria; [`check-development-policy.mjs`](../../scripts/check-development-policy.mjs) evaluates it. The checker fails
@@ -446,9 +445,7 @@ Those require the explicit review above. The standalone engineering command has 
 integration; adding a delivery gate, especially one involving documentation, requires resolution of the existing
 nonblocking policy first. No claim that future agents cannot bypass instructions is supported by this tooling.
 
-The bounded session-ownership checks detect recognizable extra request Session declarations, store construction and
-save overrides. The existing explicitly scoped identity-transaction staging operation is the sole configured owner;
-its configuration records that boundary rather than granting approval to new callers or effects. Other aliases and
-indirect mutation still require semantic review. Ordinary saves and existing middleware behavior are not prohibited.
-Property-name heuristics are conservative: a `createSession` call or `.session` alias does not establish its runtime
-type. Review an unrelated-domain match against its actual owner rather than invent an exception to hide the finding.
+Configured syntax checks recognize only their declared patterns and scopes. An existing allowlisted owner records
+an established boundary; it grants no approval for new callers or effects. Aliases and indirect mutation still
+require semantic review. Review a false match against its actual runtime responsibility rather than inventing an
+exception merely to hide the finding.

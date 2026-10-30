@@ -337,8 +337,9 @@ export async function getActivityPlanById(id: string, manager: EntityManager = A
     });
 }
 
-export async function deleteActivityPlan(id: string) {
-    await AppDataSource.getRepository(ActivityPlan).delete(id);
+/** Delete the selected plan on the feature operation's manager. */
+export async function deleteActivityPlan(id: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
+    await manager.getRepository(ActivityPlan).delete({id});
 }
 
 export async function getActivityPlansByProfileId(profileId: string) {

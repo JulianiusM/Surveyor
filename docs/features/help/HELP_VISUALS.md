@@ -5,9 +5,9 @@ documentation-metadata
 audience: documentation contributors; feature maintainers
 owner: product documentation maintainers
 status: current
-last-verified: 2026-10-25
+last-verified: 2026-10-30
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: P11 retained component/catalog/asset ownership reconciled after native comparison retirement; authoring rules unchanged; no image regeneration or fresh visual acceptance claimed
+verification-scope: scoped Help-policy owner links relocated; prior component/catalog/asset contract retained; no image regeneration or fresh visual acceptance claimed
 source-anchors: docs/user-guide/en/; docs/user-guide/de/; src/frontend/components/AppHeader.vue; src/frontend/features/packing/; src/frontend/features/surveys/; src/common/locales/; scripts/generate-help-visuals.mjs; .github/workflows/release.yml; tests/unit/help-documentation.spec.ts
 next-review: help-visual-or-visible-UI-change
 -->
@@ -37,7 +37,7 @@ The product documentation maintainers own the asset set. A feature maintainer id
 ## Authoring rules
 
 - Keep visuals task-focused. Show only the labels and relationships needed to recognize the relevant screen or state.
-- Apply the [user-facing content boundary](../../policies/DOCUMENTATION_POLICY.md#user-facing-content-boundary) to picture pixels,
+- Apply the [Help content boundary](../../help-authoring/PROFILE.md#user-facing-content-boundary) to picture pixels,
   captions and alt text in every language; retain source/generation/provenance information only in maintainer evidence.
 - Use a non-empty Markdown alt description that communicates the instructional point without requiring the image.
 - Add a nearby caption when the image is an abstraction, when local versus shared state matters, or when a permission boundary needs clarification.
@@ -55,7 +55,7 @@ action and answer labels. Language-owned files contain explanatory copy and samp
 Review equivalent localized captions, non-empty alt descriptions and full-size links with each image. Asset URLs
 identify the article's actual language, and authored local references stay within that article's corpus.
 
-If a required localized figure is missing, the [Help policy](../../policies/DOCUMENTATION_POLICY.md#localized-help)
+If a required localized figure is missing, the [Help profile](../../help-authoring/PROFILE.md#localized-help)
 selects the complete reviewed English article with all its own English assets and a visible disclosure. Translated
 article text never borrows an English figure. Asset requests cannot independently choose another corpus, and invalid
 existing source fails its normal checks.

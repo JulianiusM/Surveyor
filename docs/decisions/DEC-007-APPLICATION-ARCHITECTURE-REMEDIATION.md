@@ -4,9 +4,9 @@ documentation-metadata
 audience: maintainers; developers; AI agents
 owner: project maintainers
 status: current
-last-verified: 2026-10-29
+last-verified: 2026-10-30
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: direct maintainer decisions and scope; not implementation or execution certification
+verification-scope: scoped policy owner routing relocated under explicit universal-policy instruction; original maintainer decisions retained; no implementation or execution certification
 source-anchors: docs/policies/DEVELOPMENT_POLICY.md; docs/policies/DOCUMENTATION_POLICY.md; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md; docs/backlog/documentation-remediation.yml; docs/backlog/documentation-remediation-history.yml; src/backend/; src/frontend/; .github/workflows/ci.yml
 next-review: explicit-maintainer-policy-amendment
 -->
@@ -219,6 +219,8 @@ The maintainer explicitly approves each R1–R6 from the immediately preceding c
 the bounded runtime ORM-expression allowance, equivalent migration-style conversion including OrganizerInvoices,
 personal-visibility feature ownership, the limited common source-format baseline, identity profile-selection
 ownership and shared permission business ownership. These are that answer's identifiers, not earlier requests.
-The [Development Policy's dated amendment](../policies/DEVELOPMENT_POLICY.md#approved-convention-decisions-2026-10-29)
-owns the exact rules and preserved boundaries. This resolves the named owner/source-preservation conflicts without
+The [Development Policy's dated convention rules](../policies/DEVELOPMENT_POLICY.md#approved-convention-decisions-2026-10-29)
+own the general engineering standards. Under the explicit 2026-10-30 universal-policy instruction, the exact scoped
+approvals and preserved exceptions now belong to the corresponding
+[architecture-remediation profile](../architecture-remediation/PROFILE.md#recorded-architecture-and-convention-authority). This resolves the named owner/source-preservation conflicts without
 changing unrelated lifecycle decisions or the permanent rehearsal deferral above; approval is not execution evidence.
