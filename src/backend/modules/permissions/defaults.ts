@@ -1,0 +1,157 @@
+import type {
+    PermissionCapabilityId, PermissionPair, PermissionResourceType,
+} from '../../../types/PermissionPolicyTypes';
+import type {
+    PermissionAudienceInitializer, PermissionCell, PermissionCreationDefaults, PermissionInheritanceDefaults,
+    PermissionListPlanResourceType, PermissionPolicyDraft,
+} from '../../../types/PermissionDraftTypes';
+import {getPermissionCapabilities, isPermissionCapabilityApplicable, PERMISSION_AUDIENCES,
+    PERMISSION_RESPONSIBILITIES} from './catalogue';
+
+// This explicit snapshot implements the current D1 coordinator direction and MG01–MG03's
+// finite common coverage. Reading future catalogue entries must not expand these choices.
+const currentSharedCapabilities: readonly PermissionCapabilityId[] = [
+    'resource.read', 'description.read', 'participants.read', 'self.contribute', 'items.add',
+    'items.title.edit', 'items.description.edit', 'items.remove', 'items.own.manage',
+    'assignments.others.manage', 'resource.title.edit', 'resource.description.edit', 'resource.header.edit',
+    'resource.archive.manage', 'resource.duplicate', 'resource.export', 'connections.read', 'connections.manage',
+];
+
+// These common Use starters have actual selected inputs on all three list/plan hosts.
+// Common policy validity alone does not select a starter for an unbound host operation.
+const commonCreationUse: readonly PermissionCapabilityId[] = [
+    'resource.read', 'description.read', 'participants.read', 'items.add', 'items.title.edit',
+    'items.description.edit', 'items.remove', 'items.own.manage', 'assignments.others.manage',
+    'resource.title.edit', 'resource.description.edit', 'resource.header.edit', 'resource.archive.manage',
+    'resource.duplicate', 'connections.read', 'connections.manage',
+];
+
+const moduleCreationCapabilities: Readonly<Record<PermissionListPlanResourceType, readonly PermissionCapabilityId[]>> = {
+    packing: ['packing.items.order', 'packing.items.capacity', 'packing.requiredByAll.edit'],
+    drivers: ['drivers.items.order', 'drivers.items.capacity', 'drivers.assignments.ownOffers.manage'],
+    activity: ['activity.slots.order', 'activity.slots.capacity', 'activity.slots.times.edit',
+        'activity.slots.roles.configure', 'activity.roles.create', 'activity.sharedText.manage',
+        'activity.sharedText.edit', 'activity.sharedText.read', 'activity.assignments.own.manage',
+        'activity.assignments.ownSlots.manage', 'activity.requirements.manage', 'activity.dates.edit'],
+};
+
+const profileReading: readonly PermissionCapabilityId[] = ['resource.read', 'items.own.manage'];
+const profileListActions: readonly PermissionCapabilityId[] = ['participants.read', 'self.contribute'];
+const profileActivityActions: readonly PermissionCapabilityId[] = [
+    'activity.sharedText.read', 'activity.sharedText.edit', 'activity.assignments.own.manage',
+    'activity.assignments.ownSlots.manage',
+];
+
+/**
+ * Select only approved local creation Allows. The other settled list/plan inputs are Inherit;
+ * these inputs are not effective rights or optional accepted Event source selections.
+ */
+function creationAllows(resourceType: PermissionResourceType): readonly PermissionAudienceInitializer[] {
+    // No complete Event initializer has been selected. Its separately known Inherit inputs
+    // are represented below without borrowing other modules' audience defaults.
+    if (resourceType === 'event') return [];
+
+    const profile = [...profileReading];
+    if (resourceType === 'activity') {
+        profile.push(...profileActivityActions);
+    } else {
+        profile.push(...profileListActions);
+        if (resourceType === 'drivers') profile.push('items.add', 'drivers.assignments.ownOffers.manage');
+    }
+    return [{audience: 'everyone', allowedCapabilities: ['description.read']},
+        {audience: 'profile', allowedCapabilities: profile}];
+}
+
+/** Decide coverage from explicit approved starters, independently of broader shared validity. */
+function knownCreationStarter(resourceType: PermissionResourceType, pair: PermissionPair): boolean {
+    if (resourceType === 'event') {
+        return pair.responsibility === 'use' && (pair.capability === 'resource.header.edit'
+            || pair.capability === 'connections.read' || pair.capability === 'connections.manage');
+    }
+
+    // MG01–MG03 select Inherit independently across the current finite list/plan policy keys,
+    // including semantic-only shared cells. They select no unaddressed Event management values.
+    if (pair.responsibility !== 'use') {
+        return currentSharedCapabilities.includes(pair.capability)
+            || moduleCreationCapabilities[resourceType].includes(pair.capability);
+    }
+    if (commonCreationUse.includes(pair.capability) || moduleCreationCapabilities[resourceType].includes(pair.capability)) {
+        return true;
+    }
+    return resourceType === 'activity' ? pair.capability === 'resource.export' : pair.capability === 'self.contribute';
+}
+
+/**
+ * Produce one fresh applicable creation initializer for initial display, contextual creation,
+ * validation recovery and Duplicate. This pure foundation performs no policy evaluation or write.
+ * All settled Packing/Drivers/Activity operation starters are covered. Broader policy-valid
+ * shared Use without a selected host starter and unaddressed Event values remain unresolved,
+ * so an omitted value cannot silently become Inherit. Existing roots are never reset here.
+ */
+export function createPermissionCreationDefaults(resourceType: PermissionResourceType): PermissionCreationDefaults {
+    const capabilities = getPermissionCapabilities(resourceType);
+    const allowedByAudience = creationAllows(resourceType);
+    const unresolved: PermissionPair[] = [];
+    const policies: PermissionPolicyDraft[] = [];
+
+    // Record every unselected pair once, independently of its audience projection. Semantic
+    // validity is not authority to initialize new shared cells by analogy with other hosts.
+    for (const capability of capabilities) {
+        for (const responsibility of PERMISSION_RESPONSIBILITIES) {
+            const pair = {capability, responsibility};
+            if (!knownCreationStarter(resourceType, pair)) unresolved.push(pair);
+        }
+    }
+
+    // Dense settled cells distinguish intentional Inherit from unresolved omissions.
+    // Every returned array is fresh, so one feature-owned draft cannot alter another starter.
+    for (const audience of PERMISSION_AUDIENCES) {
+        const allowed = allowedByAudience.find(initializer => initializer.audience === audience)?.allowedCapabilities ?? [];
+        const cells: PermissionCell[] = [];
+        for (const capability of capabilities) {
+            for (const responsibility of PERMISSION_RESPONSIBILITIES) {
+                const pair = {capability, responsibility};
+                if (!knownCreationStarter(resourceType, pair)) continue;
+                const value = responsibility === 'use' && allowed.includes(capability) ? 'allow' : 'inherit';
+                cells.push({...pair, value});
+            }
+        }
+        policies.push({resourceType, target: {kind: 'audience', audience}, cells});
+    }
+    return {resourceType, completeness: unresolved.length ? 'partial' : 'complete', policies, unresolved};
+}
+
+/**
+ * Produce D1's finite new-association starter for creation, contextual creation, Duplicate
+ * and retry. This bounded engineering recipe implements the current coordinator direction;
+ * it is not a claim that the earlier handover selected these defaults. It neither evaluates
+ * a source nor initializes an existing association under D2.
+ */
+export function createPermissionInheritanceDefaults(resourceType: PermissionListPlanResourceType): PermissionInheritanceDefaults {
+    if (resourceType !== 'packing' && resourceType !== 'drivers' && resourceType !== 'activity') {
+        throw new RangeError('Event inheritance starters are not defined for this resource.');
+    }
+    const optionalPairs: PermissionPair[] = [];
+    const mandatoryPairs: PermissionPair[] = [];
+
+    // Accept only exact same-identity pairs. Each responsibility is selected independently;
+    // an evaluator still needs its current winning Event result and IH05 qualification.
+    for (const capability of currentSharedCapabilities) {
+        if (!isPermissionCapabilityApplicable(resourceType, capability)
+            || !isPermissionCapabilityApplicable('event', capability)) {
+            throw new RangeError('The inheritance starter contains an unsupported shared capability.');
+        }
+        for (const responsibility of PERMISSION_RESPONSIBILITIES) {
+            const pair = {capability, responsibility};
+            if (responsibility === 'use' && (capability === 'connections.read' || capability === 'connections.manage')) {
+                mandatoryPairs.push(pair);
+            } else {
+                optionalPairs.push(pair);
+            }
+        }
+    }
+
+    // Required connection inputs remain separate positive-only floors. A local optional
+    // deselection cannot suppress them; no grant or persistent policy is written by this helper.
+    return {resourceType, sourceResourceType: 'event', optionalPairs, mandatoryPairs};
+}

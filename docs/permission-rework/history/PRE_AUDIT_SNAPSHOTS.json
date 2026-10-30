@@ -1,0 +1,59 @@
+{
+  "purpose": "Exact historical task drafts before 2026-10-30 stop-and-audit correction; not operative design or approval.",
+  "records": [
+    {
+      "source": "AUTHORIZATION.md",
+      "snapshot": "AUTHORIZATION_BEFORE_HANDOVER_AUDIT.txt",
+      "bytes": 7423,
+      "sha256": "12432dc7545882316bc3bf4539b0b2ff1b2533d2935e0ff7b40de69a09e52c05"
+    },
+    {
+      "source": "CALLER_INVENTORY.md",
+      "snapshot": "CALLER_INVENTORY_BEFORE_HANDOVER_AUDIT.txt",
+      "bytes": 72170,
+      "sha256": "97211ab630a0e4a89b31f3783ae92d9897c9215682cfc60174308088fa6507ae"
+    },
+    {
+      "source": "CONVERSION_BASELINE.md",
+      "snapshot": "CONVERSION_BASELINE_BEFORE_HANDOVER_AUDIT.txt",
+      "bytes": 40279,
+      "sha256": "041bdc8813d68c44c49687c4c76c212cb7416c6d3543c9ca9ae5f086c044500c"
+    },
+    {
+      "source": "DECISION_SUPPORT.md",
+      "snapshot": "DECISION_SUPPORT_BEFORE_HANDOVER_AUDIT.txt",
+      "bytes": 12649,
+      "sha256": "b96bdb34f015becab07350c6f5facb18bd5241543381de1e3eebf69183e322ff"
+    },
+    {
+      "source": "DOMAIN_OPERATIONS.md",
+      "snapshot": "DOMAIN_OPERATIONS_BEFORE_HANDOVER_AUDIT.txt",
+      "bytes": 60563,
+      "sha256": "1b7057aabf078250e9f11899799f5b9007c18099482a8ae67cff632447e9b2a3"
+    },
+    {
+      "source": "IMPLEMENTATION_PLAN.md",
+      "snapshot": "IMPLEMENTATION_PLAN_BEFORE_HANDOVER_AUDIT.txt",
+      "bytes": 42437,
+      "sha256": "d049301672580ccfb49692d67d72ddb856049005c74077c8240770d6d6ccac49"
+    },
+    {
+      "source": "P0_STATUS.md",
+      "snapshot": "P0_STATUS_BEFORE_HANDOVER_AUDIT.txt",
+      "bytes": 7712,
+      "sha256": "01213af5f7bb1159ed92d58026dc62cb6a51050501509c9a3e97325670f2b8ba"
+    },
+    {
+      "source": "P1_STATUS.md",
+      "snapshot": "P1_STATUS_BEFORE_HANDOVER_AUDIT.txt",
+      "bytes": 14757,
+      "sha256": "15c4a05bfe63ebc4d148dcff04b244c3edb0c515fba473b7adcd500b3bc42006"
+    },
+    {
+      "source": "PROFILE.md",
+      "snapshot": "PROFILE_BEFORE_HANDOVER_AUDIT.txt",
+      "bytes": 6995,
+      "sha256": "37efa0bc5f0226af51e8a229e5a628204914f318abde41a3879323ee3fb85452"
+    }
+  ]
+}

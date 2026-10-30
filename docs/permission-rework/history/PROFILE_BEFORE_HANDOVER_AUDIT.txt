@@ -1,0 +1,89 @@
+# Permission rework and migration profile
+<!--
+documentation-metadata
+audience: permission rework maintainers; AI coding agents
+owner: permission rework maintainers
+status: current
+last-verified: 2026-10-30
+verification-baseline: docs-baseline-2026-09-06-d14
+verification-scope: authorized P1 static catalogue, contracts, defaults and presets; revised D1-D3 directions; no activation or migration
+source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
+next-review: next-authorized-permission-rework-phase
+activation-scope: shared permission rework, permission conversion and migration planning, its P0 inventories, decision preparation, implementation or cutover review
+-->
+
+Apply this profile after both general policies using their optional task-profile discovery procedure.
+It adds task-local context, never implementation approval or a competing permanent policy.
+
+## Current authorization and baseline
+
+The maintainer's 2026-10-30 initial request authorized this profile, saved plan and P0. The subsequent direct
+request authorizes P1's finite catalogue, shared declaration contracts, pure initializers/presets/bulk operations
+and focused tests after adapting D1-D3. P2-P11 evaluator activation, entity/migration, API, dependency and deployment
+changes remain unauthorized. Pure P1 modules are consumed by their matching foundation callers, not wired into
+the active mask-based routes ahead of coordinated activation.
+Read [authorization and source provenance](AUTHORIZATION.md) and the complete [implementation plan](IMPLEMENTATION_PLAN.md).
+The current source baseline is commit 64f200a8eb5aa89f95f07b41cdfa4d066999257a. Compare current source, not a former
+frontend. The frontend profile in Git history was inspected only because the maintainer explicitly requested its
+profile setup as an example; its retired native-reference, freeze, staging and implementation rules do not apply.
+
+No decisions/work followed the 27 October handover before this task. Preserve the subsequent current-task directions
+separately: D1 requests a typical enabled participant/own-action and Event-coordinator inheritance configuration;
+D2 requests conversion mirroring current behavior; D3 rejects notice exclusion and requires a removed-access notice
+after prior entity interaction even without a contribution. The previous empty/default-exclusion proposals were
+not approved. Resolve concrete conflicts with older approved boundaries before dependent behavior changes.
+Use the current implemented baseline for TypeORM conversions.
+There must be no data loss: preserve business records, identity, files and original policy evidence; refuse an
+unrepresentable conversion rather than discard it. Approved changes in effective authorization remain explicitly
+distinguished from deletion of stored information. Out-of-scope work supplies no hypothetical prerequisite contract.
+The existing module implementation remains the integration boundary for Event, Survey, deadlines and Activity.
+No privacy assessment exists. Evaluate a workable minimized notice design that meets D3, including prior-interaction
+evidence, rather than substituting contribution views or omitting notices. Prepare exact remaining decisions under
+the full approval rules; P1 does not implement notice persistence or delivery.
+
+## Working material and documentation roles
+
+This directory owns temporary permission planning, caller/conversion inventories, task decision preparation and
+actual review/verification evidence. It is not a new runtime Help root, production guide or permanent policy owner.
+Canonical guides remain the current application reference; this profile introduces no blanket guide freeze and
+no replacement staging system. Update affected guidance only within the authorization for its actual phase.
+
+Temporary decision notes distinguish supplied approvals, current direct directions, proposals and unresolved
+conflicts. Formal durable decisions retain their canonical docs/decisions owner; classify and promote the durable
+result there before profile retirement. Do not store plans or approval transcripts in the general defect backlog.
+General unrelated defects retain their existing backlog owner and no new implementation authority.
+
+The [P0 status and actual reviews](P0_STATUS.md), [caller inventory](CALLER_INVENTORY.md),
+[domain operations](DOMAIN_OPERATIONS.md), [conversion baseline](CONVERSION_BASELINE.md) and
+[pending decision support](DECISION_SUPPORT.md) are direct owned working references. Read those relevant to the
+assignment after activation; their identities do not certify runtime behavior or grant implementation authority.
+The [P1 foundation and current review record](P1_STATUS.md) records current code owners, boundaries, actual checks
+and the D1-D3 implementation/design status; P0 remains preserved historical evidence.
+
+## Review, handoff and continuation
+
+Keep actual authorization, file ownership, unresolved decisions and governing identities in a caller-held JSON
+context receipt. Explicitly select this profile, use --expect-context on continuation/handoff, inspect reviewRequired
+and read changed sources before dependent work. A hash/receipt is not approval or proof of reading.
+
+Every delegate reads both policies, this selected profile and the working sources relevant to its assignment.
+Pass actual authorizations and unresolved conflicts. Root reviews adoption and actual changes; independent nonauthor
+review covers all deliverables and the exact final answer, including every individual decision request.
+
+Present all questions and complete six-field requests only in the final answer. New conceptual clusters contain
+3–5 genuine independently decidable requests; do not pad them or reask settled choices. Saved requests are preparation,
+not presentation or approval. The complete updated prose plan must also be delivered directly in the final answer.
+
+## Verification, publication and retirement
+
+Use existing engineering and advisory documentation checks. Add no documentation gate, lifecycle hook, dependency,
+custom mandatory checker or database prerequisite. P0 reads source and records contracts; it neither queries private
+installed data nor runs migrations. Later phases follow the normal settings-aware TypeORM workflow, explicit
+QueryRunner migration SQL, existing shared guards and real disposable-schema verification. Never use schema
+synchronization/reset on installed data, rewrite applied migration history or silently erase legacy policy rows.
+
+Generic profile discovery omits temporary directories from release documentation; do not add this directory as a
+production guide dependency. On authorized completion, reconcile current guides and canonical decisions, classify
+unique material, preserve unresolved findings and obtain required retirement authorization before removing files.
+No particular profile must exist permanently.
+

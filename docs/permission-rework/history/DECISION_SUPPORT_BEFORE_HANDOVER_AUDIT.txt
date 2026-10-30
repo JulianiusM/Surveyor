@@ -1,0 +1,159 @@
+# Permission decision preparation
+<!--
+documentation-metadata
+audience: permission rework maintainers; AI coding agents
+owner: permission rework maintainers
+status: current
+last-verified: 2026-10-30
+verification-baseline: docs-baseline-2026-09-06-d14
+verification-scope: preserved original proposals and current D1-D3 revisions; concrete unresolved representation and notice design
+source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; src/backend/modules/event/linkage.ts; src/backend/modules/database/entities/permissions/EntityPermissions.ts
+next-review: next-permission-rework-phase-or-decision
+-->
+
+## Current maintainer amendment — 2026-10-30
+
+The maintainer revised all three original proposals: D1 requires typical enabled participant/own-action and Event
+coordinator inheritance; D2 requires conversion mirroring current behavior; D3 explicitly rejects notice exclusion
+and requires a notice after prior interaction even with no contribution. The prior empty-default/backfill and
+notice-exclusion recommendations below are historical, not current defaults or an approved scope reduction.
+P1 is now authorized for the settled static foundation. Exact source-applicability, conversion conflicts and the
+minimized notice mechanism are prepared for the final answer; no dependent persistence/activation is implemented.
+
+### D1 representation finding
+
+Current same-supported-capability inheritance cannot import child-only take/own-item/slot actions from Event.
+The local Profile starters already allow typical child actions, but those are independent child sources with
+different revocation behavior; they cannot be described as Event-derived defaults. Event source-only capability
+support and a finite default accepted-pair bundle are a concrete possible solution requiring explicit resolution
+of the earlier actual-module-applicability rule. Do not invent an Event business operation or a stored coordinator
+role, infer authority from administrator-row presence, or manufacture Share/Appoint/Pass from Use.
+
+The prepared source-support request is bounded to all currently catalogued Packing/Drivers/Activity-only
+capabilities, across four independent responsibilities, with no future-key auto-expansion. It includes the powerful
+item/assignment/ordering/capacity/flag/role/text/requirements/date families; source availability grants nothing.
+That request approves source applicability only, not an unspecified exact starter bundle. The enabled-default
+direction is retained; its concrete recipe is not advertised as implemented by this P1 foundation.
+
+### D2 representation finding
+
+Current standalone active Profiles and linked Event registrants can enter without saved View. MC01 explicitly
+rejected manufacturing compatibility Read from those bypasses. Mirroring every current admission therefore differs
+from the earlier approved Read-only entry conversion. Record a narrowly scoped conflict before choosing grants
+or restricting existing users; preserving source rows alone does not preserve effective behavior. P1 creates no
+migration and chooses neither interpretation silently. Current item-owner shortcuts/ACL representability likewise
+remain classified; no unsupported root promotion or source-data deletion follows this direction.
+
+### D3 functional notice design for assessment
+
+The function is required. A saved contribution is not an eligibility prerequisite. A proposed minimal evidence
+record is one current Profile/resource association after a successful ordinary detail read or supported business
+interaction, not an action log. It contains opaque Profile/resource identities, without page text, actor, title,
+contacts, URLs, per-link claim origin or repeated-view history. The concrete proposed mechanism adds an idempotent
+evidence write to the source-owned successful ordinary detail-read/business-operation transaction, under current
+Read/actor coordination; first successful detail GETs therefore gain a deliberate persistence effect. Denied/failed
+reads, previews, background refresh-only data and mere asset delivery do not manufacture interest. This new write
+requires explicit review/approval and is not placed in common admission or Session saving. Do not reuse Session
+JSON, access logs, browser query caches or guest credentials as an evidence store.
+
+On a complete confirmed effective-Read loss, coalesce a generic private in-app notice for that same Profile,
+including when no contribution exists. Never infer loss from lookup failure or disclose a private resource title
+to someone who can no longer read it. Shared policy/group/association/identity changes and later admitted reads
+use the same evaluator; no unrelated mutation or historical contribution snapshot is introduced.
+
+The assessment weighs the concrete interest in informing a prior user about an access change against disclosure
+and tracking risks. The evidence is necessary to cover noncontributors across sessions; contribution queries alone
+cannot do so, and general logs would retain more information. Limit access to the current controlling identity,
+separate controller-change handling so a receiver does not inherit old private notices, avoid email/background
+message delivery and use a finite notice lifetime. The draft recommendation is one generic notice per resource,
+30-day notice expiry, deletion on dismissal/expiry/erasure/controller change, and evidence retirement after an
+acknowledged or expired loss until a new successful interaction. A bounded cleanup job actually removes expired
+notices even for offline users; this is cleanup, not background delivery. Active-interest evidence has no separate
+recency timeout because an earlier interaction must still qualify; it otherwise lasts only with the current
+Profile/resource/control relationship. This distinction from the notice's finite lifetime is intentional and
+must be approved. A complete current regrant clears/coalesces a pending loss so it cannot falsely report ongoing
+denial; a subsequent served interaction establishes a new interest fact. This is a proposed lifecycle, not adopted retention.
+
+For an anonymous viewer, maintain only the current page's successful-read state and show a removed-access notice
+when a later refresh is denied. Do not create a cross-session anonymous tracking token or pretend to identify the
+same human after browser/session loss. Persisted Profile evidence begins prospectively; no historical visits are
+invented or reconstructed from private logs. These bounds and offline expiry consequences must be disclosed for
+the final decision rather than advertised as universal retrospective delivery.
+
+The controller's documented service purpose, applicable lawful basis and any real special-category context still
+matter. This is a balanced minimization/necessity design for the required feature, not a claim that approval or a
+generic string certifies GDPR compliance. Primary sources for assessment are GDPR Articles 5/6/9/25 and the final
+EDPB 4/2019 design/default guidance; see the current source assessment in P1 status. No existing data is deleted.
+
+## Original P0 status and approval boundary
+
+This is temporary P0 support. Nothing here is an approved amendment, a question presented to the maintainer,
+a permission to implement P1 or a replacement for the final answer. Root and an independent nonauthor must review
+the exact final six-field requests; after presentation, bind responses to that answer's identifiers and full scopes.
+The supplied cluster rule requires 3–5 genuine choices. These three decisions are independently decidable.
+
+The maintainer confirmed no decisions/work followed the handover. No missing questionnaire has been answered
+by the passage of time. Current direct constraints are in [AUTHORIZATION.md](AUTHORIZATION.md).
+
+## Original D1 — Empty optional accepted-pair proposal; revised, not accepted
+
+Recommend starting every new applicable actual Event association with no optional inherited
+capability/responsibility pairs selected. The editor can deliberately choose exact supported pairs under current
+Use plus matching management. This does not suppress the two mandatory positive connection Use inputs, alter
+local starters, stop protected child ownership or grant Event registration/content access. Mandatory inputs apply
+immediately on every qualifying actual link.
+
+Alternatives include a finite preselected shared subset or all shared pairs. Those can create substantial authority
+without a deliberate per-pair choice and neither is established by the handover. Empty optional selection is the
+least-authority starter; it is a proposed product choice, not an invented technical default.
+
+## Original D2 — Empty optional backfill proposal; revised, not accepted
+
+Recommend that conversion of every current baseline Event association creates no optional accepted pairs.
+Preserve actual relationships and all source/local/personal policy evidence. Apply the mandatory CN01 floor to
+every qualifying existing association regardless of optional selection. Later authorized selection remains possible.
+Do not snapshot current registrants into named policies or infer accepted Event power from old child admission.
+
+The current engine activates a child's own participant defaults and does not generally import Event policy.
+A nonempty optional backfill would add a new source. Empty optional backfill does not preserve the expressly
+rejected session/registration entry bypass and does not erase child-local grants. This choice is independent of D1;
+new and existing relationships may legitimately receive different answers.
+
+## Original D3 — Notice-exclusion proposal; rejected
+
+Recommend delivering the permission rework without a new persistent or sent access-change-notice subsystem.
+Keep the approved synchronous consequence review, separate guarded remedies, nonveto warnings and live
+retained-own-contribution views. Do not add notice-specific recipient discovery, background jobs, stored recipient
+events or email. Add no actor/title snapshots, delivery tracking or historical contribution store. Delete no existing
+records/files. Existing domain messages and authorized mail operations stay with their current owners.
+
+Reason: the maintainer confirmed there is no privacy assessment. RF01 is conditional, while PN01's reduced notice
+scope is not proof of a lawful basis, necessary processing or universal compliance. A generic notice still processes
+recipient identity and an access-change event; wording alone cannot resolve context, retention or controller facts.
+
+This is a deliberate feature-scope choice, not a legal claim that all existing processing or synchronous review is
+universally compliant. It does not treat user approval as a lawful basis. Users will have live permitted own records
+and initiating warnings but receive no newly stored/sent notice when another actor changes access. The deferred
+notice feature must not be advertised as complete. A later proposal would need its real context-specific assessment
+and explicit scoped authority; no automatic enablement is selected.
+
+## Public source check for D3 — 2026-10-30
+
+[GDPR Articles 5, 6 and 9](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A32016R0679)
+require purpose/minimization/storage/security/accountability, a lawful basis and any applicable special-category
+condition. These principles support minimizing additional processing; they do not establish the specific
+controller's lawful basis or certify every Surveyor deployment.
+
+The [EDPB 1/2024 consultation version](https://www.edpb.europa.eu/public-consultations/guidelines-12024-on-processing-of-personal-data-based-on-article-61f-gdpr_en)
+was inspected as nonbinding consultation guidance, not asserted as final law or proof of compliance. The proposal
+does not assume legitimate interests or consent. No numeric notice-retention period is invented because D3 proposes
+no new notice persistence. Under the user's no-data-loss instruction this is prospective exclusion, never permission
+to purge any current data.
+
+## Data preservation is not a fourth invented product vote
+
+The current baseline permits unusual masks, polymorphic/stale targets and generic item-policy rows. The
+[conversion contract](CONVERSION_BASELINE.md) must classify these without asserting installed distributions.
+Preserve raw identities/values and fail a conversion that cannot be represented faithfully. PC01 still forbids
+a target generic item ACL. A future observed incompatible case needs its own concrete proposal; do not pretend
+that preserving bytes alone authorizes removing live rights or promoting them to roots.

@@ -1,0 +1,17 @@
+{
+  "purpose": "Exact post-audit plan/status before the explicitly resumed P0/P1 completion update; historical scope only.",
+  "records": [
+    {
+      "source": "IMPLEMENTATION_PLAN.md",
+      "snapshot": "IMPLEMENTATION_PLAN_AFTER_HANDOVER_AUDIT.txt",
+      "bytes": 47569,
+      "sha256": "a3776961c1a8e8c48116f856277deb5a70b61328d7608e6cc7468bf5be224b26"
+    },
+    {
+      "source": "P1_STATUS.md",
+      "snapshot": "P1_STATUS_AFTER_HANDOVER_AUDIT.txt",
+      "bytes": 8453,
+      "sha256": "f0b485a61cf630095f000fa4ad11ff4e5e12fa96124eb198df2ac7094957d997"
+    }
+  ]
+}

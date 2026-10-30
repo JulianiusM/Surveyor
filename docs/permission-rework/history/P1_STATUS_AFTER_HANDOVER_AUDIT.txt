@@ -1,0 +1,101 @@
+# P1 draft status and handover correction record
+<!--
+documentation-metadata
+audience: permission rework maintainers; AI coding agents
+owner: permission rework maintainers
+status: current
+last-verified: 2026-10-30
+verification-baseline: docs-baseline-2026-09-06-d14
+verification-scope: implementation stopped; prior P1 semantic acceptance superseded; preserved draft and actual historical verification
+source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md; src/backend/modules/permissions/catalogue.ts; src/backend/modules/permissions/defaults.ts; src/backend/modules/permissions/presets.ts; src/types/PermissionPolicyTypes.d.ts; src/types/PermissionDraftTypes.d.ts; tests/unit/permission-policy-contracts.spec.ts
+next-review: independent-audit-review-or-explicitly-authorized-repair
+-->
+
+## Current status — 2026-10-30
+
+**Implementation stopped; P1 semantic completion is superseded.** The earlier “settled foundation delivered”
+conclusion was wrong. Its tests encoded a mistaken interpretation of shared capability validity, and four
+independently grantable Event splits lack traced authority. The exact handover audit corrected the saved plan;
+no prototype code/test has been edited, deleted or activated during that audit.
+
+The old active mask engine is unchanged. No production caller imports these new foundation modules. No new
+evaluator, policy persistence, route, schema, migration, link, notice or interest fact is implemented. There is no
+demonstrated live regression or basis for a destructive rollback. Preserve the dormant work for later correction.
+
+## Preserved draft owners
+
+| Files | Actual draft scope | Required correction/revalidation |
+|---|---|---|
+| `src/backend/modules/permissions/catalogue.ts` | 50 authored definitions and finite lookup helpers | Separate universal shared semantic validity from actual host binding; retain specialized locality. Trace unproved Event splits instead of declaring the count approved. |
+| `src/types/PermissionPolicyTypes.d.ts` | Responsibility/value/source/result/recipient/context declarations | Correct applicability model; preserve exact local/effective distinction, source failure and validated current control. Prevent broad-info gates on guaranteed own fields. |
+| `src/backend/modules/permissions/defaults.ts` | Pure existing implementation of local creation inputs | Revalidate exact matrix, general ND10, partial Event boundary and D1 finite enabled direction. No migration authority follows. |
+| `src/backend/modules/permissions/presets.ts`, `src/types/PermissionDraftTypes.d.ts` | Four manual preset sets and sparse direct bulk draft helpers | Preserve fixed versus editable bulk scope and independent responsibilities; revalidate against corrected semantic/host contract. |
+| `tests/unit/permission-policy-contracts.spec.ts`, `tests/factories/permissionPolicyFactory.ts` | Focused prototype behavior/type assertions | Replace Event shared-action exclusion expectations; test authoritative behavior rather than a matching whitelist. No edits authorized now. |
+
+The [audit](HANDOVER_AUDIT.md) accounts for every authored key and the actual EC01/OI01/IH04 passages.
+The [replacement plan](IMPLEMENTATION_PLAN.md) specifies P1 repair and subsequent complete caller adoption.
+R1/R2/R3 requests are withdrawn; R4's actual “Better” response is retained without inferred retention/processing
+approval. [Decision dispositions](DECISION_SUPPORT.md) replace the old fabricated current conflicts.
+
+## Historical checks and reviews: execution retained, semantic inference withdrawn
+
+These were actually executed in the previous P1 turn. They are not new audit runs and do not certify corrected
+semantics:
+
+- Focused database-free suite: 62/62 passed.
+- `npm run typecheck:tests` passed; server `tsc --project tsconfig.server.json --noEmit` passed.
+- Engineering checker: 432 source files, zero findings; five readability files/ten nontrivial operations.
+- `git diff --check` and a separate sixteen-file untracked source/test/docs whitespace scan passed.
+- Advisory documentation report: zero broken links/metadata errors; unregistered source fingerprint and the
+  existing absent Architecture subscribers-directory reference remained visible.
+- Earlier delegates/root reviewed those draft subjects and final requests. Those reviews missed the conceptual
+  errors now demonstrated. Their prior PASS is superseded as a conformance claim, not erased as history.
+
+Exact previous status/proposals/review descriptions are preserved in
+[the pre-audit status snapshot](history/P1_STATUS_BEFORE_HANDOVER_AUDIT.txt) and
+[the snapshot manifest](history/PRE_AUDIT_SNAPSHOTS.json). Do not reuse their “settled” wording or approval syntax
+checks as substantive authority.
+
+## Current audit review and checks
+
+Three independent read-only assignments checked common/specialized semantics and all 50 keys; finite defaults,
+conversion and module operations; and contribution/notice/transfer history. They reported exact source evidence
+and no new internal concept contradiction requiring a maintainer question. Root reread the decisive EC01/OI01/
+IH04, OI02/exception and C03/notice passages before rewriting the documents.
+
+The resulting saved documents received independent nonauthor semantic review by core_review, module_review and
+integration_review. Review findings restored the exact PA01/G03 authority, fixed preset contents, IH08 operation
+matrix, permitted contribution title/referral/Open contract and explicit RF01 processing boundary. Root corrected
+them and the reviewers reread the actual saved fixes. Module review additionally corrected misleading dependent
+slot-deletion wording and historical chronology in the inventories. No remaining substantive issue or internal
+concept question was reported. D1's selected direction is expressly distinguished from its future literal fixture.
+
+Core and integration independently reviewed the exact summary-only final answer, including its three source
+quotations, stopped scope, withdrawn requests, actual R4 response and verification claims. Root replaced OI01's
+ellipses with the contiguous exact source sentence, reviewed the final wording and accepted the closed findings.
+The latest maintainer's explicit summary-only instruction governs this task's final presentation.
+
+Actual checks for this documentary correction:
+
+- `npm run check:development` passed: 432 source files, zero findings, 12 DBAL inventory files, five readability
+  files/ten nontrivial operations and zero separately staged source changes. Its source scope includes unchanged
+  dormant P1 drafts. A syntax pass does not certify their corrected concept conformity.
+- `git diff --check` passed. A separate read-only scan included all ten current untracked task Markdown documents
+  for whitespace, merge markers and final newlines; zero findings. All nine exact historical snapshots matched
+  their original byte lengths/SHA-256 manifest. All 50 catalogue keys are explicitly accounted for in the audit.
+- Advisory documentation diagnostics: 65 Markdown files, 1,379 links, zero broken links, metadata errors or missing
+  npm scripts. Two existing nonblocking findings remain: unregistered source fingerprint
+  `92aefca19007f44e2abe4e170cdf0501125cb9f4bdea17dfe6c19f8299641d6e` and
+  `docs/ARCHITECTURE.md:324` referencing its absent database subscribers directory.
+  No baseline/configuration was weakened to hide them. The source fingerprint matches the historical P1 report.
+- The supplied ZIP remains 49,103,069 bytes with its recorded SHA-256 unchanged. No replacement archive or remote
+  recovery artifact was produced. No source/test, dependency, global policy, schema or installed-data edit occurred.
+
+The selected profile is valid after its new audit reference was created. Root inspected the expected changed
+profile/working-source identities, read and reconciled all authored changes, and refreshed the caller-held receipt
+with the real stop/docs-only scope. It contains 13 governing/profile/current-reference sources; a matching receipt
+is freshness evidence, not permission to resume or proof of host delivery.
+
+No application unit/integration/E2E suite, application build, migration or database operation was run during this
+audit. Earlier P1 test/typecheck results remain historical only. Current acceptance is of the corrected documentary
+audit/plan, not the untouched P1 implementation or whole permission rework.
