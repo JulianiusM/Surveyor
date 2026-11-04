@@ -1,6 +1,13 @@
 import {vi} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 
+/** Identify the unlocked minimal owner-fact discovery, independently of its predicate syntax.
+ * ID-only case proofs and later locking re-reads are different stages. */
+export function isProfileReferenceDiscoveryQuery(query: string): boolean {
+    return query.includes('FROM `profiles`') && query.includes(' AS `userId`') && query.includes(' AS `guestId`')
+        && !query.includes('FOR UPDATE') && !query.includes('LOCK IN SHARE MODE');
+}
+
 /** Pause only after matching real SQL completes, retaining its connection/transaction and results. */
 export function pauseAfterQuery(matches: (query: string, parameters: readonly unknown[] | undefined) => boolean, count = 1) {
     const reached = Promise.withResolvers<void>();

@@ -1,46 +1,22 @@
 import type {
-    PermissionCapabilityId, PermissionLocalValue, PermissionPair, PermissionPolicyTarget, PermissionResponsibility,
+    PermissionCapabilityId, PermissionLocalValue, PermissionPair, PermissionPairValidationOptions, PermissionResponsibility,
     PermissionResourceType,
 } from '../../../types/PermissionPolicyTypes';
 import type {
     PermissionBulkResult, PermissionCell, PermissionPolicyDraft, PermissionPolicyPatch,
     PermissionPresetResult, PermissionTaskPreset, PermissionTaskPresetId,
 } from '../../../types/PermissionDraftTypes';
-import {getPermissionCapabilities, isPermissionCapabilityApplicable} from './catalogue';
+import {getPermissionCapabilities} from './catalogue';
+import {assertPermissionPairs, samePermissionPair, samePermissionPolicyTarget} from './resolution';
 import {PERMISSION_AUDIENCES, PERMISSION_RESPONSIBILITIES, PERMISSION_LOCAL_VALUES} from './values';
 import {isEntityType, sameUuid} from '../lib/util';
 
 const basicReading: readonly PermissionCapabilityId[] = ['resource.read', 'description.read'];
-
-/** Match finite scalar cells without converting a stored Use result into management authority. */
-function samePair(left: PermissionPair, right: PermissionPair): boolean {
-    return left.capability === right.capability && left.responsibility === right.responsibility;
-}
-
-/** Use application UUID identity for saved selections while leaving opaque draft text unchanged. */
-function sameTarget(left: PermissionPolicyTarget, right: PermissionPolicyTarget): boolean {
-    if (left.kind === 'audience') return right.kind === 'audience' && left.audience === right.audience;
-    if (left.kind === 'personal') return right.kind === 'personal' && sameUuid(left.profileId, right.profileId);
-    return right.kind === 'group' && sameUuid(left.groupId, right.groupId);
-}
-
-/** Reject contradictory or inapplicable caller data before preparing any part of a transformation. */
-function assertApplicablePairs(draft: PermissionPolicyDraft, pairs: readonly PermissionPair[]): void {
-    // Input is an already admitted local editor contract. Validate its finite shape here;
-    // current server authority is still rechecked by a later guarded Save operation.
-    const seen = new Set<string>();
-    for (const pair of pairs) {
-        if (!isPermissionCapabilityApplicable(draft.resourceType, pair.capability)
-            || !PERMISSION_RESPONSIBILITIES.includes(pair.responsibility)) {
-            throw new RangeError('The permission cell does not apply to this resource.');
-        }
-        const key = `${pair.capability}:${pair.responsibility}`;
-        if (seen.has(key)) {
-            throw new RangeError('The permission selection contains a repeated cell.');
-        }
-        seen.add(key);
-    }
-}
+const draftPairValidationOptions: PermissionPairValidationOptions = {
+    invalid: 'The permission cell does not apply to this resource.',
+    repeated: 'The permission selection contains a repeated cell.',
+    missingPairError: TypeError,
+};
 
 /** Preserve valid unusual draft combinations; reject only malformed scalar or duplicate cells. */
 function assertDraft(draft: PermissionPolicyDraft): void {
@@ -67,7 +43,7 @@ function assertDraft(draft: PermissionPolicyDraft): void {
 
     // Valid unusual Allow/Deny/Inherit combinations remain intact. Only duplicate,
     // inapplicable or malformed scalar cells are rejected by this pure draft guard.
-    assertApplicablePairs(draft, draft.cells);
+    assertPermissionPairs(draft.resourceType, draft.cells, draftPairValidationOptions);
     if (draft.cells.some(cell => !PERMISSION_LOCAL_VALUES.includes(cell.value))) {
         throw new RangeError('The local permission value is invalid.');
     }
@@ -110,13 +86,13 @@ export function getPermissionTaskPreset(resourceType: PermissionResourceType,
 export function preparePermissionTaskPreset(draft: PermissionPolicyDraft, id: PermissionTaskPresetId,
     editable: readonly PermissionPair[]): PermissionPresetResult {
     assertDraft(draft);
-    assertApplicablePairs(draft, editable);
+    assertPermissionPairs(draft.resourceType, editable, draftPairValidationOptions);
     const preset = getPermissionTaskPreset(draft.resourceType, id);
     const requested: PermissionPair[] = preset.capabilities.map(capability => ({capability, responsibility: 'use'}));
 
     // A fixed task remains understandable even for a partial manager: expose every unavailable
     // declared cell and return no partial patch which could silently redefine the task.
-    const blocked = requested.filter(pair => !editable.some(allowed => samePair(allowed, pair)));
+    const blocked = requested.filter(pair => !editable.some(allowed => samePermissionPair(allowed, pair)));
     if (blocked.length) return {status: 'blocked', blocked};
     const changes: PermissionCell[] = requested.map(pair => ({...pair, value: 'allow'}));
     return {status: 'ready', patch: {resourceType: draft.resourceType, resourceId: draft.resourceId,
@@ -131,7 +107,7 @@ export function preparePermissionTaskPreset(draft: PermissionPolicyDraft, id: Pe
 export function preparePermissionBulkChange(draft: PermissionPolicyDraft, responsibility: PermissionResponsibility,
     value: PermissionLocalValue, editable: readonly PermissionPair[]): PermissionBulkResult {
     assertDraft(draft);
-    assertApplicablePairs(draft, editable);
+    assertPermissionPairs(draft.resourceType, editable, draftPairValidationOptions);
     if (!PERMISSION_RESPONSIBILITIES.includes(responsibility) || !PERMISSION_LOCAL_VALUES.includes(value)) {
         throw new RangeError('The bulk permission value or responsibility is invalid.');
     }
@@ -142,7 +118,7 @@ export function preparePermissionBulkChange(draft: PermissionPolicyDraft, respon
     // renders. Only explicitly editable cells become changes; all others retain their values.
     for (const capability of getPermissionCapabilities(draft.resourceType)) {
         const pair = {capability, responsibility};
-        if (editable.some(allowed => samePair(allowed, pair))) changes.push({...pair, value});
+        if (editable.some(allowed => samePermissionPair(allowed, pair))) changes.push({...pair, value});
         else excluded.push(pair);
     }
     return {patch: {resourceType: draft.resourceType, resourceId: draft.resourceId,
@@ -156,9 +132,9 @@ export function preparePermissionBulkChange(draft: PermissionPolicyDraft, respon
  */
 export function applyPermissionPolicyPatch(draft: PermissionPolicyDraft, patch: PermissionPolicyPatch): PermissionPolicyDraft {
     assertDraft(draft);
-    assertApplicablePairs(draft, patch.changes);
+    assertPermissionPairs(draft.resourceType, patch.changes, draftPairValidationOptions);
     if (draft.resourceType !== patch.resourceType || (draft.resourceId !== patch.resourceId && !sameUuid(draft.resourceId, patch.resourceId))
-        || !sameTarget(draft.target, patch.target)) {
+        || !samePermissionPolicyTarget(draft.target, patch.target)) {
         throw new RangeError('The permission patch belongs to another selected policy.');
     }
     if (patch.changes.some(cell => !PERMISSION_LOCAL_VALUES.includes(cell.value))) {
@@ -169,11 +145,11 @@ export function applyPermissionPolicyPatch(draft: PermissionPolicyDraft, patch: 
     // Inherit is retained in the editor rather than causing a header or unrelated cell reset.
     const cells: PermissionCell[] = [];
     for (const cell of draft.cells) {
-        const replacement = patch.changes.find(change => samePair(change, cell));
+        const replacement = patch.changes.find(change => samePermissionPair(change, cell));
         cells.push({...(replacement ?? cell)});
     }
     for (const change of patch.changes) {
-        if (!draft.cells.some(cell => samePair(cell, change))) cells.push({...change});
+        if (!draft.cells.some(cell => samePermissionPair(cell, change))) cells.push({...change});
     }
     return {resourceType: draft.resourceType, resourceId: draft.resourceId, target: {...draft.target}, cells};
 }

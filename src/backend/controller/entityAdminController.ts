@@ -17,7 +17,7 @@
 // src/backend/controller/entityAdminController.ts
 import Joi from 'joi';
 import {listMetadataProjection, listMetadataResult, listPermissions} from '../modules/lists/metadata';
-import {coerceLimit, getHeaderImageVersion, maskEmail, SQL_ALLOW_LIST, sameUuid, uuidKey, resolveCompleteUuidOrder} from '../modules/lib/util';
+import {coerceLimit, getHeaderImageVersion, isUuidIdentity, maskEmail, SQL_ALLOW_LIST, sameUuid, uuidKey, resolveCompleteUuidOrder} from '../modules/lib/util';
 import type {
     UserInfo, EntityBase,
 } from '../../types/UserTypes';
@@ -44,7 +44,7 @@ import * as userService from '../modules/database/services/UserService';
 import {APIError} from '../modules/lib/errors';
 import {getInitialPerms, getPresetMask, PERM, toMask} from '../modules/lib/permissions';
 import {requireSessionProfileId} from '../modules/lib/session';
-import {assertEditableEntityFields, entityMethodPermission, entityPropertyFields, entityPropertyPermission, permissionDefinitions, evaluateEntities, evaluateSubject, isOwner, entityPermissionKey, applyEntityAdministrator, saveReviewedEntityAdministrator, saveReviewedEntityDefaults} from '../modules/permissionEngine';
+import {assertEditableEntityFields, entityMethodPermission, entityPropertyFields, entityPropertyPermission, permissionDefinitions, evaluateEntities, evaluateSubject, isCurrentOwner, entityPermissionKey, applyEntityAdministrator, saveReviewedEntityAdministrator, saveReviewedEntityDefaults} from '../modules/permissionEngine';
 import type {EntityAdministratorGrantReview, EntityAdministratorOutcome, PermView, SessionLike} from '../../types/PermissionTypes';
 import type {CombEntityType, EntityType} from '../../types/UtilTypes';
 
@@ -180,13 +180,13 @@ export function listHeaderProjection(type: ListType, list: EntityBase) {
 }
 
 /** Settings admission preserves independent ownership and account-only duplication without exposing ACL data. */
-export function mayOpenListSettings(type: ListType, list: EntityBase, permissions: PermView, session: SessionLike): boolean {
+export function mayOpenListSettings(type: ListType, permissions: PermView, session: SessionLike, owner: boolean): boolean {
     return permissions.has(entityPropertyPermission(type, 'title')!)
         || permissions.has(entityPropertyPermission(type, 'description')!)
         || permissions.allow(entityMethodPermission('editHeader'))
         || permissions.allow(entityMethodPermission('changeEvent'))
         || permissions.allow(entityMethodPermission('managePermissions'))
-        || isOwner(session, list.ownerId)
+        || owner
         || Boolean(session.auth?.user && permissions.allow(entityMethodPermission('duplicate')));
 }
 
@@ -263,6 +263,9 @@ export async function readListMetadata<Type extends ListType, Root extends ListR
         const permissions = await listPermissions(type, manager, list, session);
         // A separately granted editor does not need the linked detail page.
         if (!listMetadataProjection(type, list, permissions).editableFields.length) await authorizeListRead(type, manager, list, session);
+        // This representation consumes inherited archival state, unlike the
+        // independent field/method baselines that share the Root reader.
+        await lifecycleService.assertAssociatedRootIdentity('event', list.eventId, list.event?.id, manager);
         return listMetadataResult(type, list, permissions, session);
     }
     return operations.withSnapshot(id, readSnapshot);
@@ -291,7 +294,7 @@ export async function readListOrderBaseline<Root extends ListReadRoot, Item exte
         const list = operations.requireRoot(row);
         const permissions = await listPermissions(type, manager, list, session);
         if (!operations.mayPerform(permissions, 'reorderItems')) throw new ApiProblem('FORBIDDEN');
-        const items = await operations.items(manager, id);
+        const items = await operations.items(manager, list.id);
 
         // Titles, assignments and parent fields never enter a method-only baseline.
         return {items: items.map(item => ({id: item.id, position: item.pos})), orderToken: operations.orderToken(list, items, session)};
@@ -342,9 +345,11 @@ export async function readListSettings<Root extends ListReadRoot, Item extends L
     async function readSettings(manager: EntityManager, row: Root | null) {
         const list = operations.requireRoot(row);
         const permissions = await listPermissions(type, manager, list, session);
-        if (!mayOpenListSettings(type, list, permissions, session)) throw new ApiProblem('FORBIDDEN');
+        const owner = await isCurrentOwner(session, list.ownerId, manager, 'unmatched');
+        if (!mayOpenListSettings(type, permissions, session, owner)) throw new ApiProblem('FORBIDDEN');
 
         // Child management never discloses parent fields without the parent's own grants.
+        await lifecycleService.assertAssociatedRootIdentity('event', list.eventId, list.event?.id, manager);
         let currentEvent: ReturnType<typeof projectEntitySettingsEvent> = null;
         if (list.event) {
             const views = await evaluateEntities([{entityType: 'event', entityId: list.event.id, ownerId: list.event.ownerId, eventId: list.event.id}], session, manager);
@@ -377,7 +382,7 @@ export async function readListSettings<Root extends ListReadRoot, Item extends L
                 managePermissions: operations.mayPerform(permissions, 'managePermissions'),
                 duplicate: Boolean(session.auth?.user && operations.mayPerform(permissions, 'duplicate')),
                 // Deletion is profile-owned, including guest owners.
-                remove: isOwner(session, list.ownerId),
+                remove: owner,
                 manageArchive: archive.canManage,
                 archive: archive.canArchive,
                 restore: archive.canRestore,
@@ -446,7 +451,7 @@ export async function readEntityAdministratorBaseline(type: EntityType, id: stri
     profileId: string, session: SessionLike, manager?: EntityManager,
     comparison: Pick<EntityAdministratorReviewOptions, 'comparisonId'> = {}) {
     // A missing profile precedes grant disclosure. An existing zero mask remains a real baseline.
-    if (!await userService.getProfileById(profileId, manager)) throw new ApiProblem('NOT_FOUND');
+    if (!isUuidIdentity(profileId) || !(await userService.getProfileReferences(manager, [profileId])).length) throw new ApiProblem('NOT_FOUND');
     const current = await entityAdminService.getAdminGrant(type, id, profileId, manager);
     const mask = current?.perms ?? null;
     return {mask, editToken: entityAdministratorToken(type, comparison.comparisonId ?? id, profileId, mask, session)};
@@ -526,7 +531,7 @@ export async function requireEntityPropertyUpdate(type: EntityType, entity: Enti
             entityType: type, entityId: entity.id, ownerId: entity.ownerId,
             eventId: type === 'event' ? entity.id : entity.eventId,
         }}, session);
-    assertEditableEntityFields(type, body, permissions, isOwner(session, entity.ownerId));
+    assertEditableEntityFields(type, body, permissions, await isCurrentOwner(session, entity.ownerId, undefined, 'unmatched'));
 }
 
 /** Only editable values enter the projection. Ordinary pages retain profile-based
@@ -538,7 +543,7 @@ export async function getEntityPropertyPresentation(type: EntityType, entity: En
             entityType: type, entityId: entity.id, ownerId: entity.ownerId,
             eventId: type === 'event' ? entity.id : entity.eventId,
         }}, session, undefined, manager);
-    const owner = isOwner(session, entity.ownerId);
+    const owner = await isCurrentOwner(session, entity.ownerId, manager, 'unmatched');
     const editableFields: EntityPropertyField[] = [];
     const values: EntityPropertyPresentation['values'] = {};
     // Project each individually admitted field, preserving Survey ownership and

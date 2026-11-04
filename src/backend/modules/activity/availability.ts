@@ -188,6 +188,20 @@ export function recommendationInputKey(recommendation: RecommendationInput): str
     return `${recommendation.operation ?? "ASSIGN"}:${source}:${uuidKey(recommendation.itemId)}:${profile}`;
 }
 
+/** Resolve warning targets before indexing participants, preserving the engine's
+ * existing missing-target precedence for additions before removals. */
+export function requireRecommendationWarningTargets(slots: RecommendationWarningOptions['slots'],
+    recommendations: RecommendationWarningOptions['recommendations']) {
+    const slotMap = indexByUuid(slots, slot => slot.id);
+    const missing = (row: RecommendationInput) => !slotMap.has(uuidKey(row.itemId));
+    // The projection first collects non-UNASSIGN targets, then emits every row.
+    // Keep that error order when a persistence caller qualifies Profile inputs.
+    const absent = recommendations.find(row => row.operation !== 'UNASSIGN' && missing(row))
+        ?? recommendations.find(missing);
+    if (absent) throw new Error(`Slot ${uuidKey(absent.itemId)} not found for recommendation warnings`);
+    return slotMap;
+}
+
 /** Evaluate the complete selected batch against attendance, projected commitments
  * and supplied capacities. Releases are applied before targets so swaps do not
  * depend on payload order; foreign work remains reserved. Missing slots throw,
@@ -204,7 +218,7 @@ export function buildRecommendationWarnings({
 }: RecommendationWarningOptions): RecommendationWarningResult[] {
     // Resolve targets once and normalize every operation before projecting any
     // participant's releases or additions from this batch.
-    const slotMap = indexByUuid(slots, (slot) => slot.id);
+    const slotMap = requireRecommendationWarningTargets(slots, recommendations);
 
     const slotUsage = new Map<string, number>();
     const results: RecommendationWarningResult[] = [];
@@ -229,8 +243,7 @@ export function buildRecommendationWarnings({
             releasedByParticipant.set(key, released);
         }
         if (recommendation.operation !== 'UNASSIGN') {
-            const slot = slotMap.get(recommendation.itemId);
-            if (!slot) throw new Error(`Slot ${recommendation.itemId} not found for recommendation warnings`);
+            const slot = slotMap.get(recommendation.itemId)!;
             const key = toParticipantKey({profileId: recommendation.profileId});
             const proposed = proposedByParticipant.get(key) ?? [];
             proposed.push({...toAssignmentCandidate(slot), title: slot.title});
@@ -240,10 +253,7 @@ export function buildRecommendationWarnings({
 
     // Emit warnings in submitted order against the same complete projection.
     for (const [index, rec] of normalizedRecommendations.entries()) {
-        const slot = slotMap.get(rec.itemId);
-        if (!slot) {
-            throw new Error(`Slot ${rec.itemId} not found for recommendation warnings`);
-        }
+        const slot = slotMap.get(rec.itemId)!;
 
         const participantKey = toParticipantKey({profileId: rec.profileId});
         const attendance = participantAttendance[participantKey] ?? {profileId: rec.profileId};

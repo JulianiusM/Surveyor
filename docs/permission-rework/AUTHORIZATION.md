@@ -4,12 +4,138 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-04
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: exact R7 approval adds existing identity-reference coordination to P2; R2/R3/R4/R6 approvals and R5 rejection retained; no installed conversion or cutover authority
+verification-scope: explicit encountered-finding repair authority recorded and applied narrowly; earlier decisions retained without later activation or installed conversion
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md
 next-review: explicit-maintainer-resumption-or-source-change
 -->
+
+## Operative amendment: correct encountered findings and review again — 2026-10-30
+
+The maintainer explicitly directs: “Fix all issues that have been encountered and perform a fresh review answering
+all the same questions afterwards.” This authorizes correcting the five critical-review findings and directly
+related scope defects discovered while making those corrections, through the existing permission/storage/query
+owners, with meaningful regressions and a fresh nonauthor/root review against the handover and all policies.
+It supersedes the preceding review-only restriction for that repair scope. It does not approve retaining a
+deviation, change the handover, alter schema/identity/locking/retention policy, activate later phases, perform
+installed conversion or change dependencies/deployment. Prior faulty acceptance remains withdrawn until the
+affected responsibilities have current correction and independent evidence. The saved eight questions remain
+non-exhaustive review criteria; the current plan owns their fresh answers and actual limits.
+
+The source review additionally identifies false collation-expanded registration identities at the actual shared
+Event owner already being corrected. Positive participation and its own-registration projection now enforce the
+existing UUID-case identity contract; broader physical candidates remain available only for P3 completeness
+inspection. Both nonauthors and root reconcile this mechanical correction with the explicit repair scope: no
+approved choice authorizes malformed aliases, and no new membership model, mask interpretation, schema or phase
+activation is inferred. The plan records actual caller adoption, verification and performance limits.
+
+The final caller cross-check additionally reproduces the same false aliases in live legacy Event membership.
+Its existing rule is registration or the actual Event owner, distinct from D03's registration-only Participant.
+The explicit fix-all request covers exact Profile/Event/FK/owner comparisons through that existing owner while
+preserving both alternatives, sequential reads and supplied manager. Both nonauthors and root independently
+reconcile this repair; no participant mask, page-admission rule or new authorization model is inferred. The earlier
+shared-caller acceptance is withdrawn for this omission and requires current adverse/positive evidence and review.
+
+The same review reproduced encoding-dependent false absence at UserService's existing exact OIDC lookup owner.
+The visible fix-all instruction covers this encountered mechanical defect and actual common-helper adoption:
+only two bound predicates and their import/comment change. DEC-007 A17's opaque issuer/subject identity, projections,
+stored values, email/linking/session policy and schema are preserved. The architecture profile supplies those
+constraints; its completed remediation exception is not revived. Both nonauthors and root independently reconcile
+this narrow scope, and the existing full/projected authentication test verifies the UCS2 failure and repair with
+case/accent/padding/Unicode-normalization negatives. This record supplies no new approval or broader OIDC authority.
+
+**Further scope reconciliation, 2026-10-31:** complete matching-caller review finds the same identity defect in
+legacy ACL/default tuples, membership caches, Profile prerequisites and retained text-root keys. The explicit
+fix-all instruction covers mechanical repair through those existing owners, including CHAR transport padding,
+absent-actor guards and preservation before managed/orphan deletion. It does not authorize silent data repair.
+
+Both independent nonauthors and root separately reconstruct the actual root transaction/current-fact contracts.
+Safe physical-key preparation at existing READ COMMITTED discovery stages, and before a fresh default-RR ACL
+transaction begins, preserves current PK locking and existing parent-before-root order. Current DBAL reads consume
+the actual prepared source key on their supplied manager and return canonical logical facts; they do not acquire
+another connection or promise discovery of an unknown physical spelling inside an arbitrary old RR snapshot.
+All real downstream writes must use the locked physical root and Event keys. No additional lock family, isolation
+change, replay, late Event lock or general resolver framework is approved or inferred.
+
+Create-only root collision refusal and native INSERT are also necessary identity repairs at the actual creation
+owners: creating a fresh root must neither overwrite an existing root nor publish another spelling of its UUID.
+Existing root metadata/lifecycle helpers own the shared mechanical check; generators remain random and retries
+are not introduced. Actual new-root callers generate canonical UUIDs, and existing IDs are not rekeyed. The
+preexisting retained-key check and native PK constraint have separate jobs; evidence must cover both. Preserve
+creator/owner/Event facts, child/default/completion order, tracking and transaction boundaries. This is a narrow
+application of the visible fix-all request, not a new maintainer approval or revival of an earlier exception.
+
+**Matching-caller reconciliation, 2026-11-04:** the same exact-identity repair reaches four existing local
+participation factories and the actual private visibility read/write owner. Assignment, offered-ride/passenger,
+Survey-response and Event-registration membership definitions remain distinct. Actual membership checks use the
+held physical Root, while preference storage retains its original logical key and inert-row retention. Exact
+tuple/collision checks and refusal of conflicting logical preferences preserve one private choice per actor/Root;
+they do not authorize a survivor, merge, rekey or cleanup of retained evidence. Both independent nonauthors and
+root reconcile this necessary existing-owner adoption with fix-all, preserving actual RC/snapshot stages and
+introducing no additional lock, Profile lookup, replay, schema or permission model. Source/real-caller checks
+remain required; this record does not establish their result or create a new maintainer approval.
+
+**Current-row and matching-caller reconciliation, 2026-11-04:** permanent deletion reuses each feature's existing
+owner rule against its held current Root, its actual physical DELETE key and current header path. Event child
+admission reuses its existing host method/attendance rule; Packing performs ordinary reads on its already-held
+RC manager without a late parent lock. Missing Roots retain feature absence outcomes; a missing normalized-Save
+entry supplies no later birth authority. The R6 orphan fence and later P7 atomic creation target remain separate.
+
+Matching registration/history, financial Event-pool dependencies, hydrated contact references and deadline-link
+scope reuse their existing source owners and exact identity rules. Opaque deadline tokens preserve their bytes;
+usage, expiry, counters, nullable attribution and financial calculation rules retain their owners and semantics.
+Overview transport preserves stored opaque/Unicode identities and valid UUID casing through native/text query
+composition; it changes no UUID wire namespace or membership rule. Both nonauthors and root reconcile these
+necessary mechanical/current-admission corrections with the visible fix-all instruction. This is an interpretation
+of existing authority, not a new approval, broader source redesign, lock protocol, installed repair or phase activation.
+
+**Recipient namespace follow-through, 2026-11-04:** a canonical Profile hit cannot hide another physical spelling
+of its UUID. The existing Profile-fact owner now applies complete bounded identity selection at the same read
+phase, retaining its minimal owner-fact projection and validation. Conditional case equivalence at the five held
+deletion admissions, retraction and selected legacy writes uses a shared ID-only proof, avoiding a new User/Guest
+eligibility rule. Matching legacy registration, owner, ACL, local participation and private preference readers keep
+their byte-exact behavior and qualify only the added case-different fallback through the same Profile owner.
+
+P3 treats more than one physical recipient Profile as incomplete source evidence before resolving owner/policy
+grants; empty scopes and the former zero-Profile semantics remain intact. This is necessary source completeness
+under the visible fix-all request, independently reconciled by both nonauthors and root, not a new Session
+admission policy, global asynchronous owner migration, Profile lock or serialized namespace guarantee. Existing
+Guest contact checks compare already-hydrated raw references only; nullable data and numeric User ownership are
+preserved. The plan records actual callers, adverse/positive evidence and limits; this amendment grants no new authority.
+
+**Actual-owner and writer follow-through, 2026-11-04:** further source review finds case-only owner comparison
+at the live mask floor and independent owner-only field/control decisions can borrow another User's physical
+Profile. The preceding statement about no global asynchronous owner migration describes the work then examined;
+it is not a quoted maintainer exclusion or authority to retain this defect. Root and the independent nonauthor
+reconstruct the visible fix-all instruction and find no conflicting approved ownership choice. Qualifying the
+actual owner fact through the existing same-manager ID-only owner preserves Owner-to-full-mask semantics for exact
+and uniquely equivalent references. An ambiguous case fallback contributes no owner grant while independent exact
+grants remain eligible. Existing held deletion checks retain their typed-refusal default.
+
+Actual owner-only decisions and owner-derived fields adopt that fact; the pure spelling comparison remains only
+for already-qualified facts or preliminary deletion checks whose current held-owner admission independently
+follows. This is necessary shared adoption, not a Session admission rewrite, new owner model, lock family, physical
+namespace fence or P3/P4 activation. The same mechanical scope covers actual physical Profile FK binding before
+canonicalized Activity inputs reach existing native writers, retaining exact spelling, nullable/absent behavior,
+tracking and transaction owners. Root/nonauthor source and actual adverse/positive execution remain required;
+this reconciliation is not a new approval or permission to alter unrelated business behavior.
+
+## Earlier operative amendment: implement P3 — 2026-10-30
+
+The maintainer now explicitly requests full permission-rework P3 implementation, with all policies, narrow
+interpretation of approvals and a subsequent independent, critical, in-depth review against the audited handover.
+This activates the dormant target effective evaluator, complete same-snapshot source loading, single/batch
+consumers, equivalent SQL authorization and protected explanations described in the existing P3 plan. It does not
+activate P4+ guards/UI, replace live mask interpretation, execute installed conversion, change dependencies or
+deploy. Earlier exact R1–R7 decisions remain bounded; this request supplies no retrospective approval of deviations.
+
+Use the attached `Surveyor_Handover_Audited_2026_10_27.zip` as the target design, including its qualified evidence
+and later scoped directions recorded here. Its documentary-only continuation restriction is superseded by this
+explicit implementation request only for P3. The existing saved-plan/summary presentation exception remains.
+Issuer/creator claim semantics belong to P8; evaluating current policy sources here creates no replacement issuer,
+creator-existence gate or decision on that unresolved application boundary. Actual implementation, corrected
+findings, executed checks and limits are recorded in the current P3 section of [the plan](IMPLEMENTATION_PLAN.md).
 
 ## Operative amendment: correct rejected lifecycle ownership — 2026-10-30
 

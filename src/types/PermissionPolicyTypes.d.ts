@@ -55,6 +55,14 @@ export interface PermissionPair {
     readonly responsibility: PermissionResponsibility;
 }
 
+/** Caller-owned error presentation does not change the shared tuple validation contract. */
+export interface PermissionPairValidationOptions {
+    readonly invalid: string;
+    readonly repeated: string;
+    /** Legacy draft decoding uses TypeError for null/undefined cells; effective selection uses RangeError. */
+    readonly missingPairError?: ErrorConstructor;
+}
+
 export type PermissionPolicyTarget = {readonly kind: 'audience'; readonly audience: PermissionAudience}
     | {readonly kind: 'personal'; readonly profileId: string}
     | {readonly kind: 'group'; readonly groupId: string};
@@ -95,6 +103,12 @@ export interface PermissionSourceFacts {
     readonly directGroupIds: readonly string[];
     readonly personalHeaderExists: boolean;
     readonly decisions: readonly PermissionSourceDecision[];
+    /** Explicitly loaded local inspection scopes, independent of active recipient sources.
+     * An absent scope is incomplete inspection evidence, never an implicit Inherit setting. */
+    readonly localPolicies?: readonly {
+        readonly policy: PermissionPolicyTarget;
+        readonly decisions: readonly (PermissionPair & {readonly value: PermissionExplicitValue})[];
+    }[];
     readonly eventSource: PermissionEventSourceFacts | null;
 }
 

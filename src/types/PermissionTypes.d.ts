@@ -16,6 +16,10 @@
 
 import type {Request} from 'express';
 import type {EntityManager} from 'typeorm';
+import type {Event} from '../backend/modules/database/entities/event/Event';
+import type {EventRegistration} from '../backend/modules/database/entities/event/EventRegistration';
+import type {EntityAdminAssignment} from '../backend/modules/database/entities/permissions/EntityAdminAssignment';
+import type {EntityPermissions} from '../backend/modules/database/entities/permissions/EntityPermissions';
 import type {Guest} from '../backend/modules/database/entities/user/Guest';
 import type {Profile} from '../backend/modules/database/entities/user/Profile';
 import type {User} from '../backend/modules/database/entities/user/User';
@@ -107,6 +111,16 @@ export interface EntityPermissionQueryScope {
     requiredMask: number;
 }
 
+/** Batched legacy storage facts; only the permission engine interprets their masks and membership. */
+export interface EntityPermissionInputs {
+    individual: EntityAdminAssignment[];
+    defaults: EntityPermissions[];
+    /** Event IDs are qualified requested cache keys, not physical PK spelling for later writes. */
+    registrations: Array<Pick<EventRegistration, 'id'> & {event: Pick<Event, 'id'>}>;
+    /** Same requested-key contract as registrations, supplied by the actual Event identity owner. */
+    ownedEvents: Array<Pick<Event, 'id'>>;
+}
+
 export type SaveOpts = {
     /** Optional caller-owned transaction; omitted by all existing direct callers. */
     manager?: EntityManager;
@@ -125,7 +139,7 @@ export type SaveOpts = {
 
 /** Small caches to avoid repeated calls within a request */
 export type PermEngineCaches = {
-    participant?: Map<string, boolean>;           // eventId -> isParticipant
+    participant?: Map<string, boolean>;           // requested Event spelling -> qualified membership
     userPerms?: Map<string, number>;              // `${type}:${id}:${userId}` -> mask
     defaults?: Map<string, Record<string, number>>; // `${type}:${id}` -> defaults map
 };

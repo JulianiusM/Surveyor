@@ -15,7 +15,7 @@
  */
 
 import {hasAccountProfile} from './userController';
-import {QueryFailedError} from 'typeorm';
+import {QueryFailedError, type EntityManager} from 'typeorm';
 import {getEntityPropertyPresentation, normalizeBasicProperties, requireEntityPropertyUpdate} from './entityAdminController';
 import {assertEntityPropertyContext} from '../modules/event/linkage';
 import {archiveEntity, classifyArchiveCommandError, getArchivePresentations, restoreEntity} from '../modules/entityArchival';
@@ -33,7 +33,7 @@ import {addCombination, submitResponses} from '../modules/survey';
 import {requireApiProfileId} from '../modules/api/session';
 import {archiveKey} from '../modules/archive/policy';
 import {getHeaderImageVersion} from '../modules/lib/util';
-import {isOwner} from '../modules/permissionEngine';
+import {isCurrentOwner} from '../modules/permissionEngine';
 import type {SessionLike} from '../../types/PermissionTypes';
 import type {BasicEntityPropertyPatch} from '../../types/EntityPropertyTypes';
 import type {components} from '../../types/api/v1';
@@ -150,9 +150,18 @@ async function fetchForDuplicate(survey: Survey) {
 }
 
 /** Compose cleanup with standalone deletion after the adapter has admitted the Survey. */
-export async function deleteEntity(survey: Survey) {
+export async function deleteEntity(survey: Survey, session: SessionLike) {
     return deleteRootWithPermissionState({type: 'survey', id: survey.id},
-        function removeStoredSurvey(manager) { return surveyService.deleteSurvey(survey.id, manager); });
+        async function removeStoredSurvey(manager, current) {
+            // The existing Survey projection owns the current file reference;
+            // no header fields are added to generic lifecycle/source contracts.
+            const stored = await requireSurvey(current.id, manager);
+            await surveyService.deleteSurvey(current.id, manager);
+            return stored.headerImg ?? undefined;
+        }, undefined, async function admitCurrentSurvey(manager, current) {
+            requireApiProfileId(session);
+            if (!await isCurrentOwner(session, current.ownerId, manager)) throw new ApiProblem('FORBIDDEN');
+        });
 }
 
 async function updateHeaderImg(entity: EntityBase, file?: Express.Multer.File) {
@@ -184,25 +193,25 @@ async function saveSurveyProperties(id: string, patch: BasicEntityPropertyPatch,
         // Direct-call admission remains with its existing adapter. The added transport
         // checks its own actor against current ownership before the shared write.
         assertEntityPropertyContext(current);
-        if (session) requireSurveyOwner(current as Survey, session);
+        if (session) await requireSurveyOwner(current as Survey, session, manager);
 
         // Metadata tokens identify returned values for draft refresh only. They
         // are not write preconditions and do not change last-write behavior.
         const result = session ? surveyMetadataResult({...current, ...patch} as Survey, session) : undefined;
-        await surveyService.updateSurveyProperties(id, patch, manager);
+        await surveyService.updateSurveyProperties(current.id, patch, manager);
         return result;
     });
 }
 
 /** Surveys deliberately use ownership, never a general administrator matrix. */
-function requireSurveyOwner(survey: Survey, session: SessionLike): void {
+async function requireSurveyOwner(survey: Pick<Survey, 'ownerId'>, session: SessionLike, manager?: EntityManager): Promise<void> {
     requireApiProfileId(session);
-    if (!isOwner(session, survey.ownerId)) throw new ApiProblem('FORBIDDEN');
+    if (!await isCurrentOwner(session, survey.ownerId, manager, 'unmatched')) throw new ApiProblem('FORBIDDEN');
 }
 
 /** Resolve a nullable DBAL read without exposing persistence details to callers. */
-async function requireSurvey(id: string): Promise<Survey> {
-    const survey = await surveyService.getSurveyById(id);
+async function requireSurvey(id: string, manager?: EntityManager): Promise<Survey> {
+    const survey = await surveyService.getSurveyById(id, manager);
     if (!survey) throw new ApiProblem('NOT_FOUND');
     return survey;
 }
@@ -236,7 +245,7 @@ export async function readSurvey(id: string, session: SessionLike) {
         combinations: combinations.map(combination => ({id: String(combination.id), weekday: combination.weekday, nthWeek: combination.nthWeek})),
         responses: results, ownAnswers: results.find(response => response.profileId === profileId)?.answers ?? {},
         profileName: session.profile!.name ?? '',
-        capabilities: {manageSettings: isOwner(session, survey.ownerId), addCombination: true, submitBallot: true},
+        capabilities: {manageSettings: await isCurrentOwner(session, survey.ownerId, undefined, 'unmatched'), addCombination: true, submitBallot: true},
     };
     return {data, etag: entityTag('survey-view', {data, profileId})};
 }
@@ -266,7 +275,7 @@ export async function createSurvey(body: components['schemas']['SurveyCreateInpu
  * Ballots, header, owner, archival and any unrelated feature state are excluded. */
 export async function readSurveyDuplicate(id: string, session: SessionLike): Promise<components['schemas']['SurveyDuplicate']> {
     const survey = await requireSurvey(id);
-    requireSurveyOwner(survey, session);
+    await requireSurveyOwner(survey, session);
     const combinations = await fetchForDuplicate(survey);
     return {title: survey.title, description: survey.description ?? null,
         combinations: combinations.map(combination => ({weekday: combination.weekday, nthWeek: combination.nthWeek}))};
@@ -285,7 +294,7 @@ function surveyMetadataResult(survey: Survey, session: SessionLike) {
 /** Owner-only metadata reads contain only the fields rendered by that editor. */
 export async function readSurveyMetadata(id: string, session: SessionLike) {
     const survey = await requireSurvey(id);
-    requireSurveyOwner(survey, session);
+    await requireSurveyOwner(survey, session);
     return surveyMetadataResult(survey, session);
 }
 
@@ -312,7 +321,7 @@ export async function patchSurveyMetadata(id: string, body: components['schemas'
  * selector, automatic schedule or administrator list is disclosed or introduced. */
 export async function readSurveySettings(id: string, session: SessionLike): Promise<components['schemas']['SurveySettings']> {
     const survey = await requireSurvey(id);
-    requireSurveyOwner(survey, session);
+    await requireSurveyOwner(survey, session);
     const properties = await getEntityPropertyPresentation('survey', survey, session);
     const reference = {type: 'survey' as const, id};
     const archive = (await getArchivePresentations([reference], session)).get(archiveKey(reference))!;
@@ -369,7 +378,7 @@ export async function submitSurveyBallot(id: string, body: components['schemas']
  * settings expose the same owner method without adding a general ACL interface. */
 export async function requireSurveyHeaderWrite(id: string, session: SessionLike): Promise<Survey> {
     const survey = await requireSurvey(id);
-    requireSurveyOwner(survey, session);
+    await requireSurveyOwner(survey, session);
     return survey;
 }
 
@@ -415,9 +424,9 @@ export async function setSurveyArchived(id: string, archived: boolean, session: 
 export async function deleteSurvey(id: string, session: SessionLike,
     prepare?: SurveyMutationPreparation): Promise<components['schemas']['MutationResult']> {
     const survey = await requireSurvey(id);
-    requireSurveyOwner(survey, session);
+    await requireSurveyOwner(survey, session);
     prepare?.({changed: true});
-    await deleteEntity(survey);
-    if (survey.headerImg) removeImage(survey.headerImg);
+    const header = await deleteEntity(survey, session);
+    if (header) removeImage(header);
     return {changed: true};
 }

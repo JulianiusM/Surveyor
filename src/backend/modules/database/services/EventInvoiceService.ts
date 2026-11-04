@@ -16,7 +16,8 @@
 
 import {And, EntityManager, Equal, IsNull, LessThanOrEqual, MoreThan, Not, Raw, type DeepPartial} from 'typeorm';
 import type {InvoicePoolDistribution, InvoicePoolSubmissionState, ProjectedInvoiceShare} from '../../../../types/InvoicePoolTypes';
-import {formatAmount, invoiceCostTotals, toAmount} from '../../lib/util';
+import {formatAmount, invoiceCostTotals, sameUuid, toAmount, UUID_IDENTITY_PATTERN} from '../../lib/util';
+import {sqlIdentityEqual} from '../utils/textComparison';
 import {AppDataSource} from '../dataSource';
 import {Event} from '../entities/event/Event';
 import {EventInvoice} from '../entities/event/EventInvoice';
@@ -29,7 +30,9 @@ import {EventRegistration} from '../entities/event/EventRegistration';
 import {Profile} from '../entities/user/Profile';
 import {InvoiceProofFile} from '../entities/event/InvoiceProofFile';
 import type {InvoiceProofOperation} from '../../../../types/InvoiceProofTypes';
-import {lockEvent} from './EventService';
+import {assertEventRegistrationProfile, getRegistrationsForEvent, lockEvent} from './EventService';
+import {lockResolvedRootIdentity} from './EntityLifecycleService';
+import {assertLoadedProfileReference, assertProfileGuestReference} from './UserService';
 
 /** Load the pool and its relation collections from one repeatable-read database snapshot. */
 async function loadPool(poolId: string) {
@@ -59,7 +62,7 @@ async function loadPool(poolId: string) {
  */
 export async function withLockedPool<T>(
     poolId: string,
-    operation: (manager: EntityManager, pool: EventInvoicePool | null) => Promise<T>,
+    operation: (manager: EntityManager, pool: EventInvoicePool | null, event?: Event | null) => Promise<T>,
     eventId?: string,
 ): Promise<T> {
     /** Retain the root lock throughout the caller's checks and writes. */
@@ -67,10 +70,11 @@ export async function withLockedPool<T>(
         // Management callers retain the Event fence before waiting for the pool.
         // Matching ACL/default writers use that same row until this commit;
         // the feature callback still owns absence, scope and grant decisions.
-        if (eventId) await lockEvent(manager, eventId);
+        const physical = eventId ? await lockResolvedRootIdentity(manager, {type: 'event', id: eventId}) : null;
+        const event = physical ? await lockEvent(manager, physical) : null;
         // Missing rows remain raw data: only the owning feature operation decides the context-specific error.
         const pool = await lockPool(manager, poolId);
-        return operation(manager, pool);
+        return operation(manager, pool, event);
     }
     // Commit or roll back the complete operation; never release the lock between its checks and persistence.
     return AppDataSource.transaction("READ COMMITTED", runLocked);
@@ -202,7 +206,7 @@ export async function getCalculationRows(manager: EntityManager, pool: EventInvo
         manager.getRepository(EventPoolAssignment).find({where: {pool: {id: pool.id}}, order: {id: "ASC"}}),
         manager.getRepository(EventInvoiceSurcharge).find({where: {pool: {id: pool.id}}, order: {id: "ASC"}}),
         manager.getRepository(EventPoolTakeover).find({where: {pool: {id: pool.id}}, order: {id: "ASC"}}),
-        manager.getRepository(EventRegistration).findBy({event: {id: pool.eventId}}),
+        getRegistrationsForEvent(pool.eventId, manager),
         manager.getRepository(EventInvoice).findBy({pool: {id: pool.id}}),
         manager.getRepository(EventInvoiceShare).find({where: {pool: {id: pool.id}}, order: {id: "ASC"}}),
     ]);
@@ -211,13 +215,23 @@ export async function getCalculationRows(manager: EntityManager, pool: EventInvo
 
 /** Return raw membership records; the corresponding feature operation decides whether they authorize an action. */
 export async function getPoolMembership(manager: EntityManager, pool: EventInvoicePool, registrationId: number) {
-    const registration = await manager.getRepository(EventRegistration).findOneBy({id: registrationId, event: {id: pool.eventId}});
+    const registration = await manager.getRepository(EventRegistration).findOneBy({id: registrationId, event: exactEventReference(pool.eventId)});
     const assignment = await manager.getRepository(EventPoolAssignment).findOneBy({pool: {id: pool.id}, registration: {id: registrationId}});
     return {registration, assignment};
 }
 
+/** Resolve the selected financial actor with its existing contact projection and no ambiguous logical survivor. */
 export async function getProfile(profileId: string, manager: EntityManager): Promise<Profile | null> {
-    return manager.getRepository(Profile).findOne({where: {id: profileId}, relations: {user: true, guest: true}});
+    if (!profileId) return null;
+    // Keep the caller's manager and projection; inspect two matches in the same
+    // read so retained binary UUID companions cannot silently choose a recorder.
+    const profiles = await manager.getRepository(Profile).find({where: {id: Raw(alias =>
+            sqlIdentityEqual(alias, ':invoiceProfileId', ':invoiceProfileUuidPattern'),
+        {invoiceProfileId: profileId, invoiceProfileUuidPattern: UUID_IDENTITY_PATTERN})},
+        relations: {user: true, guest: true}, take: 2});
+    if (profiles.length > 1) throw new InvoiceProfileScopeError();
+    assertProfileGuestReference(profiles[0]);
+    return profiles[0] ?? null;
 }
 
 /** Replace a pool's controller-selected assignment rows on its existing transaction. */
@@ -315,12 +329,13 @@ export async function deleteInvoices(ids: number[], manager: EntityManager): Pro
 export async function lockEventPools(manager: EntityManager, eventId: string): Promise<EventInvoicePool[]> {
     // Stable ordering prevents two registration/calculation transactions from taking opposite root locks.
     const pools = await manager.getRepository(EventInvoicePool).find({
-        where: {event: {id: eventId}}, order: {id: "ASC"},
+        where: {event: exactEventReference(eventId)}, order: {id: "ASC"},
     });
     const lockedPools: EventInvoicePool[] = [];
     for (const pool of pools) {
         const locked = await lockPool(manager, pool.id);
-        if (locked) lockedPools.push(locked);
+        // Current raw FK evidence must still belong to this Event after waiting.
+        if (locked && sameUuid(locked.eventId, eventId)) lockedPools.push(locked);
     }
     return lockedPools;
 }
@@ -339,7 +354,15 @@ export async function invalidateEventPools(manager: EntityManager, eventId: stri
 
 /** Read only Event pool existence; no invoice, assignment, share or amount data is loaded. */
 export async function hasEventPools(eventId: string, manager: EntityManager = AppDataSource.manager): Promise<boolean> {
-    return manager.getRepository(EventInvoicePool).exists({where: {event: {id: eventId}}});
+    return manager.getRepository(EventInvoicePool).exists({where: {event: exactEventReference(eventId)}});
+}
+
+/** Bind the owning raw Event FK through native repository APIs, preserving UUID case and opaque spelling. */
+function exactEventReference(eventId: string) {
+    // Direct ManyToOne Raw predicates use the owning join column, independently
+    // of a separately hydrated Event relation or its physical CI collation.
+    return Raw(alias => sqlIdentityEqual(alias, ':poolEventId', ':poolEventUuidPattern'),
+        {poolEventId: eventId, poolEventUuidPattern: UUID_IDENTITY_PATTERN});
 }
 
 /** Load an event's invoice pools and their collections from one repeatable-read snapshot. */
@@ -348,7 +371,7 @@ export async function listPools(eventId: string) {
     async function readSnapshot(manager: EntityManager) {
         // Query-loaded collections retain the creation ordering while avoiding a large multi-collection join.
         return manager.getRepository(EventInvoicePool).find({
-            where: {event: {id: eventId}},
+            where: {event: exactEventReference(eventId)},
             relationLoadStrategy: "query",
             relations: {
                 assignments: {registration: true},
@@ -485,17 +508,34 @@ export async function getApprovedInvoices(poolId: string) {
 }
 
 export async function getInvoiceWithRegistration(poolId: string, invoiceId: number, manager: EntityManager = AppDataSource.manager) {
-    return manager.getRepository(EventInvoice).findOne({
+    const invoice = await manager.getRepository(EventInvoice).findOne({
         where: {id: invoiceId, pool: {id: poolId}},
         relations: {registration: {profile: {user: true, guest: true}}, recordedByProfile: {user: true, guest: true}},
     });
+    // Validate only relations already hydrated by this lookup. A deleted/null
+    // recorder still leaves the established recordedByName audit snapshot usable.
+    assertEventRegistrationProfile(invoice?.registration);
+    assertLoadedProfileReference(invoice?.recordedByProfileId, invoice?.recordedByProfile, () => new InvoiceProfileScopeError());
+    return invoice;
 }
 
 export async function getShareWithRegistration(poolId: string, shareId: number, manager: EntityManager = AppDataSource.manager) {
-    return manager.getRepository(EventInvoiceShare).findOne({
+    const share = await manager.getRepository(EventInvoiceShare).findOne({
         where: {id: shareId, pool: {id: poolId}},
         relations: {registration: {profile: {user: true, guest: true}}},
     });
+    // Use the registration owner's raw Profile guard without adding a lookup or
+    // reinterpreting share amounts, payment state or nullable stored relations.
+    assertEventRegistrationProfile(share?.registration);
+    return share;
+}
+
+/** Refuse ambiguous or collation-expanded financial Profile evidence without selecting another person. */
+class InvoiceProfileScopeError extends Error {
+    constructor() {
+        super('Financial Profile identity is ambiguous or does not match its stored reference');
+        this.name = 'InvoiceProfileScopeError';
+    }
 }
 
 /**
@@ -530,7 +570,7 @@ export async function registerForDefaultPools(
 
     // 1. Load all default pools
     const defaultPools = await poolRepo.find({
-        where: {isDefault: true, event: {id: eventId}},
+        where: {isDefault: true, event: exactEventReference(eventId)},
     });
 
     if (defaultPools.length === 0) {

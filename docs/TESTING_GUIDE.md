@@ -4,9 +4,9 @@ documentation-metadata
 audience: developers; maintainers; AI agents
 owner: test maintainers
 status: current
-last-verified: 2026-10-28
+last-verified: 2026-10-30
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: release-publication local-origin regressions and explicit system-fixture identity budgets reconciled; prior installed SSR, fork worker, browser and guarded database boundaries retained; no deployment or exhaustive verification claim
+verification-scope: connection-only permission-source fixture and unchanged database serialization reviewed; prior release-publication, system-fixture budgets, installed SSR, fork worker, browser and guarded database boundaries retained; no deployment or exhaustive verification claim
 source-anchors: package.json; src/backend/app.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; scripts/release-publication.mjs; scripts/tests/release-publication.test.mjs; .github/workflows/ci.yml; .github/workflows/release.yml; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
 next-review: test-layout-command-or-help-validation-change
 -->
@@ -54,7 +54,7 @@ The test file suffix is `*.spec.ts`. Runner configuration and the repository tre
 
 The test suites rebuild databases:
 
-- Database-backed integration setup calls `AppDataSource.synchronize(true)` for each suite in the schema-resetting project; the separately selected server-infrastructure fixtures never initialize a database.
+- Database-backed integration fixtures normally call `AppDataSource.synchronize(true)`. The permission-source connectivity fixture uses a real client connection and transaction without changing schema or records; it closes only its own client pool to test acquisition failure. The separately selected server-infrastructure fixtures never initialize a database.
 - E2E setup clears its database and recreates the schema from entities.
 
 The guards require:
@@ -163,7 +163,8 @@ public but experimental `ForksPoolWorker` export, changing only handoff selectio
 review that contract on Vitest upgrades. Larger IPC messages trade serialization/memory for the removed filesystem
 work. Linux retains its existing thread pool.
 
-The database-backed `integration` project serializes its files because each rebuilds the same disposable schema.
+The database-backed `integration` project serializes its files because schema-rebuilding and connection-only
+fixtures share the same disposable database.
 A full local Vitest run orders those projects so database resets do not overlap independent files. Keep database-backed
 fixture resets serialized; their requirement does not prohibit isolated database-free parallelism. Exact discovery,
 worker limits and project order belong to `vitest.config.mts`.

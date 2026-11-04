@@ -4,9 +4,9 @@ documentation-metadata
 audience: maintainers; developers; AI agents
 owner: architecture maintainers
 status: current
-last-verified: 2026-10-29
+last-verified: 2026-10-30
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: approved convention ownership and structured ORM query implementation reconciled; prior cleanup, completion and authorization boundaries retained without installed-release or exhaustive verification claim
+verification-scope: optional subscriber-discovery reference reconciled against the generator; prior convention, cleanup, completion and authorization boundaries retained without installed-release or exhaustive verification claim
 source-anchors: package.json; src/backend/app.ts; src/backend/server.ts; src/backend/modules/frontendAssets.ts; src/backend/modules/frontendRenderer.ts; src/backend/modules/lists/metadata.ts; src/backend/modules/identity.ts; src/backend/middleware/identityAdmission.ts; src/backend/modules/lib/session.ts; src/backend/modules/invoice/state.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
 next-review: architecture-or-help-delivery-change
 -->
@@ -321,7 +321,9 @@ typography, and interaction patterns throughout a feature. Exports follow the sa
 
 ### Entities, migrations, and subscribers
 
-TypeORM entities are under `src/backend/modules/database/entities/`, migrations under `src/backend/migrations/`, and subscribers under `src/backend/modules/database/subscribers/`.
+TypeORM entities are under `src/backend/modules/database/entities/` and migrations under `src/backend/migrations/`.
+Subscriber discovery uses the optional source directory configured by the index generator; an absent directory
+produces an empty subscriber inventory.
 
 `scripts/genTypeormIdx.ts` discovers these classes and generates `src/backend/modules/database/__index__.ts`. That generated file is ignored by Git and consumed by both runtime and migration datasources. `npm run generate` runs before builds and the principal Vitest commands, but it must be run explicitly before standalone TypeORM commands on a clean clone.
 

@@ -17,16 +17,20 @@
 import type {EntityManager} from 'typeorm';
 import type {BasicEntityPropertyPatch} from '../../../../types/EntityPropertyTypes';
 import type {BasePicked, GroupedResponses, SurveyAnswer, WeekDay, WeekInMonth} from '../../../../types/SurveyTypes';
-import {generateUniqueId} from '../../lib/util';
+import {generateUniqueId, UUID_IDENTITY_PATTERN, uuidKey} from '../../lib/util';
+import {sqlIdentityEqual} from '../utils/textComparison';
+import {profileReferencePredicate} from './UserService';
 import {AppDataSource} from '../dataSource';
 import {Survey} from '../entities/surveys/Survey';
 import {SurveyCombination} from '../entities/surveys/SurveyCombination';
 import {SurveyResponse} from '../entities/surveys/SurveyResponse';
+import {assertRootIdentityVacant, lockResolvedRootIdentity, resolveRootIdentityIds} from './EntityLifecycleService';
 
 // Surveys
 
-export async function getSurveyById(id: string) {
-    return await AppDataSource.getRepository(Survey).findOne({where: {id}});
+export async function getSurveyById(id: string, manager: EntityManager = AppDataSource.manager) {
+    const [physical] = await resolveRootIdentityIds(manager, 'survey', [id]);
+    return physical ? manager.getRepository(Survey).findOne({where: {id: physical}}) : null;
 }
 
 export async function getCombinationsBySurveyId(surveyId: string) {
@@ -42,12 +46,13 @@ export async function createSurveyTx(ownerId: string, title: string, desc: strin
     week: WeekInMonth,
 }[], headerImg?: string | null,): Promise<string> {
     return await AppDataSource.transaction(
-        /** Save the new root first, then materialize combinations without carrying response rows from another survey. */
+        /** Insert the new root first, then materialize combinations without carrying response rows from another survey. */
         async (manager) => {
-            const surveyId = generateUniqueId();
+            const surveyId = uuidKey(generateUniqueId());
 
             // Child combinations refer to this generated identity only after the
-            // root has been saved; a later failure rolls both sets back together.
+            // root has been inserted; a later failure rolls both sets back together.
+            await assertRootIdentityVacant(manager, 'survey', surveyId);
             const survey: Survey = manager.create(Survey, {
                 id: surveyId,
                 owner: {id: ownerId},
@@ -55,7 +60,7 @@ export async function createSurveyTx(ownerId: string, title: string, desc: strin
                 description: desc,
                 headerImg,
             });
-            await manager.save(survey);
+            await manager.getRepository(Survey).insert(survey);
 
             const plainCombos = combinations.map(c => ({
                 entity: {id: surveyId},
@@ -103,11 +108,16 @@ export async function getSurveysByParticipant(profileId: string) {
  * remains distinct from the other entity types.
  */
 export function getSurveyParticipationQuery(profileId: string, manager: EntityManager = AppDataSource.manager) {
-    return manager.getRepository(Survey).createQueryBuilder('survey')
+    const query = manager.getRepository(Survey).createQueryBuilder('survey');
+    if (!profileId) return query.where('0');
+    // A response of any value still establishes participation, but only through
+    // the actual Profile/root identities, never a collation-expanded alias.
+    return query
         .whereExists(manager.getRepository(SurveyResponse)
-            .createQueryBuilder("resp")
-            .where("resp.entity_id = survey.id")
-            .andWhere("resp.profile_id = :userId", {userId: profileId})
+            .createQueryBuilder('resp')
+            .where(sqlIdentityEqual('resp.entity_id', 'survey.id', ':localParticipationUuidPattern'))
+            .andWhere(profileReferencePredicate(manager, 'resp.profile_id', ':userId', ':localParticipationUuidPattern'), {userId: profileId})
+            .setParameter('localParticipationUuidPattern', UUID_IDENTITY_PATTERN)
         );
 }
 
@@ -183,7 +193,11 @@ export async function updateHeaderImage(surveyId: string, headerImg?: string | n
 /** Lock the survey for a controller-owned property operation; absence is returned without UI policy. */
 export async function withSurveyLock<T>(id: string, action: (manager: EntityManager, current: Survey | null) => Promise<T>): Promise<T> {
     async function readLocked(manager: EntityManager): Promise<T> {
-        const current = await manager.getRepository(Survey).findOne({where: {id}, lock: {mode: 'pessimistic_write'}});
+        // This existing RC entry may prepare the physical spelling before its
+        // current PK lock; the caller still owns absence, ownership and the patch.
+        const physical = await lockResolvedRootIdentity(manager, {type: 'survey', id});
+        const current = physical ? await manager.getRepository(Survey)
+            .findOne({where: {id: physical}, lock: {mode: 'pessimistic_write'}}) : null;
         return action(manager, current);
     }
     return AppDataSource.transaction('READ COMMITTED', readLocked);

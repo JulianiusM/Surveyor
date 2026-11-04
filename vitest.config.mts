@@ -94,7 +94,8 @@ export default defineConfig({
                     // These server-infrastructure fixtures need no ORM schema.
                     // Their exact files stay in the database-free project above.
                     exclude: ['tests/integration/browser/**', ...databaseFreeIntegrationFiles],
-                    // Every file rebuilds the same disposable schema. This project
+                    // Schema-rebuilding files share this disposable database with
+                    // connection-only fixtures that do not reset it. This project
                     // must own a single worker, after the independent files finish;
                     // no suite may reset rows while another suite uses them.
                     fileParallelism: false,

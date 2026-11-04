@@ -3,6 +3,272 @@
 # Original technical decisions remain in docs/decisions/ and policies in docs/policies/.
 schema_version: 1
 implementation_defects:
+  - id: PERM-LOCAL-OVERVIEW-MEMBERSHIP-IDENTITY
+    status: resolved
+    resolved_on: 2026-11-04
+    discovered_on: 2026-11-04
+    severity: high
+    owner: local participation and overview database maintainers
+    title: Preserve exact local participation identities through private overview admission
+    implementation_evidence:
+      - src/backend/modules/database/services/ActivityService.ts
+      - src/backend/modules/database/services/PackingService.ts
+      - src/backend/modules/database/services/DriverService.ts
+      - src/backend/modules/database/services/SurveyService.ts
+      - src/backend/modules/database/services/UserService.ts
+      - src/backend/modules/entityArchival.ts
+      - tests/integration/permission-storage-legacy-profile-migration.spec.ts
+    evidence:
+      - Independent source review finds raw CI Profile and Root FK equality in all four local
+        participation factories used by overview discovery and private visibility admission.
+      - Visibility admission discards the held physical Root key before its exact membership check,
+        falsely refusing a retained binary Root selected through a canonical logical reference.
+    closes_when:
+      - Actual assignment, offered-ride, passenger and response models retain their existing semantics,
+        supplied manager, query composition and absence rules while refusing malformed identity aliases.
+      - Shared exact native-UUID/text comparisons, retained-case positives and real overview/visibility
+        callers pass adverse tests and fresh nonauthor/root review without new lookup or lock stages.
+    original_disposition: Affected overview/shared-adoption acceptance withdrawn; narrow existing-owner repairs and real matrix regressions are under verification within explicit fix-all authority.
+    resolution:
+      implementation: "Existing local membership, private placement and consumed Activity/Profile grouping owners retain distinct models, exact raw identities and snapshot boundaries; matching markers do not borrow companions."
+      verification: "Fresh nonauthor/root source review, current 309-case domain/finance/Activity rerun, 73-case storage rerun and exact native/historical adverse subsets recorded at docs/permission-rework/IMPLEMENTATION_PLAN.md; no full current 114-case or installed-system claim."
+  - id: PERM-ROOT-IDENTITY-CONTAINMENT
+    status: resolved
+    resolved_on: 2026-11-04
+    discovered_on: 2026-10-30
+    severity: high
+    owner: root lifecycle and permission database maintainers
+    title: Preserve logical identity across retained root keys and current write fences
+    implementation_evidence:
+      - src/backend/modules/database/services/EntityLifecycleService.ts
+      - src/backend/modules/database/services/EntityAdminService.ts
+      - src/backend/modules/database/services/PermissionStorageService.ts
+      - src/backend/modules/database/services/EventService.ts
+      - src/backend/modules/permissions/cleanup.ts
+      - tests/integration/permission-storage-legacy-profile-migration.spec.ts
+    evidence:
+      - Retained binary CHAR/VARCHAR root UUID spellings can differ from canonical requests. An exact
+        canonical primary-key miss does not establish permanent deletion or a lock on the actual root.
+      - Read source and query inspection must refuse logical duplicates and malformed selected identities
+        without blocking unrelated roots. Managed deletion must preserve live or ambiguous evidence.
+      - >-
+        Four ordinary-account MariaDB 10.11.14 schedules disprove scalar and materialized plain resolver
+        subqueries inside a locking statement: each establishes an early repeatable-read snapshot.
+      - Root generators supply random candidates without uniqueness checks. Save-based creators can
+        overwrite a native-key collision, and binary storage can admit another spelling of a retained UUID.
+      - Event child cleanup must distinguish a genuinely moved relationship from a malformed raw FK
+        that still physically cascades with the selected Event; skipping the latter would lose domain evidence.
+      - Later caller review finds six List handoffs losing resolved physical Root spelling and ordinary
+        item/assignment FK predicates accepting aliases. Associated full parent projections need scoped
+        identity proof without introducing a parent gate into independent baselines or public title entry.
+    closes_when:
+      - Actual root read, maintenance and write owners preserve UUID-case identity, opaque exact identities,
+        current-row locking, existing transaction and parent-before-root order, and canonical creation fencing.
+      - Real adverse and positive production-caller evidence and fresh nonauthor/root review establish
+        complete adoption without unapproved coordination, isolation, replay or data repair.
+    original_disposition: Current completion acceptance withdrawn; existing-owner read, preservation, physical-key preparation and create-only collision repairs require complete caller adoption, real checks and fresh review.
+    resolution:
+      implementation: "Prepared physical Root/Profile keys, create-only insertion, held-current owner and deletion postconditions reach actual callers; retained override FKs survive unchanged settings and no new lock protocol is added."
+      verification: "Fresh nonauthor/root source review, current 309-case domain/finance/Activity rerun, 73-case storage rerun and exact native/historical adverse subsets recorded at docs/permission-rework/IMPLEMENTATION_PLAN.md; no full current 114-case or installed-system claim."
+  - id: PERM-LEGACY-EVENT-MEMBERSHIP-IDENTITY
+    status: resolved
+    resolved_on: 2026-11-04
+    discovered_on: 2026-10-30
+    severity: high
+    owner: event membership and database maintainers
+    title: Preserve exact identity in legacy registration-or-owner admission
+    implementation_evidence:
+      - src/backend/modules/database/services/EventService.ts
+      - src/backend/modules/permissionEngine.ts
+      - src/backend/modules/event/linkage.ts
+      - tests/integration/permission-storage-legacy-profile-migration.spec.ts
+    evidence:
+      - Four real UTF8/UCS2 historical Profile registration and Event-owner cases incorrectly admit
+        an accented alias through isRegisteredForEvent; the expected-false assertions fail true.
+      - A later source counterexample finds binary Event companions borrowing registration/ownership
+        through unqualified case fallback and shared normalized cache keys in mixed-child batches.
+    closes_when:
+      - Shared exact registration and raw owner/Event identities are adopted without changing the
+        existing registration-or-owner alternative, manager, sequential reads or P3 Participant semantics.
+      - Real adverse and positive caller cases and fresh independent/root review verify the correction.
+    original_disposition: Prior shared-Event caller acceptance withdrawn; narrow mechanical repair is covered by the explicit fix-all instruction, with no new admission model approved.
+    resolution:
+      implementation: "Exact registration-or-owner reads and raw-key caches share qualified fallback on the supplied manager; P3 Participant remains registration-only."
+      verification: "Fresh nonauthor/root source review, current 309-case domain/finance/Activity rerun, 73-case storage rerun and exact native/historical adverse subsets recorded at docs/permission-rework/IMPLEMENTATION_PLAN.md; no full current 114-case or installed-system claim."
+  - id: PERM-QUERY-TEXT-COERCIBILITY
+    status: resolved
+    resolved_on: 2026-11-04
+    discovered_on: 2026-10-30
+    severity: medium
+    owner: permission query database maintainers
+    title: Preserve physical candidate collation across inherited text-key encodings
+    implementation_evidence:
+      - src/backend/modules/database/services/PermissionQueryService.ts
+      - tests/integration/permission-storage-legacy-profile-migration.spec.ts
+    evidence:
+      - Real UCS2 Event/FK case returns complete Allow in direct and batch evaluation, while SQL fails
+        unavailable with an illegal mix of implicit UTF8/UCS2 collations. CONCAT retains implicit coercibility.
+    closes_when:
+      - Shared private key transport retains UUID text, NULL and the compared column's physical collation
+        without changing alias-discovery scope or adding schema metadata caches and fixed-CI overrides.
+      - Actual native/UCS2 and adverse parity evidence plus fresh nonauthor/root review cover all callers.
+    original_disposition: Earlier query-encoding acceptance withdrawn for this new counterexample; narrow DBAL correction remains within explicit fix-all authority.
+    resolution:
+      implementation: "Shared private UTF8/coercible text transport preserves native and retained UCS2/opaque comparisons without schema caches or collation overrides."
+      verification: "Fresh nonauthor/root source review, current 309-case domain/finance/Activity rerun, 73-case storage rerun and exact native/historical adverse subsets recorded at docs/permission-rework/IMPLEMENTATION_PLAN.md; no full current 114-case or installed-system claim."
+  - id: PERM-LEGACY-TUPLE-CONTAINMENT
+    status: resolved
+    resolved_on: 2026-11-04
+    discovered_on: 2026-10-30
+    severity: high
+    owner: legacy permission database and feature maintainers
+    title: Enforce exact legacy permission tuples through every read and mutation owner
+    implementation_evidence:
+      - src/backend/modules/database/services/EntityAdminService.ts
+      - src/backend/modules/database/services/EventService.ts
+      - src/backend/modules/database/services/UserService.ts
+      - src/backend/modules/permissionEngine.ts
+      - src/backend/controller/entityAdminController.ts
+    evidence:
+      - Source review finds broad ACL/default type, entity-ID and Profile comparisons in direct and batched
+        permission reads and selected mutations, plus membership cache readers that bypass the corrected direct helper.
+      - Managed/candidate discovery can omit valid binary UUID casing, and mixed text encodings can conflict.
+        Profile-existence prerequisites have the same binary identity limitation. These new cases await reproduction.
+    closes_when:
+      - Actual shared owners preserve exact kinds, UUID-case identity, opaque numeric/item IDs, raw FK identity,
+        zero/absent values and duplicate logical tuple refusal through reads, caches, discovery and mutations.
+      - Unknown/malformed evidence, creator/tracking fields, existing lock/transaction order and command stages
+        are preserved, with no schema, permission model, later-phase activation or installed conversion.
+      - Real adverse/positive production callers and fresh nonauthor/root review verify complete adoption.
+    original_disposition: Prior complete legacy shared-adoption acceptance withdrawn; the explicit fix-all request covers demonstrated mechanical identity repairs only, not unrelated CRUD or a policy redesign.
+    resolution:
+      implementation: "Existing ACL/default/Profile owners and all matching callers preserve exact tuples, independent grants, raw FK checks, zero/absence and duplicate refusal; physical writer preparation precedes dependent mutation."
+      verification: "Fresh nonauthor/root source review, current 309-case domain/finance/Activity rerun, 73-case storage rerun and exact native/historical adverse subsets recorded at docs/permission-rework/IMPLEMENTATION_PLAN.md; no full current 114-case or installed-system claim."
+  - id: PERM-CLEANUP-EXACT-SCOPE
+    status: resolved
+    discovered_on: 2026-10-30
+    resolved_on: 2026-10-30
+    severity: high
+    owner: permission storage and cleanup maintainers
+    title: Preserve physical references outside the selected cleanup resource
+    implementation_evidence:
+      - src/backend/modules/database/services/PermissionStorageService.ts
+      - src/backend/modules/permissions/cleanup.ts
+    evidence:
+      - docs/permission-rework/IMPLEMENTATION_PLAN.md F1 owns the full critical-review evidence.
+      - Production ORM and cleanup on disposable MariaDB 10.11.14 deleted unsupported or malformed
+        links and fixed pairs; the shared optional-pair reset also removed unsupported evidence.
+    closes_when:
+      - Cleanup and discovery respect exact resource kinds and legitimate UUID-case equivalence,
+        preserving unknown or malformed references through actual deletion, sweep and relink callers.
+      - Adverse regression evidence and fresh independent nonauthor/root review cover those responsibilities.
+    original_disposition: Unresolved review finding; affected P2 preservation acceptance withdrawn. No fix or broader retention change made.
+    resolution:
+      implementation: Exact resource and scalar identities, byte keysets and source guards are adopted through actual maintenance, mutation and relationship callers; schema and lock policy are preserved.
+      verification: Applicable adverse cases, final 152-case database run, 127 unit contracts and fresh independent/root review; detailed subjects and limits remain in docs/permission-rework/IMPLEMENTATION_PLAN.md.
+  - id: PERM-QUERY-INTEGRITY-SCOPE
+    status: resolved
+    discovered_on: 2026-10-30
+    resolved_on: 2026-10-30
+    severity: medium
+    owner: permission query maintainers
+    title: Constrain source integrity to the actual query candidate scope
+    implementation_evidence:
+      - src/backend/modules/permissions/query.ts
+      - src/backend/modules/database/services/PermissionQueryService.ts
+    evidence:
+      - docs/permission-rework/IMPLEMENTATION_PLAN.md F2 owns the full critical-review evidence.
+      - Real facade queries failed healthy scoped A because unrelated B had malformed permission input,
+        while direct and batch A completed with Allow.
+    closes_when:
+      - Direct, batch and scoped SQL agree, failing incomplete evidence inside the actual scope while
+        unrelated resources do not stop it; fresh independent review covers the shared scope owner.
+    original_disposition: Unresolved dormant P3 defect; no live cutover or approval of broader failure propagation.
+    resolution:
+      implementation: Explicit detached candidate IDs scope every integrity and fact query; unrelated corruption is isolated while incomplete selected sources fail before result callbacks.
+      verification: Applicable adverse cases, final 152-case database run, 127 unit contracts and fresh independent/root review; detailed subjects and limits remain in docs/permission-rework/IMPLEMENTATION_PLAN.md.
+  - id: PERM-QUERY-PREDICATE-LIFETIME
+    status: resolved
+    discovered_on: 2026-10-30
+    resolved_on: 2026-10-30
+    severity: medium
+    owner: permission query maintainers
+    title: Keep authorization enforced during ordinary query composition
+    implementation_evidence:
+      - src/backend/modules/permissions/query.ts
+      - src/backend/modules/database/services/PermissionQueryService.ts
+    evidence:
+      - docs/permission-rework/IMPLEMENTATION_PLAN.md F3 owns the full critical-review evidence.
+      - Production facade where and orWhere callbacks returned denied B by replacing or bypassing
+        the mutable authorization WHERE; the andWhere control excluded B.
+    closes_when:
+      - Actual query composition preserves authorization for ordinary filters, counts, matches,
+        grouping, pagination and composed recipients, with adverse tests and fresh independent review.
+    original_disposition: Unresolved dormant P3 defect; potential impact becomes high upon adoption. No current live-route exploit claimed.
+    resolution:
+      implementation: Private candidate and authorized relations, early binding namespaces and detached request data preserve scope and authorization through ordinary composition.
+      verification: Applicable adverse cases, final 152-case database run, 127 unit contracts and fresh independent/root review; detailed subjects and limits remain in docs/permission-rework/IMPLEMENTATION_PLAN.md.
+  - id: PERM-SHARED-VALIDATION-OWNER
+    status: resolved
+    discovered_on: 2026-10-30
+    resolved_on: 2026-10-30
+    severity: medium
+    owner: permission feature maintainers
+    title: Reuse one policy identity and pair validation implementation
+    implementation_evidence:
+      - src/backend/modules/permissions/presets.ts
+      - src/backend/modules/permissions/evaluation.ts
+      - src/backend/modules/permissions/resolution.ts
+    evidence:
+      - docs/permission-rework/IMPLEMENTATION_PLAN.md F4 owns the full critical-review evidence.
+      - P1 and P3 contain duplicate policy-target and pair identities and applicable-pair validation.
+    closes_when:
+      - Both draft/preset and effective/query consumers adopt the actual shared owner, preserving
+        deliberate operation differences, with focused contracts and fresh independent review.
+    original_disposition: Unresolved DRY/shared-owner violation; no additional wrong Allow demonstrated from duplication.
+    resolution:
+      implementation: Draft, preset and effective consumers adopt one existing pair and target identity/validation owner, preserving contextual errors.
+      verification: Applicable adverse cases, final 152-case database run, 127 unit contracts and fresh independent/root review; detailed subjects and limits remain in docs/permission-rework/IMPLEMENTATION_PLAN.md.
+  - id: PERM-QUERY-ENCAPSULATION
+    status: resolved
+    discovered_on: 2026-10-30
+    resolved_on: 2026-10-30
+    severity: medium
+    owner: permission feature and query DBAL maintainers
+    title: Keep physical SQL layout private to query DBAL
+    implementation_evidence:
+      - src/backend/modules/permissions/query.ts
+      - src/backend/modules/database/services/PermissionQueryService.ts
+      - src/types/PermissionQueryTypes.d.ts
+    evidence:
+      - docs/permission-rework/IMPLEMENTATION_PLAN.md F5 owns the full critical-review evidence.
+      - Feature SQL expressions and generic string contracts duplicate knowledge of DBAL aliases,
+        columns and source-presence encoding.
+    closes_when:
+      - Existing shared resolution consumes logical typed inputs while the actual DBAL owns physical
+        bindings and rendering, with boundary/parity verification and fresh independent review.
+    original_disposition: Unresolved information-hiding violation, not a prohibited complete raw-query finding or new engine approval.
+    resolution:
+      implementation: Typed logical callbacks retain feature semantics; DBAL privately owns SQL, physical bindings, aliases, projection widths and composition.
+      verification: Applicable adverse cases, final 152-case database run, 127 unit contracts and fresh independent/root review; detailed subjects and limits remain in docs/permission-rework/IMPLEMENTATION_PLAN.md.
+  - id: AUTH-OIDC-TEXT-ENCODING
+    status: resolved
+    discovered_on: 2026-10-30
+    resolved_on: 2026-10-30
+    severity: medium
+    owner: database identity maintainers
+    title: Compare opaque OIDC identity independently of inherited column encoding
+    implementation_evidence:
+      - src/backend/modules/database/services/UserService.ts
+      - src/backend/modules/database/utils/textComparison.ts
+      - tests/integration/authentication-workflows.spec.ts
+    evidence:
+      - Existing production full and projected lookups returned null for exact UCS2 issuer/subject storage;
+        the matching UTF8 control passed. The original binary guards compared different encodings.
+    resolution:
+      authority: Explicit encountered-issue fix-all request; exact opaque provider identity in DEC-007 A17 retained, with no completed-remediation exception revived.
+      implementation: The two bound scalar guards adopt the shared common-encoding text comparison while preserving candidate equality, stored values, projections and identity/session policies.
+      verification: Existing exact-provider describe passes three cases including UTF8/UCS2 positives, case/accent/padding/NFD negatives and provisioning; 135 other authentication cases skipped. Fresh nonauthor/root source and scope review recorded in docs/permission-rework/IMPLEMENTATION_PLAN.md.
   - id: IMP-001
     status: resolved
     severity: high
@@ -8090,6 +8356,18 @@ implementation_defects:
         preserves an unrelated evente sentinel with matching columns, and covers retry-up/down and
         re-upgrade default reset. Independent production and regression source reviews pass.
 findings:
+  - id: DOC-SUBSCRIBER-DIRECTORY-REFERENCE
+    status: resolved
+    discovered_on: 2026-10-30
+    resolved_on: 2026-10-30
+    severity: low
+    owner: architecture documentation maintainers
+    title: Describe optional subscriber discovery without asserting an absent directory exists
+    evidence:
+      - scripts/genTypeormIdx.ts configures subscriber discovery and returns an empty inventory
+        when the source directory is absent; current generation reports zero subscribers.
+    resolution: Architecture now describes that optional contract and routes configuration to the
+      existing generator. No placeholder directory, generator change or diagnostic exception was added.
   - id: DESIGN-ACTIVITY-MAINTENANCE-FEEDBACK
     status: closed
     closed_on: 2026-10-20

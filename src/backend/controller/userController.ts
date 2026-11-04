@@ -43,7 +43,7 @@ import type {Entity, GuestLinkData, OverviewCollection, OverviewQuery, OverviewR
 import type {ArchivePresentation, ArchiveReference, ArchiveSnapshotEntry, LockedArchiveContext, PersonalVisibility} from '../../types/ArchiveTypes';
 import type {SessionLike} from '../../types/PermissionTypes';
 import {archiveKey, isHiddenInOverview} from '../modules/archive/policy';
-import {evaluateEntities, entityPermissionKey, isOwner} from '../modules/permissionEngine';
+import {evaluateEntities, entityPermissionKey, isCurrentOwner} from '../modules/permissionEngine';
 import type {components, operations} from '../../types/api/v1';
 import type {ApiResponsePreparer} from '../../types/ApiTransportTypes';
 
@@ -422,15 +422,16 @@ export async function readOverview(query: operations['getOverview']['parameters'
     if (query.eventId) navigation[`${prefix}event`] = query.eventId;
     const region = await getOverviewRegion(session, navigation);
     // All supported feature families use the same bounded card owner.
-    function projectCard(card: Entity): components['schemas']['OverviewCard'] {
-        return projectEntityCard(card, isOwner(session, card.ownerId), region.collection === 'owner');
+    async function projectCard(card: Entity): Promise<components['schemas']['OverviewCard']> {
+        const owner = await isCurrentOwner(session, card.ownerId, undefined, 'unmatched');
+        return projectEntityCard(card, owner, region.collection === 'owner');
     }
     return {collection: region.collection, region: region.region, q: region.q, type: region.type, availableTypes: region.availableTypes,
         page: region.page, childPage: region.childPage,
         eventId: region.eventId ?? null, pageSize: region.pageSize, totalEntities: region.totalEntities, hiddenEntities: region.hiddenEntities,
         regionEntities: region.regionEntities, matchingEntities: region.matchingEntities, totalCards: region.totalCards, totalChildren: region.totalChildren,
-        hasPrevious: Boolean(region.previousUrl), hasNext: Boolean(region.nextUrl), parent: region.parent ? projectCard(region.parent) : null,
-        items: region.items.map(projectCard)};
+        hasPrevious: Boolean(region.previousUrl), hasNext: Boolean(region.nextUrl), parent: region.parent ? await projectCard(region.parent) : null,
+        items: await Promise.all(region.items.map(projectCard))};
 }
 
 /**

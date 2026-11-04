@@ -198,7 +198,12 @@ export function generateUniqueId() {
 
 // This classifies the spelling for identity comparison; request admission owns
 // UUID validity. Do not impose version bits or reinterpret non-UUID/opaque text.
-const UUID_IDENTITY_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+// An explicit end guard has identical meaning in JavaScript and MariaDB PCRE;
+// PCRE's dollar anchor alone also accepts a position before a final newline.
+const UUID_IDENTITY_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\s\S])/iu;
+
+/** Share the existing UUID grammar with database candidate filtering without exposing a mutable RegExp. */
+export const UUID_IDENTITY_PATTERN = UUID_IDENTITY_SHAPE.source;
 
 /** Recognize application UUID identity spelling without coercing opaque text or imposing version bits. */
 export function isUuidIdentity(value: unknown): value is string {

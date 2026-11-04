@@ -76,10 +76,10 @@ export async function withInvoicePoolOperation<Result>(poolId: string,
     operation: (manager: EntityManager, pool: EventInvoicePool | null) => Promise<Result>,
     management?: InvoiceManagementContext): Promise<Result> {
     /** Apply fresh management scope only after the DBAL has retained its locks. */
-    async function operateLocked(manager: EntityManager, pool: EventInvoicePool | null): Promise<Result> {
+    async function operateLocked(manager: EntityManager, pool: EventInvoicePool | null, event?: Event | null): Promise<Result> {
         if (management) {
             if (!pool || !sameUuid(pool.eventId, management.eventId)) throw new ApiProblem('NOT_FOUND');
-            await requireInvoiceManagement(manager, management, await eventService.getEventById(management.eventId, manager));
+            await requireInvoiceManagement(manager, management, event ?? null);
         }
         return operation(manager, pool);
     }
@@ -95,12 +95,11 @@ export function withInvoiceManagementEvent<Result>(management: InvoiceManagement
 export async function withInvoiceManagementEvent<Result>(management: InvoiceManagementContext,
     operation?: (manager: EntityManager) => Promise<Result>): Promise<Result | void> {
     /** Event lookup and uncached authority remain on this transaction connection. */
-    async function operateLocked(manager: EntityManager): Promise<Result | void> {
-        const event = await eventService.lockEvent(manager, management.eventId);
+    async function operateLocked(manager: EntityManager, event: Event | null): Promise<Result | void> {
         await requireInvoiceManagement(manager, management, event);
         return operation?.(manager);
     }
-    return eventService.withEventTransaction(operateLocked);
+    return eventService.withEventTransaction(operateLocked, management.eventId);
 }
 
 /** Business checks execute inside the service-owned transaction, including after concurrent edits. */

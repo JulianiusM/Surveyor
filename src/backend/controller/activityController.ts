@@ -59,10 +59,11 @@ import {hasAccountProfile} from './userController';
 import {Request} from 'express';
 
 import type {EntityManager} from 'typeorm';
+import type {PermissionCleanupAdmission} from '../../types/PermissionStorageTypes';
 import {comparisonToken, entityTag, requireFieldComparison} from '../modules/api/transport';
 import {archiveEntity, getArchivePresentations, restoreEntity, setAutomaticArchival} from '../modules/entityArchival';
 import {
-    entityMethodPermission, entityPropertyPermission, buildPermBundle, evaluateSubject, isOwner,
+    entityMethodPermission, entityPropertyPermission, buildPermBundle, evaluateSubject, isOwner, isCurrentOwner,
     saveDefaultPermsFromBody,
 } from '../modules/permissionEngine';
 
@@ -88,6 +89,8 @@ import Joi from 'joi';
 import {ActivityPlan} from '../modules/database/entities/activity/ActivityPlan';
 import {ActivitySlot} from '../modules/database/entities/activity/ActivitySlot';
 import * as activityService from '../modules/database/services/ActivityService';
+import {assertAssociatedRootIdentity} from '../modules/database/services/EntityLifecycleService';
+import {assertUnambiguousProfileIdentities} from '../modules/database/services/UserService';
 import {deleteRootWithPermissionState} from '../modules/permissions/cleanup';
 import * as eventService from '../modules/database/services/EventService';
 
@@ -219,10 +222,15 @@ export async function createEntity(
 /**
  * Assemble the shared saved schedule and participant analysis. Versioned callers
  * may request presentation provenance; standard projections keep their
- * established fields and English fallbacks without additional reads or effects.
+ * established fields and English fallbacks. Consumed Event participant identities
+ * are qualified before grouping or self-assignment decisions, at this projection's
+ * existing nontransactional read boundary.
  */
 
 export async function fetchForView(plan: ActivityPlan, req: Request, includeNameProvenance = false, window?: CivilDateWindow) {
+    // This full projection consumes Event attendance and parent-dependent
+    // capabilities. Independent methods and duplication omit this proof.
+    await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id);
     // Load the same schedule and independent participant/configuration inputs for
     // both renderers; name provenance never changes authority or membership.
     const selected = window?.oversized ? window : undefined;
@@ -251,6 +259,11 @@ export async function fetchForView(plan: ActivityPlan, req: Request, includeName
         activityService.getParticipantRolesForPlan(plan.id, undefined, selected),
     ]);
     const textFields = await activityService.getActivityPlanTextFields(plan.id);
+
+    // Event-only participants may never enter the assignment/role source checks.
+    // Qualify their actual IDs before UUID grouping or current-actor matching so
+    // a different physical Profile cannot contribute attendance or capabilities.
+    await assertUnambiguousProfileIdentities(eventParticipants.map((participant) => participant.profileId));
 
     let empty = 0, open = 0;
 
@@ -430,6 +443,9 @@ export async function fetchForView(plan: ActivityPlan, req: Request, includeName
  * plus registrations in this plan's linked event, as in the detail projection.
  */
 export async function getScheduleExport(plan: ActivityPlan, requestedStart?: unknown) {
+    // The printed parent and participant counter must describe the actual saved
+    // relationship; missing/null parents retain the existing standalone fallback.
+    await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id);
     const window = civilDateWindow(plan.startDate, plan.endDate, settings.value.activityMaxDurationDays, requestedStart);
     // Select the same participant sources as the detail owner; the DBAL counts
     // their UUID union without loading names or a second participant roster.
@@ -456,9 +472,18 @@ async function fetchForDuplicate(plan: ActivityPlan, _session: Request['session'
  * Compose cleanup with the selected plan's existing persistence owner.
  */
 
-export async function deleteEntity(plan: ActivityPlan, _session: Request['session']) {
+export async function deleteEntity(plan: ActivityPlan, session: SessionLike, validateScope?: PermissionCleanupAdmission) {
     return deleteRootWithPermissionState({type: 'activity', id: plan.id},
-        function removeStoredPlan(manager) { return activityService.deleteActivityPlan(plan.id, manager); });
+        async function removeStoredPlan(manager, current) {
+            // Read the feature's own projection on this held source; the returned
+            // file reference is consumed only after the record transaction commits.
+            const stored = await requireActivityPlan(current.id, manager);
+            await activityService.deleteActivityPlan(current.id, manager);
+            return stored.headerImg ?? undefined;
+        }, undefined, async function admitCurrentPlan(manager, current) {
+            if (!await isCurrentOwner(session, current.ownerId, manager)) throw new ApiProblem('FORBIDDEN');
+            await validateScope?.(manager, current);
+        });
 }
 
 // ---------- API ----------
@@ -520,9 +545,11 @@ async function saveActivityProperties(planId: string, patch: ActivityPropertyPat
         // use the already locked plan and this same transaction manager.
         await applyActivityProperties(planId, plan, patch, manager);
         if (transport) {
-            // Prepare the already-known resulting representation before commit; no
-            // later projection or context admission can reject a successful write.
-            const saved = Object.assign(plan, patch);
+            // The held lock projection contains no Event. Read the actual domain
+            // result on this same manager so inherited archival state agrees with
+            // GET; any invalid consumed parent evidence still rolls back this write.
+            const saved = await requireActivityPlan(plan.id, manager);
+            await assertAssociatedRootIdentity('event', saved.eventId, saved.event?.id, manager);
             const result = activityMetadataProjection(saved, await activityPermissions(saved, transport.session, manager));
             transport.prepare?.(result);
             return result;
@@ -764,6 +791,7 @@ export async function readActivityPlan(id: string, session: SessionLike, _view?:
     }
     const currentEventUrl = await readAuthorizedEventUrl(plan.event, session);
     const metadata = activityMetadataProjection(plan, permissions);
+    const owner = await isCurrentOwner(session, plan.ownerId, undefined, 'unmatched');
     const data: components['schemas']['ActivityView'] = {
         entityType: 'activity', id, title: plan.title, description: plan.description ?? null,
         startDate: plan.startDate, endDate: plan.endDate, ...activityHeaderProjection(plan),
@@ -783,7 +811,7 @@ export async function readActivityPlan(id: string, session: SessionLike, _view?:
         capabilities: {editTitle: metadata.editableFields.includes('title'), editDescription: metadata.editableFields.includes('description'),
             editDates: metadata.editableFields.includes('startDate') || metadata.editableFields.includes('endDate'),
             addSlot: permissions.has('ITEM_ADD'), reorderSlots: permissions.has('ITEM_EDIT'),
-            manageSettings: Boolean(metadata.editableFields.length || permissions.any('MANAGE_PERMISSIONS', 'EDIT_META', 'DATA_DUPLICATE', 'DATA_EXPORT') || isOwner(session, plan.ownerId)),
+            manageSettings: Boolean(metadata.editableFields.length || permissions.any('MANAGE_PERMISSIONS', 'EDIT_META', 'DATA_DUPLICATE', 'DATA_EXPORT') || owner),
             // Role creation has a separate browser EDIT_META admission;
             // its unchanged server operation still requires MANAGE_ASSIGNMENTS.
             manageRequirements: permissions.has('MANAGE_REQUIREMENTS'), manageRecommendations: permissions.has('MANAGE_ASSIGNMENTS'),
@@ -791,7 +819,7 @@ export async function readActivityPlan(id: string, session: SessionLike, _view?:
             // The retained advanced destination is a root grant on linked plans;
             // empty schedules and unrelated item grants do not change its visibility.
             rulesWorkspace: Boolean(plan.eventId && permissions.any('MANAGE_REQUIREMENTS', 'MANAGE_ASSIGNMENTS')),
-            duplicate: Boolean(session.auth?.user && permissions.has('DATA_DUPLICATE')), remove: isOwner(session, plan.ownerId)},
+            duplicate: Boolean(session.auth?.user && permissions.has('DATA_DUPLICATE')), remove: owner},
     };
     return {data, etag: entityTag('activity-view', {profileId, data})};
 }
@@ -801,14 +829,15 @@ export async function createActivityPlan(body: components['schemas']['ActivityCr
     prepare?: ActivityCommandPreparation<components['schemas']['ActivityCreated']>, persisted?: ActivityCreationCompletion): Promise<components['schemas']['ActivityCreated']> {
     readActivityCreateContext(session);
     checkNewImage(file);
-    await authorizeEventLink(body.eventId, session);
+    const event = await authorizeEventLink(body.eventId, session);
     // Adapt only wire names and grouping; form parsing still owns date/time checks.
     const grouped: Record<string, unknown[]> = {};
     for (const slot of body.slots) {
         grouped[slot.day] ??= [];
         grouped[slot.day].push({...slot, pos: slot.position, position: undefined});
     }
-    const parsed = preprocessCreate({...body, slots: JSON.stringify(grouped), event_id: body.eventId ?? ''});
+    // Preserve the admitted Event's stored FK spelling through the existing parser.
+    const parsed = preprocessCreate({...body, slots: JSON.stringify(grouped), event_id: event?.id ?? ''});
     parsed.headerImg = file?.path;
     function prepareCreated(id: string): void { prepare?.({id}); }
     const id = await createEntity(requireApiProfileId(session), parsed, prepareCreated);
@@ -837,6 +866,8 @@ export async function readActivityDuplicate(id: string, session: SessionLike, ev
 /** Field-only baseline supports independently granted edits without granting the detail page. */
 export async function readActivityMetadata(id: string, session: SessionLike) {
     const plan = await requireActivityPlan(id);
+    // Metadata includes inherited archival state, unlike narrow method baselines.
+    await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id);
     const data = activityMetadataProjection(plan, await activityPermissions(plan, session));
     if (!data.editableFields.length) throw new ApiProblem('FORBIDDEN');
     return {data, etag: activityMetadataToken(plan, data, session)};
@@ -855,8 +886,11 @@ export async function readActivitySettings(id: string, session: SessionLike): Pr
     requireApiProfileId(session);
     const plan = await requireActivityPlan(id);
     const permissions = await activityPermissions(plan, session);
+    // Settings consume parent fields and inherited archival state only after
+    // resolving the feature's ordinary grant evidence.
+    await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id);
     const metadata = activityMetadataProjection(plan, permissions);
-    const owns = isOwner(session, plan.ownerId);
+    const owns = await isCurrentOwner(session, plan.ownerId, undefined, 'unmatched');
     if (!owns && !metadata.editableFields.length && !permissions.any('EDIT_META', 'MANAGE_PERMISSIONS', 'DATA_DUPLICATE', 'DATA_EXPORT')) throw new ApiProblem('FORBIDDEN');
     const property = await getEntityPropertyPresentation('activity', plan, session);
     const reference = {type: 'activity' as const, id};
@@ -982,14 +1016,14 @@ export async function setActivityAutomaticArchival(id: string, body: components[
 export async function deleteActivityPlan(id: string, session: SessionLike): Promise<void> {
     const plan = await requireActivityPlan(id);
     if (!isOwner(session, plan.ownerId)) throw new ApiProblem('FORBIDDEN');
-    await deleteEntity(plan, session as Request['session']);
-    if (plan.headerImg) removeImage(plan.headerImg);
+    const header = await deleteEntity(plan, session);
+    if (header) removeImage(header);
 }
 
 /** Independent slot-edit baseline includes only fields permitted by the existing method grants. */
 export async function readActivitySlotBaseline(id: string, slotId: string, session: SessionLike): Promise<components['schemas']['ActivitySlotBaseline']> {
-    const {slot, permissions} = await requireActivitySlot(id, slotId, session);
-    const configured = await activityService.getActivitySlotRoles(id);
+    const {plan, slot, permissions} = await requireActivitySlot(id, slotId, session);
+    const configured = await activityService.getActivitySlotRoles(plan.id);
     const values = activitySlotValues(slot, (configured[uuidKey(slot.id)] ?? []).map(role => role.id), permissions);
     if (!Object.keys(values).length) throw new ApiProblem('FORBIDDEN');
     return {values, editableFields: Object.keys(values) as components['schemas']['ActivitySlotBaseline']['editableFields'],
@@ -1146,13 +1180,13 @@ export async function readActivityRequirements(id: string, session: SessionLike,
     const oversized = isActivityOversized(currentPlan);
     // Oversized reads must not call the complete configuration loader or engine.
     // The selected SQL page retains every other saved row without reading it.
-    const storedPage = oversized ? await requirementService.getRequirementPage(id, section, page) : null;
+    const storedPage = oversized ? await requirementService.getRequirementPage(currentPlan.id, section, page) : null;
     const data = storedPage ? {...storedPage, plan: currentPlan, participants: [],
         capacitySummary: {availableSlots: 0, requiredSlots: 0, difference: 0, configurationComplete: false},
         calculationContext: {participants: [], assignedShiftCounts: {}, slots: []}, overrideTargets: []}
         : await getRequirements(id, true);
     const allRoles = storedPage ? [...storedPage.roleRequirements, ...storedPage.overrides].flatMap(row => row.role ? [row.role] : [])
-        : await activityService.getAllRoles(id);
+        : await activityService.getAllRoles(currentPlan.id);
     const plan = data.plan;
 
     // Select scalars from each persistence result before it crosses the versioned

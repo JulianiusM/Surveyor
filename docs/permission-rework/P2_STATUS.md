@@ -4,14 +4,39 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-04
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: rejected lifecycle ownership and prior acceptance withdrawn; corrected feature/DBAL ownership independently reviewed with 74 focused real-database cases passing
+verification-scope: exact preservation/mutation/source corrections freshly reviewed and verified; earlier faulty acceptance and historical tests retained at their subjects
 source-anchors: docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/PROFILE.md; docs/permission-rework/IMPLEMENTATION_PLAN.md; src/types/UtilTypes.d.ts; src/types/PermissionPolicyTypes.d.ts; src/backend/modules/lib/util.ts; src/backend/modules/permissions/catalogue.ts; src/backend/modules/database/services/PermissionStorageService.ts; src/backend/modules/database/entities/abstract/PermissionRecord.ts; src/backend/modules/database/entities/permissions/EntityPermissions.ts; src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts; src/backend/migrations/1793318400000-AddNormalizedPermissionStorage.ts; tests/unit/permission-policy-contracts.spec.ts; tests/integration/permission-storage.spec.ts; tests/integration/permission-storage-migration.spec.ts
 next-review: source-change-or-authorized-next-phase
 -->
 
-## Current correction: rejected responsibility mixing — 2026-10-30
+## Current correction and fresh verification — 2026-11-04
+
+The explicit fix-all instruction authorizes the required repairs identified in the critical review. Exact resource
+and tuple predicates, byte-preserving discovery, selected-header ambiguity refusal, binary UUID-case source reads
+and physical relationship validation are implemented at the existing storage/source owners and actual callers.
+Shared validation and the corrected P3 query contract are reviewed with them. Schema, tracking, FK lifetimes,
+R4/R6/R7 locks and future-phase boundaries are preserved. The [fresh maintenance review](IMPLEMENTATION_PLAN.md#current-correction-and-fresh-critical-review--2026-11-04)
+owns complete findings, source adoption, eight answers, independent/root review and evidence. The intermediate
+152/154-case database results and 127 database-free contracts retain their actual subjects. Later legacy,
+retained Root, Profile, physical-writer and private preference findings now have current source and adverse/positive
+evidence: storage rerun 73/73, current domain/finance/Activity 309/309 and the exact historical subsets recorded
+at the current review. Exact final wording and owned-fixture retirement are verified; this is no full current
+historical-matrix claim. Cursor progress retains raw physical HEX keys; common text comparison handles inherited
+UCS2 independently of connection encoding. Earlier faulty acceptance remains withdrawn.
+Installed data and later-phase consumers/conversion are not certified.
+
+## Earlier critical-review disposition — 2026-10-30
+
+The fresh nonauthor/root P0–P3 reassessment confirms a physical cleanup-scope preservation defect. The affected P2
+preservation/completion acceptance is withdrawn even though corrected lifecycle/feature/DBAL placement and the
+previous 74 tests retain their actual examined subjects. Existing R4/R6 decisions do not authorize broader
+destruction. The [maintenance review](IMPLEMENTATION_PLAN.md#f1--high-cleanup-can-delete-evidence-outside-the-selected-resource)
+owns the source, actual MariaDB 10.11.14 reproduction, correction boundary and verification needs; the central defect
+register records PERM-CLEANUP-EXACT-SCOPE once. No runtime correction or design exception is made by this review.
+
+## Earlier correction: rejected responsibility mixing — 2026-10-30
 
 The maintainer identifies concrete permission implementation in entity lifecycle DBAL as an unapproved policy
 violation. The source confirms it: five permission entity dependencies, a permission owner-table inventory,

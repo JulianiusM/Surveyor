@@ -9,6 +9,7 @@ import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import * as userController from '../../src/backend/controller/userController';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {User} from '../../src/backend/modules/database/entities/user/User';
+import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migration-helper';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
@@ -284,38 +285,74 @@ describe('atomic current-profile editing', () => {
 });
 
 describe('exact provider identity and bounded display provisioning', () => {
-    it('shares exact issuer/subject lookup across full and private projected callers', async () => {
-        const account = await registerLocalAccount('oidc-byte-exact');
-        const issuer = 'https://identity.example/CaseSensitive';
-        const subject = `CaseSensitiveSubject-${randomUUID()}`;
-        await userService.linkUserToOidc(account.id, issuer, subject);
-        const full = await userService.findOidcAccount(issuer, subject);
-        const projected = await userService.getUserByOidc(issuer, subject);
-        expect(full).toMatchObject({id: account.id, oidcIssuer: issuer, oidcSub: subject});
-        expect(full!.password).toEqual(expect.any(String));
-        expect(projected).toMatchObject({id: full!.id, name: full!.name, username: full!.username,
-            email: full!.email, isActive: full!.isActive});
-        // TypeORM constructs User class fields even when SQL did not select them.
-        // Undefined credentials must stay absent from the serialized private projection.
-        expect(projected!.password).toBeUndefined();
-        const serializedProjection = JSON.parse(JSON.stringify(projected)) as Record<string, unknown>;
-        expect(Object.keys(serializedProjection).sort()).toEqual(['email', 'id', 'isActive', 'name', 'profiles', 'username']);
-        expect(projected!.profiles.map(profile => profile.id)).toEqual(full!.profiles.map(profile => profile.id));
-        for (const [differentIssuer, differentSubject] of [
-            [issuer.toLowerCase(), subject], [issuer, subject.toLowerCase()], [issuer, subject + ' '],
-        ]) {
-            expect(await userService.findOidcAccount(differentIssuer, differentSubject)).toBeNull();
-            expect(await userService.getUserByOidc(differentIssuer, differentSubject)).toBeNull();
-        }
-        const configuration = vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value,
-            oidcLinkByEmail: false, oidcAllowEmailRebinding: false});
+    it.each([['utf8mb4', 'utf8mb4_general_ci'], ['ucs2', 'ucs2_general_ci']] as const)(
+        'shares exact issuer/subject lookup across full and private projected callers with %s storage', async (charset, collation) => {
+        const runner = AppDataSource.createQueryRunner();
+        await runner.connect();
+        const tableName = AppDataSource.getMetadata(User).tableName;
+        const table = (await runner.getTable(tableName))!;
+        const originals = await Promise.all(['oidc_issuer', 'oidc_sub'].map(async name => {
+            const physical = await getMigrationColumnStorage(runner, tableName, name);
+            if (!physical) throw new Error('Expected physical provider identity column');
+            const column = table.findColumnByName(name)!.clone();
+            column.charset = physical.characterSet ?? undefined;
+            column.collation = physical.collation ?? undefined;
+            return {name, column, physical};
+        }));
+        const changed: string[] = [];
         try {
-            const distinct = await findOrCreateUserFromOidc(issuer, {sub: subject.toLowerCase(),
-                preferred_username: `distinct-${randomUUID()}`, name: 'Distinct identity'});
-            expect(distinct.id).not.toBe(account.id);
-            expect(distinct.oidcSub).toBe(subject.toLowerCase());
-        } finally { configuration.mockRestore(); }
-    });
+            for (const {name, column} of originals) {
+                const encoded = column.clone();
+                encoded.charset = charset;
+                encoded.collation = collation;
+                await runner.changeColumn(table, column, encoded);
+                changed.push(name);
+                expect(await getMigrationColumnStorage(runner, tableName, name)).toMatchObject({characterSet: charset, collation});
+            }
+            const account = await registerLocalAccount('oidc-byte-exact');
+            const issuer = 'https://identity.example/CaseSensitive-café';
+            const subject = `CaseSensitiveSubject-café-${randomUUID()}`;
+            await userService.linkUserToOidc(account.id, issuer, subject);
+            const full = await userService.findOidcAccount(issuer, subject);
+            const projected = await userService.getUserByOidc(issuer, subject);
+            expect(full).toMatchObject({id: account.id, oidcIssuer: issuer, oidcSub: subject});
+            expect(full!.password).toEqual(expect.any(String));
+            expect(projected).toMatchObject({id: full!.id, name: full!.name, username: full!.username,
+                email: full!.email, isActive: full!.isActive});
+            // TypeORM constructs User class fields even when SQL did not select them.
+            // Undefined credentials must stay absent from the serialized private projection.
+            expect(projected!.password).toBeUndefined();
+            const serializedProjection = JSON.parse(JSON.stringify(projected)) as Record<string, unknown>;
+            expect(Object.keys(serializedProjection).sort()).toEqual(['email', 'id', 'isActive', 'name', 'profiles', 'username']);
+            expect(projected!.profiles.map(profile => profile.id)).toEqual(full!.profiles.map(profile => profile.id));
+            for (const [differentIssuer, differentSubject] of [
+                [issuer.toLowerCase(), subject], [issuer, subject.toLowerCase()],
+                [issuer + ' ', subject], [issuer, subject + ' '],
+                [issuer.replace('café', 'cafe'), subject], [issuer, subject.replace('café', 'cafe')],
+                [issuer.normalize('NFD'), subject], [issuer, subject.normalize('NFD')],
+            ]) {
+                expect(await userService.findOidcAccount(differentIssuer, differentSubject)).toBeNull();
+                expect(await userService.getUserByOidc(differentIssuer, differentSubject)).toBeNull();
+            }
+            const configuration = vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value,
+                oidcLinkByEmail: false, oidcAllowEmailRebinding: false});
+            try {
+                const distinct = await findOrCreateUserFromOidc(issuer, {sub: subject.toLowerCase(),
+                    preferred_username: `distinct-${randomUUID()}`, name: 'Distinct identity'});
+                expect(distinct.id).not.toBe(account.id);
+                expect(distinct.oidcSub).toBe(subject.toLowerCase());
+            } finally { configuration.mockRestore(); }
+        } finally {
+            try {
+                for (const {name, column, physical} of originals.reverse()) {
+                    if (changed.includes(name)) {
+                        await runner.changeColumn(tableName, name, column);
+                        expect(await getMigrationColumnStorage(runner, tableName, name)).toEqual(physical);
+                    }
+                }
+            } finally { await runner.release(); }
+        }
+    }, 60_000);
 
     it('projects a new provider display once and never changes an existing exact account name', async () => {
         const configuration = vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value,

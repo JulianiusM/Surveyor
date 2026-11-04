@@ -19,6 +19,7 @@ import type {
     RecommendationGenerationOutcome, RecommendationOperation, RecommendationStatus,
     ActivityRecommendationOperationInput, RecommendationWarningPreview, AssignmentWarning,
     AssignmentWarningPreview, RecommendationInput, RecommendationWarningResult,
+    SlotAssignmentMap,
 } from '../../../types/ActivityTypes';
 import type {ActivityCommandPreparation} from '../../../types/ActivityV1Types';
 import {generateAndSaveRecommendations, queueAutoGenerateRecommendations, toRecommendationInput, normalizeRecommendationForPersistence, saveReviewedRecommendations, recommendationContext, applyActivityRecommendationOperations, requireRequirementConfiguration, requireRecommendationContext, buildParticipantAttendanceMap, buildLinkedPlanContext, projectActivityAssignees, isActivityOversized} from './autoAssignment';
@@ -33,6 +34,8 @@ import {ActivityAssignmentRecommendation} from '../database/entities/activity/Ac
 import {ActivityPlan} from '../database/entities/activity/ActivityPlan';
 import * as recommendationService from '../database/services/ActivityRecommendationService';
 import * as activityService from '../database/services/ActivityService';
+import {assertAssociatedRootIdentity} from '../database/services/EntityLifecycleService';
+import {assertUnambiguousProfileIdentities} from '../database/services/UserService';
 import * as eventService from '../database/services/EventService';
 import {APIError} from '../lib/errors';
 import type {SessionLike, PermBundle} from '../../../types/PermissionTypes';
@@ -40,7 +43,7 @@ import {Request} from 'express';
 import crypto from 'node:crypto';
 import {
     buildRecommendationWarnings, collectAssignmentWarnings, toAssignmentCandidate,
-    normalizeRecommendationInput, recommendationInputKey,
+    normalizeRecommendationInput, recommendationInputKey, requireRecommendationWarningTargets,
 } from './availability';
 import {evaluateEntities, entityPermissionKey} from '../permissionEngine';
 
@@ -221,68 +224,87 @@ function shouldRegenerateRecommendationsAfterApply(plan: ActivityPlan): boolean 
     return !Number.isNaN(deadline.getTime()) && deadline.getTime() <= Date.now();
 }
 
+/** Classify existing workspace maintenance without persisting before consumed identity evidence is checked. */
+function classifyWorkspaceMaintenance(recommendations: ActivityAssignmentRecommendation[], assignees: SlotAssignmentMap, enabled: boolean) {
+    const fulfilledIds: string[] = [];
+    const obsoletePendingIds: string[] = [];
+    const obsoleteApprovedIds: string[] = [];
+    if (!enabled) return {fulfilledIds, obsoletePendingIds, obsoleteApprovedIds};
+    // Preserve the original status/pair rules and annotate only these loaded
+    // presentation rows. The caller still owns the original three DBAL batches.
+    for (const recommendation of recommendations) {
+        if (!['PENDING', 'APPROVED'].includes(recommendation.status)) continue;
+        const operation = recommendation.operation ?? 'ASSIGN';
+        const hasTarget = (assignees[uuidKey(recommendation.item.id)] ?? [])
+            .some(assignee => sameUuid(assignee.profileId, recommendation.profile.id));
+        const sourceSlotId = operation === 'REASSIGN'
+            ? recommendation.sourceItem?.id
+            : operation === 'UNASSIGN' ? recommendation.item.id : undefined;
+        const hasSource = sourceSlotId
+            ? (assignees[uuidKey(sourceSlotId)] ?? []).some(assignee => sameUuid(assignee.profileId, recommendation.profile.id)) : false;
+        const fulfilled = (operation === 'ASSIGN' && hasTarget)
+            || (operation === 'REASSIGN' && hasTarget && !hasSource)
+            || (operation === 'UNASSIGN' && !hasSource);
+        if (fulfilled) {
+            fulfilledIds.push(recommendation.id);
+            recommendation.status = 'APPLIED';
+        } else if (operation === 'REASSIGN' && (!hasSource || hasTarget)) {
+            if (recommendation.status === 'PENDING') obsoletePendingIds.push(recommendation.id);
+            else {
+                obsoleteApprovedIds.push(recommendation.id);
+                recommendation.status = 'REJECTED';
+            }
+        }
+    }
+    return {fulfilledIds, obsoletePendingIds, obsoleteApprovedIds};
+}
+
 /** Workspace entry maintains saved proposals; the versioned recovery read
  * explicitly disables those effects while sharing the same safe presentation inputs.
  * Optional name provenance belongs only to versioned presentation, not standard JSON. */
 export async function getRecommendations(planId: string, session?: SessionLike, maintain = true, includeNameProvenance = false) {
     // Both entry and recovery use existing feature reads rather than a second domain model.
-    const [plan, requirementConfig, initialRecommendations, slots, assignments, assignees] = await Promise.all([
-        activityService.getActivityPlanById(planId),
-        requireRequirementConfiguration(planId, undefined, false),
-        recommendationService.getRecommendations(planId),
-        activityService.getActivitySlotsFlat(planId),
-        activityService.getParticipantAssignmentsWithSlots(planId),
-        activityService.getActivitySlotAssigneeRows(planId).then(projectActivityAssignees),
-    ]);
-
+    const plan = await activityService.getActivityPlanById(planId);
     if (!plan) {
         throw new APIError('Activity plan not found', {planId}, 404);
     }
-
-    const fulfilledIds: string[] = [];
-    const obsoletePendingIds: string[] = [];
-    const obsoleteApprovedIds: string[] = [];
-    // Only deliberate workspace entry performs fulfilled/obsolete-row maintenance.
-    if (maintain) {
-        for (const recommendation of initialRecommendations) {
-            if (!["PENDING", "APPROVED"].includes(recommendation.status)) continue;
-            const operation = recommendation.operation ?? "ASSIGN";
-            const hasTarget = (assignees[uuidKey(recommendation.item.id)] ?? [])
-                .some((assignee) => sameUuid(assignee.profileId, recommendation.profile.id));
-            const sourceSlotId = operation === "REASSIGN"
-                ? recommendation.sourceItem?.id
-                : operation === "UNASSIGN"
-                    ? recommendation.item.id
-                    : undefined;
-            const hasSource = sourceSlotId
-                ? (assignees[uuidKey(sourceSlotId)] ?? []).some((assignee) => sameUuid(assignee.profileId, recommendation.profile.id))
-                : false;
-            const fulfilled = (operation === "ASSIGN" && hasTarget)
-                || (operation === "REASSIGN" && hasTarget && !hasSource)
-                || (operation === "UNASSIGN" && !hasSource);
-            if (fulfilled) {
-                fulfilledIds.push(recommendation.id);
-                recommendation.status = "APPLIED";
-            } else if (operation === "REASSIGN" && (!hasSource || hasTarget)) {
-                if (recommendation.status === "PENDING") obsoletePendingIds.push(recommendation.id);
-                else {
-                    obsoleteApprovedIds.push(recommendation.id);
-                    recommendation.status = "REJECTED";
-                }
-            }
-        }
-        await Promise.all([
-            recommendationService.markRecommendationsApplied(planId, fulfilledIds),
-            recommendationService.deleteRecommendations(planId, obsoletePendingIds),
-            recommendationService.markRecommendationsRejected(planId, obsoleteApprovedIds),
-        ]);
-    }
+    // The eventual attendance projection requires a complete parent identity.
+    // Prove it before workspace maintenance can persist any recommendation changes.
+    await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id);
+    // Resolve the source first so every FK read uses its retained physical key.
+    const [requirementConfig, initialRecommendations, slots, assignments, assignees] = await Promise.all([
+        requireRequirementConfiguration(plan.id, undefined, false),
+        recommendationService.getRecommendations(plan.id),
+        activityService.getActivitySlotsFlat(plan.id),
+        activityService.getParticipantAssignmentsWithSlots(plan.id),
+        activityService.getActivitySlotAssigneeRows(plan.id).then(projectActivityAssignees),
+    ]);
+    // Reuse this existing roster read before any maintenance can write: the
+    // eventual attendance/name indexes consume these same Profile identities.
+    // This remains the original nontransactional workflow, not an atomic snapshot.
+    const eventParticipants = plan.event ? await eventService.getEventParticipantRows(plan.event.id).then(projectEventParticipants) : [];
+    const maintenance = classifyWorkspaceMaintenance(initialRecommendations, assignees, maintain);
     const recommendations = initialRecommendations.filter(
-        (recommendation) => !obsoletePendingIds.includes(recommendation.id),
+        (recommendation) => !maintenance.obsoletePendingIds.includes(recommendation.id),
     );
     const visibleRecommendations = recommendations.filter(
         (recommendation) => !recommendation.hidden && recommendation.status !== "APPLIED",
     );
+    // Qualify only post-maintenance warning/attendance inputs. A linked Event's
+    // unused applied/hidden/rejected history cannot become an availability gate.
+    await assertUnambiguousProfileIdentities([
+        ...eventParticipants.map(row => row.profileId), ...Object.values(assignees).flat().map(row => row.profileId),
+        ...visibleRecommendations.filter(row => !plan.eventId || ['PENDING', 'APPROVED'].includes(row.status)).map(row => row.profileId),
+    ]);
+    // The original batches remain together, after source proof and before job
+    // admission/warnings. Classification changes no database state on rejection.
+    if (maintain) {
+        await Promise.all([
+            recommendationService.markRecommendationsApplied(plan.id, maintenance.fulfilledIds),
+            recommendationService.deleteRecommendations(plan.id, maintenance.obsoletePendingIds),
+            recommendationService.markRecommendationsRejected(plan.id, maintenance.obsoleteApprovedIds),
+        ]);
+    }
     let autoGenerationJob;
 
     // If the binding deadline passed and no recommendations exist, seed them automatically
@@ -302,7 +324,6 @@ export async function getRecommendations(planId: string, session?: SessionLike, 
     }));
 
     const warnings = await collectRecommendationWarnings(planId, normalized, false);
-    const eventParticipants = plan.event ? await eventService.getEventParticipantRows(plan.event.id).then(projectEventParticipants) : [];
     const attendance = await buildParticipantAttendanceMap(
         plan,
         requirementConfig.overrides,
@@ -374,7 +395,7 @@ export async function updateRecommendations(planId: string, body: any, session?:
     const plan = await activityService.getActivityPlanById(planId);
     if (!plan) throw new APIError('Activity plan not found', {planId}, 404);
     const submitted = preprocessRecommendationUpdate(body).recommendations;
-    const existingRecommendations = await recommendationService.getRecommendations(planId);
+    const existingRecommendations = await recommendationService.getRecommendations(plan.id);
     const recommendations = reconcileSubmittedRecommendations(existingRecommendations, submitted);
     await validateRecommendationTargets(planId, recommendations, true);
     await saveReviewedRecommendations(
@@ -390,9 +411,11 @@ export async function updateRecommendations(planId: string, body: any, session?:
  * Resolve owned identity, assignment-detail provenance and review states once for preview and application.
  * New manual rows remain valid without granting unknown client IDs authority over saved rows.
  */
-async function loadRecommendationReview(planId: string, body: any, manager: EntityManager) {
+async function loadRecommendationReview(planId: string, body: any, manager: EntityManager, heldPlan?: ActivityPlan) {
     // Use either the submitted review or current saved rows, then validate and normalize within the supplied snapshot.
-    const existing = await recommendationService.getRecommendations(planId, manager);
+    const plan = heldPlan ?? await activityService.getActivityPlanById(planId, manager);
+    if (!plan) throw new APIError('Activity plan not found', {planId}, 404);
+    const existing = await recommendationService.getRecommendations(plan.id, manager);
     const reviewed = body?.recommendations !== undefined
         ? reconcileSubmittedRecommendations(existing, preprocessRecommendationUpdate(body).recommendations)
         : existing.map(recommendation => toRecommendationInput(recommendation));
@@ -494,12 +517,12 @@ export async function applyRecommendations(planId: string, body?: any, session?:
     async function applyReviewed(manager: EntityManager) {
         // Lock and recheck plan context before calculating the final applicable set or persisting review state.
         const plan = await requireRecommendationContext(manager, planId);
-        const {existing, reviewed} = await loadRecommendationReview(planId, body, manager);
+        const {existing, reviewed} = await loadRecommendationReview(planId, body, manager, plan);
         const prepared = await prepareRecommendationApplication(planId, reviewed, manager);
         requireOverlapConfirmation(prepared.overlapConfirmation, body?.overlapConfirmation);
         // Review replacement and assignment changes occur only after the final collision acknowledgement passes.
         if (body?.recommendations !== undefined) {
-            await recommendationService.replaceRecommendations(planId, preserveRecommendationHistory(existing, reviewed), manager);
+            await recommendationService.replaceRecommendations(plan.id, preserveRecommendationHistory(existing, reviewed), manager);
         }
         const operations: ActivityRecommendationOperationInput[] = [];
         const appliedKeys = new Set<string>();
@@ -510,14 +533,14 @@ export async function applyRecommendations(planId: string, body?: any, session?:
         }
         await applyActivityRecommendationOperations(planId, operations, recommendationContext(plan), manager);
         // Mark only the persisted rows actually applied in this same transaction before projecting safe warnings.
-        const persisted = await recommendationService.getRecommendations(planId, manager);
+        const persisted = await recommendationService.getRecommendations(plan.id, manager);
         const appliedIds: string[] = [];
         for (const recommendation of persisted) {
             if (recommendation.status === 'APPROVED' && appliedKeys.has(recommendationInputKey(toRecommendationInput(recommendation)))) {
                 appliedIds.push(recommendation.id);
             }
         }
-        await recommendationService.markRecommendationsApplied(planId, appliedIds, manager);
+        await recommendationService.markRecommendationsApplied(plan.id, appliedIds, manager);
         const summary: RecommendationApplicationSummary = {
             message: 'Applied ' + operations.length + ' recommendation' + (operations.length === 1 ? '' : 's'),
             applied: operations.length, skipped: prepared.skipped,
@@ -525,7 +548,7 @@ export async function applyRecommendations(planId: string, body?: any, session?:
         // The existing command preparation callback projects every complete receipt
         // before commit. Any validation/serialization failure rolls back the writes.
         prepare?.(summary);
-        return {regenerate: summary.applied > 0 && shouldRegenerateRecommendationsAfterApply(plan), summary};
+        return {regenerate: summary.applied > 0 && shouldRegenerateRecommendationsAfterApply(plan), summary, physicalPlanId: plan.id};
     }
     const result = await activityService.withActivityTransaction(applyReviewed);
     let generationOutcome: RecommendationGenerationOutcome = 'not-required';
@@ -533,7 +556,7 @@ export async function applyRecommendations(planId: string, body?: any, session?:
         try {
             // Generation retains its own snapshots, freshness guards and transaction.
             // It never replays the assignment operation whose commit already finished.
-            const history = await recommendationService.getRecommendations(planId);
+            const history = await recommendationService.getRecommendations(result.physicalPlanId);
             await generateAndSaveRecommendations(planId, history);
             generationOutcome = 'complete';
         } catch (error) {
@@ -619,7 +642,7 @@ export async function presentRecommendationWarnings(
 ): Promise<RecommendationWarningResult[]> {
     // Determine which sibling plans may disclose their details before projecting any warning content.
     const plan = await activityService.getActivityPlanById(planId, manager);
-    const siblings = plan?.eventId ? await activityService.getLinkedActivityPlans(plan.eventId, planId, manager) : [];
+    const siblings = plan?.eventId ? await activityService.getLinkedActivityPlans(plan.eventId, plan.id, manager) : [];
     const visible = new Set<string>();
     if (session) {
         const descriptors = siblings.map((sibling) => ({
@@ -668,12 +691,21 @@ export async function collectRecommendationWarnings(
             || recommendation.status === "PENDING"
             || recommendation.status === "APPROVED",
     );
-    const [plan, requirementConfig, slots, existingAssignments] = await Promise.all([
-        activityService.getActivityPlanById(planId, manager),
-        requireRequirementConfiguration(planId, manager, false),
-        activityService.getActivitySlotsFlat(planId, manager),
-        activityService.getParticipantAssignmentsWithSlots(planId, manager),
+    const plan = await activityService.getActivityPlanById(planId, manager);
+    if (!plan) throw new APIError('Activity plan not found', {planId}, 404);
+    // This warning projection consumes the Event roster on this same snapshot.
+    await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id, manager);
+    const [requirementConfig, slots, existingAssignments] = await Promise.all([
+        requireRequirementConfiguration(plan.id, manager, false),
+        activityService.getActivitySlotsFlat(plan.id, manager),
+        activityService.getParticipantAssignmentsWithSlots(plan.id, manager),
     ]);
+
+    // Preserve the warning engine's structural target outcome before qualifying
+    // participant groups. Normal mutation-target validation already proves these
+    // same active Profile inputs on this manager.
+    const slotsById = requireRecommendationWarningTargets(slots, activeRecommendations);
+    if (!validateTargets) await assertUnambiguousProfileIdentities(activeRecommendations.map(row => row.profileId), manager);
 
     const slotCapacities: Record<string, number> = {};
     if (plan && !plan.allowOverfillAfterFull) {
@@ -711,9 +743,10 @@ export async function collectRecommendationWarnings(
     const linkedAssignments = plan ? (await buildLinkedPlanContext(plan, manager)).commitments : {};
     // Unselected local proposals reserve their targets for diagnostics, but never release
     // their sources or consume ordinary capacity in the batch that is actually being applied.
-    const slotsById = indexByUuid(slots, (slot) => slot.id);
-    for (const proposal of otherProposals) {
-        if (!['PENDING', 'APPROVED'].includes(proposal.status ?? 'PENDING') || proposal.operation === 'UNASSIGN') continue;
+    const reservedProposals = otherProposals.filter(row => ['PENDING', 'APPROVED'].includes(row.status ?? 'PENDING')
+        && row.operation !== 'UNASSIGN' && slotsById.has(uuidKey(row.itemId)));
+    await assertUnambiguousProfileIdentities(reservedProposals.map(row => row.profileId), manager);
+    for (const proposal of reservedProposals) {
         const slot = slotsById.get(uuidKey(proposal.itemId));
         if (!slot) continue;
         const key = toParticipantKey({profileId: proposal.profileId ? uuidKey(proposal.profileId) : proposal.profileId});
@@ -763,14 +796,14 @@ export async function validateRecommendationTargets(planId: string, recommendati
     sourceItemId?: string | null;
 }[], validateAssignmentState = false, manager?: EntityManager) {
     // Read only this plan's current activities and commitments through the DBAL.
-    const [plan, slots, assignees] = await Promise.all([
-        activityService.getActivityPlanById(planId, manager),
-        activityService.getActivitySlotsFlat(planId, manager),
-        activityService.getActivitySlotAssigneeRows(planId, manager).then(projectActivityAssignees),
-    ]);
+    const plan = await activityService.getActivityPlanById(planId, manager);
     if (!plan) {
         throw new APIError('Activity plan not found', {planId}, 404);
     }
+    const [slots, assignees] = await Promise.all([
+        activityService.getActivitySlotsFlat(plan.id, manager),
+        activityService.getActivitySlotAssigneeRows(plan.id, manager).then(projectActivityAssignees),
+    ]);
 
     const allowedSlotIds = new Set(slots.map((slot) => uuidKey(slot.id)));
     const invalidSlot = recommendations.find((recommendation) => !allowedSlotIds.has(uuidKey(recommendation.itemId)));
@@ -783,6 +816,10 @@ export async function validateRecommendationTargets(planId: string, recommendati
     if (invalidSourceSlot) {
         throw new APIError('Recommendation source slot does not belong to this activity plan', invalidSourceSlot, 400, {cause: 'ACTIVITY_RECOMMENDATION_TARGET_INVALID'});
     }
+    // Only live submitted intents enter Profile pair/source/eligibility tests.
+    // Applied or rejected history and unrelated roster namespaces stay inert.
+    const activeProfileInputs = recommendations.filter(row => !['APPLIED', 'REJECTED'].includes(row.status ?? 'PENDING'));
+    await assertUnambiguousProfileIdentities(activeProfileInputs.map(row => row.profileId), manager);
 
     // Applying a batch additionally requires consistent source/target pairs;
     // history rows already applied or rejected are not pending assignment intents.
@@ -843,6 +880,7 @@ export async function validateRecommendationTargets(planId: string, recommendati
 
     // Linked-event membership constrains new recommendations. Existing assignees
     // remain eligible only through the plan's explicit external-assignee setting.
+    await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id, manager);
     if (!plan.event?.id) return;
 
     const eventParticipants = await eventService.getEventParticipantRows(plan.event.id, manager).then(projectEventParticipants);

@@ -4,14 +4,930 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-04
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: rejected lifecycle responsibility mixing corrected at actual feature/DBAL owners; fresh source/caller review and 74 focused database cases pass; prior acceptance remains withdrawn
+verification-scope: corrected P0-P3 responsibilities with fresh nonauthor/root review and real-database evidence; earlier failed acceptance preserved as history
 source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/CALLER_INVENTORY.md; docs/permission-rework/DOMAIN_OPERATIONS.md; docs/permission-rework/CONVERSION_BASELINE.md
 next-review: explicit-maintainer-resumption-or-new-concept-evidence
 -->
 
-## Current status and governing correction
+## Current correction and fresh critical review — 2026-11-04
+
+**Corrected P0–P3 source and the fresh review are complete at the bounded scope recorded here.** This section is the current review;
+the intermediate correction assessment and its positive answers below remain withdrawn historical evidence.
+The interruption did not grant authority or turn unfinished work into completion. Both policies, selected
+profiles, current worktree, handover and caller-held receipt were reconciled on resumption. Returned context
+warnings were retained. The visible instruction to fix all encountered issues governs the necessary repairs;
+recorded older approvals remain narrow and their original conversational archive is unavailable.
+
+**Historical acceptance withdrawal before the corrections below, 2026-11-04:** nonauthor caller review found six List operations passing
+the URL spelling after resolving a physical Root, ordinary child/assignment FK predicates accepting CI aliases,
+and full Activity/List parent projections trusting broad relation joins. It also found an unqualified Event-case
+fallback able to borrow a binary companion's registration. The affected adoption and phase-completeness answers
+were withdrawn; the current correction evidence is recorded below. Corrections preserve parent-independent baselines, header cleanup and duplication inputs;
+only an actually consumed parent projection may require its scoped identity proof. Existing Event membership owns
+its separate source check. No new parent-existence gate, lock family, Session rule or membership model is authorized.
+
+**Completed caller follow-through, 2026-11-04:** the matching Activity context, recommendation and requirement owners now
+scope raw Root FKs and already-loaded role/slot/Profile references. The additional selected-actor and allocation
+namespace correction has actual adverse/positive evidence: legacy raw-exact actor rows remain usable, case fallback needs the
+same-manager ID-only proof, and only actual UUID-index inputs receive scoped ambiguity refusal. This is separate
+from P3's complete logical-recipient requirement and introduces no global Session gate. Equivalent real assembly
+coverage replaces one mocked DBAL/fake-manager unit case; pure warning, normalization and fingerprint tests
+remain at their unit owner. Overview title/representative joins retain physical candidates and logical guards;
+actual plans and remaining scans are reported below. No schema, cache, lock or query-stage authority was added.
+Current complete-owner source reviews found no blocking defect. Final wording and fixture retirement were separately
+verified; these bounded results do not certify an installed distribution or later phase.
+
+### Scope, ownership and complete adoption
+
+The original five findings are corrected through their actual owners: exact maintenance scope and raw physical
+discovery cursors; candidate-scoped integrity and private relational authorization; immutable captured inputs and
+namespaced bindings; shared pair/target validation; and logical feature contracts with SQL layout, aliases and
+partitioning private to DBAL. The source/evaluator/query APIs remain dormant P3. Live masks, operation admission,
+claim application, UI adoption and installed conversion retain their separate phase boundaries.
+
+The later caller review expanded the evidence beyond those initial findings:
+
+- Legacy ACL/default reads, caches, rosters, selected mutations and discovery use exact kinds, conditional UUID
+  case identity and exact opaque/numeric IDs. Raw Profile FKs are checked instead of trusting a joined Profile.
+  Logical duplicates and physical unique-key collisions are refused without choosing a survivor. Native bulk
+  default writes preserve omitted audiences and real zero, including an old RR snapshot/concurrent-insert case.
+  The unused internal `upsertAdmin` export and its sole obsolete test were retired after complete caller search;
+  actual commands still use their established add/update/remove/default owners.
+- Legacy CHAR padding is decoded only at its known storage boundary. Request text, Profile/provider identity,
+  capabilities and arbitrary VARCHAR values are not trimmed. Missing actors cannot acquire grants through a
+  retained empty Profile, owner or registration FK. Managed ACL discovery now uses the same UUID-versus-opaque
+  rule as direct reads; candidate-only discovery deliberately remains broader until authoritative evaluation.
+- D03 remains actual Event registration. Legacy Event membership still independently accepts registration or
+  actual Event ownership. Local overview membership retains Activity/Packing assignments, Driver offered rides
+  or passenger assignments, and Survey responses of any value. Their existing factories share exact raw
+  Profile/Root identity expressions; no common participant registry or replacement audience model was invented.
+- Retained binary text Root keys are resolved to minimal physical IDs at existing RC discovery stages or before
+  a fresh default-RR ACL transaction checks out its connection. Current PK reads retain those rows; a lost prepared
+  key refuses before mutation. Actual parent-before-Root order, R7 Session/owner/Profile stages and active
+  Packing/Drivers child-only managers are preserved. No late Event lock, scan-lock resolver, secondary pooled
+  lookup, isolation switch, automatic retry or new lock family was introduced.
+- Current DBAL readers consume an existing admitted Root binding or a caller-prepared physical key and return
+  canonical logical facts. They do not promise to discover an unknown text spelling through an arbitrary old RR
+  snapshot. This mechanical source-key precondition is documented on the actual APIs. High-level logical callers
+  resolve keys at their owning entry; the pinned-RR regressions still observe newly committed current facts.
+- All five creation owners refuse an existing logical Root and use native INSERT rather than overwrite-on-save.
+  Current creators emit canonical UUIDs; explicit UUID inputs are canonicalized and existing IDs never rekeyed.
+  The plain retained-key check and native PK constraint independently prevent retained companions and concurrent
+  canonical overwrite. Activity's already-native INSERT remains its first transactional persistence: its check
+  occurs before BEGIN. No generation retry was added. Event metadata cannot override its generated ID or owner.
+- Actual Event, List, Activity, Survey, Finance, archival, linkage, header/default/administrator and creation
+  callbacks use the held physical Root/parent key for persistence. Activity recommendation/assignment/analysis
+  reads use the loaded plan's physical FK while logical job, comparison and cache keys stay unchanged. These are
+  adoption fixes, not changes to recommendation algorithms, roles, commit finality or business admission.
+- Orphan cleanup preserves live binary spellings under its original canonical creation fence. A typed identity
+  refusal rolls back that one reference, counts preservation and continues; operational DB failures remain errors.
+  Managed deletion refuses ambiguous Roots and physically linked malformed child FKs before destructive work.
+  Tests prove the underlying native FK cascade inside a rolled-back transaction and then prove feature refusal.
+  A genuinely moved-away child keeps its existing preservation behavior.
+- Private visibility membership consumes the held physical Root, while preference keys retain their original
+  logical identity. Exact preference tuples, physical collision refusal and actual placement are checked through
+  their existing owner. Duplicate logical preferences contributing to collection counts refuse before pagination;
+  other actors and preferences without membership do not become global blockers.
+- The actual overview query retains UTF8 text through native UUID/text representative expressions, exact opaque
+  grouping and cross-encoding joins. A real fixture counted an opaque Root but returned its representative ID as
+  NULL; ASCII intermediates also could not preserve Unicode opaque keys. Shared identity expressions now own the
+  repair through display hydration, selected-parent reads and child counts. This repairs internal stored-Root
+  discovery without changing UUID-shaped HTTP contracts. Wider intermediate text is a performance consideration.
+- Existing registration owners retain first-record updating, latest-own reading, all-history cancellation, raw
+  counts and complete financial inputs. Exact raw Event/Profile comparisons reach matching history, numeric
+  mutations, roster, deadline links, pool discovery and default enrollment. Hydrated contact identities must match
+  their raw FKs. Opaque token lookup retains indexed candidates plus exact bytes, without changing usage or expiry.
+- Permanent deletion qualifies the held current owner before cleanup, deletes the held physical key and checks
+  that the same row is gone before commit. Current header paths leave the owning transaction for postcommit file
+  cleanup. Missing managed Roots are idempotent; orphan-only cleanup remains the worker's responsibility. Event
+  children reuse current host admission; Packing performs ordinary parent reads on its held child-only manager,
+  adding no late Event lock or promise to serialize later grant revocation.
+- One pure text-expression owner handles common UTF8 logical bytes, native UUID indexed equality and retained
+  text case identity. Physical HEX cursors remain separate. UserService's two existing exact OIDC guards adopt
+  only this encoding repair. The shared UUID grammar uses a strict end guard so JavaScript and MariaDB PCRE agree;
+  the newline mismatch is a computed/bound-expression finding, not a reachable 37-character Root fixture.
+- Complete Profile discovery now includes arbitrary mixed spellings even after a canonical hit, through the
+  existing bounded facts owner at its original read stage. A shared ID-only query qualifies case-different owner,
+  retraction and selected-write references without introducing User/Guest eligibility, another lock or a Session
+  check. P3 rejects ambiguous logical recipients before source resolution, including protected-owner shortcuts;
+  SQL applies this only to actual candidates and empty scopes stay complete.
+- Legacy registration/owner, ACL, local participation and preference readers preserve exact physical matches
+  while qualifying their newly introduced UUID-case fallback against one physical Profile. A real binary fixture
+  with different Users controlling uppercase and mixed-case Profiles disproved the unqualified fallback. Broad
+  collision inspection remains broad; selected grant/preference writes prove identity before changing a peer row.
+  These are snapshot/read-time checks, not a new serialized Profile namespace or proof of current Session control.
+- Existing Event/Finance/ACL contact projections share an already-loaded Guest-reference guard as well as the
+  raw Profile guard. It preserves null/omitted relations, retained recorder names and numeric User ownership,
+  with no new lookup or owner rule. The static identity check does not claim complete authentication conformance.
+- Live Root/item owner masks and owner-only fields/controls qualify case-different references through the
+  existing same-manager ID-only Profile owner. Raw exact and unique-case ownership retain full masks; an ambiguous
+  fallback contributes no owner grant while independent exact grants remain usable. Batch evaluation forwards
+  the supplied manager for the added proof. The five held deletion checks retain their typed-refusal default.
+- Activity proves only actual consumed UUID grouping inputs: Event attendance, active recommendation targets,
+  actual in-range sibling reservations, warning proposals and requested generated output. Inert/out-of-range
+  history does not become a global blocker. Full view also proves Event-only participants before actor matching.
+  List self markers use the same qualified fact on their existing snapshot rather than grouping a peer as self.
+- Native Activity assignment/recommendation/requirement writes bind complete Profile sets to actual physical keys
+  before their first dependent mutation. Shared preparation preserves exact raw references, IDs, pairing, review,
+  tracking and transaction order; a later bad batch entry cannot erase history. A CI-only false FK occupant refuses,
+  whereas genuine absence retains its native diagnostic. Preparation does not lock or serialize a Profile namespace.
+- Requirement retention reads raw saved configuration instead of its canonical calculation projection. Unchanged
+  or omitted inert overrides retain their original Profile FK; actual registered IDs are qualified before the
+  omission/admission index. No new eligibility rule is imposed on unrelated inert overrides.
+
+IDs, numeric policy namespaces, creator attribution, tracking, schema, FK actions, original migration identities,
+durable link definitions and installed records are preserved. The generic lifecycle owner returns IDs/facts and
+imports no permission persistence or policy. No schema metadata cache, policy AST, alternate type list, forwarding
+service, new documentation destination, dependency, deployment or later-phase activation was added.
+
+### Fresh answers to all eight saved examples
+
+The [verbatim examples](#maintainers-example-questions-verbatim) remain saved unchanged. They are non-exhaustive
+review criteria; the following current answers replace the withdrawn intermediate answers.
+
+| Example | Current answer and limit |
+|---|---|
+| 1 — Required phase and earlier-phase completeness | No remaining P0–P3 implementation gap was found in the complete reviewed scope. P0's actual YAML has 237 unique operations, all routed in the caller inventory. P3 stays dormant; explicit P4+ consumers, P8 claims and P10 conversion are not missing P3 features. Evidence below is scoped rather than a full installed-system certification. |
+| 2 — Correct, maintainable, modular and reusable | Actual owners and typed contracts separate semantic resolution, persistence, source snapshots and query composition. Cohesive private helpers remove the large integrity hotspot; adverse cases exercise real callers. Current source and selected execution pass, with the recorded query/snapshot limits. |
+| 3 — Existing implementations and owners reused | Shared UUID/text helpers, application Root metadata, Profile/reference coordination, domain participation factories, legacy administration, lifecycle/linkage and conflict/job owners are adopted. Private mechanical helpers replace repeated behavior without merging different membership models. |
+| 4 — Conventions and style, including ORM | Runtime uses repositories/builders first and permitted short bound expressions/generated-query composition. No complete handwritten runtime query, new raw execution path or feature SQL layout was introduced. Four-space authored code, single-quoted import paths, declarations and meaningful comments are reviewed separately from automated checks. |
+| 5 — Separation, information hiding, SSOT and DRY | Feature semantics stay shared; DBAL owns physical SQL, aliases, parameter capture, encoding and budgets. Lifecycle has generic facts only. Current/prepared identities are not new persisted authority mirrors. Actual consumers replace duplicate or bypassing paths. |
+| 6 — Narrow approval coverage | Historical deviations did not all have approval: the removed lifecycle coupling and withdrawn projection/DELETE drafts remain flagged, as do context-order violations. No retained unapproved departure was identified in the current repair scope. Fix-all does not amend policy/design or revive completed exceptions. Original R1–R7 conversational provenance remains unavailable; recorded scopes are not broadened. |
+| 7 — Five-year maintenance without this chat | Source contracts/comments and real regressions explain key preparation, snapshot constraints, preservation and algorithm ownership. New hosts still use the application Root owner. Provider/library, physical layout and production-scale changes require renewed evidence; this review cannot certify future maintenance. |
+| 8 — Very high quality with no weak spots | No remaining blocking defect was found in the reviewed and exercised scope. A defect-free claim would be unsupported: native overview archive-parent work and retained text lookups can scan; namespace proofs are snapshot-bounded; inherited default archival delivery remains fallible after commit. Installed distributions, browser cutover and production load are not certified. |
+
+### Evidence and deviations
+
+The current nine-file database-free selection passes **232/232** (27.23 seconds), including policy/evaluation,
+application utilities and six Activity files. Three protected-explanation cases
+require actual synchronous boolean disclosure. Truthy objects and unresolved/rejected promises remain limited;
+unexpected promise rejection is observed without granting later disclosure. The new numeric User-zero case also
+passes on actual storage: native User PK update, real Profile FK cascade and owner-fact reload precede direct,
+batched and candidate permission checks. No SQL-mode or Session admission change was used.
+
+The final fifteen-suite native domain/finance/Activity rerun passes **309/309** (483.23 seconds). It includes the
+eleven domain/finance suites previously passing 220/220 and all four affected Activity suites (89 cases).
+The five-suite core run
+passes **131/132**: migration 26, query 19, source 12 and connectivity 2 pass; storage passes 72/73. Its sole failure
+expects an earlier NOT_FOUND race result after the revised single child SELECT had already captured its old
+relationship. Root and the nonauthor traced the actual post-query pause and held-Root check: the precise result
+is ENTITY_CONTEXT_CHANGED, before any cleanup or delete. Only that fixture expectation/comment is corrected;
+all Root, permission, group and link preservation assertions remain. The fresh complete storage rerun passes
+**73/73** (52.624 seconds test time; 61.12 seconds runner duration).
+
+The Activity follow-through selection passes eight cases and exposes two new fixture assumptions: worker-memory
+recommendations deliberately omit database row IDs. Correcting those assertions to the supported operation facts
+leaves production DTOs, DBAL ID checks and all adverse/preservation assertions intact; both corrected cases pass
+on their fresh rerun. A generic BaseEntity fixture update also required its actual ActivityPlan repository type;
+that is a type-only correction to identical SQL/data. The later twelve-case historical selection passes ten and
+exposes a new Drivers fixture supplying only description instead of the mandatory item title. Only that input is
+corrected; both Actor cases then pass on the exclusive rerun (124.64 seconds). The initial run is **10/12**, not a
+clean twelve-case run (321.42 seconds). Together these current cases exercise both UTF8/UCS2 encodings for actual
+assembly, Actor/group ambiguity, generated/reviewed/applied writes, false CI FK occupants, all-five-Root/item
+ownership including transaction-local single/batch proof, and direct Rec/Req writers with retained override FKs.
+The current file contains 114 cases; no full current 114-case execution is claimed.
+
+The native overview probe validates 700 memberships, 200 representatives and 24 returned cards through five
+actual generated queries, strict grouping and exact SQL-mode restoration, with full schema/row equality after
+owned UUID cleanup. The final source's `getOverviewPages` DBAL page API timing is about **3,369 ms**. Title joins use native primary-key
+`eq_ref` lookups and representative joins retain physical candidates plus logical guards; archive-parent joins
+still scan/range-check. Earlier 6,196/2,222 ms runs had different preexisting rows/statistics, so they do not prove
+a controlled speedup or attribute the difference to a removed redundant OR. The simpler current predicate is
+retained. The final small text control passes at about **260 ms**, with four strict generated statements and an
+unchanged full snapshot. These are not installed-distribution or production-load certifications. The Event probe also
+rolls back its 31-Profile/200-Event/6,002-registration fixture and retains native Profile `ref` lookup, direct Event
+constant lookup and the measured bounded batch plan, including its constant identity subqueries and Event scan.
+
+The new List/Event follow-through selection passes **12/12** (83 skipped), including real detail, order,
+duplication and item-creation callers, consumed parent metadata and rollback, direct/batched Event companions and
+the two ambiguous Profile cases. Test time is 161.791 seconds; runner duration is 174.29 seconds. Its first
+two-case Event run failed because the new bypass fixture supplied a Profile UUID to numeric User attribution;
+the fixture now follows the entity and actual creator contract. This does not weaken runtime validation.
+
+Fresh SonarQube analysis completed on **55** changed/new source/test files with **170 whole-file findings**. An
+unused Activity Event import was removed. Independent semantic
+classification distinguishes existing code, purposeful ordered awaits and byte-order identity sorting from
+introduced defects. The large SQL integrity operation was a real maintainability issue: private helpers now
+separate prerequisite identity checks, source construction, duplicate/reference probes and bounded transfer in
+the same DBAL owner, retaining exact query order and accumulated failure evidence. Its duplicate resource-key
+formatter now reuses `sqlIdentityKey`; the feature's repeated audience check was removed while retaining validation
+before an empty-header shortcut. No warning suppression, new registry or query framework was introduced.
+
+The actual server compiler and Vue-aware test compiler pass after the final owner/writer changes; a further server
+compile passes after the unused-import removal. An accidental plain
+`tsc` invocation against the Vue test project is not its configured check and reported unsupported Vue imports;
+the repository's `vue-tsc` command was then used successfully. A new IDE batch returned no completed file result
+before termination; it supplies no clean-inventory evidence. The earlier evaluator inspection completed cleanly,
+while the Event inspection/lint reported timeout. Unrelated preexisting IDE inventory remains separately recorded.
+
+The complete task-owned executable-source development check passes: **459 global files, 42 readability files,
+326 nontrivial operations, zero findings and zero staged source changes**. Two preliminary invocations incorrectly
+included tests/declarations in its executable-source readability arguments and were rejected; the corrected scope
+includes every task-owned executable source while its declaration/DBAL inventory remains global. Whitespace passes.
+A later npm-wrapper invocation temporarily failed to read Git's index; its serial rerun passes the same complete
+scope. Parsing the archived task backlog records also exposed one multiline scalar containing an unquoted colon;
+folded-scalar syntax corrects that task-owned record without changing its evidence. Both backlog files now parse
+with unique IDs. Neither failed diagnostic is described as a pass.
+Earlier 152/154-case, 144-case and 98-case passes retain
+their tested snapshots; they do not certify later code. The earlier **164/164** database-free policy/evaluation/utility
+snapshot is superseded by the current 232-case selection. The first 19-case Root run passed 17 and exposed two fixture errors: Activity creation
+requires a dated initial slot, and its ordinary role query deliberately excludes the automatic default role.
+The corrected fixtures use a valid slot and a real named role; no production validation or participation rule was
+weakened. Eight earlier focused creator/collision cases passed; these are bounded evidence, not a whole-phase gate.
+
+The broad thirteen-suite run passed **291/292**; its failure exposed a generic missing-Root error replacing an
+existing feature's 404. That source guard was corrected while retaining normalized-write containment. A later
+73-case storage run passed 71 and exposed two fixture-contract issues: a relink observed at current-child
+preflight correctly returns NOT_FOUND, and an entry that observed no Root cannot acquire normalized write
+authority merely because its callback later creates one. The corrected R6 fixture proves the real creator waits
+for the orphan fence, then a fresh existing-Root Save writes its policy. This neither implements nor waives P7's
+later requirement to save creation and authorized initial choices together through their actual creation owner.
+
+A selected 18-case historical run passed 16 and timed out in two preference-alias cases at 30 seconds. Subsequent
+case evidence is not relied upon without a fresh exclusive rerun, since Vitest timeout does not cancel async work.
+The exited process was drained and a target-scoped session check found only the inspecting connection. A bounded
+timing run progressed through five aliases at approximately 1.5–1.9 seconds each after 12–14 seconds of schema setup,
+then exposed the real opaque-card assertion at 24.1/21.8 seconds. It did not demonstrate deadlock. The expanded
+seven-alias fixture retains whole-schema preservation across three rejected writes per tuple and a 120-second
+budget; no row-preservation assertion or runtime validation was weakened to recover a pass.
+
+The subsequent 18-case historical selection passed on its actual snapshot. Two new UTF8/UCS2 binary Profile
+cases initially reached their final positive deletion assertion and failed because the new fixture expected a
+uniform acknowledgement from existing helpers that legitimately return different values. The assertion now
+awaits their own contract and verifies actual Root and permission-state removal. The corrected two cases pass;
+they cover real different-User companions, arbitrary mixed casing, both directions, direct/batch/pre-action SQL,
+legacy reads/writes, private choices and all five deletion owners. The complete historical matrix was then rerun
+after the shared Profile predicate change; its 85-case snapshot below precedes the additional caller corrections.
+
+The full historical matrix subsequently passed **85/85** on MariaDB 10.11.14 (1,288.371 seconds test time;
+1,293.63 seconds runner duration). It covers the complete Profile-source corrections before the new List and
+associated-parent findings, and cannot certify those later edits. The read-only retained-text overview probe
+passes all four actual generated statements under session-only `ONLY_FULL_GROUP_BY`, restores its original mode
+and verifies an unchanged full database snapshot. Its first comparison-harness assertion expected two directly
+represented predicates, but TypeORM had already compiled the nested ACL; the corrected comparison replaces only
+the outer owner predicate and keeps the actual ACL unchanged. This diagnostic failure did not establish a runtime
+defect. The real small fixture returned its one filtered card from seven memberships in about 284 milliseconds;
+it supplies no large installed-text performance claim.
+
+Four ordinary-account MariaDB 10.11.14 schedules rejected scalar and materialized nonlocking subqueries inside a
+Root locking statement: each pinned an early RR view. Those selector algorithms were not adopted. Another actual
+plan comparison used 31 Profiles, 200 Events and 6,002 registrations inside one rolled-back fixture transaction.
+The shared native identity predicate restores Profile-FK `ref` lookup (estimate/result two) instead of a full
+6,003-row index estimate. All-Event participation still traverses an Event index with dependent registration
+lookup/filter; this is not a blanket index or production-latency claim. Current direct/batch plans are retained
+under ignored artifacts. Text UUID case lookup may still require scanning; no speculative index/schema change was made.
+
+Corrected procedural/design deviations remain explicit:
+
+- Earlier unauthorized permission implementation inside lifecycle DBAL was removed; its failed acceptance stays
+  withdrawn. A later draft also expanded the archive projection for normalized permission sources without authority.
+  Root caught and withdrew that draft before DB execution; the final helper returns only physical IDs and the
+  permission reader retains its own minimal projection. Neither action is retrospectively approved.
+- A List-removal draft put generated item/Profile subqueries inside the formerly direct DELETE. Nonauthor review
+  identified potential implicit source locks under MariaDB statement/mixed logging, despite no explicit lock
+  call. That draft was withdrawn before DB execution or acceptance. Plain preparation on the existing manager
+  now precedes a native DELETE retaining all current actor/item/Root predicates; it introduces no source-reading
+  DML subquery, new transaction or claim to serialize subsequent namespace changes. The draft's potential
+  unauthorized lock consequence remains flagged; its withdrawal is not retrospective approval.
+- One plan/test attempt was launched before exclusive DB completion had been established. Its acceptance evidence
+  was discarded; an exclusive plan probe was rerun and affected tests are included in the subsequent selected run.
+  All such work used the owned disposable schema, not an installed/shared database.
+- One delegated preference correction refreshed its declared-scope receipt after its first bounded edits. The
+  author had read policies and affected source, but that ordering violated the required context procedure.
+  The scope was subsequently reconciled with warnings retained; this does not erase or retrospectively approve
+  the procedural violation. No new policy or implementation authority came from the receipt.
+- Root likewise edited the shared R7 test observer before adding that support-file path to the receipt.
+  The observer still identifies the same unlocked minimal Profile-fact stage, and its helper removes repeated
+  dependence on the former IN syntax. Its authorized purpose and source were inspected before editing, but the
+  scope-refresh ordering was wrong. Root reported it immediately on discovery and reconciled the receipt with
+  all warnings retained; the procedural violation remains visible.
+- After saving the later actual-owner authority reconciliation, Root fixed two List settings callers before
+  refreshing the changed governing-source receipt. Source inspection, fix-all authority and nonauthor review
+  already supported those callers, but the context-refresh order still violated the procedure. Root disclosed
+  this on discovery, reread the changed owners and refreshed the complete scope with warnings retained.
+  A later Activity import likewise preceded refreshing a changed review-note identity; the complete resumption
+  receipt was refreshed before the subsequent view proof and owner regressions. This is another instance of the
+  same context-order violation, not authority supplied by a later receipt.
+- A delegate tightened one private namespace regex under an earlier Activity receipt that included lifecycle,
+  while its latest unit-only receipt omitted that file. The complete receipt was restored afterwards. Independent
+  review classifies this precisely as a potential context-recording/refresh-order violation, not evidence of
+  unauthorized implementation: actual file ownership and fix-all authority persisted. The chronology and
+  qualification remain visible rather than being erased by the later receipt.
+- Intermediate incorrect cursor/encoding acceptance, invalid enum fixtures, metadata-restoration mistakes,
+  construction timeout and legacy candidate-contract assumptions remain recorded below. Corrected tests preserve
+  actual native semantics; failures and unrun checks are not reported as passes.
+
+Both continuing reviewers are nonauthors of the corrections. They independently reconstructed current policies,
+handover and callers, disclosed exposure to earlier findings/rationale, and produced concrete counterexamples;
+root separately reconciled source, authority and execution. The interrupted Root author was replaced; the new
+author cannot independently accept their own work. Current nonauthors and root separately accepted the final
+source responsibilities, exact selected evidence, saved eight answers and actual final-answer wording. Their
+acceptance is new and bounded; it does not reinstate the earlier reviews invalidated by missed defects.
+No unresolved approval question or implementation proposal is hidden in this document.
+
+The final owned MariaDB fixture used schema-only ordinary credentials at `127.0.0.1:33321`. Root verified its
+exact container ID, private port, sole anonymous mount, auto-removal setting and zero other target DB sessions
+before stopping it. Root and an independent nonauthor then confirmed that exact container and volume absent.
+No installed/shared data or unrelated container was removed.
+
+Namespace proofs cover their observed snapshot; they do not serialize a physical namespace or establish current
+Session control. Low-level current/writer APIs consume caller-prepared physical keys at their documented stages.
+Explicit lifecycle completions prepare on the held manager; the existing Activity/Survey v1 archival adapters
+still use default fallible postcommit presentation, as do direct legacy callers. This inherited delivery limit
+was not changed into a stronger guarantee. Tests used Node 24.13.0 and MariaDB 10.11.14; CI specifies Node
+24.15.0. No installed database, production load, browser cutover or complete authentication conformance is certified.
+
+## Corrections and fresh reassessment — 2026-10-30
+
+**Historical interim assessment, superseded by the current 2026-11-04 review:** acceptance was incomplete.
+Further source/caller review found legacy tuple/membership omissions,
+CHAR padding and anonymous-actor regressions, and retained text-root identity gaps after the intermediate
+152/154-case results recorded below. Those results retain their actual tested subjects; they do not establish
+completion of the present source. Read/worker containment corrections and the cohesive legacy repairs are under
+expanded verification. Normal write locking for differently cased binary-text root IDs remains unresolved.
+The earlier positive answers and final-source/report acceptance below are withdrawn for the current change.
+The final evidence reconciliation will replace this interim statement without erasing the earlier failures.
+
+**Further local overview finding, 2026-11-04:** fresh nonauthor source review identifies CI-expanded raw
+Profile/Root FK predicates in Activity assignment, Packing assignment, Drivers ride/passenger and Survey response
+participation, all reused by private overview membership. It also identifies visibility admission discarding the
+held physical Root key before its membership check. Affected shared-adoption acceptance remains withdrawn.
+The four existing factories now reuse exact native-UUID/text predicates and the existing shared UUID grammar;
+their distinct local models, supplied managers and snapshots remain intact. Visibility uses the held key only
+for membership, preserving the original logical preference key. Eight CI and four binary Profile matrix cases,
+plus actual retained-Root visibility assertions, await root-owned database verification and fresh review.
+PERM-LOCAL-OVERVIEW-MEMBERSHIP-IDENTITY records this finding once; no Event-only participation model is substituted.
+
+The maintainer explicitly requests fixing every encountered issue and then a fresh review answering the same
+eight questions. This supersedes the earlier review-only scope for necessary corrections through existing owners.
+The original findings and invalidated acceptance below remain historical evidence, not proof of correction.
+The corrections are implemented and have new bounded source and execution evidence below. They change no
+application schema, tracking, FK/retention policy, lock protocol, handover, dependency, deployment or phase activation.
+
+**Additional final-caller correction under verification:** the last independent cross-check found that live
+`isRegisteredForEvent` still accepted collation-expanded Profile/owner identities. Four real UTF8/UCS2 cases fail
+expected-false assertions against that implementation. Its affected earlier shared-Event-caller acceptance is
+withdrawn. The narrow correction retains legacy registration **or actual Event owner**, two sequential reads and
+the passed manager; P3 D03/overview participation remains actual registration only. Current source reuses the
+existing exact registration owner and raw UUID predicates. Final expanded verification and fresh acceptance of
+this additional responsibility and the subsequently exposed mixed-collation query transport remain pending;
+the central register owns PERM-LEGACY-EVENT-MEMBERSHIP-IDENTITY and PERM-QUERY-TEXT-COERCIBILITY.
+
+**Further shared-adoption finding:** after the corrected 154-case matrix passes, the independent final caller
+review identifies a separate legacy batch membership cache reader bypassing the exact direct helper. A bounded
+dependency sweep also identifies direct/batched ACL/default tuple reads, selected mutations and managed/candidate
+discovery with the same broad physical-identity problem. These are source-supported new cases awaiting real
+counterexamples and cohesive correction through their actual owners. The prior complete legacy shared-adoption
+acceptance is withdrawn; the successful 154 cases retain their actual subjects. PERM-LEGACY-TUPLE-CONTAINMENT owns
+this remaining finding. No broader identity model, schema, lock protocol or silent data repair is approved.
+
+Root owns F2/F3/F5 query contract, feature/DBAL logical boundary, query regressions and maintenance records.
+`fix_cleanup_scope` owns F1 exact resource containment/discovery/reset/deletion in permission storage and the
+normalized EntityAdminService callers, plus real storage regressions. `fix_shared_validation` owns F4 adoption at
+the existing semantic owner, contextual declarations and public-operation regressions. `fresh_fix_reviewer` is a
+nonauthor who reconstructs handover/policy requirements, inspects all corrected source/callers and challenges
+adverse cases before final acceptance. Root separately checks each finding and actual evidence.
+
+`final_engineering_review` supplies another fresh nonauthor review of the source/callers and authority. Neither
+nonauthor authored a correction. They reconstructed requirements from the current instruction, policies, profile,
+exact concept and production owners; unavoidable exposure to earlier profile findings/PASS claims is disclosed and
+was not treated as authority. Root separately inspected the complete substantive changes, exercised adversarial
+cases and reconciled each material finding. This fresh result does not revive the old faulty reviews.
+
+### Corrected responsibilities and actual adoption
+
+| Finding and required contract | Current correction and owner |
+|---|---|
+| F1 — exact resource maintenance and preservation | PermissionStorageService owns one bound exact resource predicate, adopted by cleanup/reset, normalized header/group/link containment and accepted-pair replacement. Kinds are byte-exact; legitimate UUID casing remains equivalent on inherited binary storage. Discovery preserves byte distinctions through DISTINCT, ordering and page boundaries. The existing feature still decides live/orphan/unknown disposition; all actual domain deletion and linkage callers remain at their existing owners. |
+| F2 — actual candidate scope and complete sources | The query facade requires explicit synchronous candidate construction before integrity reads. One distinct private ID relation scopes local roots and actual associated Events in every probe/fact query on the same snapshot. Unrelated corruption cannot stop a healthy bounded scope; incomplete selected evidence still fails before the action callback. Complete requested sources, not only requested scalar rows, are validated. |
+| F3 — enforced authorization throughout composition | DBAL namespaces candidate bindings before CTE parameters merge, and exposes an outer query joining a private authorized relation. Ordinary where/orWhere/clone/count/match/group/page operations cannot replace the candidate or authorization foundation. One-pass native parameter-token rewriting preserves scalar, spread and dotted bindings without quadratic SQL scans. Scope parameters are detached using native data serialization (including Date/Buffer/arrays); recipients, resource references and pair objects are captured before asynchronous reads. Async construction is rejected. |
+| F4 — shared pair/target identity and validation | The existing resolution owner supplies samePermissionPair, samePermissionPolicyTarget and assertPermissionPairs to both P1 draft/preset and P3 evaluation/query callers. Copies are removed. Contextual validation wording and missing-cell error classes remain; no parallel validator, wrapper around copies or new validation utility layer was introduced. |
+| F5 — physical query information hiding | Feature callbacks consume typed logical Event/local/owner/acceptance facts through the existing generic resolution algebra. DBAL privately owns SQL rendering, presence encoding, aliases, projections, parameter transport, width-20 partitioning and CTE composition. Auxiliary byte projections used by DISTINCT are omitted from the shared declaration and explicitly stripped from returned logical evidence. The feature submits the complete selection and semantic factory; every pair/recipient remains conjunctive. No AST, policy language, registry or second engine was added. |
+
+The review also found and corrected related counterexamples at the same owners:
+
+- Sparse cell commands now inspect selected current tuples under the already-held parent/root locks and refuse
+  PAD SPACE aliases before any change. Group/personal/audience writers adopt that one implementation. Full optional
+  set replacement retains its deliberately complete-set semantics, but deletes exact old scalar bytes so an unwanted
+  trailing-space pair on another UUID-case reference cannot remove a requested canonical pair.
+- Selected header operations and minimal/full source readers reject duplicate logical resource/subject headers,
+  including empty ones permitted by binary physical UUID spellings. They never pick a survivor or rewrite evidence.
+  SQL detects the same ambiguity by counting distinct parents, not joined decisions. Duplicate accepted tuples also
+  fail consistently. Legitimately separate groups remain separate sources.
+- Source candidates retain old collation matches for explicit validation and add valid UUID-case matches on binary
+  references. Exact write predicates are deliberately not substituted into source inspection, where they would hide
+  corrupt evidence. Actual group-member Profile and Group FK values are checked before activation. Malformed nonnull
+  root/Event owners fail complete-source validation even if another source Allows; null owners remain legitimate.
+- EventService owns the actual registration query shared by participation, overview projection and P3 source reads.
+  Positive participation and its own-registration projection use the same exact UUID-case predicates, with the
+  existing Event equality retained as an indexed FK candidate. P3 inspection explicitly requests broader physical
+  candidates so malformed Profile/Event references become incomplete rather than silently disappearing. This is a
+  shared identity correction at an already-touched owner: it rejects false accent aliases and recognizes valid binary
+  casing without changing the membership model, existing masks or activating P3 routes. Both nonauthors and root
+  checked this scope against the explicit repair request; no approved choice authorizing malformed aliases was found.
+- The final caller cross-check found a remaining legacy membership reader using ordinary relation equality.
+  Four actual UTF8/UCS2 Profile/owner counterexamples invalidated the affected earlier shared-Event acceptance.
+  `isRegisteredForEvent` now reuses the exact registration factory and raw Event FK predicate; one exact Event
+  target is retained through `clone().andWhereExists`, then the separate actual-owner alternative. This preserves
+  its two sequential reads, short circuit and supplied manager. Unlike D03/overview participation, legacy membership
+  intentionally remains registration or owner. Actual linking/admission and batched permission callers retain that
+  distinction; tests cover registration at A/request B, malformed requested Event IDs and both positive alternatives.
+- Tests now preserve actual physical charset/collation through the existing getMigrationColumnStorage owner before
+  temporary same-type ORM column changes. TypeORM omits default-valued attributes from hydrated TableColumn metadata;
+  a clone alone is insufficient. Restoration is checked against actual storage. The two proposed malformed audience
+  enum fixtures were disproved by database canonicalization, and now verify the real enum/header identity contract.
+  No schema was weakened to manufacture invalid enum storage.
+- A later cursor regression disproved an intermediate F1 acceptance: decoding a stored Latin1 key and asking SQL
+  to HEX the UTF8-bound value could revisit the same page indefinitely. The private cursor now retains the raw HEX
+  keys returned by the database and binds those keys directly. Public visitors still receive logical references.
+  Latin1 and UCS2 resource-kind/resource-ID regressions verify progress and the real orphan sweep without weakening
+  preservation of unknown or malformed rows. The earlier intermediate acceptance is explicitly withdrawn.
+- UCS2 regressions also disproved comparing stored bytes with connection bytes as logical identity. One pure
+  database text-expression owner now compares both operands in UTF8 before binary equality; it never changes stored
+  values, normalizes Unicode, trims text or selects policy. Permission storage/query, Event and source DBAL callers
+  adopt it; UUID case equivalence remains separate from opaque exact text. Physical cursor keys remain unconverted.
+- Searching actual matching callers exposed the same false absence in UserService's existing OIDC identity owner.
+  Its two bound scalar guards now reuse that text helper while retaining indexed equality candidates and exact
+  issuer/subject semantics. Full and private projected lookup, email settings, linking, sessions and schema retain
+  their existing owners and behavior. The existing authentication test was extended, not copied. Both nonauthors
+  and root reconciled this narrowly with the explicit fix-all instruction and DEC-007 A17; the architecture profile
+  supplies retained constraints, not renewed authority for its completed remediation exception.
+- The new UCS2 Event-key fixture exposed a separate implicit-collation conflict: direct/batch Allow succeeds while
+  SQL returns unavailable. The shared private UUID-key transport now uses quote/unquote text with coercibility 4,
+  letting the compared physical column govern broad candidates; exact common-encoding UUID comparison remains
+  separate. Native root identity probes keep the root key bare. No fixed CI override, schema lookup/cache, policy
+  serialization or feature-visible SQL was introduced. Actual 10.11.14 probes preserve native/UCS2 UUID spelling
+  and NULL, including a session-only NO_BACKSLASH_ESCAPES check with the mode restored. UUID keys contain no JSON
+  escapes; this private idiom must not be promoted to opaque-text comparison. The two focused Event cases pass.
+
+The transport purpose is explained at its source; MariaDB's [coercibility reference](https://mariadb.com/docs/server/reference/sql-functions/secondary-functions/information-functions/coercibility),
+[JSON_QUOTE](https://mariadb.com/docs/server/reference/sql-functions/special-functions/json-functions/json_quote)
+and [JSON_UNQUOTE](https://mariadb.com/docs/server/reference/sql-functions/special-functions/json-functions/json_unquote)
+document the relevant collation priority, text/NULL and escape-mode behavior. Actual supported-server probes and
+regressions, rather than a documentation assumption, establish the chosen combination's behavior here.
+
+These are corrections to existing identities, scope and source completeness. No retained deviation or new approval
+exception is claimed. The shared Event and opaque OIDC corrections are explicitly disclosed because their existing
+live callers adopt the identity rule; they are not hidden behind the dormant phase label.
+
+### Fresh answers to the same eight questions
+
+The [verbatim examples](#maintainers-example-questions-verbatim) remain saved below. They are non-exhaustive audit
+criteria, not questions requesting maintainer decisions. These answers supersede the earlier review's answers for
+the corrected implementation; they do not erase its findings or invalidated acceptance.
+
+| Example | Fresh answer and practical limit |
+|---|---|
+| 1 — Phase and previous-phase completeness | **Complete within the reviewed P0–P3 scope, with P3 dormant; no remaining unexpected gap identified.** The new preservation/source/query cases close the omissions found in the previous review. P0 API generation still has 237 operations and no route/contract change; P1 static contracts remain exercised. P4+ admission/guarded writes/conflict consumers/UI, P8 claims and P10 lossless conversion remain explicitly later work. This is not whole-feature or runtime-cutover completion. |
+| 2 — Correctness, modularity and reuse | **Supported by current source review and meaningful adverse tests.** Actual maintenance, source snapshots and query construction use their distinct existing owners. Semantics remain shared; query layout and physical budgets are private to DBAL. Corrected paths include the reproduced bugs and additional counterexamples, not only happy paths. Installed distributions/performance are not certified. |
+| 3 — Existing implementations and owners | **Yes in the reviewed changes.** Both draft/evaluation consumers adopt one validator/identity owner; logical resolution is shared. Root metadata, real Event registration, generic lifecycle/identity locks, existing cleanup/linkage and physical migration metadata are reused. There is no copied registration registry, permission engine, tracking base or forwarding layer around duplicate logic. |
+| 4 — App conventions, including SQL | **No remaining convention violation identified in the authored scope.** Runtime persistence uses native repositories and structured builders; byte/case comparisons and generated-subquery composition use bound expressions where ordinary ORM equality is not equivalent. No handwritten complete runtime query/direct raw execution was introduced. Frozen migration SQL and guarded historical metadata fixtures retain their separate purposes. Source inspection covers four-space indentation/single-quote imports; the checker does not certify formatting. Declarations, server/test typechecks and engineering checks pass. |
+| 5 — Separation, information hiding, SSOT and DRY | **Yes at the examined boundaries.** SQL aliases/encoding/width and query mechanics stay in DBAL; feature-owned callbacks retain eligibility/inheritance/precedence. Duplicate validators are removed and actual matching callers adopt the shared owners. Controllers and generic lifecycle remain free of concrete permission persistence decisions; no new request/session mirror or persistent state was added. |
+| 6 — Narrow approval coverage | **No remaining unapproved policy/design departure identified in these corrections.** The visible fix-all instruction covers required repairs; no old approval is broadened into schema/retention/locking/cutover authority. Original R1–R7 conversational replies remain unavailable in this review's visible transcript, so their recorded scopes cannot be independently reauthenticated here. That limitation neither supplies new approval nor reopens settled decisions. |
+| 7 — Five-year maintainability without this chat | **A maintainable foundation, with explicit limits rather than a guarantee.** Purpose comments, typed logical contracts, one semantic owner, actual shared adoption and executable regressions explain why identities/scopes differ. Physical-metadata pitfalls and deliberate complete-set versus sparse operations are documented at their owners. Future catalogue/provider changes still require ordinary review and scale checks; no installed-data/production-load evidence is claimed. |
+| 8 — Very high quality with no weak spots | **No known unresolved material defect found in this fresh reviewed scope.** Evidence now supports bounded acceptance; it cannot establish perfection or the absence of undiscovered weaknesses. The actual query-plan/scale and historical authority limits below remain disclosed. |
+
+### Whole-policy, handover and maintenance reconciliation
+
+The unchanged P0/P1/P2 authority baseline remains `64f200a8eb5aa89f95f07b41cdfa4d066999257a`, with P0/P1 at
+`a00b1a1`, P2 at `4ca60a0`, and tracked/untracked P3 plus these corrections inspected separately from the empty
+staged delta. Review includes actual production deletion/relink/worker, registration and snapshot callers;
+matching imports, prior PASS labels and author-selected snippets were not treated as adoption evidence. The second
+nonauthor did not independently retrace every one of the unchanged 237 operation rows; current generation and the
+earlier explicit reconciliation retain their actual subjects. No route or authored API contract changed here.
+
+The handover's four independent responsibilities, trinary local absence, real D03 registration, per-pair
+winner-first Event inheritance, local equivalence, same-origin group Deny, protected child owner, two separate
+positive connection Use floors and default-limited provenance remain intact in source and focused tests. Actual
+Survey storage/evaluation/query cases preserve universality beyond initial Event-hosted consumers, without invented
+Survey defaults or Event proxies. AD/G03 admission and recipient-facing field/operation adoption remain later caller
+responsibilities; this internal query API does not grant arbitrary joined-field disclosure or business admission.
+
+IDs, separate numeric policy namespaces, creator attribution, inherited tracking, tuple keys, physical nullability,
+FK actions, durable link definitions and original migration identity are unchanged. R7 Session → ordered User →
+Guest → shared Profile → Event/root locking remains at its actual owners. New current child reads stay under the
+already-held parent/root lock; no late Profile-lock upgrade, automatic replay or new operation-finality stage is
+introduced. Unknown/malformed maintenance evidence is preserved. Populated rollback refusal and historical text
+Profile compatibility retain real migration verification, not merely synchronization evidence.
+
+The current production Help/mask guides continue to describe live behavior; the dormant task stays at this existing
+maintenance owner. The encountered subscriber-directory discrepancy is corrected in Architecture to describe the
+generator's real optional-directory contract, with no empty placeholder directory or checker exception. Central
+defects are retired once after correction/review; no new document destination, policy rewrite, formatting tool, dependency,
+mandatory check or documentation delivery gate is introduced. Actual context reconciliation is recorded without
+clearing inherited warning state or treating hashes as authority.
+
+### Executed checks and unsuccessful attempts
+
+| Executed current evidence | Result and boundary |
+|---|---|
+| Focused database-free contracts/evaluation | **127 passed** in two files: static policy contracts and effective evaluation, including the 4,096 finite resolution/provenance combinations, shared validator callers and malformed-owner cases. |
+| Complete selected database verification | **152 passed in seven files**, exit zero, **456.84 seconds**, on isolated MariaDB 10.11.14. Files: permission-storage (67), permission-storage-migration (26), permission-storage-legacy-profile-migration (20), activity-property-integrity (6), permission-source-loading (12), permission-query-authorization (19) and permission-source-connectivity (2). Includes real races/rollback, all source families, Latin1/UCS2 cursor progress, historical char/varchar/binary/CI identities, UCS2 resource/header/acceptance parity and complete 120-pair Activity selection. This final run covers DBAL partitioning, logical projections, dataSource naming and common-encoding comparison corrections. |
+| Existing OIDC owner and current plan fixture | The extended existing exact-provider describe passes **3/3**, with 135 other authentication tests skipped, **14.29 seconds**: UTF8 and UCS2 exact full/projected lookup plus existing provisioning behavior. Both opaque keys retain case/accent/padding/NFD distinctions and private projection. A subsequent existing D03 fixture passes **1/1**, 11 skipped, **15.02 seconds**, supplying real rows for the refreshed read-only EXPLAIN. These focused runs are not the full authentication suite. |
+| Final compilation and engineering | Server tsc and test vue-tsc pass on final source, with current generated inputs. Full development checker: **459 source files**, **15 DBAL**, **18 readability files**, **68 nontrivial operations**, **zero findings**; separately staged source delta empty. Whitespace checks pass. Human review separately checks ownership/readability/style; syntax is not semantic proof. |
+| Physical query-plan probe | Refreshed read-only ORM-generated EXPLAIN on final common-encoding SQL and actual native UUID Profile/registration columns: selected Event uses const/PRIMARY and registration ref/Event-FK lookup (estimated one row); all-Event query uses an Event index and scans the one-row registration fixture with a join buffer. This proves those observed access paths, not production latency or scalability. Complete UUID-case Profile comparison may require scanning; no incompatible CAST, metadata cache or speculative index/schema change was added. The earlier pre-helper plan is not current evidence. |
+| Documentation | Advisory report has no broken links, metadata errors, missing scripts or missing paths. Historical global source-fingerprint drift remains factual advisory evidence; no baseline was reset to conceal it. |
+
+The first new query run passed 14/16 but hit a complete-catalogue construction timeout. Per-key repeated whole-SQL
+parameter replacement was replaced by one native-token pass, with unchanged test timeouts; the subsequent 16-case
+run passed. The first broad correction run passed 130/130 before additional review findings. A later 106/109 run
+exposed two invalid enum-fixture assumptions and a collation-restoration mistake; a 140/141 run established that
+cloned ORM metadata still omitted physical defaults. After adopting the actual physical metadata owner, the focused
+binary-plus-following-alias cases pass 2/2, and an intermediate complete 141-case run passes in 273.33 seconds.
+An intermediate query rerun passes 18/18 after moving partitioning to DBAL. Later Latin1 cursor reproduction fails
+on a repeated physical reference; binding returned HEX keys fixes it, followed by an intermediate 143/143 run.
+UCS2 then disproves the intermediate exact-byte acceptance: two cleanup cases and a resource-source parity case
+fail because stored and connection encodings differ. The common text owner fixes those cases; six UCS2 historical
+Profile/FK cases also pass before the final 152-case run above. The old OIDC predicate separately fails its new UCS2
+positive while UTF8 passes; the two-predicate shared-owner correction produces the focused green run above.
+Failed runs are not accepted checks, and the intermediate F1/encoding acceptance remains withdrawn. The query-plan
+probe's first CJS initialization attempt failed before connection; its corrected, subsequently refreshed read-only
+run supplies the actual final-source plan evidence above. No runtime assertion was weakened to manufacture green.
+
+Ordinary schema-restricted accounts used only the owned loopback targets on ports 33318 and 33319, with no host data mount.
+Actual MariaDB version is 10.11.14 and Node is 24.13.0; no claim of executing CI's Node 24.15.0 is made. The exact
+containers and their anonymous volumes were identified before stop, removed and independently checked absent by their
+IDs/names. Ignored receipts include `artifacts/permission-fixes-query-plan-result.json`,
+`artifacts/permission-fixes-cleanup-result.json` and `artifacts/permission-cursor-cleanup-result.json`.
+No installed database, full app/browser/E2E cutover, deployment,
+lossless P10 conversion, production-size load or original R1–R7 conversational archive was inspected/executed.
+
+Both fresh nonauthors inspected current source, actual matching callers, authority and additional encoding failures;
+their final source disposition accepts the corrected responsibilities within the stated evidence limits. The earlier
+report/wording acceptance predates the new cursor/encoding findings and is not used as acceptance of this revised
+report. Final report and actual-answer review is recorded after this evidence reconciliation. Both independently
+verified the owned cleanup targets; root separately checks actual source, executed results and question placement.
+No outstanding approval request is hidden in a document. The historical findings below remain withdrawn subjects;
+new acceptance is limited to the corrected responsibilities and actual evidence above.
+
+## Subsequent critical reassessment — 2026-10-30
+
+The maintainer requests a fresh, highly critical review of the complete P3 change and the preceding P0–P2
+foundations against the handover and all development policies. This review saves and answers the following
+examples as a non-exhaustive framework. They are investigation criteria, not approval requests to the maintainer.
+Earlier implementation/review conclusions below are evidence to reassess, not proof of this new review's result.
+Runtime fixes, policy/design changes, phase activation and installed-data work are not part of this review.
+
+### Maintainer's example questions (verbatim)
+
+1. Are all features needed for this phase and the previous ones fully implemented with no (unexpected) gaps?
+2. Is the implementation itself correct, maintainable, modularized and reusable?
+3. Do the changes reuse existing implementations and owners wherever feasable instead of needlessly duplicating?
+4. Are the coding conventions and styles established in the app followed everywhere without exceptions? This includes the prohibiton of raw SQL wherever typeorm api is possible (just as one example amoung many others, not only SQL related!)
+5. Are the separation of concern, information hiding, single source of thruth and DRY principles followed everywhere?
+6. Do all deviations have approvals when existing approvals are applied narrowly?
+7. Is this code still maintainable five years from now without any of the additional knowledge currently available?
+8. Is this implementation of very high quality with no weak spots or other issues?
+
+### Review method and scope
+
+Root authored parts of P3 and therefore cannot independently certify its own implementation. Three fresh
+nonauthor reviewers reconstruct requirements and examine semantics/completeness, engineering/owners/query
+construction, and earlier-phase persistence/lifecycle/approval boundaries separately. Root independently checks
+their concrete findings against source and runs additional adversarial verification. Review covers the entire
+worktree, including untracked files and the separately staged inventory, plus relevant P0–P2 commits from
+baseline `64f200a8eb5aa89f95f07b41cdfa4d066999257a` and actual callers.
+
+Additional criteria include identity/attribution/tracking, physical SQL/ORM compatibility, keys/FK/lifetimes,
+locking and failure semantics, source completeness, privacy, shared adoption, extension beyond initial hosts,
+upgrade/rollback/cleanup, query plans and packet/width limits, actual test boundaries and negative evidence.
+Missing evidence is distinguished from a proven defect; deliberate later-phase deferrals are distinguished from
+missing P0–P3 work. Passing reports, prior author explanations and scope labels supply no approval. Actual
+question answers, findings, evidence and limits follow. The defect register contains one concise entry for each
+finding; this maintenance record owns the detailed review rather than changing the approved design.
+
+### Current verdict and acceptance withdrawal
+
+**The previous clean P3 acceptance cannot be upheld.** Five unresolved findings remain: an active P2 cleanup
+preservation defect, two dormant P3 query defects, duplicated validation, and a query information-hiding violation.
+The affected P2 preservation/completion acceptance and P3 blanket completion/compliance acceptance are withdrawn.
+This does not undo the approved R1–R7 decisions or invalidate unrelated exercised behavior. Historical passing
+checks below keep their original subjects and cannot establish the missing contracts.
+
+This is a review/report change only. No runtime, entity, migration, dependency, configuration or test source is
+corrected by this reassessment. Dormant P3 has no live HTTP admission/discovery caller; the earlier cleanup worker
+is already scheduled at startup and hourly. The difference matters when assessing present exposure. No retention
+of these deviations is requested or approved, and no later phase or installed-data work is activated.
+
+### F1 — High: cleanup can delete evidence outside the selected resource
+
+**Requirement and authority.** R4 authorizes the actual changed association's optional-pair reset. R6 authorizes
+cleanup of the permanently removed resource and a regular worker, not removal of unknown/malformed references or
+unrelated retained link definitions. The cleanup feature explicitly preserves unsupported references. Global
+identity, persistence-boundary and substantive-review rules require actual physical comparisons to respect that
+scope. Existing R4/R6 approval supplies no exception.
+
+**Actual source and behavior.** [PermissionStorageService.ts](../../src/backend/modules/database/services/PermissionStorageService.ts)
+lines 49–70 uses ordinary database equality for resource type and an `In` comparison for UUID spellings in both
+`clearPermissionAcceptedPairs` and `deletePermissionResourceState`. Actual MariaDB 10.11.14 metadata shows the
+polymorphic columns are `varchar(32)`/`char(36)` with `utf8mb4_general_ci`. That comparison can match unsupported
+accented types or malformed UUIDs. The active [cleanup feature](../../src/backend/modules/permissions/cleanup.ts)
+can select a valid canonical orphan and then delete physically different rows without inspecting/preserving them.
+Its `preservedReferences` counter does not expose that loss. Lines 82–87 additionally use collation-sensitive
+`DISTINCT`, ordering and keyset comparisons, so separate physical references can disappear during discovery.
+
+**Executed adverse evidence.** On the isolated supported-version database, production ORM plus the real orphan
+cleanup removed an unsupported `pácking` link and its fixed pair when processing a canonical absent Packing group.
+A separate case removed a link whose resource UUID contained accented `ḟ` instead of `f`. Both sweeps reported zero
+preserved references. Calling the actual shared optional-pair reset for `packing` also deleted an unsupported
+`pácking` acceptance. Fixture-owned rows were cleaned afterward. The discovery-collapse consequence is established
+from source/physical comparison semantics; the three destructive/reset cases were executed.
+
+**Owner, correction boundary and disposition.** Required correction belongs in the existing permission storage
+owner and its current cleanup/linkage callers: exact resource-kind comparison, only legitimate UUID-case
+equivalence, and discovery that retains distinct physical evidence. The feature must still preserve unknown or
+malformed references. A schema redesign, normalization of evidence, new cleanup subsystem or broader deletion
+policy is neither necessary nor approved. Verify actual sweep, managed deletion and relink/reset paths with
+unsupported aliases, malformed IDs, legitimate UUID casing and rollback. This is unresolved and blocks the
+affected P2 preservation acceptance; it is not fixed by P3's returned-source read guard.
+
+### F2 — Medium: unrelated corruption blocks a healthy scoped query
+
+**Requirement and authority.** The exact concept Part I §10 requires actual-resource-scoped queries and agreement
+among single, batch and relational selection. Part I §5 requires complete evaluation or controlled failure; it
+does not widen a healthy resource's input scope to all unrelated resources. No approval was found for cross-resource
+failure propagation. The earlier plan's description of this as a conservative limit is author rationale, not a
+maintainer decision.
+
+**Actual source and evidence.** [query.ts](../../src/backend/modules/permissions/query.ts) lines 206–213 preflights
+source integrity before the consumer supplies its root filters. [PermissionQueryService.ts](../../src/backend/modules/database/services/PermissionQueryService.ts)
+lines 137–153 and 170–239 inspect the entire root kind and its associated Events. Two real Packing roots A/B
+demonstrated the mismatch: A had Everyone resource-read Use Allow; B had a malformed `resource.read ` decision.
+Direct and batch A returned complete Allow. The facade failed A's intended ID-bounded selection as incomplete
+before invoking its callback. Removing only B's malformed header made the same A query return one. Failure remains
+required when corruption belongs to the actual candidate/source scope.
+
+**Owner, correction boundary and disposition.** The existing query contract must represent the actual candidate
+scope before integrity evaluation and share it with relational selection, on the same snapshot. DBAL should apply
+that scope to its existing integrity queries. Silently ignoring incomplete in-scope evidence would be an incorrect
+alternative. The current identified-recipient/linked-kind implementation also performs up to 25 integrity statements
+before the real selection; that count is source-supported, not a measured production latency claim. Required
+verification compares direct/batch/scoped SQL for healthy A with unrelated malformed B, then malformed A, including
+associated-Event and composed-recipient cases. Unresolved; blocks P3 acceptance/adoption. Present severity accounts
+for the absence of live P3 HTTP consumers.
+
+### F3 — Medium: ordinary callback operations can remove authorization
+
+**Requirement and authority.** Part I §10 requires effective Allow before recipient-facing matching, counts,
+sorting and pagination. The facade's documented promise is an already-authorized root query. Approval to add
+relational selection does not permit later ordinary filters to remove that foundation.
+
+**Actual source and evidence.** [PermissionQueryService.ts](../../src/backend/modules/database/services/PermissionQueryService.ts)
+line 275 appends authorization to the builder's mutable outer `WHERE`; [query.ts](../../src/backend/modules/permissions/query.ts)
+line 213 then gives that builder to the callback. Installed TypeORM's ordinary `where()` replaces its previous
+predicates; `orWhere()` can bypass the conjunction. On the real database, B's direct effective result was unavailable
+and an `andWhere(B)` count was zero. The same facade returned B with `where(B)` (count one), and returned A+B with
+`orWhere(B)` (count two). Existing tests' `andWhere` consumers did not exercise this boundary.
+
+**Owner, correction boundary and disposition.** Preserve authorization as an enforced relation or through a
+construction/finalization contract that ordinary consumer filtering cannot replace or OR away. Keep persistence
+composition in the current DBAL and semantics in the permission owner. The contract is for normal application
+query composition, not a sandbox against malicious code with an unrestricted manager. A comment requiring callers
+to remember `andWhere` would leave the exported promise fragile. Verify `where`, `orWhere`, counts, matches,
+grouping, pagination and composed recipients through the actual public facade. This remains unresolved. Potential
+impact becomes high on runtime adoption; no current live-route exploit is claimed.
+
+### F4 — Medium: pair validation and policy identity have duplicate owners
+
+**Requirement and authority.** Global shared-owner/DRY rules and the development guide require reuse of existing
+implementations and forbid copied validators. Neither P1 nor P3 approval grants a local exception.
+
+**Actual source and evidence.** P3 [evaluation.ts](../../src/backend/modules/permissions/evaluation.ts) lines 14–22
+reimplements policy-target/pair equality already present in P1 [presets.ts](../../src/backend/modules/permissions/presets.ts)
+lines 16–25. P3 [resolution.ts](../../src/backend/modules/permissions/resolution.ts) line 108 implements the same
+capability applicability, responsibility and duplicate-pair validation as `assertApplicablePairs` in `presets.ts`
+line 28. The latter is more than incidental repetition of a scalar comparison: two owners now maintain the same
+accepted tuple contract for draft and effective operations. No deliberate semantic exception was found.
+
+**Owner, correction boundary and disposition.** Extract/adopt the existing shared identity and pair-validation
+implementation within the permission owner, with both preset/draft and evaluation/query callers using it. Preserve
+their existing contextual errors and deliberate operation differences. A forwarding wrapper around retained copies
+does not satisfy shared adoption. Verify both the static/preset and evaluator suites, including invalid/duplicate
+pairs and actual caller imports. No wrong Allow was demonstrated from this duplication, but the policy and
+maintenance violation is current, not a speculative five-year concern. Unresolved.
+
+### F5 — Medium: feature code depends on DBAL's physical SQL layout
+
+**Requirement and authority.** Development Policy's separation/information-hiding rules and the Development guide's
+feature/DBAL boundaries keep query construction and repository details private to DBAL. The concept permits common
+permission semantics and DBAL relational execution; that does not authorize a second physical-layout owner.
+
+**Actual source and evidence.** [query.ts](../../src/backend/modules/permissions/query.ts) lines 12–136 renders SQL
+`CASE`/Boolean expressions, source-presence bit decoding and concrete aliases/columns such as `f.e…`,
+`f.eventOwner`, `w.l…`, `w.accepted…` and `i.complete`. [PermissionQueryService.ts](../../src/backend/modules/database/services/PermissionQueryService.ts)
+separately constructs that CTE layout. [PermissionQueryTypes.d.ts](../../src/types/PermissionQueryTypes.d.ts) calls
+the source columns private but passes generic SQL strings; a physical rename can compile while breaking another
+owner. This is a concrete information-hiding/persistence-boundary violation. It is not a finding of a handwritten
+complete production query, and no additional wrong-result case was independently demonstrated here.
+
+**Owner, correction boundary and disposition.** Keep eligibility, inheritance and precedence in the feature;
+have DBAL supply typed logical source/pair facts and its physical expression algebra, using the existing
+`PermissionDecisionAlgebra<T>`, `resolvePermissionAllow` and `resolvePermissionWinner`. Alias layout, presence encoding
+and SQL rendering can remain private to the actual query owner. Moving all permission decisions into DBAL or
+inventing a new AST, policy DSL, registry or second engine would be an unnecessary and unauthorized alternative.
+Verify source boundaries and shared adoption as well as direct/SQL parity, the complete Activity selection and
+query-size controls. Unresolved.
+
+### Answers to the maintainer's eight examples
+
+| Example | Answer supported by this review |
+|---|---|
+| 1 — Phase completeness | **No.** F1 leaves P2's required preservation incomplete; F2/F3 leave P3 query scope/parity and authorization enforcement incomplete. P0's 237-operation inventory reconciles with no missing operation; inspected P1 tables/defaults and 82 contracts show no new mismatch. P4+ consumers/UI, guarded policy writes/conflict adoption, link claims and P10 lossless installed conversion remain deliberate later work, not P0–P3 omissions. |
+| 2 — Correctness, modularity and reuse | **Not fully.** F1–F3 are executed correctness failures; F4/F5 are source-supported maintainability/ownership violations. The finite shared resolver and existing source/root/registration reuse are sound choices to retain, not grounds for overall acceptance. |
+| 3 — Existing implementation reuse | **Partial.** Source loading reuses normalized readers, actual root metadata and real Event registration; direct/SQL resolution share the finite algebra. Pair/target identity and validation still duplicate P1 owners (F4). |
+| 4 — All conventions | **No blanket compliance.** F4/F5 violate engineering conventions despite a clean measurable checker. No prohibited handwritten complete query/direct raw execution was found in the reviewed production runtime; queries use native repositories/structured builders and permitted bound scalar fragments or ORM-generated composition. Historical migration-fixture SQL was separately examined, not excused merely because it is a test. Source inspection found authored four-space indentation and single-quote imports follow the convention; the checker explicitly does not check formatting. Declaration-file placement passes its executed checks and the typechecks. |
+| 5 — SoC, information hiding, SSOT, DRY | **No.** F4/F5 are concrete violations. Corrected generic lifecycle/concrete permission/feature cleanup ownership is still coherent in inspected callers; relocating storage previously did not establish exact physical cleanup scope (F1). |
+| 6 — Narrow approvals | **No, not every implemented consequence is approved.** No approval covers F1's expanded destruction or F2's unrelated-resource failure. F3–F5 are implementation/engineering defects rather than approved exceptions. The available attributed R1–R7 records were reconciled without expanding them; original conversational replies are unavailable in this review's visible transcript, so those historical approvals cannot be independently reauthenticated here. Missing transcripts alone do not establish a new unauthorized act or reopen their recorded decisions. |
+| 7 — Five-year maintenance | **Cannot endorse as delivered.** Active evidence loss, a callback that silently loses authorization, all-kind integrity coupling, duplicated contracts and untyped physical-layout coupling are existing weak points. Shared finite resolution, ordinary entity bases/tracking and source-owned relationships provide a maintainable foundation after correction; no five-year guarantee follows from tests. |
+| 8 — Very high quality without weak spots | **No.** Five unresolved findings disprove that conclusion. The bounded checks and examined positive cases below do not certify absence of other defects. |
+
+### Whole-policy reconciliation and examined boundaries
+
+The three fresh nonauthors read both policies and the selected permission profile, reconstructed requirements and
+traced source/callers before accepting author rationale. The mandatory profile contains earlier acceptance claims;
+that exposure is disclosed. The prior-phase reviewer also encountered verbose bootstrap rationale before finishing
+its reconstruction and did not treat it as authority. Root authored P3, independently checked the five findings
+against source/requirements, and executed the query adversarial cases; root is not its own nonauthor reviewer.
+
+| Policy/design responsibility | Review evidence and disposition |
+|---|---|
+| Authority, scope and conflicts | Exact P3 and current review instructions are visible. Audited ZIP concept/decision/source records and attributed repository amendments were compared at their actual scopes. No P4+ activation, installed conversion, dependency upgrade or policy exception is inferred. F1/F2 consequences lack approval; missing original R1–R7 conversations are an explicit provenance limit. |
+| Complete delta and production adoption | Review includes P0/P1 commit `a00b1a1`, P2 `4ca60a0`, current tracked/untracked P3 source/declarations/tests/docs and separately staged inventory (empty), from baseline `64f200a8eb5aa89f95f07b41cdfa4d066999257a`. Real deletion, relinking, worker and source callers were traced. Evaluator/query/default/preset exports remain dormant; existing live mask behavior is not covertly replaced. |
+| Independent responsibilities and inheritance | Fresh 118-case database-free run includes 82 static contracts and 36 effective-evaluation cases, including all 4,096 finite value/provenance combinations. Inspected terminal absence vs Deny, current guest/full branch, group Deny provenance, same-pair winner-first Event inheritance, local equivalent priority, Event owner as ordinary inherited named source and independent protected child owner. No additional mismatch found in these examined rules. |
+| Registration, sources and failure | Actual Event registration, recipient-minimal personal/group facts, real associated Event metadata, consistent snapshots, batch failure and connectivity paths are covered by inspected source/integration assertions. Survey supplies an actual case outside initial Event-hosted consumers with no invented Event/default recipe. F2 remains a scope mismatch despite correct in-scope fail-closed intent. |
+| Positive connection floors and privacy | Exactly two mandatory positive Use inputs remain distinct from optional accepted pairs. Event Deny cannot erase an independent child Allow; neither floor grants content Read, management or anonymous inheritance. Explicit-policy inspection stays distinct from recipient-active sources. Explanations default to limited attribution; P4/P7 still own actual AD/G03 admission/browser delivery. No extra grant/privacy defect was found in these inspected boundaries. |
+| Query authorization and performance | F2/F3 prevent acceptance. Inspected complete 120-pair Activity catalogue and bounded-width CTE projection reuse shared resolution; earlier packet/index observations do not certify production scale. Up to 25 integrity statements per identified linked-kind recipient precede selection; no production latency/size distribution benchmark was run. Current tests mostly exercise safe `andWhere` usage, which missed F3. |
+| Identity, attribution, tracking and relational lifetime | Source/migration inspection retains separate numeric headers, shared tracking/created_by, owner-first tuple keys and real FKs. R5's rejected creator-Profile deletion dependency is absent, so link definitions survive creator lifecycle. Actual native UUID root columns and text polymorphic columns differ; metadata plus F1 reproductions demonstrate why TypeScript UUID declarations alone are insufficient. No entity/migration/physical-schema change was made for P3 or this review. |
+| Transactions, locks, cleanup and operation finality | Inspected R7 entry follows Session → ordered User → Guest → shared Profile → Event/resource locks on one manager, with current-reference revalidation and no late manager retrofit/replay. Corrected lifecycle/storage/cleanup/linkage boundaries and real domain deletion hooks remain adopted. F1 invalidates preservation, not the previously established owner map. No new session write or fallible postcommit business rejection was introduced by dormant reads. Race assertions were inspected; a fresh all-scheduling/installed-contention proof is not claimed. |
+| SQL/ORM conventions and migrations | No reviewed production runtime complete handwritten SQL/direct execution was found. Explicit migration SQL is required. Historical fixture `ALTER MODIFY` preserves physical columns where installed TypeORM `changeColumn` would drop/add them; schema-confined table discovery avoids parameterless `getTables()` scanning all visible schemas; charset/foreign-key corruption probes have distinct fixture purposes. No additional equivalent-API violation was demonstrated there. F5 separately violates physical query encapsulation. |
+| Modularization, declarations, readability and style | Shared runtime UUID/resource owners, finite catalogue semantics and declaration contracts are reused; no second permission engine/registry is justified. F4/F5 fail semantic DRY/information-hiding review. The full checker/typechecks and concrete source inspection support other measured conventions; zero syntax findings cannot certify semantic readability or five-year safety. No unrelated formatting/refactor was performed. |
+| Documentation classification and product behavior | The eight examples and this detailed evidence are saved at the existing task maintenance owner, with concise central defect entries. Profile/P2 status point to superseding findings rather than claiming acceptance. Product/Help guides continue to describe live behavior; no defect workaround, new destination or documentation gate is introduced. Existing advisory fingerprint/path warnings remain separate from application correctness. |
+| Tests, recovery and limits | Disposable supported-version metadata and adverse production-facade probes establish F1–F3. Existing passing tests did not exercise these exact failures. No installed data, full app/browser/E2E cutover, deployment, lossless P10 conversion, production load or universal absence-of-defects proof was available. Fresh migration checks are reported only if actually completed below. |
+
+### Fresh executed evidence and residual limits
+
+The independent database-free review run passes 118/118. Root's fresh supported-version integration run also passes
+118/118 across seven explicitly selected files in 184.50 seconds: `permission-storage.spec.ts`,
+`permission-storage-migration.spec.ts`, `permission-storage-legacy-profile-migration.spec.ts`,
+`activity-property-integrity.spec.ts`, `permission-source-loading.spec.ts`, `permission-query-authorization.spec.ts`
+and `permission-source-connectivity.spec.ts`. This reruns the guarded migration fixtures, storage SQL races and
+P3 cases, not merely a schema-synchronization probe. The baseline tests pass despite the independently reproduced
+F1–F3 gaps. Neither suite contains those exact adverse cleanup/callback/unrelated-resource regressions.
+
+The full engineering checker reports 458 authored source
+files, 15 DBAL services, 14 readability files, 46 nontrivial operations and zero findings; the separately staged
+delta is empty. Server TypeScript, generated-input test vue-tsc and whitespace checks pass. These are new review observations, not an adoption
+or semantic acceptance of F1–F5. The physical/adversarial probes above use production owners on isolated MariaDB
+10.11.14, loopback port 33317, a dedicated schema and schema-restricted ordinary account with no host data mounts.
+Only owned fixtures were removed by those probes; the existing local database/server was not upgraded or changed.
+After the seven-file run, the executor rechecked the exact owned container ID before stopping it. Its `--rm`
+container and anonymous volume were removed; an exact-ID listing confirms no remaining review container.
+
+The advisory documentation report has zero broken links, metadata errors or missing npm scripts. Its two remaining
+findings are the source fingerprint mismatch and pre-existing missing subscriber-directory reference, already
+registered separately; neither is an application delivery gate. No baseline reset or placeholder source directory
+was introduced. The changed profile/plan/P2-status identities and review-owned paths are explicitly reconciled in
+the caller-held context receipt; that receipt records review scope, not approval.
+
+Ignored reproducible evidence: `artifacts/fresh-prior-phase-cleanup-repro.cjs` and its `-result.json` record physical
+metadata and F1 before/after results; `artifacts/fresh-permission-query-repro.cjs` and its `-result.json` record F2/F3.
+The substantive evidence is preserved in this maintained report so ignored artifacts are not required to understand
+the findings.
+
+The three fresh nonauthors (`fresh_semantic_audit`, `fresh_engineering_audit`, `fresh_prior_phase_audit`) inspected
+the actual saved reassessment, central defect entries, status amendments and final-answer wording. Semantic review
+caught contradictory old P2/P3 acceptance in the current phase table; both rows now explicitly show unresolved
+findings/withdrawal. Engineering review corrected an overclaim that the measurable checker checked formatting;
+style evidence is source inspection. It also tightened F5 wording to distinguish feature rendering against physical
+DBAL layout from duplicated rendering. The reviewers reread corrected text and reported no remaining material
+presentation/evidence issue within their scopes. Root separately read the actual final wording against source,
+requirements, executions and approval limits. This accepts the truthfulness/boundaries of the critical report,
+not the implementation, corrections or retention of any deviation.
+
+The caller-held context receipt retains its `reviewRequired` warnings together with the actual reconciliation
+notes. Automatic approval review rejected a final attempt to clear that warning array because it could suppress
+a governance warning. No clearing or workaround was performed. This bookkeeping limitation does not prevent
+delivery of the completed critical review; continuation must inspect the retained warnings and reconciliation.
+
+Required correction is limited to the established owners and working contracts described per finding. This
+reassessment neither implements those corrections nor asks to retain a deviation. Each affected responsibility
+requires correction and a fresh independent nonauthor/root review before its completion acceptance can be restored.
+
+## Earlier P3 delivery and governing correction — acceptance superseded
+
+**2026-10-30 P3 implementation:** the maintainer explicitly requests full P3 and independent critical review under
+all policies, with approvals interpreted narrowly. The target remains dormant: live mask-based admission and
+discovery keep their current callers until the coherent later cutover. The source loader reuses the existing
+minimal normalized reader, root metadata and Event registration owner. Shared finite precedence is evaluated over
+booleans and SQL expressions; feature owners retain eligibility/inheritance and explanation decisions while DBAL
+owns snapshot transactions, ORM reads and relational composition. No schema, link claim, policy mutation, browser,
+notice, installed conversion, dependency or deployment change is part of P3.
+
+The earlier delivery claimed P3 implemented at this dormant target scope with no unresolved approval/design
+deviation. **That blanket acceptance is withdrawn by the subsequent critical reassessment above.** The following
+draft findings and their initial corrections remain historical evidence; those corrections do not resolve or
+approve F1–F5. Earlier conclusions which missed defects remain withdrawn rather than retrospectively certifying
+the faulty drafts.
+
+- The first loader/query draft reused overview membership from assignments/providers/responses as Participant.
+  Independent source reconstruction found exact D03 and historical model section 2.12 require Event registration;
+  the source and SQL authors corrected both paths before acceptance. Overview behavior remains unchanged.
+- Early expression composition and the root evaluator placed ORM query/transaction mechanics in feature modules.
+  Engineering/source review caught this; DBAL now composes feature-owned semantic expressions and owns the shared
+  read snapshot. No checker exception or new lifecycle responsibility is introduced.
+- Independent review found incomplete SQL source validation, potential unsupported Event-owner inheritance and
+  imported registration parameter collisions between composed recipients. These require source corrections,
+  adverse-case regression evidence and fresh nonauthor review before P3 acceptance.
+- The initially exported query decorator allowed another recipient predicate without that recipient's completeness
+  check. The query facade now owns all composed selections and checks them on the same snapshot before exposing
+  the authorized query. Shared source descriptors also remove parallel audience/position interpretation in DBAL.
+- Root's subsequent adverse-case review found SQL could import an Event connection Use Deny as optional when that
+  mandatory pair appeared in saved acceptance, unlike the direct positive-only path. Independent reproduction from
+  source confirmed the omission and invalidated the affected earlier source-level review conclusion. Correct SQL
+  must preserve the independent local Allow and obtain fresh review and both-identity regression evidence.
+- A later independent review found case-insensitive storage comparisons could match a malformed resource type
+  which exact source grouping then discarded. One shared returned-tuple guard now protects normalized reads and
+  the direct membership join without rewriting evidence. SQL integrity retains actual byte identities through
+  DISTINCT so canonical and malformed spellings cannot collapse into a falsely complete source set.
+- The complete Activity-catalogue SQL case exposed the actual disposable server's one-MiB packet limit. Earlier passing
+  cases did not establish full selection support. Query-size correction preserves every requested pair, shared
+  resolution and database settings; compact transient source-presence projections are query facts, not a new
+  stored permission mask. Verification must execute the complete catalogue after the correction.
+- Disconnected snapshot entry now uses an existing typed database-connectivity error so query and evaluator
+  return controlled unavailable results. Consumer programming/business exceptions remain separate from a
+  successfully empty selection. No new request/session state, lock protocol or persistence is added.
+- Final root review found personal/group integrity queries skipped empty headers even though direct reads checked
+  them. Their physical scope must be checked before treating an empty policy as decision absence. Separately,
+  independent review traced raw connection-pool acquisition failures outside TypeORM's wrapped query errors.
+  The corrected snapshot owner must normalize connection acquisition only and preserve consumer exceptions.
+  The earlier eleven-case SQL pass does not accept these subsequently identified responsibilities; fresh
+  correction evidence and nonauthor review are required.
+- The final physical-identity sweep reproduced accent-expanded polymorphic resource IDs and five text-FK
+  comparison gaps: root owner, Event owner, personal target, child Event reference and group-decision parent.
+  Actual metadata showed the initial disposable server was MariaDB 10.4.32 with case-insensitive text UUIDs;
+  an earlier source-only inference of native UUID protection was withdrawn. Exact UUID-case comparisons now
+  preserve legitimate casing, owner aliases supply no protected grant, and incomplete personal/relationship/
+  decision-parent evidence fails before grouping or selection. Existing membership/registration predicates are
+  unchanged; no broader identity redesign or data normalization is adopted.
+- A separate cached MariaDB 10.11.14 image was started in an isolated disposable container on another local port,
+  with a schema-restricted test account. Its initial current run passed 26 of 27 cases: native UUID comparison
+  excluded an accented polymorphic reference before the integrity probe could inspect it. Preflight text-key
+  transport must match direct bound text-column reads. Fresh supported-version verification is required after
+  that correction; the 10.4 evidence does not establish native-UUID runtime acceptance.
+
+### Earlier P3 executed verification and reconciliation
+
+| Executed check | Actual result and subject |
+|---|---|
+| Focused database-free suites | 118 passed: effective evaluation/explanations and existing static permission contracts. The nonauthor separately ran the 36-case evaluator file, including the 4,096-combination value/provenance check. |
+| Final supported-version integration run | All three current files passed together on isolated MariaDB 10.11.14: 12 source-loading, 13 relational authorization and 2 real connection-acquisition cases; 27 total, exit zero, 45.65 seconds. Includes all 120 Activity capability/responsibility pairs for owner/nonowner, final-pair Deny/restoration, native UUID rejection/uppercase controls and final transport/integrity fixes. |
+| Text-storage compatibility evidence | The initial local server was actually MariaDB 10.4.32, not the documented 10.11 baseline. All five reproduced identity gaps have corrected direct/batch/SQL dispositions and passing uppercase controls; eight final root/Event/acceptance controls also pass. These are disposable compatibility observations, not installed-data inspection. |
+| Physical metadata | Read actual native 10.11 Profile/root/owner/Event/group-parent UUID columns and explicit char(36) polymorphic references. Read actual 10.4 text types/collations and FK actions separately; source-only inference did not substitute for either. No application entity, migration, physical definition, attribution/tracking, FK action or retention rule changed. |
+| Query size/plans | Complete finite selection no longer exceeds the observed one-MiB compatibility-server packet limit. Native normal-reference probes show eq_ref/PRIMARY and one estimated row; actual malformed-probe root loops were zero for valid references. Exceptional malformed references can scan roots. No production benchmark or future catalogue/size guarantee is claimed. |
+| Static engineering | Server/test typechecks pass. Full `npm run check:development` reports zero findings across complete authored scope, including util.ts; no exclusions or checker exceptions. `git diff --check` and trailing-whitespace inspection of every new task file pass. |
+| Advisory documentation | No broken links, metadata errors or missing scripts. A new source fingerprint mismatch and the pre-existing missing subscriber-directory path remain advisory; the latter is recorded once as DOC-SUBSCRIBER-DIRECTORY-REFERENCE. No baseline reset, empty source directory or delivery gate was introduced. |
+
+Generated inputs were prepared with the repository command. Initial broad package-script invocations were stopped
+without acceptance; focused runs use exact runner/file selectors. Earlier local setup timeouts, the first pool
+fixture's failed teardown, oversized SQL and the first native 26/27 result are unsuccessful historical attempts,
+not passed checks. Their corrections have fresh evidence above. The connectivity fixture restores only its own
+real client pool for normal teardown and changes no schema/records. The separate supported-version container used
+another local port, no host data mount and a schema-restricted account; it was removed after verification. The
+existing local server was not upgraded or reconfigured; only its dedicated disposable test schema was used.
+
+The final comparison inventory includes numeric policy IDs, finite scalar vocabulary, byte-preserved catalogue/
+resource references, owner facts, personal targets, actual Event references and group-decision parents. Existing
+membership/registration predicates were examined and preserved where both paths use the same real relationship.
+Nonauthor review covers source/callers and substantive corrections; root review is separate. No complete app build,
+browser/E2E cutover, installed conversion, deployment or production-scale benchmark was run or claimed. P4+ and
+activation retain their own implementation/approval boundaries.
+
+### Earlier P3 substantive review boundaries
+
+The nonauthor reconstructed requirements from the exact concept and D03/IH authority before reading author
+rationale, then inspected every tracked/untracked production change, declaration, test and affected reader. Root
+separately inspected source, challenged the mandatory negative-input case and reconciled corrections. Earlier
+source conclusions missed that case and remain invalidated for that responsibility; fresh review covers the
+corrected scalar value/winning-class representation rather than transferring the old acceptance.
+
+| Requirement and authority | Actual owner, change and review disposition |
+|---|---|
+| Concept I sections 1–3, EC01 and application-wide identity | Common policy validity still comes from the existing catalogue and application root type/metadata, including Survey. No host registry, Event proxy, per-item ACL or schema identity set was introduced. |
+| D03, concept I sections 3/5/10 | Source DBAL reuses normalized minimal reads and actual Event-registration queries on one repeatable snapshot. The feature validates/maps evidence. Headers, assignments and Event ownership do not fabricate Participant; missing/failed sources stay failures. |
+| Independent responsibilities, D04, IH05/IH06 | One shared owner computes Allow and winning source class for boolean and SQL consumers. Direct provenance retains every matching-value source in that class. Exact source/capability/responsibility qualification and local equivalent priority remain independent of business Read. |
+| IH07/CN01 positive-only inputs | Both connection Use identities use the separate positive floor, even if a stored accepted row names that pair. Event Deny never becomes a negative mandatory input; no content Read, registration, management or protected child ownership follows. |
+| Concept I section 10 and SC03 | Feature-owned expression plans and pure ORM DBAL composition authorize before matching, totals, representative grouping and pagination. All composed recipients are preflighted; tuple guards and byte-sensitive vocabulary preserve malformed evidence as controlled failure. No SQL-setting change, persistent effective table or second engine is used. |
+| Concept I sections 7/8 source privacy | Explanations retain accurate values and default to limited attribution. Explicit local inspection scopes remain separate from recipient-active decisions. P4/P7 still own actual AD/G03 admission and browser delivery; the disclosure callback itself supplies no authority. |
+| Existing R1–R7 scopes and five-year maintenance | Policy/header IDs, attribution, tracking, tuple keys, SQL types, FK actions, locks, deletion/retention and migration history are unchanged. Shared read guards reject malformed matches without normalizing/removing rows. Linear transient resolution, bounded source batches/CTE widths and actual root metadata avoid copied rank/host universes. |
+
+No installed database or installed row distribution was inspected. Disposable-schema SQL evidence does not certify
+all deployment sizes or future catalogue packet limits. Query integrity currently covers the requested root kind
+and its actual source Events before consumer filters; an incomplete source in that scope stops selection. The
+current actor/control input remains a caller-owned admission precondition under the existing declaration, not a new identity engine.
+Canonical production guides and user Help continue to describe live mask behavior; the dormant phase and later
+activation work remain here at the approved temporary owner. No new runtime Help or documentation gate is added.
 
 **2026-10-30 lifecycle ownership rejection:** the latest maintainer instruction identifies concrete permission
 storage/cleanup inside EntityLifecycleService as an unapproved responsibility merge. Prior P2 completion/compliance
@@ -107,8 +1023,8 @@ where to integrate them. Intentional differences are requirements to implement, 
 |---|---|---|
 | P0 — source and authority baseline | Complete at its source-evidence boundary; interpretations corrected | Maintain the 237 API-operation, 192 domain-operation and 21-bit source maps against the unchanged baseline. |
 | P1 — semantic contracts and static foundation | Corrected foundation implemented; no runtime activation | Universal shared identities, separate host bindings, 46 traced definitions, exact known starters, finite inheritance and presets/bulk contracts. |
-| P2 — normalized storage and DBAL | Ownership corrected at actual feature/DBAL owners with fresh bounded acceptance; previous compliance claim remains withdrawn | Generic lifecycle DBAL, concrete permission persistence and existing cleanup/linkage feature composition are adopted at all live deletion hooks. Fresh nonauthor/root review and 74 focused database cases pass. Earlier 88-case behavior evidence does not certify ownership. R1 retains its later consumer scope. |
-| P3 — effective evaluation and query authorization | Planned; not implemented | One meaning across direct, batch and SQL discovery paths, with source completeness and protected explanations. |
+| P2 — normalized storage and DBAL | **Corrected source, selected execution and fresh review complete within recorded bounds** | Exact maintenance/mutation/source identities, physical-key adoption, common-encoding comparison and raw HEX cursor progress have fresh nonauthor/root review. Current storage rerun passes 73/73; matching domain/finance/Activity callers pass 309/309 with exact historical subsets above. Earlier faulty acceptance stays withdrawn; R1 remains narrow. No installed conversion is claimed. |
+| P3 — effective evaluation and query authorization | **Implemented dormant target; fresh bounded review complete with no unresolved blocking finding** | Candidate completeness, protected query composition, detached inputs/bindings, shared validation and DBAL-private layout/budgets have current source/adverse evidence: query 19, source 12 and connectivity 2 pass; database-free selection 232/232. Exact final wording and owned fixture retirement are verified. No live mask cutover or later-phase acceptance follows. |
 | P4 — guarded policy/group/association mutations | Planned; not implemented | Lock-time D01-M, broad AD inspection, exact atomic mutations and consequence integration. |
 | P5 — read admission, discovery and information | Planned; not implemented | All delivery surfaces honor the intended contexts and independent projections. |
 | P6 — domain action adoption | Planned; not implemented | Actual supported operations consume common results with finite ownership alternatives and intended exceptions. |

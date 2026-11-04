@@ -271,7 +271,7 @@ describe('activity plan user stories', () => {
         const planId = await createActivityPlanWithSlot(owner.id);
 
         const plan = await activityService.getActivityPlanById(planId);
-        await activityController.deleteEntity(plan!, {} as never);
+        await activityController.deleteEntity(plan!, {profile: owner});
         expect((await activityService.getActivityPlansByProfileId(owner.id)).map((plan) => plan.id)).not.toContain(planId);
     });
 

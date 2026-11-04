@@ -1,38 +1,79 @@
 import type {EntityManager} from 'typeorm';
-import type {ArchiveReference, ArchiveTarget} from '../../../types/ArchiveTypes';
-import type {PermissionCleanupDeletion, PermissionCleanupReference, PermissionCleanupResult} from '../../../types/PermissionStorageTypes';
+import type {ArchiveReference, ArchiveTarget, LockedArchiveContext} from '../../../types/ArchiveTypes';
+import type {PermissionCleanupAdmission, PermissionCleanupDeletion, PermissionCleanupReference, PermissionCleanupResult} from '../../../types/PermissionStorageTypes';
 import * as lifecycle from '../database/services/EntityLifecycleService';
 import * as storage from '../database/services/PermissionStorageService';
-import {createHourlyJob, isEntityType, isUuidIdentity, sameUuid} from '../lib/util';
+import {createHourlyJob, isEntityType, isUuidIdentity, sameUuid, uuidKey} from '../lib/util';
 
 let running: Promise<PermissionCleanupResult> | undefined;
 
-/** Remove permission state and the admitted domain root together through their separate persistence owners. */
-export async function deleteRootWithPermissionState(reference: ArchiveReference, remove: PermissionCleanupDeletion,
-    manager?: EntityManager): Promise<void> {
+/**
+ * Remove permission state and the admitted domain root together through their separate persistence owners.
+ * Fresh entry returns its domain result after commit. With an active supplied
+ * manager, the caller must retain that result until its encompassing transaction
+ * commits before performing external completion such as file removal.
+ */
+export async function deleteRootWithPermissionState<Result = void>(reference: ArchiveReference, remove: PermissionCleanupDeletion<Result>,
+    manager?: EntityManager, admit?: PermissionCleanupAdmission): Promise<Result | undefined> {
     if (!reference || !isEntityType(reference.type) || !isUuidIdentity(reference.id)) throw new TypeError('An exact root identity is required');
     /** Retain the current source and cascaded child locks through both cleanup and the actual domain deletion. */
-    async function removeLocked(transaction: EntityManager): Promise<void> {
+    async function removeLocked(transaction: EntityManager, prepared?: ArchiveTarget | null): Promise<Result | undefined> {
         // Existing Packing/Drivers commands already hold a child-only root lock.
         // Reuse that manager and never acquire its Event afterward.
-        const current = await lifecycle.lockTarget(transaction, reference);
-        if (current && reference.type === 'event') {
+        const current = prepared === undefined ? await lifecycle.lockTarget(transaction, reference) : prepared;
+        // A text primary key's collation can lock a different logical identity.
+        // That held row cannot authorize deleting this reference's permission state.
+        if (current && !sameUuid(current.id, reference.id)) throw new lifecycle.RootIdentityScopeError();
+        // A canonical PK miss does not prove that retained binary text is absent.
+        // These plain reads only refuse destructive work; unheld identities never
+        // become writable facts, additional locks, or permission persistence here.
+        if (!current && await lifecycle.rootIdentityExists(transaction, reference)) throw new lifecycle.RootIdentityScopeError();
+        // Managed deletion has no domain action left when its selected Root is
+        // already absent. Orphan sweeping owns leftover metadata; invoking a
+        // captured delete here could race a fresh canonical creation after this read.
+        if (!current) return;
+        await lifecycle.resolveRootIdentityIds(transaction, reference.type, [reference.id]);
+        // The domain feature qualifies the actual held owner/context. This
+        // precedes every child/state clear and grants no authority from cleanup.
+        await admit?.(transaction, current);
+        if (reference.type === 'event') {
             const eventId = current.id;
             /** A child moved away from this Event retains its independently owned permission state. */
             async function clearCurrentChild(childManager: EntityManager, child: ArchiveReference, root: ArchiveTarget | null): Promise<void> {
-                if (root && sameUuid(root.eventId, eventId)) {
-                    await storage.deletePermissionResourceState(childManager, {resourceType: child.type, resourceId: child.id});
+                if (!root) return;
+                if (!sameUuid(root.id, child.id)) throw new lifecycle.RootIdentityScopeError();
+                if (!sameUuid(root.eventId, eventId)) {
+                    // A malformed CI alias can still physically cascade with this
+                    // Event; it is not evidence that the child moved elsewhere.
+                    if (await lifecycle.rootPhysicallyReferencesEvent(childManager, child, eventId)) throw new lifecycle.RootIdentityScopeError();
+                    return;
                 }
+                // A surviving UUID-case companion must retain its shared
+                // permission evidence instead of losing it with this child.
+                await lifecycle.resolveRootIdentityIds(childManager, child.type, [child.id]);
+                await storage.deletePermissionResourceState(childManager, {resourceType: child.type, resourceId: child.id});
             }
             await lifecycle.forEachLockedEventChild(transaction, eventId, clearCurrentChild);
         }
         // Only actual permanent deletion selects this cleanup; archive/restore and
         // creator disappearance do not erase a live resource's permission records.
         await storage.deletePermissionResourceState(transaction, {resourceType: reference.type, resourceId: reference.id});
-        await remove(transaction);
+        const result = await remove(transaction, current);
+        // A domain adapter may have captured an earlier physical spelling before
+        // this transaction resolved its current Root. Success must mean that the
+        // already-held row was removed, otherwise roll back every permission clear.
+        // Re-read only that same PK; never select or delete a replacement key here.
+        if (await lifecycle.lockTarget(transaction, {type: reference.type, id: current.id})) {
+            throw new lifecycle.RootIdentityScopeError();
+        }
+        return result;
     }
     if (manager?.queryRunner?.isTransactionActive) return removeLocked(manager);
-    return lifecycle.withLockedArchiveTarget(reference, removeLocked);
+    /** Fresh managed deletion consumes the exact root already resolved and held by its source owner. */
+    function removePrepared(transaction: EntityManager, context: LockedArchiveContext): Promise<Result | undefined> {
+        return removeLocked(transaction, context.root);
+    }
+    return lifecycle.withLockedArchiveTarget(reference, removePrepared);
 }
 
 /** Preserve live/unknown resources and remove only metadata whose current root is permanently absent. */
@@ -45,16 +86,28 @@ export async function cleanupOrphanPermissionState(batchSize = 200): Promise<Per
             preserved++;
             return;
         }
-        const rootReference: ArchiveReference = {type: reference.resourceType, id: reference.resourceId};
+        const rootReference: ArchiveReference = {type: reference.resourceType, id: uuidKey(reference.resourceId)};
         /** The lifecycle DBAL returns a current locked fact; this feature owns the orphan decision. */
         async function removeOrphan(transaction: EntityManager, root: ArchiveTarget | null): Promise<number> {
             if (root) return 0;
+            // The canonical absence fence protects current creators. A retained
+            // binary-text UUID spelling is only preservation evidence: this plain
+            // read neither returns writable root facts nor expands the lock plan.
+            if (await lifecycle.rootIdentityExists(transaction, rootReference)) return 0;
             return await storage.deletePermissionResourceState(transaction,
-                {resourceType: rootReference.type, resourceId: rootReference.id}) > 0 ? 1 : 0;
+                {resourceType: rootReference.type, resourceId: reference.resourceId}) > 0 ? 1 : 0;
         }
         // The exact PK absence lock remains held on this short RR transaction,
         // fencing a concurrent same-ID creation until cleanup commits or rolls back.
-        removed += await lifecycle.withLockedRootReference(rootReference, removeOrphan);
+        try {
+            removed += await lifecycle.withLockedRootReference(rootReference, removeOrphan);
+        } catch (error) {
+            // A physical collation alias is unsupported preservation evidence,
+            // not authority to delete or a reason to abandon unrelated references.
+            // The failed root transaction has already rolled back without mutation.
+            if (!(error instanceof lifecycle.RootIdentityScopeError)) throw error;
+            preserved++;
+        }
     }
     await storage.visitPermissionResourceReferences(inspectReference, batchSize);
     return {removedResources: removed, preservedReferences: preserved};

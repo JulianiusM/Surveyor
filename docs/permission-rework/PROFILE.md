@@ -4,9 +4,9 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-04
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: rejected lifecycle placement and prior acceptance withdrawn; corrected feature/DBAL ownership independently reviewed with 74 focused real-database cases passing
+verification-scope: bounded corrections and fresh P0-P3 review evidence; original narrow authority and earlier failed acceptance retained
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: authorized-next-phase-or-scope-change
 activation-scope: shared permission rework, permission conversion and migration planning, its inventories, decision preparation, implementation or cutover review
@@ -14,7 +14,60 @@ activation-scope: shared permission rework, permission conversion and migration 
 
 Apply this profile after both general policies. It owns temporary task context and confers no implementation approval.
 
-## Current correction: lifecycle DBAL responsibility violation — 2026-10-30
+## Current authority: fix encountered findings and perform a fresh review — 2026-10-30
+
+The latest explicit instruction authorizes fixing all encountered issues and then a fresh review answering the
+same saved questions. Apply the [bounded repair amendment](AUTHORIZATION.md#operative-amendment-correct-encountered-findings-and-review-again--2026-10-30)
+through existing owners. The previous review-only restriction is superseded for these corrections and directly
+related scope defects, not for a policy/design exception, new schema, later activation or installed-data work.
+Keep the earlier findings and withdrawn acceptance as history; record current source, real checks, adverse-case
+evidence and fresh nonauthor/root answers at the existing plan. A correction author cannot independently accept
+that correction. Context warnings and actual reconciliation notes remain visible; they confer no authority.
+
+The five findings and related identity/scope defects have current correction, selected real-caller execution
+and fresh nonauthor/root review. Exact final wording and owned-fixture retirement are verified within those bounds.
+The [current review](IMPLEMENTATION_PLAN.md#current-correction-and-fresh-critical-review--2026-11-04) owns all eight
+questions, actual source/check evidence and limits. Earlier intermediate results are not current completion evidence.
+Physical-key preparation preserves actual source/transaction stages; no new lock protocol is approved. Raw physical cursor
+progress and common-encoding logical comparison remain separate responsibilities. The existing OIDC caller adopts only
+the exact opaque-text comparison repair under the visible fix-all scope; its retained architecture constraints
+remain narrow. Earlier faulty and intermediate encoding acceptance is
+not revived. P3 remains dormant; current source and actual evidence must be reconsidered on further changes.
+
+## Earlier authority: critical P0–P3 review and saved criteria — 2026-10-30
+
+The latest maintainer instruction requests a full, highly critical review against the handover and all development
+policies, and asks to save and answer eight non-exhaustive example questions. This is review/report scope. The
+[current maintenance review](IMPLEMENTATION_PLAN.md#subsequent-critical-reassessment--2026-10-30) owns the verbatim
+criteria, five findings, evidence, answers and limits; the central defect register routes each unresolved item.
+Affected earlier P2 preservation/completion acceptance and P3 blanket completion/compliance acceptance are
+withdrawn. Do not carry those historical conclusions into continuation as current acceptance. Existing approved
+decisions retain their exact scopes; no deviation, corrective redesign, later phase or installed-data work is
+approved by this reassessment. Use the handover's required working contract and obtain fresh nonauthor/root
+review of corrected responsibilities before restoring acceptance.
+
+## Current authority: full P3 implementation and independent review — 2026-10-30
+
+The current maintainer instruction explicitly activates P3 under all policies and the audited handover, with
+approvals interpreted narrowly and an independent critical in-depth review after implementation. Read the exact
+request and [authorization amendment](AUTHORIZATION.md#operative-amendment-implement-p3--2026-10-30); it supersedes
+earlier P3-inactive wording at this phase only. Implement the dormant effective evaluator, complete source loading,
+single/batch evaluation, equivalent relational selection and protected explanations through their actual feature
+and DBAL owners. No P4+ operation/UI activation, installed conversion, dependency change or deployment follows.
+
+D03 Participant is actual Event registration at the Event or real associated Event, not overview membership,
+assignments, item ownership or a local participant-information roster. Event inheritance remains same-pair,
+winner-first and qualified; two positive connection Use inputs remain independently mandatory. Source lookup
+failure is not absence. Default-safe explanations disclose no protected provenance without independently admitted
+disclosure evidence. These are existing handover requirements, not new approvals. Keep actual source callers,
+corrected deviations, independent/root findings and checks at [the current plan](IMPLEMENTATION_PLAN.md).
+
+The earlier dormant P3 delivery received bounded nonauthor/root review and focused verification; its blanket
+acceptance is superseded by the critical reassessment above. The plan retains actual native/text database evidence,
+corrected drafts, newly unresolved findings and limits. None retrospectively approves a faulty draft or activates
+another phase.
+
+## Earlier correction: lifecycle DBAL responsibility violation — 2026-10-30
 
 The maintainer rejects concrete permission persistence and cleanup inside EntityLifecycleService. The prior
 implementation and review incorrectly treated a shared database/transaction layer as authority to combine
@@ -38,8 +91,8 @@ Event child rechecks, rollback, orphan absence fencing and the independent worke
 owner must adopt the correct real feature operation while retaining their behavioral assertions. Root separately
 reviews source and actual adoption; another passing report cannot repair missed semantic review.
 
-The ownership correction is implemented at those actual owners and all live hooks. Fresh nonauthor/root review
-finds no unresolved defect within the examined correction, and the 74 focused real-database cases pass, including
+The ownership correction was implemented at those actual owners and all live hooks. That nonauthor/root review
+found no unresolved defect within its examined correction, and the 74 focused real-database cases passed, including
 actual deletion commands and the three Event-hosted child paths. The prior acceptance remains withdrawn; this
 result records corrected source and caller evidence, not retrospective approval or a new lifecycle policy.
 

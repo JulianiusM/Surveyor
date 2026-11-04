@@ -171,7 +171,7 @@ describe('survey user stories', () => {
         const [surveyId] = await createSurveyWithCombinations(owner.id);
 
         const survey = await surveyService.getSurveyById(surveyId);
-        await surveyController.deleteEntity(survey!);
+        await surveyController.deleteEntity(survey!, {profile: owner});
         expect((await surveyService.getSurveysByProfileId(owner.id)).map((survey) => survey.id)).not.toContain(surveyId);
     });
 

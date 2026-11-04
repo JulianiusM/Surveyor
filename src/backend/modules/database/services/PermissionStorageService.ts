@@ -1,8 +1,8 @@
-import {Equal, In, MoreThan, type EntityManager, type EntityTarget, type ObjectLiteral, type SelectQueryBuilder} from 'typeorm';
+import {Equal, In, Raw, type EntityManager, type EntityTarget, type FindOptionsWhere, type ObjectLiteral, type Repository, type SelectQueryBuilder} from 'typeorm';
 import type {PermissionCell} from '../../../../types/PermissionDraftTypes';
 import type {PermissionPair, PermissionResourceReference} from '../../../../types/PermissionPolicyTypes';
 import type {PermissionCellParent, PermissionCleanupReference, PermissionLinkInsert, PermissionLinkMetadataPatch, PermissionResourceVisitor, PermissionStoredLink} from '../../../../types/PermissionStorageTypes';
-import {generateUniqueId, generateUniqueToken, isEntityType, isUuidIdentity, uuidKey} from '../../lib/util';
+import {generateUniqueId, generateUniqueToken, isEntityType, isUuidIdentity, sameUuid, uuidKey} from '../../lib/util';
 import {PERMISSION_LOCAL_VALUES, PERMISSION_RESPONSIBILITIES} from '../../permissions/values';
 import {AppDataSource} from '../dataSource';
 import {PermissionAcceptance} from '../entities/permissions/PermissionAcceptance';
@@ -15,8 +15,9 @@ import {PermissionLinkPair} from '../entities/permissions/PermissionLinkPair';
 import {PermissionPersonalDecision} from '../entities/permissions/PermissionPersonalDecision';
 import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
 import {PermissionAudiencePolicy} from '../entities/permissions/PermissionAudiencePolicy';
-import {getRootEventColumn, getRootRepository} from './EntityLifecycleService';
+import {getRootEventColumn, getRootRepository, lockRootIdentity, RootIdentityScopeError} from './EntityLifecycleService';
 import {assertProfileReferenceScope} from './UserService';
+import {sqlTextEqual, sqlUuidEqual} from '../utils/textComparison';
 
 // This callback lifetime retains only the admitted root for containment. It does
 // not stand in for SQL locks, Profile ownership, actor admission or authorization.
@@ -27,14 +28,93 @@ const permissionWriteRoots = new WeakMap<EntityManager, PermissionResourceRefere
 const permissionResourceTargets = [PermissionPersonalPolicy, PermissionAudiencePolicy, PermissionGroup,
     PermissionAcceptance, PermissionLink] as const;
 
+/** Inconsistent or ambiguous stored permission identities are incomplete source evidence. */
+export class PermissionStorageScopeError extends Error {
+    constructor() {
+        super('Stored permission identity is inconsistent or ambiguous');
+        this.name = 'PermissionStorageScopeError';
+    }
+}
+
+/** Reject collation-expanded physical tuples before a source reader can drop them during exact grouping. */
+export function assertPermissionResourceScope(rows: readonly {resourceType: string; resourceId: string}[],
+    references: readonly PermissionResourceReference[]): void {
+    const requested = new Set(references.map(resource => `${resource.resourceType}:${uuidKey(resource.resourceId)}`));
+    // UUID spelling remains equivalent; an unknown or altered resource type is never silently canonicalized.
+    if (rows.some(row => !requested.has(`${row.resourceType}:${uuidKey(row.resourceId)}`))) {
+        throw new PermissionStorageScopeError();
+    }
+}
+
+/** Refine an indexed text candidate to its exact stored bytes instead of collation-equivalent aliases. */
+function exactPermissionText(value: string, parameter: string) {
+    return Raw(alias => `${alias} = :${parameter} AND ${sqlTextEqual(alias, `:${parameter}`)}`, {[parameter]: value});
+}
+
+/** Bind one physical resource scope for normalized persistence without database-collation aliases. */
+export function permissionResourceWhere(reference: PermissionResourceReference): FindOptionsWhere<PermissionResourceReference> {
+    const ref = normalizePermissionResource(reference);
+    // Keep the indexed kind candidate, then enforce its exact spelling. UUID
+    // case-equivalence also covers arbitrary mixed-case binary-collated storage;
+    // it cannot rely on an indexed canonical-ID candidate which would omit it.
+    return {
+        resourceType: exactPermissionText(ref.resourceType, 'permissionResourceType'),
+        resourceId: Raw(alias => (isUuidIdentity(ref.resourceId) ? sqlUuidEqual : sqlTextEqual)(alias, ':permissionResourceId'),
+            {permissionResourceId: ref.resourceId}),
+    };
+}
+
+/** Retain both physical collation matches and legitimate UUID-case candidates for source inspection. */
+function permissionResourceCandidate(reference: PermissionResourceReference, index: number): FindOptionsWhere<PermissionResourceReference> {
+    const ref = normalizePermissionResource(reference);
+    if (!isUuidIdentity(ref.resourceId)) return ref;
+    const parameter = `permissionSourceResource${index}`;
+    // Ordinary comparison deliberately retains malformed collation aliases for
+    // assertPermissionResourceScope; the second branch adds binary-text UUID cases.
+    return {...ref, resourceId: Raw(alias => `(${alias} = :${parameter} OR ${sqlUuidEqual(alias, `:${parameter}`)})`,
+        {[parameter]: ref.resourceId})};
+}
+
+/** Compose one nonempty source batch for ordinary readers and recipient-only membership joins alike. */
+export function permissionResourceCandidates(references: readonly PermissionResourceReference[]): FindOptionsWhere<PermissionResourceReference>[] {
+    if (!references.length) throw new TypeError('A nonempty permission source scope is required');
+    return references.map(permissionResourceCandidate);
+}
+
+/** Reject per-reference physical aliases before a complete batch can hide them behind another valid resource. */
+export async function assertPermissionResourceQueryScope<T extends ObjectLiteral>(query: SelectQueryBuilder<T>,
+    references: readonly PermissionResourceReference[]): Promise<void> {
+    // Single-resource reads retain their existing row guard. Actual current-read
+    // callers are singletons, so this snapshot preflight introduces no lock stage.
+    if (references.length < 2) return;
+    const parameters = query.getParameters();
+    let prefix = 'permissionScopeMismatch';
+    while (Object.keys(parameters).some(key => key.startsWith(prefix))) prefix += '_';
+    const mismatches: FindOptionsWhere<PermissionResourceReference>[] = [];
+    for (const [index, reference] of references.entries()) {
+        const ref = normalizePermissionResource(reference);
+        const parameter = `${prefix}${index}`;
+        const compare = isUuidIdentity(ref.resourceId) ? sqlUuidEqual : sqlTextEqual;
+        // The physical candidate must be inspected separately for each admitted
+        // reference. Belonging exactly to A cannot excuse being a CI alias of B.
+        mismatches.push({resourceType: ref.resourceType, resourceId: Raw(alias => {
+            const exact = compare(alias, `:${parameter}`);
+            const candidate = isUuidIdentity(ref.resourceId) ? `(${alias} = :${parameter} OR ${exact})` : `${alias} = :${parameter}`;
+            return `(${candidate} AND NOT ${exact})`;
+        }, {[parameter]: ref.resourceId})});
+    }
+    // Clone the actual recipient/selection query. Unrelated policies or groups
+    // never become a global blocker, and no projection tags escape this owner.
+    if (await query.clone().select('1').distinct(false).andWhere(mismatches).limit(1).getRawOne()) {
+        throw new PermissionStorageScopeError();
+    }
+}
+
 /** Select an exact maintenance scope without requiring a present root or a normal Save's Profile references. */
 function permissionCleanupWhere(manager: EntityManager, reference: PermissionResourceReference) {
     requirePermissionTransaction(manager);
-    const ref = normalizePermissionResource(reference);
-    if (!isUuidIdentity(reference.resourceId)) throw new TypeError('An exact permission resource identity is required');
-    // Preserve the source's actual spelling as well as the application's canonical
-    // identity. Cleanup does not rewrite a retained physical resource reference.
-    return {resourceType: Equal(ref.resourceType), resourceId: In([...new Set([reference.resourceId, ref.resourceId])])};
+    if (!reference || !isUuidIdentity(reference.resourceId)) throw new TypeError('An exact permission resource identity is required');
+    return permissionResourceWhere(reference);
 }
 
 /** Clear only the selected resource's optional pairs on the caller's already coordinated transaction. */
@@ -59,22 +139,28 @@ export async function deletePermissionResourceState(manager: EntityManager, refe
 export async function visitPermissionResourceReferences(visit: PermissionResourceVisitor, batchSize = 200): Promise<void> {
     if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 1000) throw new RangeError('Invalid permission cleanup batch size');
     for (const target of permissionResourceTargets) {
-        let previous: PermissionCleanupReference | undefined;
+        let previous: {resourceTypeBytes: string; resourceIdBytes: string} | undefined;
         while (true) {
             const query = AppDataSource.getRepository<PermissionCleanupReference>(target).createQueryBuilder('stored')
-                .select('stored.resourceType', 'resourceType').addSelect('stored.resourceId', 'resourceId').distinct(true)
-                .orderBy('stored.resourceType', 'ASC').addOrderBy('stored.resourceId', 'ASC').limit(batchSize);
+                .select('stored.resourceType', 'resourceType').addSelect('stored.resourceId', 'resourceId')
+                .addSelect('HEX(stored.resourceType)', 'resourceTypeBytes').addSelect('HEX(stored.resourceId)', 'resourceIdBytes')
+                .distinct(true).orderBy('resourceTypeBytes', 'ASC').addOrderBy('resourceIdBytes', 'ASC').limit(batchSize);
             if (previous) {
-                query.where([{resourceType: MoreThan(previous.resourceType)},
-                {resourceType: Equal(previous.resourceType), resourceId: MoreThan(previous.resourceId)}]);
+                // Use the same byte ordering for DISTINCT, ordering and the page
+                // boundary so unsupported aliases cannot disappear behind a valid tuple.
+                // Bind the returned ASCII byte keys themselves. Re-encoding a
+                // logical value under the connection charset can change its bytes.
+                query.where('(HEX(stored.resourceType) > :resourceTypeBytes OR (HEX(stored.resourceType) = :resourceTypeBytes'
+                    + ' AND HEX(stored.resourceId) > :resourceIdBytes))', previous);
             }
-            const references = await query.getRawMany<PermissionCleanupReference>();
+            const references = await query.getRawMany<PermissionCleanupReference & {resourceTypeBytes: string; resourceIdBytes: string}>();
             if (!references.length) break;
 
             // The caller receives even unknown or malformed stored values. The
             // permission feature decides what to preserve, recheck or remove.
-            for (const reference of references) await visit(reference);
-            previous = references.at(-1)!;
+            for (const {resourceType, resourceId} of references) await visit({resourceType, resourceId});
+            const last = references.at(-1)!;
+            previous = {resourceTypeBytes: last.resourceTypeBytes, resourceIdBytes: last.resourceIdBytes};
         }
     }
 }
@@ -84,7 +170,8 @@ export async function withPermissionWriteResource<T>(manager: EntityManager, ref
     action: () => Promise<T>): Promise<T> {
     assertProfileReferenceScope(manager, []);
     if (permissionWriteRoots.has(manager)) throw new Error('Nested permission write entry is not allowed');
-    permissionWriteRoots.set(manager, Object.freeze(normalizePermissionResource(reference)));
+    const ref = normalizePermissionResource(reference);
+    permissionWriteRoots.set(manager, Object.freeze({...ref, resourceId: reference.resourceId}));
     try {
         return await action();
     } finally {
@@ -97,7 +184,7 @@ function permissionWriteRoot(manager: EntityManager, reference?: PermissionResou
     requirePermissionTransaction(manager);
     assertProfileReferenceScope(manager, []);
     const admitted = permissionWriteRoots.get(manager);
-    if (!admitted || reference && (reference.resourceType !== admitted.resourceType || uuidKey(reference.resourceId) !== admitted.resourceId)) {
+    if (!admitted || reference && (reference.resourceType !== admitted.resourceType || !sameUuid(reference.resourceId, admitted.resourceId))) {
         throw new Error('Permission write is outside its admitted resource transaction');
     }
     return admitted;
@@ -121,15 +208,32 @@ export function normalizePermissionResource(ref: PermissionResourceReference): P
     return {resourceType: ref.resourceType, resourceId: uuidKey(ref.resourceId)};
 }
 
-/** Reuse source transactions without adding a competing Event/child/account/Profile lock coordinator. */
+/** Select an already admitted physical key without discovering through the supplied manager's older snapshot. */
+export function permissionResourcePhysicalId(manager: EntityManager, reference: PermissionResourceReference): string {
+    const ref = normalizePermissionResource(reference);
+    const admitted = permissionWriteRoots.get(manager);
+    // The existing command binding retains its actual locked spelling. Other
+    // current readers receive a source-prepared physical key from their caller.
+    return admitted && admitted.resourceType === ref.resourceType && sameUuid(admitted.resourceId, ref.resourceId)
+        ? admitted.resourceId : reference.resourceId;
+}
+
+/** Retain the source-prepared physical Root key or the existing admitted write binding.
+ * On retained text storage an unbound reference carries the actual stored spelling, resolved by
+ * its RC/pre-BEGIN source entry. Never discover an unknown key through this manager's older RR
+ * snapshot or add a competing Event/child/account/Profile lock coordinator or connection. */
 export async function requirePermissionResource(manager: EntityManager, reference: PermissionResourceReference): Promise<PermissionResourceReference> {
     requirePermissionTransaction(manager);
     const ref = normalizePermissionResource(reference);
     // Existence and containment are mechanical storage preconditions, never proof of permission.
-    const root = await getRootRepository(manager, ref.resourceType).findOne({
-        where: {id: Equal(ref.resourceId)}, select: {id: true}, lock: {mode: 'pessimistic_write'},
-    });
-    if (!root) throw new Error('Permission resource does not exist');
+    try {
+        const physical = await lockRootIdentity(manager, {type: ref.resourceType, id: permissionResourcePhysicalId(manager, reference)});
+        if (!physical) throw new Error('Permission resource does not exist');
+    } catch (error) {
+        // Keep permission-source failure classification at this existing owner.
+        if (error instanceof RootIdentityScopeError) throw new PermissionStorageScopeError();
+        throw error;
+    }
     return ref;
 }
 
@@ -141,10 +245,16 @@ export async function readPermissionResourceRows<T extends ObjectLiteral & Permi
     const result: T[] = [];
     // Preserve paired polymorphic identities rather than cross-matching separate IN lists.
     for (let offset = 0; offset < resources.length; offset += 100) {
-        const query = manager.getRepository(entity).createQueryBuilder('stored').where(resources.slice(offset, offset + 100));
+        const batch = resources.slice(offset, offset + 100);
+        const query = manager.getRepository(entity).createQueryBuilder('stored').where(permissionResourceCandidates(batch));
         selection?.(query);
         if (current) query.setLock('pessimistic_read');
-        result.push(...await query.getMany());
+        await assertPermissionResourceQueryScope(query, batch);
+        const rows = await query.getMany();
+        // MariaDB's case/accent-insensitive text equality may return an unknown stored type.
+        // Reject it before exact JavaScript grouping can discard a source; retain UUID spelling as evidence.
+        assertPermissionResourceScope(rows, batch);
+        result.push(...rows);
     }
     return result;
 }
@@ -172,6 +282,22 @@ function requireLinkMetadata(patch: PermissionLinkMetadataPatch): void {
         && (!(patch.expiresAt instanceof Date) || !Number.isFinite(patch.expiresAt.getTime()))) throw new TypeError('Invalid link expiry');
 }
 
+/** Reject physical tuple aliases before a sparse command can overwrite or remove an unselected cell. */
+async function requirePermissionCellScope(repository: Repository<ObjectLiteral>, parentColumn: string,
+    parentId: number | string, cells: readonly PermissionCell[]): Promise<void> {
+    const requested = new Set(cells.map(cell => `${cell.capability}:${cell.responsibility}`));
+    // The already locked parent serializes normal writers. Current child reads
+    // also see rows committed while this transaction waited for that parent lock.
+    for (let offset = 0; offset < cells.length; offset += 100) {
+        const where = cells.slice(offset, offset + 100).map(cell => ({[parentColumn]: parentId,
+            capability: cell.capability, responsibility: cell.responsibility}));
+        const stored = await repository.find({where, select: {capability: true, responsibility: true}, lock: {mode: 'pessimistic_write'}});
+        if (stored.some(cell => !requested.has(`${cell.capability}:${cell.responsibility}`))) {
+            throw new PermissionStorageScopeError();
+        }
+    }
+}
+
 /** One sparse writer serves real separate FK owners without merging their identity namespaces. */
 export async function writePermissionCells(manager: EntityManager, parent: PermissionCellParent, cells: readonly PermissionCell[]): Promise<void> {
     requirePermissionTransaction(manager);
@@ -185,10 +311,11 @@ export async function writePermissionCells(manager: EntityManager, parent: Permi
     // root and scalar Profile FK without joining/upgrading the shared Profile lock.
     const owner = await manager.getRepository<ObjectLiteral>(ownerEntity).createQueryBuilder('owner')
         .select('owner.id', 'id').addSelect(parent.kind === 'personal' ? 'owner.profile_id' : 'NULL', 'profileId')
-        .where('owner.id = :id', {id: parent.id})
-        .andWhere('owner.resource_type = :type AND owner.resource_id = :resourceId', {type: ref.resourceType, resourceId: ref.resourceId})
+        .where({...permissionResourceWhere(ref), id: Equal(parent.kind === 'group' ? uuidKey(parent.id) : parent.id)})
         .setLock('pessimistic_write').getRawOne<{id: number | string; profileId: string | null}>();
-    if (!owner) throw new Error('Permission parent does not belong to this admitted resource');
+    if (!owner || parent.kind === 'group' && uuidKey(String(owner.id)) !== uuidKey(parent.id)) {
+        throw new Error('Permission parent does not belong to this admitted resource');
+    }
     if (parent.kind === 'personal') assertProfileReferenceScope(manager, [owner.profileId!]);
     requirePairs(cells);
     if (cells.some(cell => !PERMISSION_LOCAL_VALUES.includes(cell.value))) throw new TypeError('Invalid permission value');
@@ -196,9 +323,10 @@ export async function writePermissionCells(manager: EntityManager, parent: Permi
         : parent.kind === 'audience' ? PermissionAudienceDecision : PermissionGroupDecision;
     const parentColumn = parent.kind === 'group' ? 'groupId' : 'policyId';
     const repository = manager.getRepository<ObjectLiteral>(entity);
+    await requirePermissionCellScope(repository, parentColumn, owner.id, cells);
     // Inherit removes precisely one tuple. Other cells and empty personal headers remain intact.
     for (const cell of cells) {
-        const identity = {[parentColumn]: parent.id, capability: cell.capability, responsibility: cell.responsibility};
+        const identity = {[parentColumn]: owner.id, capability: cell.capability, responsibility: cell.responsibility};
         if (cell.value === 'inherit') await repository.delete(identity);
         else await repository.upsert({...identity, value: cell.value}, [parentColumn, 'capability', 'responsibility']);
     }
@@ -209,9 +337,9 @@ async function requireGroup(manager: EntityManager, reference: PermissionResourc
     const ref = await requirePermissionWriteResource(manager, reference);
     if (typeof groupId !== 'string' || !groupId.length) throw new TypeError('Group identity is required');
     const group = await manager.getRepository(PermissionGroup).findOne({
-        where: {...ref, id: Equal(uuidKey(groupId))}, lock: {mode: 'pessimistic_write'},
+        where: {...permissionResourceWhere(ref), id: Equal(uuidKey(groupId))}, lock: {mode: 'pessimistic_write'},
     });
-    if (!group) throw new Error('Permission group does not belong to this resource');
+    if (!group || uuidKey(group.id) !== uuidKey(groupId)) throw new Error('Permission group does not belong to this resource');
     return group;
 }
 
@@ -268,15 +396,21 @@ export async function replacePermissionAcceptedPairs(manager: EntityManager, ref
     const column = getRootEventColumn(manager, ref.resourceType);
     if (!column) throw new Error('Resource has no Event relationship');
     const root = await repository.createQueryBuilder('root').select(`root.${column}`, 'eventId')
-        .where('root.id = :id', {id: ref.resourceId}).setLock('pessimistic_write').getRawOne<{eventId: string | null}>();
+        .where('root.id = :id', {id: permissionResourcePhysicalId(manager, reference)}).setLock('pessimistic_write').getRawOne<{eventId: string | null}>();
     if (!root?.eventId) throw new Error('Optional inheritance requires a current Event relationship');
     const accepted = manager.getRepository(PermissionAcceptance);
-    const existing = await accepted.find({where: ref, lock: {mode: 'pessimistic_write'}});
+    const where = permissionResourceWhere(ref);
+    const existing = await accepted.find({where, lock: {mode: 'pessimistic_write'}});
     // Mandatory connection inputs come from the relationship and never become optional rows.
     const desired = new Set(pairs.map(pair => `${pair.capability}:${pair.responsibility}`));
     const previous = new Set(existing.map(pair => `${pair.capability}:${pair.responsibility}`));
     for (const pair of existing) {
-        if (!desired.has(`${pair.capability}:${pair.responsibility}`)) await accepted.delete({...ref, capability: pair.capability, responsibility: pair.responsibility});
+        if (!desired.has(`${pair.capability}:${pair.responsibility}`)) {
+            // Whole-set replacement may remove old pairs, but a PAD SPACE alias
+            // must not also remove a different exact pair retained by the submission.
+            await accepted.delete({...where, capability: exactPermissionText(pair.capability, 'acceptedCapability'),
+                responsibility: exactPermissionText(pair.responsibility, 'acceptedResponsibility')});
+        }
     }
     const added = pairs.filter(pair => !previous.has(`${pair.capability}:${pair.responsibility}`));
     for (let offset = 0; offset < added.length; offset += 100) await accepted.insert(added.slice(offset, offset + 100).map(pair => ({...ref, ...pair})));
@@ -305,8 +439,8 @@ export async function createPermissionLink(manager: EntityManager, input: Permis
 async function requireLink(manager: EntityManager, reference: PermissionResourceReference, linkId: string): Promise<PermissionLink> {
     const ref = await requirePermissionWriteResource(manager, reference);
     if (typeof linkId !== 'string' || !linkId.length) throw new TypeError('Link identity is required');
-    const link = await manager.getRepository(PermissionLink).findOne({where: {...ref, id: Equal(uuidKey(linkId))}, lock: {mode: 'pessimistic_write'}});
-    if (!link) throw new Error('Permission link does not belong to this resource');
+    const link = await manager.getRepository(PermissionLink).findOne({where: {...permissionResourceWhere(ref), id: Equal(uuidKey(linkId))}, lock: {mode: 'pessimistic_write'}});
+    if (!link || uuidKey(link.id) !== uuidKey(linkId)) throw new Error('Permission link does not belong to this resource');
     return link;
 }
 
@@ -340,7 +474,7 @@ function permissionLinkReader(reference: PermissionResourceReference, current: b
     const ref = normalizePermissionResource(reference);
     /** Explicit columns prevent later ORM additions from broadening this operation's projection. */
     async function read(manager: EntityManager): Promise<PermissionStoredLink[]> {
-        const links = await manager.getRepository(PermissionLink).find({where: ref,
+        const links = await manager.getRepository(PermissionLink).find({where: permissionResourceWhere(ref),
             select: {id: true, issuerProfileId: true, remainingUses: true, expiresAt: true, revoked: true}, lock: current ? {mode: 'pessimistic_read'} : undefined});
         const pairsByLink = new Map<string, PermissionPair[]>();
         // Bound statements without issuing one dependent query per offer.
@@ -362,7 +496,7 @@ function permissionLinkReader(reference: PermissionResourceReference, current: b
 /** One explicit token query avoids leaking the secret through a general metadata projection. */
 async function permissionLinkToken(manager: EntityManager, ref: PermissionResourceReference, linkId: string, current: boolean): Promise<string | null> {
     if (typeof linkId !== 'string' || !linkId.length) throw new TypeError('Link identity is required');
-    const link = await manager.getRepository(PermissionLink).findOne({where: {...ref, id: Equal(uuidKey(linkId))},
+    const link = await manager.getRepository(PermissionLink).findOne({where: {...permissionResourceWhere(ref), id: Equal(uuidKey(linkId))},
         select: {token: true}, lock: current ? {mode: 'pessimistic_read'} : undefined});
     return link?.token ?? null;
 }
@@ -372,7 +506,9 @@ export function readPermissionLinks(reference: PermissionResourceReference): Pro
     return AppDataSource.transaction('REPEATABLE READ', permissionLinkReader(reference, false));
 }
 
-/** Current link facts remain on the source command's actual connection/root lock. */
+/** Current link facts retain the command's connection and prepared physical Root key.
+ * Outside the admitted write binding, callers supply the actual stored spelling prepared at
+ * their RC/pre-BEGIN source entry; this current primitive does not resolve unknown RR keys. */
 export async function readCurrentPermissionLinks(manager: EntityManager, reference: PermissionResourceReference): Promise<PermissionStoredLink[]> {
     const ref = await requirePermissionResource(manager, reference);
     return permissionLinkReader(ref, true)(manager);
@@ -383,7 +519,9 @@ export function readPermissionLinkToken(reference: PermissionResourceReference, 
     return permissionLinkToken(AppDataSource.manager, normalizePermissionResource(reference), linkId, false);
 }
 
-/** Token delivery during a guarded command retains that command's real locked manager. */
+/** Token delivery retains the guarded command's manager and prepared physical Root key.
+ * Outside the admitted write binding the source entry supplies the stored reference spelling;
+ * logical-key discovery belongs at RC/pre-BEGIN entry, never inside an older RR snapshot. */
 export async function readCurrentPermissionLinkToken(manager: EntityManager, reference: PermissionResourceReference, linkId: string): Promise<string | null> {
     const ref = await requirePermissionResource(manager, reference);
     return permissionLinkToken(manager, ref, linkId, true);

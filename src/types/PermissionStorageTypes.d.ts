@@ -1,6 +1,6 @@
 import type {PermissionExplicitValue, PermissionPair, PermissionPolicyTarget, PermissionResourceReference} from './PermissionPolicyTypes';
 import type {EntityManager} from 'typeorm';
-import type {LockedArchiveContext} from './ArchiveTypes';
+import type {ArchiveTarget, LockedArchiveContext} from './ArchiveTypes';
 import type {ProfileReferenceFact} from './UserTypes';
 import type {Session} from '../backend/modules/database/entities/session/Session';
 
@@ -109,4 +109,7 @@ export interface PermissionCleanupReference {
 export type PermissionResourceVisitor = (reference: PermissionCleanupReference) => Promise<void>;
 
 /** The admitted domain operation retains its existing deletion DBAL on the cleanup transaction. */
-export type PermissionCleanupDeletion = (manager: EntityManager) => Promise<void>;
+export type PermissionCleanupDeletion<Result = void> = (manager: EntityManager, root: ArchiveTarget) => Promise<Result>;
+
+/** Existing feature admission consumes the held Root before any cleanup or domain mutation. */
+export type PermissionCleanupAdmission = (manager: EntityManager, root: ArchiveTarget) => void | Promise<void>;

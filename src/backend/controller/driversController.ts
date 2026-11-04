@@ -19,7 +19,7 @@ import {
     changeEntityEvent, getEntityViewAdmission,
 } from '../modules/event/linkage';
 import {withListRootLock, getLockedListAssignment, withListCreationTransaction} from '../modules/database/services/ListService';
-import {applyListMembership} from '../modules/lists/membership';
+import {applyListMembership, listSelfAssignedItemIds} from '../modules/lists/membership';
 import {saveListMetadata, listMetadataResult, listPermissions, assertListContext,
     listDescriptionBaseline, mayEditListMetadataField} from '../modules/lists/metadata';
 import {
@@ -38,10 +38,11 @@ import type {
 import {hasAccountProfile} from './userController';
 import {Request} from 'express';
 import type {EntityManager} from 'typeorm';
+import type {PermissionCleanupAdmission} from '../../types/PermissionStorageTypes';
 import {comparisonToken, comparisonActor, requireFieldComparison, entityTag} from '../modules/api/transport';
 import {classifyArchiveCommandError, archiveEntity, restoreEntity} from '../modules/entityArchival';
 import {
-    entityMethodPermission, saveDefaultPermsFromBody, evaluateSubject, isOwner,
+    entityMethodPermission, saveDefaultPermsFromBody, evaluateSubject, isOwner, isCurrentOwner,
 } from '../modules/permissionEngine';
 
 import type {components} from '../../types/api/v1';
@@ -135,9 +136,20 @@ export async function fetchForView(list: DriversList, req: Request) {
     };
 }
 
-export async function deleteEntity(list: DriversList, session: SessionLike, manager?: EntityManager) {
+export async function deleteEntity(list: DriversList, session: SessionLike, manager?: EntityManager,
+    validateScope?: PermissionCleanupAdmission) {
     return deleteRootWithPermissionState({type: 'drivers', id: list.id},
-        function removeStoredList(transaction) { return driverService.deleteDriversList(list.id, transaction); }, manager);
+        async function removeStoredList(transaction, current) {
+            // Event-hosted callers enter this hook directly. Return the file
+            // selected from the same current row for their postcommit cleanup.
+            const stored = requireList(await driverService.getDriversSnapshotRoot(transaction, current.id));
+            await driverService.deleteDriversList(current.id, transaction);
+            return stored.headerImg ?? undefined;
+        }, manager,
+        async function admitCurrentList(transaction, current) {
+            if (!await isCurrentOwner(session, current.ownerId, transaction)) throw new ApiProblem('FORBIDDEN');
+            await validateScope?.(transaction, current);
+        });
 }
 
 // ---------- API ----------
@@ -300,16 +312,19 @@ export async function readDriversList(id: string, session: SessionLike) {
         // authorization evaluation after acquiring locks, never reusing a page's permission view.
         const caches: PermEngineCaches = {participant: new Map(), defaults: new Map(), userPerms: new Map()};
         const permissions = await authorizeListRead('drivers', manager, list, session, caches);
+        const owner = await isCurrentOwner(session, list.ownerId, manager, 'unmatched');
 
         // Child admission never implies permission to open its parent. Reuse the authorized Event URL
         // policy, but evaluate the captured parent inside this projection's existing snapshot.
+        await lifecycleService.assertAssociatedRootIdentity('event', list.eventId, list.event?.id, manager);
         const currentEventUrl = await readAuthorizedEventUrl(list.event, session, manager);
 
         // Group persisted assignments once before building rows and shared counters.
-        const {items, assignments} = await driverService.getDriversSnapshotRows(manager, id);
+        const {items, assignments} = await driverService.getDriversSnapshotRows(manager, list.id);
         const assignmentsByItem = groupByUuid(assignments, assignment => assignment.itemId);
 
         const profileId = requireApiProfileId(session);
+        const selfAssignedItems = await listSelfAssignedItemIds(manager, assignments, profileId);
         const itemRows: components['schemas']['DriversItemView'][] = [];
         for (const item of items) {
             const itemPermissions = await listItemPermissions('drivers', manager, list, item, session, caches);
@@ -322,7 +337,7 @@ export async function readDriversList(id: string, session: SessionLike) {
                 driverName: item.profile.name,
                 maxAssignees: item.maxAssignees ?? null,
                 assignedCount: assigned.length,
-                selfAssigned: assigned.some(assignment => sameUuid(assignment.profileId, profileId)),
+                selfAssigned: selfAssignedItems.has(uuidKey(item.id)),
 
                 // Names are visible content; removable handles need their own method grant.
                 assignees: assigned.map(assignment => ({name: assignment.profile.name, assignmentId: capabilities.removeAssignments ? String(assignment.id) : null})),
@@ -352,7 +367,7 @@ export async function readDriversList(id: string, session: SessionLike) {
                 selfAssign: mayPerformDriversMethod(permissions, 'selfAssignment'),
                 addItem: mayPerformDriversMethod(permissions, 'addItem'),
                 reorder: mayPerformDriversMethod(permissions, 'reorderItems'),
-                manageSettings: mayOpenListSettings('drivers', list, permissions, session)
+                manageSettings: mayOpenListSettings('drivers', permissions, session, owner)
             },
             orderToken: orderEditToken(list, items, session),
             counters: countListItems(itemRows, assignmentsByItem),
@@ -433,7 +448,7 @@ export async function setDriversSelfAssignment(listId: string, itemId: string, a
      * item/count evidence and applying the common desired-membership policy. */
     async function assignLocked(manager: EntityManager, context: LockedArchiveContext) {
         assertListContext(context);
-        const list = requireList(await driverService.getDriversSnapshotRoot(manager, listId));
+        const list = requireList(await driverService.getDriversSnapshotRoot(manager, context.root!.id));
         const permissions = await listPermissions('drivers', manager, list, session);
         if (!mayPerformDriversMethod(permissions, 'selfAssignment')) throw new ApiProblem('FORBIDDEN');
 
@@ -534,7 +549,7 @@ async function withDriversManagement<T>(id: string, session: SessionLike,
      * Every selected command receives current evidence from this same manager. */
     async function manageLocked(manager: EntityManager, context: LockedArchiveContext): Promise<T> {
         assertListContext(context);
-        const list = requireList(await driverService.getDriversSnapshotRoot(manager, id));
+        const list = requireList(await driverService.getDriversSnapshotRoot(manager, context.root!.id));
         const permissions = await listPermissions('drivers', manager, list, session);
         const result = await operation(manager, list, permissions);
         // Serialization/contract validation belongs to the new transport and must
@@ -588,7 +603,8 @@ export async function createDriversList(
         // Direct submission and versioned commands use the event controller's same attachment
         // policy. The v1 adapter supplies its already locked parent and manager.
         await authorizeEventLink(body.eventId, session, manager, event);
-        const id = await createEntity(requireApiProfileId(session), {...body, eventId: body.eventId ?? undefined, description: body.description ?? undefined, headerImg: file?.path}, manager);
+        // Admission retains the submitted reference; the FK uses the held source key.
+        const id = await createEntity(requireApiProfileId(session), {...body, eventId: event?.id, description: body.description ?? undefined, headerImg: file?.path}, manager);
         await updateSettings(id, {defaultPerms: body.defaultPermissions}, manager, 'masks');
         const result = {id};
         prepare?.(result);
@@ -646,7 +662,7 @@ export async function createDriversItem(id: string, body: components['schemas'][
     requireApiProfileId(session);
     return withDriversManagement(id, session, async function addItem(manager, list, permissions) {
         if (!mayPerformDriversMethod(permissions, 'addItem')) throw new ApiProblem('FORBIDDEN');
-        const itemId = await addDriversItem(id, body, requireApiProfileId(session), manager);
+        const itemId = await addDriversItem(list.id, body, requireApiProfileId(session), manager);
         return {id: itemId};
     }, prepare);
 }
@@ -714,7 +730,7 @@ export async function updateDriversDefaults(
 ): Promise<components['schemas']['MutationResult']> {
     return withDriversManagement(id, session, async function saveDefaults(manager, list, permissions) {
         if (!mayPerformDriversMethod(permissions, 'managePermissions')) throw new ApiProblem('FORBIDDEN');
-        return updateEntityDefaults('drivers', id, body, session, token, manager, {comparisonId: list.id});
+        return updateEntityDefaults('drivers', list.id, body, session, token, manager, {comparisonId: list.id});
     }, prepare);
 }
 
@@ -755,7 +771,7 @@ export async function setDriversAdmin(
 ): Promise<components['schemas']['MutationResult']> {
     return withDriversManagement(id, session, async function saveAdmin(manager, list, permissions) {
         if (!mayPerformDriversMethod(permissions, 'managePermissions')) throw new ApiProblem('FORBIDDEN');
-        return updateEntityAdministrator('drivers', id, profileId, mask, session, token, manager, {comparisonId: list.id});
+        return updateEntityAdministrator('drivers', list.id, profileId, mask, session, token, manager, {comparisonId: list.id});
     }, prepare);
 }
 
@@ -851,7 +867,7 @@ export async function setDriversHeader(
                 if (!mayPerformDriversMethod(permissions, 'editHeader')) throw new ApiProblem('FORBIDDEN');
                 requireFieldComparison(token, listHeaderToken('drivers', list, session), ['header']);
 
-                await driverService.updateHeaderImage(listId, path, manager);
+                await driverService.updateHeaderImage(list.id, path, manager);
 
                 // The receipt leaves this callback only after commit. The existing
                 // image-swap owner can then remove the confirmed previous file, and

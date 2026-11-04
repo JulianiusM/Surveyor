@@ -183,7 +183,7 @@ describe('drivers list user stories', () => {
         const listId = await driverService.createDriversList(owner.id, 'Camp drivers', 'Shared rides');
 
         const list = await driverService.getDriversListById(listId);
-        await driversController.deleteEntity(list!, {} as never);
+        await driversController.deleteEntity(list!, {profile: owner});
         expect((await driverService.getDriversListByProfileId(owner.id)).map((list) => list.id)).not.toContain(listId);
     });
 

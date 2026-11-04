@@ -1,13 +1,8 @@
-import {describe, expect, it, vi} from 'vitest';
+import {describe, expect, it} from 'vitest';
 import {generateFairRecommendations} from '../../src/backend/modules/activity/fairAssignment';
-import {buildLinkedPlanContext, buildPlanRecommendationContext, mergeParticipants, normalizeRecommendationForPersistence, participantsFromAssignments, projectActivityAssignees} from '../../src/backend/modules/activity/autoAssignment';
-import {collectAssignmentWarnings, toAssignmentCandidate} from '../../src/backend/modules/activity/availability';
+import {mergeParticipants, normalizeRecommendationForPersistence, participantsFromAssignments, projectActivityAssignees, toRecommendationInput} from '../../src/backend/modules/activity/autoAssignment';
+import {buildRecommendationWarnings, collectAssignmentWarnings, toAssignmentCandidate} from '../../src/backend/modules/activity/availability';
 import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationJobs';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
-import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
-import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
-import type {EntityManager} from 'typeorm';
 import {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
 import {ActivityAssignmentRecommendation} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
 import {ActivityAssignmentRole} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRole';
@@ -22,70 +17,62 @@ import {
 import {createStayRequirement} from '../factories/activityRequirementFactory';
 
 describe('activity recommendation allocation', () => {
-    it('canonicalizes worker commitments and fingerprints without replacing stored warning-reference spellings', async () => {
+    it('reports an absent addition target before absent removal targets in a warning batch', () => {
+        const missingAddition = 'ABCD1234-ABCD-4ABC-8ABC-ABCDEF123456';
+        const missingRemoval = 'BCDE1234-ABCD-4ABC-8ABC-ABCDEF123456';
+        const profileId = 'CDEF1234-ABCD-4ABC-8ABC-ABCDEF123456';
+        expect(() => buildRecommendationWarnings({slots: [], recommendations: [
+            {itemId: missingRemoval, profileId, operation: 'UNASSIGN'}, {itemId: missingAddition, profileId},
+        ]})).toThrow(`Slot ${missingAddition.toLowerCase()} not found for recommendation warnings`);
+        expect(() => buildRecommendationWarnings({slots: [], recommendations: [
+            {itemId: missingRemoval, profileId, operation: 'UNASSIGN'},
+        ]})).toThrow(`Slot ${missingRemoval.toLowerCase()} not found for recommendation warnings`);
+    });
+
+    it('preserves saved warning references while canonicalizing captured recommendation memory and fingerprints', () => {
         const upperSlotId = 'ABCD1234-ABCD-4ABC-8ABC-ABCDEF123456';
         const upperProfileId = 'BCDE1234-ABCD-4ABC-8ABC-ABCDEF123456';
-        const participantKey = 'profile:' + upperProfileId.toLowerCase();
-        const base = createAutoAssignmentContext();
-        const plan = Object.assign(new ActivityPlan(), base.plan, {id: 'CDEF1234-ABCD-4ABC-8ABC-ABCDEF123456'});
-        plan.eventId = 'DEF01234-ABCD-4ABC-8ABC-ABCDEF123456';
         const slot = Object.assign(createActivitySlotEntity({id: upperSlotId, day: '2027-06-01',
             startTime: '09:00', endTime: '10:00', maxAssignees: 2}), {assignedCount: 1});
-        const committed = {id: upperSlotId, day: slot.day, startTime: slot.startTime, endTime: slot.endTime};
-        const sourceAssignments = {[participantKey]: [committed]};
-        const sibling = Object.assign(new ActivityPlan(), base.plan, {id: 'EF011234-ABCD-4ABC-8ABC-ABCDEF123456',
-            title: 'Foreign duty', assignmentMode: 'FREE' as const});
+        const siblingId = 'EF011234-ABCD-4ABC-8ABC-ABCDEF123456';
         const foreignSlot = createActivitySlotEntity({id: 'F0121234-ABCD-4ABC-8ABC-ABCDEF123456',
             day: slot.day, startTime: '09:30', endTime: '10:30', title: 'Foreign commitment'});
         const sourceSlot = createActivitySlotEntity({id: 'AB121234-ABCD-4ABC-8ABC-ABCDEF123456'});
         const profile = createProfileEntity(createUserEntity(), {id: upperProfileId});
-        const foreignAssignment = Object.assign(new ActivityAssignment(), {id: 7, entityId: sibling.id, item: foreignSlot, profile});
         const proposal = Object.assign(new ActivityAssignmentRecommendation(), {id: 'BC121234-ABCD-4ABC-8ABC-ABCDEF123456',
-            entityId: sibling.id, item: foreignSlot, sourceItem: sourceSlot, profile, status: 'PENDING' as const,
+            entityId: siblingId, item: foreignSlot, sourceItem: sourceSlot, profile, status: 'APPROVED' as const,
             operation: 'REASSIGN' as const});
-        const spies = [
-            vi.spyOn(activityService, 'getActivityPlanById').mockResolvedValue(plan),
-            vi.spyOn(activityService, 'getActivitySlotsFlat').mockResolvedValue([slot]),
-            vi.spyOn(activityService, 'getParticipantAssignmentsWithSlots').mockResolvedValue(sourceAssignments),
-            vi.spyOn(activityService, 'getParticipantRolesForPlan').mockResolvedValue([{participantKey, roleIds: [7]}]),
-            vi.spyOn(requirementService, 'getRequirementConfiguration').mockResolvedValue({plan,
-                overrides: [], roleRequirements: base.roleRequirements, stayRequirements: base.stayRequirements}),
-            vi.spyOn(activityService, 'getLinkedActivityPlans').mockResolvedValue([sibling]),
-            vi.spyOn(activityService, 'getAssignmentsForPlans').mockResolvedValue([foreignAssignment]),
-            vi.spyOn(recommendationService, 'getRecommendationsForPlans').mockResolvedValue([proposal]),
-        ];
-        try {
-            const linked = await buildLinkedPlanContext(plan, {} as EntityManager);
-            expect(linked.plans[0].id).toBe(sibling.id);
-            const warning = collectAssignmentWarnings(toAssignmentCandidate(slot), {profileId: upperProfileId.toLowerCase()},
-                linked.commitments[participantKey]).find(warning => warning.type === 'overlap')!;
-            expect(warning.conflicts).toEqual([foreignSlot.id, foreignSlot.id]);
-            expect(warning.overlapDetails![1]).toMatchObject({id: foreignSlot.id, planId: sibling.id,
-                recommendationId: proposal.id, sourceItemId: sourceSlot.id});
-            const context = await buildPlanRecommendationContext(plan.id, [], {} as EntityManager);
-            expect(context.existingAssignments[participantKey][0].id).toBe(upperSlotId.toLowerCase());
-            expect(context.slots[0].id).toBe(upperSlotId.toLowerCase());
-            expect(context.participants[0]).toMatchObject({profileId: upperProfileId.toLowerCase(), roleIds: [7]});
-            expect(slot.id).toBe(upperSlotId);
-            expect(committed.id).toBe(upperSlotId);
-            expect(context.linkedPlans!.plans[0].id).toBe(sibling.id.toLowerCase());
-            expect(context.linkedPlans!.commitments[participantKey][1]).toMatchObject({id: foreignSlot.id.toLowerCase(),
-                planId: sibling.id.toLowerCase(), recommendationId: proposal.id.toLowerCase(), sourceItemId: sourceSlot.id.toLowerCase()});
-            const fingerprint = fingerprintRecommendationContext(context);
-            slot.id = upperSlotId.toLowerCase();
-            committed.id = upperSlotId.toLowerCase();
-            plan.eventId = plan.eventId.toLowerCase();
-            sibling.id = sibling.id.toLowerCase();
-            foreignSlot.id = foreignSlot.id.toLowerCase();
-            sourceSlot.id = sourceSlot.id.toLowerCase();
-            proposal.id = proposal.id.toLowerCase();
-            expect(fingerprintRecommendationContext(await buildPlanRecommendationContext(plan.id, [], {} as EntityManager))).toBe(fingerprint);
-            // The captured worker projection was independent of the loaded rows.
-            expect(context.existingAssignments[participantKey][0]).not.toBe(committed);
-            expect(sourceAssignments[participantKey][0]).toBe(committed);
-        } finally {
-            for (const spy of spies) spy.mockRestore();
-        }
+        // These are actual pure contracts. Database-backed context assembly is
+        // covered separately by the historical ORM fixture, without Service mocks.
+        const saved = toRecommendationInput(proposal);
+        const memory = toRecommendationInput(proposal, 'memory');
+        expect(saved).toMatchObject({id: proposal.id, itemId: foreignSlot.id, profileId: upperProfileId, sourceItemId: sourceSlot.id});
+        expect(memory).toMatchObject({itemId: foreignSlot.id.toLowerCase(), profileId: upperProfileId.toLowerCase(), sourceItemId: sourceSlot.id.toLowerCase()});
+        expect(memory).not.toHaveProperty('id');
+        const committed = {...toAssignmentCandidate(foreignSlot), planId: siblingId};
+        const reserved = {...committed, recommendationId: proposal.id, sourceItemId: sourceSlot.id};
+        const warning = collectAssignmentWarnings(toAssignmentCandidate(slot), {profileId: upperProfileId.toLowerCase()},
+            [committed, reserved]).find(warning => warning.type === 'overlap')!;
+        expect(warning.conflicts).toEqual([foreignSlot.id, foreignSlot.id]);
+        expect(warning.overlapDetails![1]).toMatchObject({id: foreignSlot.id, planId: siblingId,
+            recommendationId: proposal.id, sourceItemId: sourceSlot.id});
+        expect(slot.id).toBe(upperSlotId);
+        expect(foreignSlot.id).toBe('F0121234-ABCD-4ABC-8ABC-ABCDEF123456');
+        expect(profile.id).toBe(upperProfileId);
+
+        const base = createAutoAssignmentContext({existingRecommendations: [memory]});
+        const context = {...base, plan: {...base.plan, allowOverfillAfterFull: false,
+                allowArrivalDayEvening: true, allowDepartureDayMorning: true}, slots: []};
+        const fingerprint = fingerprintRecommendationContext(context);
+        foreignSlot.id = foreignSlot.id.toLowerCase();
+        sourceSlot.id = sourceSlot.id.toLowerCase();
+        profile.id = profile.id.toLowerCase();
+        proposal.id = proposal.id.toLowerCase();
+        expect(fingerprintRecommendationContext({...context, existingRecommendations: [toRecommendationInput(proposal, 'memory')]}))
+            .toBe(fingerprint);
+        expect(context.existingRecommendations![0]).toBe(memory);
+        expect(memory).not.toBe(saved);
+        expect(saved.itemId).toBe('F0121234-ABCD-4ABC-8ABC-ABCDEF123456');
     });
 
     it('merges UUID profile aliases and keys stored uppercase assignments without changing hydrated rows', () => {

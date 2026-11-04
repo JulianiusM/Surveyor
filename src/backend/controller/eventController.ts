@@ -21,7 +21,7 @@ import {
 } from './entityAdminController';
 
 import {
-    eventMethodPermission, mayPerformEventMethod, assertEditableEntityFields, can, evaluateSubject, isOwner,
+    eventMethodPermission, mayPerformEventMethod, assertEditableEntityFields, can, evaluateSubject, isOwner, isCurrentOwner,
     saveDefaultPermsFromBody,
 } from '../modules/permissionEngine';
 import {registerAttendance as registerEventAttendance, cancelRegistration, updateRegistrationDates,
@@ -46,6 +46,7 @@ import type {
 // Business logic for the Event routes
 import Joi from 'joi';
 import type {EntityManager} from 'typeorm';
+import type {PermissionCleanupAdmission} from '../../types/PermissionStorageTypes';
 
 import {Event} from '../modules/database/entities/event/Event';
 import type {EventRegistration} from '../modules/database/entities/event/EventRegistration';
@@ -284,9 +285,17 @@ export async function fetchForView(event: Event, req: Request) {
     };
 }
 
-async function deleteEntity(event: Event, _session: Request['session']) {
+async function deleteEntity(event: Event, session: SessionLike) {
     return deleteRootWithPermissionState({type: 'event', id: event.id},
-        function removeStoredEvent(manager) { return eventService.deleteEvent(event.id, manager); });
+        async function removeStoredEvent(manager, current) {
+            // The held row supplies both the physical DELETE key and the file
+            // reference to retire only after this record transaction commits.
+            const stored = requireEvent(await eventService.getEventById(current.id, manager));
+            await eventService.deleteEvent(current.id, manager);
+            return stored.headerImg ?? undefined;
+        }, undefined, async function admitCurrentEvent(manager, current) {
+            if (!await isCurrentOwner(session, current.ownerId, manager)) throw new ApiProblem('FORBIDDEN');
+        });
 }
 
 /** Coordinate admitted attendance with its captured actor and explicit token context. */
@@ -580,28 +589,28 @@ export function patchEventMetadata<Result>(id: string, patch: components['schema
 /** Recheck current grants and selected-field comparisons under the existing Event lock. */
 export async function patchEventMetadata<Result>(id: string, patch: components['schemas']['EventMetadataPatch'], token: string | undefined,
     session: SessionLike, prepareResult?: ApiResponsePreparer<'updateEventMetadata', 200, Result>): Promise<components['schemas']['EventMetadata'] | Result> {
-    return eventService.withEventTransaction(async function saveMetadata(manager) {
-        const event = requireEvent(await eventService.lockEvent(manager, id));
+    return eventService.withEventTransaction(async function saveMetadata(manager, row) {
+        const event = requireEvent(row);
         const permissions = await eventPermissions(event, session, manager);
         // Authorization precedes comparison, so revoked fields cannot leak their current hash/value.
         assertEditableEntityFields('event', patch, permissions);
         const baseline = await eventMetadata(event, session, manager);
         requireFieldComparison(token, baseline.editToken, Object.keys(patch));
         await updateEventSettings(event, patch, {entity: permissions}, manager);
-        const saved = await eventMetadata(requireEvent(await eventService.getEventById(id, manager)), session, manager);
+        const saved = await eventMetadata(requireEvent(await eventService.getEventById(event.id, manager)), session, manager);
         // A malformed projection/serialization rejects before commit; only the
         // already prepared receipt leaves the actual HTTP adapter's transaction.
         return prepareResult ? prepareResult(saved) : saved;
-    });
+    }, id);
 }
 
 /** Run only new adapter admission under the existing root lock; business operations retain their owners. */
 async function withEventManagement<T>(id: string, session: SessionLike,
     operation: (manager: EntityManager, event: Event, permissions: PermView) => Promise<T>): Promise<T> {
-    return eventService.withEventTransaction(async function manageEvent(manager) {
-        const event = requireEvent(await eventService.lockEvent(manager, id));
+    return eventService.withEventTransaction(async function manageEvent(manager, row) {
+        const event = requireEvent(row);
         return operation(manager, event, await eventPermissions(event, session, manager));
-    });
+    }, id);
 }
 
 /** Settings hashes contain only method-permitted shared fields, never hidden participant data. */
@@ -730,16 +739,17 @@ export async function revokeEventRegistrationLink(id: string, linkId: string, se
 export async function readEventThingsToDo(id: string, session: SessionLike, view: 'detail' | 'admin' = 'detail'): Promise<components['schemas']['EventThingsToDo']> {
     const event = await requireEventMethod(id, session, view === 'admin' ? 'admin' : 'items');
     const profileId = requireSessionProfileId(session);
-    const registration = await eventService.getRegistrationFor(profileId, id);
+    const registration = await eventService.getRegistrationFor(profileId, event.id);
     const manages = mayPerformEventMethod(await eventPermissions(event, session), 'manageAssignments');
     // The detail projection reveals children only after registration or assignment-management admission.
     if (!mayReadEventChildren(registration, manages)) return {items: []};
     const [activityPlans, packingLists, driversLists] = await Promise.all([
-        eventService.getActivityPlansForEvent(id), eventService.getPackingListsForEvent(id), eventService.getDriverListsForEvent(id),
+        eventService.getActivityPlansForEvent(event.id), eventService.getPackingListsForEvent(event.id), eventService.getDriverListsForEvent(event.id),
     ]);
     const related = convertToSingleList({activityPlans, packingLists, driversLists});
-    const decorated = await getArchiveView({type: 'event', id}, related, session);
-    return {items: decorated.relatedEntities.map(card => projectEntityCard(card, isOwner(session, card.ownerId), view === 'admin', true))};
+    const decorated = await getArchiveView({type: 'event', id: event.id}, related, session);
+    return {items: await Promise.all(decorated.relatedEntities.map(async card =>
+        projectEntityCard(card, await isCurrentOwner(session, card.ownerId, undefined, 'unmatched'), view === 'admin', true)))};
 }
 
 /**
@@ -761,19 +771,29 @@ export async function deleteEventChild(id: string, entityType: 'activity' | 'dri
     if (!child?.eventId || archiveKey({type: 'event', id: child.eventId}) !== archiveKey({type: 'event', id})) throw new ApiProblem('NOT_FOUND');
     if (!isOwner(session, child.ownerId)) throw new ApiProblem('FORBIDDEN');
 
+    let deletionAdmitted = false;
+    /** Reuse the admitted URL/parent policy against the held child before any deletion begins. */
+    const admitChildScope: PermissionCleanupAdmission = async (manager, root) => {
+        await requireEventChildScope(id, {root, changed: false}, session, manager, view);
+        deletionAdmitted = true;
+    };
     try {
         // Packing already owns its versioned deletion/file completion. The other
         // existing hooks use only this admitted profile and their feature row;
         // no Express lifecycle object is read or mutated by those deletion hooks.
-        if (entityType === 'packing') return await deletePackingList(entityId, session, child.eventId);
-        if (entityType === 'activity') await activityController.deleteEntity(child as import('../modules/database/entities/activity/ActivityPlan').ActivityPlan, session as Request['session']);
-        else await driversController.deleteEntity(child as import('../modules/database/entities/drivers/DriversList').DriversList, session as Request['session']);
-        if (child.headerImg) removeImage(child.headerImg);
+        // Packing performs these ordinary parent reads on its held RC manager;
+        // it keeps child-only locking and acquires no late Event lock.
+        if (entityType === 'packing') return await deletePackingList(entityId, session, child.eventId, admitChildScope);
+        const header = entityType === 'activity'
+            ? await activityController.deleteEntity(child as import('../modules/database/entities/activity/ActivityPlan').ActivityPlan, session, admitChildScope)
+            : await driversController.deleteEntity(child as import('../modules/database/entities/drivers/DriversList').DriversList, session, undefined, admitChildScope);
+        if (header) removeImage(header);
         return {changed: true};
     } catch (error) {
-        // The Packing owner compares its parent under the existing root lock
-        // before deletion. That explicit stale-host result proves no write began.
-        if (error instanceof ApiProblem && error.code === 'ENTITY_CONTEXT_CHANGED') throw error;
+        // Mandatory owner/context admission marks its end before any domain or
+        // cleanup DML. Only controlled rejections from that stage retain their
+        // business status; errors after it keep the existing uncertain outcome.
+        if (!deletionAdmitted && error instanceof APIError && error.status >= 400 && error.status < 500) throw error;
         // Neither an interrupted database completion nor failed delivery proves
         // rollback. The SPA must not automatically repeat an irreversible command.
         throw new ApiProblem('WORKFLOW_OUTCOME_UNKNOWN');
@@ -809,7 +829,7 @@ async function requireEventChildScope(id: string, outcome: EntityMutationOutcome
     if (!mayPerformEventMethod(permissions, view === 'admin' ? 'admin' : 'items')) throw new ApiProblem('FORBIDDEN');
     // Child discovery requires own attendance or assignment management,
     // independently of the child's archive authority already checked by its owner.
-    const registration = await eventService.getRegistrationFor(requireSessionProfileId(session), id, manager);
+    const registration = await eventService.getRegistrationFor(requireSessionProfileId(session), event.id, manager);
     if (!mayReadEventChildren(registration, mayPerformEventMethod(permissions, 'manageAssignments'))) throw new ApiProblem('FORBIDDEN');
 }
 
@@ -850,7 +870,7 @@ export async function updateEventDefaults(id: string, body: components['schemas'
         async function saveDefaults(manager, event, permissions) {
             // Recheck the Event method grant before the shared reviewed-default operation reads or writes masks.
             if (!mayPerformEventMethod(permissions, 'managePermissions')) throw new ApiProblem('FORBIDDEN');
-            return updateEntityDefaults('event', id, body, session, token, manager, {prepareToken: () => eventSettingsToken(event, session, manager, true)});
+            return updateEntityDefaults('event', event.id, body, session, token, manager, {prepareToken: () => eventSettingsToken(event, session, manager, true)});
         });
 }
 
@@ -867,7 +887,7 @@ export async function readEventAdminBaseline(id: string, profileId: string, sess
 export async function setEventAdmin(id: string, profileId: string, mask: number | null, session: SessionLike, token?: string) {
     return withEventManagement(id, session, async function saveAdministrator(manager, event, permissions) {
         if (!mayPerformEventMethod(permissions, 'managePermissions')) throw new ApiProblem('FORBIDDEN');
-        return updateEntityAdministrator('event', id, profileId, mask, session, token, manager);
+        return updateEntityAdministrator('event', event.id, profileId, mask, session, token, manager);
     });
 }
 
@@ -890,7 +910,7 @@ export async function setEventHeader(id: string, file: Express.Multer.File | und
         return withEventManagement(eventId, session, async function saveHeader(manager, event, permissions) {
             if (!mayPerformEventMethod(permissions, 'editHeader')) throw new ApiProblem('FORBIDDEN');
             requireFieldComparison(token, comparisonToken('event-settings', uuidKey(event.id), session, {header: event.headerImg ?? null}), ['header']);
-            await eventService.updateHeaderImage(id, path, manager);
+            await eventService.updateHeaderImage(event.id, path, manager);
             return {previousImage: event.headerImg, changed: Boolean(file || event.headerImg)};
         });
     }
@@ -920,13 +940,13 @@ export async function setEventArchived(id: string, archived: boolean, session: S
 
 /** Permanent deletion preserves shared owner admission and existing record/file operation ordering. */
 export async function removeEvent(id: string, session: SessionLike) {
-    const profileId = requireSessionProfileId(session);
+    requireSessionProfileId(session);
     const event = requireEvent(await eventService.getEventById(id));
-    if (event.ownerId !== profileId) throw new ApiProblem('FORBIDDEN');
+    if (!isOwner(session, event.ownerId)) throw new ApiProblem('FORBIDDEN');
     // Reuse the original deletion operation after this adapter's owner check;
     // header cleanup retains its established position after record deletion.
-    await deleteEntity(event, session as Request['session']);
-    if (event.headerImg) removeImage(event.headerImg);
+    const header = await deleteEntity(event, session);
+    if (header) removeImage(header);
     return {changed: true};
 }
 

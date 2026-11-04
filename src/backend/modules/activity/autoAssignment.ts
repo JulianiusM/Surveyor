@@ -21,6 +21,7 @@ import {ActivityAssignmentRecommendation} from '../database/entities/activity/Ac
 import type {ParticipantRow} from '../../../types/EventTypes';
 import type {ParticipantAttendance, RequirementOverrideInput} from '../../../types/ActivityRequirementTypes';
 import * as activityService from '../database/services/ActivityService';
+import {assertAssociatedRootIdentity} from '../database/services/EntityLifecycleService';
 import * as requirementService from '../database/services/ActivityRequirementService';
 import * as eventService from '../database/services/EventService';
 import * as userService from '../database/services/UserService';
@@ -148,12 +149,12 @@ export async function getActivityRequirementAnalysis(planId: string) {
     requireActivityRequirementWork(current);
     // Reuse the admitted plan's existing configuration, participants and slots.
     const [plan, requirementConfig, assignments, slots, allRoles, slotRoles] = await Promise.all([
-        activityService.getActivityPlanById(planId),
-        requireRequirementConfiguration(planId),
-        activityService.getParticipantAssignmentsWithSlots(planId),
-        activityService.getActivitySlotsFlat(planId),
-        activityService.getAllRoles(planId),
-        activityService.getActivitySlotRoles(planId),
+        activityService.getActivityPlanById(current.id),
+        requireRequirementConfiguration(current.id),
+        activityService.getParticipantAssignmentsWithSlots(current.id),
+        activityService.getActivitySlotsFlat(current.id),
+        activityService.getAllRoles(current.id),
+        activityService.getActivitySlotRoles(current.id),
     ]);
 
     if (!plan) {
@@ -175,11 +176,11 @@ export async function calculateBaselineRequirement(planId: string) {
     requireActivityRequirementWork(current);
     // Preserve the existing independent reads; this analysis does not start a write transaction.
     const [plan, requirementConfig, slots, assignments, slotRoles] = await Promise.all([
-        activityService.getActivityPlanById(planId),
-        requireRequirementConfiguration(planId),
-        activityService.getActivitySlotsFlat(planId),
-        activityService.getParticipantAssignmentsWithSlots(planId),
-        activityService.getActivitySlotRoles(planId),
+        activityService.getActivityPlanById(current.id),
+        requireRequirementConfiguration(current.id),
+        activityService.getActivitySlotsFlat(current.id),
+        activityService.getParticipantAssignmentsWithSlots(current.id),
+        activityService.getActivitySlotRoles(current.id),
     ]);
 
     if (!plan) {
@@ -208,7 +209,11 @@ async function mergeRequirementOverrides(
     submitted: RequirementOverrideInput[],
     removedOverrideIds: readonly string[],
 ): Promise<RequirementOverrideInput[]> {
-    const {overrides: saved} = await requireRequirementConfiguration(plan.id, manager);
+    // Calculation inputs deliberately canonicalize Profile IDs. Retention must
+    // instead reuse the raw saved FK, or a companion could receive this row.
+    const configuration = await requirementService.getRequirementConfiguration(plan.id, manager);
+    if (!configuration) throw new APIError('Activity plan not found', {planId: plan.id}, 404);
+    const saved = configuration.overrides;
     const savedById = new Map(saved.map((override) => [override.id, override]));
     // Removal is deliberate and plan-scoped. Omission still means retention for
     // former participants; it must never delete a concurrent unseen override.
@@ -220,7 +225,11 @@ async function mergeRequirementOverrides(
         }
         removedIds.add(numericId);
     }
-    const registered = indexByUuid(plan.eventId ? await activityService.getRegisteredProfileIds(manager, plan.eventId) : [], id => id);
+    const registeredIds = plan.eventId ? await activityService.getRegisteredProfileIds(manager, plan.eventId) : [];
+    // This actual roster index controls admission and omission. Inert retained
+    // override Profiles do not enter it or acquire a new namespace gate.
+    await userService.assertUnambiguousProfileIdentities(registeredIds, manager);
+    const registered = indexByUuid(registeredIds, id => id);
     const result: RequirementOverrideInput[] = [];
     const submittedIds = new Set<number>();
     const targetKeys = new Set<string>();
@@ -288,7 +297,7 @@ export async function saveActivityRequirementConfiguration(planId: string, input
 
         // Both general role requirements and individual overrides must name
         // roles owned by this current plan, regardless of submitted ID spelling.
-        const allowedRoleIds = new Set((await activityService.getAllRoles(planId, manager)).map((role) => role.id));
+        const allowedRoleIds = new Set((await activityService.getAllRoles(plan.id, manager)).map((role) => role.id));
         const invalidRoleRequirement = roleRequirements.find((requirement) => !allowedRoleIds.has(requirement.roleId));
         const invalidOverrideRole = overrides.find(
             (override) => override.roleId != null && !allowedRoleIds.has(Number(override.roleId)),
@@ -348,7 +357,7 @@ export async function saveActivityRequirementConfiguration(planId: string, input
         // Merge explicit removals with retained history only after all shared
         // configuration checks pass, then persist the coherent replacement once.
         const retainedOverrides = await mergeRequirementOverrides(manager, plan, overrides, removedOverrideIds);
-        await requirementService.replaceRequirements(planId, roleRequirements, retainedOverrides, normalizedSettings, stayRequirements, manager, planDays);
+        await requirementService.replaceRequirements(plan.id, roleRequirements, retainedOverrides, normalizedSettings, stayRequirements, manager, planDays);
     }
     await activityService.withActivityTransaction(saveRequirements);
 }
@@ -390,12 +399,23 @@ export async function buildLinkedPlanContext(plan: ActivityPlan, manager?: Entit
         activityService.getAssignmentsForPlans(ids, manager),
         recommendationService.getRecommendationsForPlans(ids, manager),
     ]);
+    /** Preserve the existing local civil-day window before selecting identity evidence. */
+    function withinLocalDates(slot: ActivitySlot): boolean {
+        return slot.day >= plan.startDate && slot.day <= plan.endDate;
+    }
+    // Only in-range commitments and active target reservations enter this
+    // participant index. Out-of-range identities and unused history stay inert.
+    const committed = assignments.filter(row => withinLocalDates(row.item));
+    const reserved = recommendations.filter(row => ['PENDING', 'APPROVED'].includes(row.status)
+        && row.operation !== 'UNASSIGN' && withinLocalDates(row.item));
+    await userService.assertUnambiguousProfileIdentities([
+        ...committed.map(row => row.profileId), ...reserved.map(row => row.profileId),
+    ], manager);
     for (const sibling of siblings) {
         context.plans.push({id: sibling.id, assignmentMode: sibling.assignmentMode, startDate: sibling.startDate, endDate: sibling.endDate});
     }
     /** Reserve only commitments falling within this plan's date range, retaining their foreign provenance. */
     function addCommitment(profileId: string, slot: ActivitySlot, sibling: ActivityPlan, recommendation?: ActivityAssignmentRecommendation): void {
-        if (slot.day < plan.startDate || slot.day > plan.endDate) return;
         const key = toParticipantKey({profileId: uuidKey(profileId)});
         context.commitments[key] ??= [];
         context.commitments[key].push({
@@ -406,12 +426,11 @@ export async function buildLinkedPlanContext(plan: ActivityPlan, manager?: Entit
         });
     }
     // Saved assignments always reserve time; active non-removal proposals additionally reserve their targets.
-    for (const assignment of assignments) {
+    for (const assignment of committed) {
         const sibling = byId.get(uuidKey(assignment.entityId));
         if (sibling) addCommitment(assignment.profile.id, assignment.item, sibling);
     }
-    for (const recommendation of recommendations) {
-        if (!['PENDING', 'APPROVED'].includes(recommendation.status) || recommendation.operation === 'UNASSIGN') continue;
+    for (const recommendation of reserved) {
         const sibling = byId.get(uuidKey(recommendation.entityId));
         if (sibling) addCommitment(recommendation.profile.id, recommendation.item, sibling, recommendation);
     }
@@ -433,6 +452,13 @@ export async function buildParticipantAttendanceMap(
     eventParticipants: ParticipantRow[] = [],
     manager?: EntityManager,
 ): Promise<Record<string, ParticipantAttendance>> {
+    // Prove the actual participant keys before upserting names or roles into
+    // one UUID bucket. Inert overrides cannot introduce an independent person.
+    await userService.assertUnambiguousProfileIdentities([
+        ...eventParticipants.map(row => row.profileId),
+        ...participantsFromAssignments(existingAssignments).map(row => row.profileId),
+        ...(!plan.eventId ? recommendations.map(row => row.profileId) : []),
+    ], manager);
     const attendance: Record<string, ParticipantAttendance> = {};
 
     /** Enrich one identity without replacing known attendance, roles or names with absent values. */
@@ -514,6 +540,9 @@ export async function prepareActivityRequirementContext(
     {plan, configuration, assignments, slots, slotRoles}: ActivityRequirementPreparationInputs,
     manager?: EntityManager,
 ) {
+    // Attendance consumes this actual parent projection. Keep the same optional
+    // manager and do not turn unrelated Root-only admissions into parent checks.
+    await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id, manager);
     // Read only the already selected parent, then retain registered and historical
     // assignee attendance through the existing shared enrichment operation.
     const eventParticipants = plan.event
@@ -576,8 +605,9 @@ export async function saveReviewedRecommendations(
     /** Revalidate relationship/date evidence under the owning transaction before replacing reviewed rows. */
     async function saveReviewed(manager: EntityManager): Promise<void> {
         // A concurrent relationship or date change must fail before any existing review history is replaced.
-        await requireRecommendationContext(manager, planId, expected);
-        await recommendationService.replaceRecommendations(planId, normalized, manager);
+        const plan = await requireRecommendationContext(manager, planId, expected);
+        // Persist through the held physical Root key; review evidence keeps its logical scope.
+        await recommendationService.replaceRecommendations(plan.id, normalized, manager);
     }
     await activityService.withActivityTransaction(saveReviewed);
 }
@@ -595,18 +625,24 @@ export async function saveGeneratedRecommendations(
     /** Reconcile generated candidates only after the locked context and optional input fingerprint still match. */
     async function saveGenerated(manager: EntityManager): Promise<void> {
         // Lock and validate first; no generated row is invalidated until its original input is confirmed current.
-        await requireRecommendationContext(manager, planId, expected);
+        const plan = await requireRecommendationContext(manager, planId, expected);
+        // Every FK query/write below uses that current physical plan, while the
+        // submitted job identity and fingerprint comparison remain unchanged.
         if (expected?.inputFingerprint) {
-            const current = await buildPlanRecommendationContext(planId, undefined, manager);
+            const current = await buildPlanRecommendationContext(plan.id, undefined, manager);
             if (fingerprintRecommendationContext(current) !== expected.inputFingerprint) {
                 throw new APIError('Activity plan inputs changed; generate recommendations again', {reason: 'activity-context-changed'}, 409, {cause: 'ACTIVITY_CONTEXT_CHANGED'});
             }
         }
         const normalized = recommendations.map(normalizeRecommendationForPersistence);
-        await recommendationService.invalidateGeneratedRecommendations(manager, planId);
+        // These output keys select canonical rejection/deduplication memory.
+        // Input freshness does not prove an arbitrary proposed output scope;
+        // qualify only requested Profiles before invalidating pending work.
+        await userService.assertUnambiguousProfileIdentities(normalized.map(row => row.profileId), manager);
+        await recommendationService.invalidateGeneratedRecommendations(manager, plan.id);
 
         if (!normalized.length) return;
-        const preserved = await recommendationService.getRecommendations(planId, manager);
+        const preserved = await recommendationService.getRecommendations(plan.id, manager);
         // Accepted/manual work is deduplicated by the complete operation. Rejection memory
         // deliberately uses only participant plus target slot: regenerating another kind of
         // suggestion for that same target must not silently undo the organizer's rejection.
@@ -632,7 +668,7 @@ export async function saveGeneratedRecommendations(
             if (preservedKeys.has(recommendationInputKey(recommendation))) continue;
             rows.push({...recommendation, id: undefined, status: 'PENDING', manual: false, hidden: false});
         }
-        await recommendationService.saveRecommendations(planId, rows, manager);
+        await recommendationService.saveRecommendations(plan.id, rows, manager);
     }
     await activityService.withActivityTransaction(saveGenerated);
 }
@@ -661,18 +697,25 @@ export async function buildPlanRecommendationContext(
     const plan = await activityService.getActivityPlanById(planId, manager);
     if (!plan) throw new APIError('Activity plan not found', {planId}, 404);
     requireActivityRequirementWork(plan);
+    // Event attendance and the standalone/external branch below require one
+    // actual associated Event on the existing calculation snapshot.
+    await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id, manager);
     const [requirementConfig, slots, existingAssignments, participantRoles] = await Promise.all([
-        requireRequirementConfiguration(planId, manager),
-        activityService.getActivitySlotsFlat(planId, manager) as Promise<AutoAssignmentSlot[]>,
-        activityService.getParticipantAssignmentsWithSlots(planId, manager),
-        activityService.getParticipantRolesForPlan(planId, manager),
+        requireRequirementConfiguration(plan.id, manager),
+        activityService.getActivitySlotsFlat(plan.id, manager) as Promise<AutoAssignmentSlot[]>,
+        activityService.getParticipantAssignmentsWithSlots(plan.id, manager),
+        activityService.getParticipantRolesForPlan(plan.id, manager),
     ]);
 
-    existingRecommendations ??= await recommendationService.getRecommendations(planId, manager);
+    existingRecommendations ??= await recommendationService.getRecommendations(plan.id, manager);
+    // Worker memory is canonicalized below, so qualify only the identities
+    // supplied by its saved sources before serializing that allocation input.
+    await userService.assertUnambiguousProfileIdentities(existingRecommendations.map(row => row.profileId), manager);
     const recommendationMemory = existingRecommendations.map(recommendation => toRecommendationInput(recommendation, 'memory'));
     const eventParticipants = plan.event
         ? await eventService.getEventParticipantRows(plan.event.id, manager).then(projectEventParticipants)
         : [];
+    await userService.assertUnambiguousProfileIdentities(eventParticipants.map(row => row.profileId), manager);
     const participants = mergeParticipants(
         eventParticipants.map((participant) => ({
             profileId: participant.profileId ?? undefined,
@@ -763,7 +806,13 @@ export async function applyActivityRecommendationOperations(
 
         // Compare operations with the same locked assignment baseline. No staged
         // removal or addition changes the database until the whole batch passes.
-        const assignments = await activityService.getLockedPlanAssignments(manager, planId);
+        const assignments = await activityService.getLockedPlanAssignments(manager, plan.id);
+        const registered = plan.eventId ? await activityService.getRegisteredProfileIds(manager, plan.eventId) : [];
+        // Both saved pairs and requested recipients enter canonical indexes.
+        // A plain same-manager ID proof adds no locks or account eligibility.
+        await userService.assertUnambiguousProfileIdentities([
+            ...assignments.map(row => row.profileId), ...operations.map(row => row.profileId), ...registered,
+        ], manager);
         function pairKey(itemId: string, profileId: string): string {
             return `${uuidKey(itemId)}:${uuidKey(profileId)}`;
         }
@@ -773,7 +822,7 @@ export async function applyActivityRecommendationOperations(
         // Retained drafts can name profiles from a former event. Recheck eligibility using
         // the now-locked relationship; saved overrides alone never authorize an assignment.
         if (plan.eventId) {
-            const allowedProfiles = new Set((await activityService.getRegisteredProfileIds(manager, plan.eventId)).map(uuidKey));
+            const allowedProfiles = new Set(registered.map(uuidKey));
             if (plan.allowExternalAssignees) {
                 for (const assignment of assignments) allowedProfiles.add(uuidKey(assignment.profile.id));
             }
@@ -853,11 +902,11 @@ export async function applyActivityRecommendationOperations(
         // the resulting write set and applies it in this still-locked transaction.
         const rows: {itemId: string; profileId: string; roleId: number}[] = [];
         if (additions.length) {
-            const [defaultRole] = await activityService.ensureRoleId(planId, 'default', true, undefined, manager);
+            const [defaultRole] = await activityService.ensureRoleId(plan.id, 'default', true, undefined, manager);
             for (const addition of additions) rows.push({...addition,
                 itemId: slotById.get(uuidKey(addition.itemId))!.id, roleId: defaultRole.id});
         }
-        await activityService.writeAssignmentChanges(manager, planId, [...removals.keys()], rows);
+        await activityService.writeAssignmentChanges(manager, plan.id, [...removals.keys()], rows);
     }
     if (manager) await applyOperations(manager);
     else await activityService.withActivityTransaction(applyOperations);
@@ -918,7 +967,7 @@ export async function queueAutoGenerateRecommendations(planId: string) {
     if (plan.assignmentMode === "FREE") {
         throw new APIError('Automatic recommendations are disabled in free assignment mode', {planId}, 409, {cause: 'ACTIVITY_RECOMMENDATIONS_DISABLED'});
     }
-    const requirementConfig = await requireRequirementConfiguration(planId);
+    const requirementConfig = await requireRequirementConfiguration(plan.id);
     const planDays = countInclusiveDays(plan.startDate, plan.endDate);
     if (!hasCompleteStayRequirements(planDays, requirementConfig.stayRequirements)) {
         throw new APIError(

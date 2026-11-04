@@ -43,10 +43,10 @@ export async function saveEventProperties(eventId: string, patch: Partial<Event>
     manager?: EntityManager): Promise<void> {
     /** Merge the sparse patch with its locked date/zone context before writing;
      * omitted deadlines stay unchanged and supplied invalid deadlines reject. */
-    async function updateLocked(manager: EntityManager): Promise<void> {
+    async function updateLocked(manager: EntityManager, prepared?: Event | null): Promise<void> {
         // An earlier request row cannot choose omitted dates or timezone after
         // another editor has committed a change.
-        const current = await eventService.lockEvent(manager, eventId);
+        const current = prepared === undefined ? await eventService.lockEvent(manager, eventId) : prepared;
         if (!current) throw new APIError('Event not found', {}, 404);
         const startDate = patch.startDate ?? current.startDate;
         const endDate = patch.endDate ?? current.endDate;
@@ -64,12 +64,12 @@ export async function saveEventProperties(eventId: string, patch: Partial<Event>
         }
         // Persist only the already normalized sparse patch after every range
         // and deadline check has completed on this transaction's context.
-        await eventService.updateEventProperties(eventId, patch, manager);
+        await eventService.updateEventProperties(current.id, patch, manager);
     }
     // Versioned metadata supplies its existing lock/field comparison transaction.
     // Direct callers retain the original service-managed transaction unchanged.
     if (manager) await updateLocked(manager);
-    else await eventService.withEventTransaction(updateLocked);
+    else await eventService.withEventTransaction(updateLocked, eventId);
 }
 
 /** JSON Event selectors use explicit null descriptions; domain selection retains its optional value contract. */
@@ -331,7 +331,7 @@ export async function changeEntityEvent<Result>(type: EntityType, entity: Entity
             // Invalidating under the plan lock prevents an old job from surviving A-to-B-to-A.
             // If persistence later rolls back, conservative cancellation cannot corrupt saved work.
             invalidateContext?.(root.id);
-            await lifecycleService.updateEventAssociation(manager, reference, eventId);
+            await lifecycleService.updateEventAssociation(manager, {type, id: root.id}, eventId);
             // The real relationship feature owns this consequence. Both writes
             // remain on its locked transaction, so an old selection cannot revive.
             await clearPermissionAcceptedPairs(manager, {resourceType: type, resourceId: root.id});

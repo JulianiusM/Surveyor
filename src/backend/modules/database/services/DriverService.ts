@@ -16,16 +16,19 @@
 
 // src/backend/modules/database/driversService.ts
 import {Brackets, DeepPartial, EntityNotFoundError, Equal, type EntityManager} from 'typeorm';
-import {getLockedListAssignment} from './ListService';
+import {assertListAssignmentRoot, deleteListMemberships, getLockedListAssignment} from './ListService';
 import type {BasicEntityPropertyPatch} from '../../../../types/EntityPropertyTypes';
 import type {DriversItemAssignee, EnrichedDriversItem} from '../../../../types/DriversTypes';
-import {generateUniqueId, groupByUuid} from '../../lib/util';
+import {generateUniqueId, groupByUuid, UUID_IDENTITY_PATTERN, uuidKey} from '../../lib/util';
+import {sqlIdentityEqual} from '../utils/textComparison';
 import {AppDataSource} from '../dataSource';
 import {DriversAssignment} from '../entities/drivers/DriversAssignment';
 import {DriversItem} from '../entities/drivers/DriversItem';
 import {DriversList} from '../entities/drivers/DriversList';
 
 import * as entityAdminService from './EntityAdminService';
+import {assertLoadedProfileReference, profileReference, profileReferencePredicate} from './UserService';
+import {assertRootIdentityVacant, preparedRootReference, resolveRootIdentityIds} from './EntityLifecycleService';
 
 /** Persist a controller-approved root through the supplied manager. Direct
  * creation retains its existing standalone write; v1 supplies its transaction. */
@@ -39,8 +42,12 @@ export async function createDriversList(
     manager: EntityManager = AppDataSource.manager,
 ): Promise<string> {
     const repo = manager.getRepository(DriversList);
+    const id = uuidKey(listId);
+    // New roots have one canonical logical identity; INSERT independently rejects
+    // a concurrent canonical duplicate after this plain retained-key check.
+    await assertRootIdentityVacant(manager, 'drivers', id);
     const creator: DeepPartial<DriversList> = {
-        id: listId,
+        id,
         owner: {id: ownerId},
         title,
         description: desc,
@@ -48,8 +55,8 @@ export async function createDriversList(
     };
     if (eventId) creator.event = {id: eventId};
     const list = repo.create(creator);
-    await repo.save(list);
-    return listId;
+    await repo.insert(list);
+    return id;
 }
 
 export async function updateDriversListTitle(listId: string, title: string): Promise<void> {
@@ -62,11 +69,7 @@ export async function deleteDriversList(listId: string, manager: EntityManager =
 }
 
 export async function getDriversListById(listId: string): Promise<DriversList | null> {
-    return await AppDataSource.getRepository(DriversList).findOne({
-        where: {id: listId}, relations: {
-            event: true
-        }
-    });
+    return getDriversSnapshotRoot(AppDataSource.manager, listId);
 }
 
 export async function getDriversListByProfileId(profileId: string): Promise<DriversList[]> {
@@ -97,17 +100,23 @@ export async function getDriversListByParticipant(profileId: string) {
  * visibility admission. EXISTS preserves one list row even when both roles match.
  */
 export function getDriversParticipationQuery(profileId: string, manager: EntityManager = AppDataSource.manager) {
+    const query = manager.getRepository(DriversList).createQueryBuilder('list');
+    if (!profileId) return query.where('0');
+    // Both local roles use their stored Profile/root FKs, with exact logical
+    // identity even when historical columns have broader physical collations.
     const passenger = manager.getRepository(DriversAssignment).createQueryBuilder('ass')
-        .select('1').where('ass.entity_id = list.id').andWhere('ass.profile_id = :userId');
+        .select('1').where(sqlIdentityEqual('ass.entity_id', 'list.id', ':localParticipationUuidPattern'))
+        .andWhere(profileReferencePredicate(manager, 'ass.profile_id', ':userId', ':localParticipationUuidPattern'));
     const driver = manager.getRepository(DriversItem).createQueryBuilder('item')
-        .select('1').where('item.entity_id = list.id').andWhere('item.profile_id = :userId');
-    return manager.getRepository(DriversList).createQueryBuilder('list')
+        .select('1').where(sqlIdentityEqual('item.entity_id', 'list.id', ':localParticipationUuidPattern'))
+        .andWhere(profileReferencePredicate(manager, 'item.profile_id', ':userId', ':localParticipationUuidPattern'));
+    return query
         .where(new Brackets(function participationRoles(query) {
             // Group the alternatives so callers can add a target/search predicate
             // without allowing the first role to bypass that additional scope.
             // Values remain bound parameters on the root; only ORM-built SQL is composed.
             query.where(`EXISTS (${passenger.getQuery()})`).orWhere(`EXISTS (${driver.getQuery()})`);
-        })).setParameter('userId', profileId);
+        })).setParameters({userId: profileId, localParticipationUuidPattern: UUID_IDENTITY_PATTERN});
 }
 
 // Drivers Items
@@ -148,24 +157,24 @@ export async function deleteDriversItem(itemId: string, manager: EntityManager =
 export async function reorderDriversItems(listId: string, orders: Array<{ itemId: string; position: number }>, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(DriversItem);
     await Promise.all(
-        orders.map((o) => repo.update({id: o.itemId, entity: {id: listId}}, {pos: o.position}))
+        orders.map((o) => repo.update({id: o.itemId, entity: preparedRootReference(listId)}, {pos: o.position}))
     );
 }
 
+/** Read the admitted physical list's rides and assignment IDs before projecting driver names and occupancy. */
 export async function getDriversItems(listId: string): Promise<EnrichedDriversItem[]> {
     const repo = AppDataSource.getRepository(DriversItem);
 
-    const entities = await repo.find({
-        where: {entity: {id: listId}},
-        relations: {
-            profile: true
-        },
-        loadRelationIds: {relations: ['assignments']}, // get IDs, not full rows
-        order: {pos: 'ASC'},
-    });
+    // Keep the existing relation-ID shape while excluding malformed raw Root
+    // aliases from both the rides and their visible passenger occupancy.
+    const entities = await repo.createQueryBuilder('item').setFindOptions({
+        where: {entity: preparedRootReference(listId)}, relations: {profile: true}, order: {pos: 'ASC'},
+    }).loadRelationIdAndMap('item.assignments', 'item.assignments', 'assignment', query =>
+        query.andWhere({entity: preparedRootReference(listId)})).getMany();
 
     // `driversAssignments` is now an array of IDs — use its length
     return entities.map((item) => {
+        assertLoadedProfileReference(item.profileId, item.profile);
         const assignedCount = item.assignments?.length ?? 0;
 
         const driverName = item.profile?.name;
@@ -192,9 +201,11 @@ export async function getDriversItemById(itemId: string): Promise<EnrichedDriver
             qb
                 .select("COUNT(*)")
                 .from("drivers_assignments", "da")
-                .where("da.item_id = pi.id")
+                .where('da.item_id = pi.id')
+                .andWhere(sqlIdentityEqual('da.entity_id', 'pi.entity_id', ':driverItemUuidPattern'))
             , "pi_assignedCount")
         .where({id: Equal(itemId)})
+        .setParameter('driverItemUuidPattern', UUID_IDENTITY_PATTERN)
         .getRawAndEntities();
 
     if (entities.length === 0) {
@@ -202,6 +213,7 @@ export async function getDriversItemById(itemId: string): Promise<EnrichedDriver
     }
 
     const item = entities[0] as DriversItem & { assignedCount: number | null };
+    assertLoadedProfileReference(item.profileId, item.profile);
     item.assignedCount = raw[0] ? Number(raw[0].pi_assignedCount) : null;
 
     const assignedCount = item.assignedCount ?? 0;
@@ -224,7 +236,7 @@ export async function getDriversAssignmentCounts(
         .createQueryBuilder("da")
         .select("da.item_id", "itemId")
         .addSelect("COUNT(*)", "cnt")
-        .where({entity: {id: Equal(listId)}})
+        .setFindOptions({where: {entity: preparedRootReference(listId), item: {entity: preparedRootReference(listId)}}})
         .groupBy("da.item_id")
         .getRawMany<{ itemId: string; cnt: string }>();
 
@@ -235,7 +247,7 @@ export async function getDriversAssignmentCounts(
 
 /** Return stored order evidence without interpreting admission or driver identity. */
 export async function getLastDriversItemNumber(listId: string, manager: EntityManager = AppDataSource.manager): Promise<number> {
-    return (await manager.getRepository(DriversItem).maximum("pos", {entity: {id: listId}})) ?? 0;
+    return (await manager.getRepository(DriversItem).maximum('pos', {entity: preparedRootReference(listId)})) ?? 0;
 }
 
 /**
@@ -259,27 +271,27 @@ export async function withDriversAssignmentLock<T>(
 
 /** Delete all historical memberships for this profile/ride. Direct callers ignore
  * affected-row evidence; the versioned receipt uses it inside its locked snapshot. */
-export async function unassignDriversItem(itemId: string, profileId: string, manager: EntityManager = AppDataSource.manager): Promise<number> {
-    const result = await manager.getRepository(DriversAssignment).delete({
-        item: {id: itemId},
-        profile: {id: profileId}
-    });
-    return result.affected ?? 0;
+export async function unassignDriversItem(itemId: string, profileId: string, manager: EntityManager = AppDataSource.manager,
+    item?: Pick<DriversItem, 'id' | 'entityId'>): Promise<number> {
+    return deleteListMemberships('drivers', itemId, profileId, manager, item);
 }
 
 /** Read one assignment and its actual ride for the controller's root-scope check. */
 export async function getDriversAssignmentById(assignId: number, manager: EntityManager = AppDataSource.manager) {
-    return await manager.getRepository(DriversAssignment).findOne({
+    const assignment = await manager.getRepository(DriversAssignment).findOne({
         where: {id: assignId},
         relations: {
             item: true
         }
     });
+    assertListAssignmentRoot(assignment);
+    return assignment;
 }
 
 export async function getDriversAssignments(listId: string, profileId: string): Promise<string[]> {
     const rows = await AppDataSource.getRepository(DriversAssignment).find({
-        where: {entity: {id: listId}, profile: {id: profileId}},
+        where: {entity: preparedRootReference(listId), item: {entity: preparedRootReference(listId)},
+            profile: profileReference(AppDataSource.manager, profileId)},
         relations: {
             item: true
         },   // this ensures `item` is joined
@@ -295,12 +307,13 @@ export async function getDriversAssignments(listId: string, profileId: string): 
 export async function getDriversItemAssignees(listId: string): Promise<Record<string, DriversItemAssignee[]>> {
     // Keep the existing scoped query and relation loading before grouping its result.
     const rows = await AppDataSource.getRepository(DriversAssignment).find({
-        where: {entity: {id: listId}},  // if `list` is a relation
+        where: {entity: preparedRootReference(listId), item: {entity: preparedRootReference(listId)}},
         relations: {
             profile: true,
             item: true
         },
     });
+    rows.forEach(row => assertLoadedProfileReference(row.profileId, row.profile));
 
     // Merge UUID aliases before projection rather than overwriting an earlier bucket.
     const groups = groupByUuid(rows, row => row.item.id);
@@ -322,7 +335,13 @@ export async function updateDriversListProperties(id: string, patch: BasicEntity
 
 /** Read the current root and parent on the caller's snapshot connection. */
 export async function getDriversSnapshotRoot(manager: EntityManager, id: string): Promise<DriversList | null> {
-    return manager.getRepository(DriversList).findOne({where: {id}, relations: {event: true}});
+    const [physical] = await resolveRootIdentityIds(manager, 'drivers', [id]);
+    // Keep independent Root operations available while preventing a CI join
+    // from hydrating another logical Event. Actual parent projections separately
+    // prove associated identity completeness on this same supplied manager.
+    return physical ? manager.getRepository(DriversList).createQueryBuilder('list')
+        .leftJoinAndSelect('list.event', 'parent', sqlIdentityEqual('parent.id', 'list.event_id', ':driversParentUuidPattern'))
+        .where({id: physical}).setParameter('driversParentUuidPattern', UUID_IDENTITY_PATTERN).getOne() : null;
 }
 
 /** Read nullable item evidence for a method-only baseline. The enriched
@@ -346,11 +365,13 @@ export async function withDriversReadSnapshot<T>(id: string, read: (manager: Ent
 export async function getDriversSnapshotItems(manager: EntityManager, listId: string, lockItems = false): Promise<DriversItem[]> {
     // Preserve the feature's stored position order; the joined profile is the
     // visible driver identity rather than the ride's historical hidden title.
-    return manager.getRepository(DriversItem).find({
-        where: {entity: {id: listId}}, relations: {profile: true},
+    const items = await manager.getRepository(DriversItem).find({
+        where: {entity: preparedRootReference(listId)}, relations: {profile: true},
         order: {pos: 'ASC'},
         ...(lockItems ? {lock: {mode: 'pessimistic_write' as const}} : {}),
     });
+    items.forEach(row => assertLoadedProfileReference(row.profileId, row.profile));
+    return items;
 }
 
 /** Full detail additionally needs passenger names/counts. Method-only baselines
@@ -359,7 +380,8 @@ export async function getDriversSnapshotRows(manager: EntityManager, listId: str
     // Minimal baselines omit this roster; only the admitted full view needs names.
     const items = await getDriversSnapshotItems(manager, listId);
     const assignments = await manager.getRepository(DriversAssignment).find({
-        where: {entity: {id: listId}}, relations: {profile: true}, order: {id: 'ASC'},
+        where: {entity: preparedRootReference(listId), item: {entity: preparedRootReference(listId)}}, relations: {profile: true}, order: {id: 'ASC'},
     });
+    assignments.forEach(row => assertLoadedProfileReference(row.profileId, row.profile));
     return {items, assignments};
 }

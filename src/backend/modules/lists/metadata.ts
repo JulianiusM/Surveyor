@@ -13,7 +13,7 @@ import {sameUuid, uuidKey} from '../lib/util';
 import {entityPropertyPermission, evaluateSubject} from '../permissionEngine';
 import {assertEntityPropertyContext} from '../event/linkage';
 import {withListRootLock} from '../database/services/ListService';
-import {withLockedArchiveTarget} from '../database/services/EntityLifecycleService';
+import {assertAssociatedRootIdentity, withLockedArchiveTarget} from '../database/services/EntityLifecycleService';
 import {getPackingSnapshotRoot, updatePackingListProperties} from '../database/services/PackingService';
 import {getDriversSnapshotRoot, updateDriversListProperties} from '../database/services/DriverService';
 
@@ -105,15 +105,19 @@ export async function saveListMetadata<Type extends ListPersistenceType>(type: T
                 for (const field of Object.keys(patch) as BasicEntityPropertyField[]) {
                     if (!mayEditListMetadataField(type, permissions, field)) throw new ApiProblem('FORBIDDEN');
                 }
+                // Mixed metadata compares and returns inherited archival state;
+                // description-only methods intentionally consume no parent facts.
+                await assertAssociatedRootIdentity('event', list.eventId, undefined, manager);
                 requireFieldComparison(context.ifMatch, listMetadataResult(type, list, permissions, context.session).etag, Object.keys(patch));
             }
         }
 
         // Keep the exact existing write/readback order on this manager. The direct
         // path has no result read; a prepared Drivers response may still roll back.
-        await writeProperties[type](id, patch, manager);
+        const physical = requireRoot(row).id;
+        await writeProperties[type](physical, patch, manager);
         if (context.kind !== 'direct') {
-            const saved = requireRoot(await readRoot[type](manager, id));
+            const saved = requireRoot(await readRoot[type](manager, physical));
             if (context.kind === 'description') {
                 const result = listDescriptionBaseline(type, saved, context.session);
                 context.prepare?.(result);
@@ -129,7 +133,7 @@ export async function saveListMetadata<Type extends ListPersistenceType>(type: T
     /** Preserve parent association validation before the same feature snapshot read. */
     async function updateLocked(manager: EntityManager, locked: LockedArchiveContext) {
         assertListContext(locked);
-        return persistMetadata(manager, await readRoot[type](manager, id));
+        return persistMetadata(manager, await readRoot[type](manager, locked.root!.id));
     }
     return withLockedArchiveTarget({type, id}, updateLocked);
 }

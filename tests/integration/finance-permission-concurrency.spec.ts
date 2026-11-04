@@ -121,7 +121,7 @@ describe('Finance management authorization under the Event fence', () => {
         }
     });
 
-    it.each(['add', 'upsert', 'remove', 'update', 'defaults'] as const)('coordinates the %s writer on its supplied active manager', async action => {
+    it.each(['add', 'remove', 'update', 'defaults'] as const)('coordinates the %s writer on its supplied active manager', async action => {
         const {eventId, poolId, administrator} = await fixture();
         const additional = await persistIntegrationProfile({name: 'Additional Finance administrator'});
         await adminService.updatePerms('event', eventId, {public: PERM.MANAGE_ASSIGNMENTS});
@@ -136,7 +136,6 @@ describe('Finance management authorization under the Event fence', () => {
         const written = AppDataSource.transaction(async function writeGrant(manager) {
             switch (action) {
                 case 'add': return adminService.addAdmin('event', eventId, additional.id, 0, undefined, manager);
-                case 'upsert': return adminService.upsertAdmin('event', eventId, administrator.id, 0, manager);
                 case 'remove': return adminService.removeAdmin('event', eventId, administrator.id, manager);
                 case 'update': return adminService.updateAdminPerms('event', eventId, administrator.id, 0, manager);
                 case 'defaults': return adminService.updatePerms('event', eventId, {public: 0}, manager);

@@ -23,6 +23,8 @@ import type {ActivityPropertyPatch} from '../../../types/ActivityTypes';
 import type {PermBundle, PermissionFieldRule, SessionLike} from '../../../types/PermissionTypes';
 import type {components} from '../../../types/api/v1';
 import * as activityService from '../database/services/ActivityService';
+import {assertAssociatedRootIdentity} from '../database/services/EntityLifecycleService';
+import {isSameProfileReference} from '../database/services/UserService';
 import * as eventService from '../database/services/EventService';
 import {collectManualAssignmentWarnings, overlapConfirmation, requireOverlapConfirmation} from './recommendations';
 import {invalidateEventContext, requireActivityDuration, requireRecommendationContext, projectActivityAssignees} from './autoAssignment';
@@ -57,7 +59,7 @@ export async function authorizeSelfAssignment(
         if (typeof roleName !== 'string' || !roleName.trim()) {
             throw new APIError('Activity role is required', {slotId, roleName}, 400, {cause: 'ACTIVITY_ROLE_REQUIRED'});
         }
-        const slotRoles = await activityService.getActivitySlotRoles(planId);
+        const slotRoles = await activityService.getActivitySlotRoles(plan.id);
         requestedRole = slotRoles[uuidKey(slot.id)]?.find((role) => role.name === roleName);
         if (!requestedRole) {
             throw new APIError('Activity role is not available for this slot', {slotId, roleName}, 400, {cause: 'ACTIVITY_ROLE_UNAVAILABLE'});
@@ -70,21 +72,26 @@ export async function authorizeSelfAssignment(
 
     // Registration constrains assign requests only. Removal already returned
     // above so changed enrollment cannot trap a saved assignment.
-    if (plan.event?.id && !plan.allowExternalAssignees) {
-        const registration = await eventService.getRegistrationFor(profileId, plan.event.id);
-        if (!registration) {
-            throw new APIError(
-                'Only registered event participants may take slots in this activity plan',
-                {planId, slotId},
-                403,
-                {cause: 'ACTIVITY_PARTICIPANT_REQUIRED'},
-            );
+    if (!plan.allowExternalAssignees) {
+        // Only this assign branch consumes the parent relationship. Removal
+        // above and explicit external admission retain their original independence.
+        await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id);
+        if (plan.event?.id) {
+            const registration = await eventService.getRegistrationFor(profileId, plan.event.id);
+            if (!registration) {
+                throw new APIError(
+                    'Only registered event participants may take slots in this activity plan',
+                    {planId, slotId},
+                    403,
+                    {cause: 'ACTIVITY_PARTICIPANT_REQUIRED'},
+                );
+            }
         }
     }
 
     // A current member may retry at slot capacity; taking another named role
     // still has its separate configured quota below.
-    const assignees = (await activityService.getActivitySlotAssigneeRows(planId).then(projectActivityAssignees))[uuidKey(slot.id)] ?? [];
+    const assignees = (await activityService.getActivitySlotAssigneeRows(plan.id).then(projectActivityAssignees))[uuidKey(slot.id)] ?? [];
     const existingAssignee = assignees.find((assignee) => sameUuid(assignee.profileId, profileId));
     if (
         !plan.allowOverfillAfterFull
@@ -118,12 +125,12 @@ export async function updateRoleAssignments(slotId: string, body: any) {
     /** Replace role links only after locked assignment membership and quota checks. */
     async function saveRoles(manager: EntityManager): Promise<void> {
         // The plan and activity locks fence concurrent role/assignment changes.
-        await requireRecommendationContext(manager, planId);
+        const plan = await requireRecommendationContext(manager, planId);
         const [slot] = await activityService.getLockedActivitySlots(manager, [slotId]);
         if (!slot) throw new APIError('Activity slot not found', {slotId}, 404);
-        const configured = await activityService.getConfiguredSlotRoles(manager, slotId);
+        const configured = await activityService.getConfiguredSlotRoles(manager, slotId, plan.id);
         const byName = new Map(configured.map((entry) => [entry.role.title, entry]));
-        const currentAssignments = await activityService.getLockedPlanAssignments(manager, planId, slotId);
+        const currentAssignments = await activityService.getLockedPlanAssignments(manager, plan.id, slotId);
         const assignmentIds = new Set(currentAssignments.map((assignment) => assignment.id));
         const requestedCounts = new Map<string, number>();
         const rows: {assignmentId: number; roleId: number}[] = [];
@@ -165,12 +172,14 @@ export async function assignActivityAssignmentRole(itemId: string, profileId: st
         // Versioned admission joins this operation's existing root/slot locks;
         // callers that omit it remain responsible for admission.
         await admit?.(manager, plan, slot);
-        const assignments = await activityService.getLockedPlanAssignments(manager, planId, itemId);
-        const existing = assignments.find((assignment) => sameUuid(assignment.profile.id, profileId));
+        // FK reads and inserts use the held physical plan key; overlap evidence
+        // below retains the caller's existing logical comparison scope.
+        const assignments = await activityService.getLockedPlanAssignments(manager, plan.id, itemId);
+        const existing = await findProfileAssignment(assignments, profileId, manager);
         if (!existing && !plan.allowOverfillAfterFull && slot.maxAssignees != null && assignments.length >= slot.maxAssignees) {
             throw new APIError('This activity slot is already full', {itemId}, 409, {cause: 'ACTIVITY_FULL'});
         }
-        let role = await activityService.getActivityRoleByName(manager, planId, roleName);
+        let role = await activityService.getActivityRoleByName(manager, plan.id, roleName);
         if (!role && roleName !== 'default') {
             throw new APIError('Activity role is not available for this plan', {itemId, roleName}, 400, {cause: 'ACTIVITY_ROLE_UNAVAILABLE'});
         }
@@ -185,7 +194,7 @@ export async function assignActivityAssignmentRole(itemId: string, profileId: st
             // A named role must have survived the existence check above; capture its ID
             // once so all quota comparisons use the same selected role snapshot.
             const roleId = role!.id;
-            const configured = await activityService.getConfiguredSlotRoles(manager, itemId);
+            const configured = await activityService.getConfiguredSlotRoles(manager, itemId, plan.id);
             const slotRole = configured.find((entry) => entry.role.id === roleId);
             if (!slotRole) throw new APIError('Activity role is not available for this slot', {itemId, roleName}, 400, {cause: 'ACTIVITY_ROLE_UNAVAILABLE'});
             let roleCount = 0;
@@ -197,10 +206,23 @@ export async function assignActivityAssignmentRole(itemId: string, profileId: st
         }
         // Only the default role may be created here; the selected saved role
         // attaches to the existing signup when one already belongs to this profile.
-        if (!role) [role] = await activityService.ensureRoleId(planId, 'default', true, undefined, manager);
-        await activityService.saveActivityAssignmentRole(manager, planId, itemId, profileId, role.id, existing?.id);
+        if (!role) [role] = await activityService.ensureRoleId(plan.id, 'default', true, undefined, manager);
+        await activityService.saveActivityAssignmentRole(manager, plan.id, itemId, profileId, role.id, existing?.id);
     }
     await activityService.withActivityTransaction(assignParticipant);
+}
+
+/** Select one already-scoped signup, retaining raw-exact identity before the case-only fallback. */
+async function findProfileAssignment(assignments: readonly ActivityAssignment[], profileId: string, manager: EntityManager): Promise<ActivityAssignment | undefined> {
+    if (!profileId) return undefined;
+    // An earlier peer spelling cannot block the actor's legitimate exact row.
+    // Only a newly added case equivalence needs the shared same-manager proof.
+    const exact = assignments.find(assignment => assignment.profileId === profileId);
+    if (exact) return exact;
+    for (const assignment of assignments) {
+        if (await isSameProfileReference(manager, assignment.profileId, profileId)) return assignment;
+    }
+    return undefined;
 }
 
 /** Check the persisted role links for one assignment without inferring role membership from names. */
@@ -240,8 +262,8 @@ export async function unassignActivityAssignmentRole(itemId: string, profileId: 
         }
         // Decide from the locked persisted signup, rather than a previously
         // displayed roster or role selection that may no longer exist.
-        const assignments = await activityService.getLockedPlanAssignments(manager, planId, itemId);
-        const assignment = assignments.find((entry) => sameUuid(entry.item.id, itemId) && sameUuid(entry.profile.id, profileId));
+        const assignments = await activityService.getLockedPlanAssignments(manager, plan.id, itemId);
+        const assignment = await findProfileAssignment(assignments, profileId, manager);
         if (!assignment) return;
         const role = assignment.activityAssignmentRoles.find((entry) => entry.role.title === roleName);
         if (roleName === 'default' || (role && assignment.activityAssignmentRoles.length === 1)) {
@@ -265,16 +287,16 @@ export async function applyActivityProperties(planId: string, plan: ActivityPlan
     if (startDate > endDate) throw new APIError('Start date must be before end date', {}, 400, {cause: 'ACTIVITY_DATE_RANGE_INVALID'});
     requireActivityDuration(startDate, endDate, plan);
     if (startDate !== plan.startDate || endDate !== plan.endDate) {
-        if (await activityService.hasActivitySlotsOutsideRange(manager, planId, startDate, endDate)) {
+        if (await activityService.hasActivitySlotsOutsideRange(manager, plan.id, startDate, endDate)) {
             throw new APIError('The activity date range must include every saved slot', {}, 409, {cause: 'ACTIVITY_DATE_RANGE_EXCLUDES_ACTIVITIES'});
         }
         // Cancel while holding the lock: even a change back to the original dates
         // must invalidate a waiting job. Cancellation after rollback is conservative.
         invalidateEventContext(planId);
-        await invalidateGeneratedRecommendations(manager, planId);
+        await invalidateGeneratedRecommendations(manager, plan.id);
     }
     // Keep the approved sparse write on this same manager after its guards.
-    await activityService.updateActivityPlanProperties(planId, patch, manager);
+    await activityService.updateActivityPlanProperties(plan.id, patch, manager);
 }
 
 // The accepted field grants/fallbacks belong to this shared business owner.
@@ -368,7 +390,7 @@ export async function quickAddSlot(plan: ActivityPlan, body: any, session: Sessi
         // A concurrent plan edit cannot make the original unlocked range authoritative.
         const currentPlan = await requireRecommendationContext(manager, plan.id);
         validateSlotDate(currentPlan, slot.day);
-        await activityService.addActivitySlots(plan.id, [slot], session.profile!.id, manager);
+        await activityService.addActivitySlots(currentPlan.id, [slot], session.profile!.id, manager);
     }
     await activityService.withActivityTransaction(saveSlot);
 

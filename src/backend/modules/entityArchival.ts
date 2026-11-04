@@ -11,7 +11,7 @@ import {archiveKey, automaticArchiveCutoff, isEffectivelyArchived, validateArchi
 import {ApiProblem, declaredApiProblem} from './api/problem';
 import {APIError} from './lib/errors';
 import {requireSessionProfileId} from './lib/session';
-import {entityPermissionKey, evaluateEntities, isOwner} from './permissionEngine';
+import {entityPermissionKey, evaluateEntities, isCurrentOwner} from './permissionEngine';
 import {sameUuid, uuidKey, createHourlyJob} from './lib/util';
 import * as lifecycleService from './database/services/EntityLifecycleService';
 import * as userService from './database/services/UserService';
@@ -77,8 +77,8 @@ export async function savePersonalVisibility(profileId: string, reference: Archi
     manager: EntityManager, context: LockedArchiveContext): Promise<void> {
     // A previously rendered card supplies no authority after deletion or membership
     // loss. These checks still precede the only preference write on this transaction.
-    requireLockedArchiveRoot(context);
-    if (!await userService.isOverviewMember(profileId, reference, manager)) throw new APIError('This entity is not in your overview', {}, 403, {cause: 'OVERVIEW_MEMBERSHIP_LOST'});
+    const root = requireLockedArchiveRoot(context);
+    if (!await userService.isOverviewMember(profileId, {...reference, id: root.id}, manager)) throw new APIError('This entity is not in your overview', {}, 403, {cause: 'OVERVIEW_MEMBERSHIP_LOST'});
     await userService.setVisibility(profileId, reference, visibility, manager);
 }
 
@@ -93,12 +93,13 @@ export async function savePersonalVisibility(profileId: string, reference: Archi
  * the permission engine's effective EDIT_META grant, which already includes ownership.
  * Anonymous viewers may read an archival notice but must never receive management controls.
  */
-function mayManageArchival(reference: ArchiveReference, state: ArchiveState, session: SessionLike, permissions?: PermView): boolean {
+async function mayManageArchival(reference: ArchiveReference, state: ArchiveState, session: SessionLike,
+    permissions?: PermView, manager?: EntityManager): Promise<boolean> {
     if (!session.profile) {
         return false;
     }
     if (reference.type === 'survey') {
-        return isOwner(session, state.ownerId);
+        return isCurrentOwner(session, state.ownerId, manager, 'unmatched');
     }
     return permissions?.has('EDIT_META') ?? false;
 }
@@ -187,8 +188,8 @@ export async function getArchivePresentations(
             continue;
         }
         const stored = permissionTargets.get(key)!;
-        const canManage = mayManageArchival(reference, state, session,
-            permissions.get(entityPermissionKey(stored.type, stored.id)));
+        const canManage = await mayManageArchival(reference, state, session,
+            permissions.get(entityPermissionKey(stored.type, stored.id)), manager);
         // Keep authority distinct from currently available commands. An inherited archive
         // still allows a child to gain its own archive marker, but only restoring the parent
         // can remove inheritance. Automation controls exist only for independently dated roots.
@@ -249,7 +250,7 @@ async function requireArchiveManagement(reference: ArchiveReference, root: Archi
     const descriptors: EntityDescriptor[] = [{entityType: reference.type, entityId: root.id, ownerId: root.ownerId,
         eventId: reference.type === 'event' ? root.id : root.eventId}];
     const permissions = await evaluateEntities(descriptors, session, manager);
-    const allowed = reference.type === 'survey' ? isOwner(session, root.ownerId)
+    const allowed = reference.type === 'survey' ? await isCurrentOwner(session, root.ownerId, manager, 'unmatched')
         : permissions.get(entityPermissionKey(reference.type, root.id))?.has('EDIT_META');
     if (!allowed) throw new APIError('Not allowed to manage archival', {}, 403);
 }
@@ -282,7 +283,7 @@ export async function archiveEntity<Result>(reference: ArchiveReference, body: u
 
         // Repeated archive commands retain the first timestamp and perform no additional write.
         const changed = !root.archivedAt;
-        if (changed) await lifecycleService.updateLifecycleMetadata(manager, reference, {archivedAt: now});
+        if (changed) await lifecycleService.updateLifecycleMetadata(manager, {...reference, id: root.id}, {archivedAt: now});
         const outcome = {changed, root: changed ? {...root, archivedAt: now} : root};
         return completion ? completion.prepare(manager, outcome) : undefined;
     }
@@ -321,7 +322,7 @@ export async function restoreEntity<Result>(reference: ArchiveReference, body: u
         // Preserve the existing restoration write, including an independent schedule's pause.
         // Receipt preparation uses the resulting root before this transaction can commit.
         const patch = hasIndependentSchedule(reference, root) ? {archivedAt: null, autoArchivePaused: true} : {archivedAt: null};
-        await lifecycleService.updateLifecycleMetadata(manager, reference, patch);
+        await lifecycleService.updateLifecycleMetadata(manager, {...reference, id: root.id}, patch);
         return completion ? completion.prepare(manager, {changed: true, root: {...root, ...patch}}) : undefined;
     }
     const prepared = await lifecycleService.withLockedArchiveTarget(reference, restoreLocked);
@@ -349,7 +350,7 @@ export async function setAutomaticArchival<Result>(reference: ArchiveReference, 
         const root = requireLockedArchiveRoot(context);
         await requireArchiveManagement(reference, root, session, manager);
         if (!hasIndependentSchedule(reference, root)) throw new APIError('Automatic archival is controlled by an event or a standalone activity plan.', {}, 409, {cause: 'ARCHIVE_SCHEDULE_UNAVAILABLE'});
-        await lifecycleService.updateLifecycleMetadata(manager, reference, {autoArchivePaused: value.paused});
+        await lifecycleService.updateLifecycleMetadata(manager, {...reference, id: root.id}, {autoArchivePaused: value.paused});
         // The feature can recheck its captured parent scope and serialize a reply
         // before commit; direct callers keep their original presentation below.
         return completion ? completion.prepare(manager, {changed: root.autoArchivePaused !== value.paused,
