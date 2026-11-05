@@ -1,23 +1,38 @@
-# P2 normalized storage implementation and critical review
+# P2 permission storage implementation and critical review
 <!--
 documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-04
+last-verified: 2026-11-05
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: exact preservation/mutation/source corrections freshly reviewed and verified; earlier faulty acceptance and historical tests retained at their subjects
+verification-scope: approved inline storage and writer compilation with bounded functional verification; cold performance and prior historical acceptance limits retained
 source-anchors: docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/PROFILE.md; docs/permission-rework/IMPLEMENTATION_PLAN.md; src/types/UtilTypes.d.ts; src/types/PermissionPolicyTypes.d.ts; src/backend/modules/lib/util.ts; src/backend/modules/permissions/catalogue.ts; src/backend/modules/database/services/PermissionStorageService.ts; src/backend/modules/database/entities/abstract/PermissionRecord.ts; src/backend/modules/database/entities/permissions/EntityPermissions.ts; src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts; src/backend/migrations/1793318400000-AddNormalizedPermissionStorage.ts; tests/unit/permission-policy-contracts.spec.ts; tests/integration/permission-storage.spec.ts; tests/integration/permission-storage-migration.spec.ts
-next-review: source-change-or-authorized-next-phase
+next-review: approved-foundation-verification
 -->
 
-## Current correction and fresh verification — 2026-11-04
+## Current approved foundation — 2026-11-05
+
+D1, D2 and G1 authorize canonical finite cells and writer-produced words directly on existing personal, audience
+and Group rows. Row IDs, attribution, relationships, empty-policy lifetime and automatic SQL-row timestamps remain;
+individual cell tracking and the three decision-child tables are retired by the new migration. Sparse policy
+changes merge under the existing current-read/root coordination before compilation and atomic persistence.
+
+Ordinary single-resource reads use complete prepared masks and the approved short process TTL. Detailed, batch,
+collection and current-write evidence stays fresh. The compiled getter selects words and actual local/Event facts
+without reading canonical JSON or repairing storage. Bounded storage/source/cache/query and reversible migration
+checks have passed with independent/root review; the [current evidence](history/FOUNDATION_2026_11_05_REVIEW.md)
+records exact coverage and adverse measurements. The [central plan](IMPLEMENTATION_PLAN.md) owns the remaining cold
+and collection performance and storage-efficiency acceptance. No blanket completion, installed conversion or route activation is claimed.
+Earlier bounded reviews below retain their original subjects rather than certifying this new delta.
+
+## Earlier correction and fresh verification — 2026-11-04
 
 The explicit fix-all instruction authorizes the required repairs identified in the critical review. Exact resource
 and tuple predicates, byte-preserving discovery, selected-header ambiguity refusal, binary UUID-case source reads
 and physical relationship validation are implemented at the existing storage/source owners and actual callers.
 Shared validation and the corrected P3 query contract are reviewed with them. Schema, tracking, FK lifetimes,
-R4/R6/R7 locks and future-phase boundaries are preserved. The [fresh maintenance review](IMPLEMENTATION_PLAN.md#current-correction-and-fresh-critical-review--2026-11-04)
+R4/R6/R7 locks and future-phase boundaries are preserved. The [recorded maintenance review](history/IMPLEMENTATION_PLAN_2026_11_05.txt)
 owns complete findings, source adoption, eight answers, independent/root review and evidence. The intermediate
 152/154-case database results and 127 database-free contracts retain their actual subjects. Later legacy,
 retained Root, Profile, physical-writer and private preference findings now have current source and adverse/positive
@@ -32,7 +47,7 @@ Installed data and later-phase consumers/conversion are not certified.
 The fresh nonauthor/root P0–P3 reassessment confirms a physical cleanup-scope preservation defect. The affected P2
 preservation/completion acceptance is withdrawn even though corrected lifecycle/feature/DBAL placement and the
 previous 74 tests retain their actual examined subjects. Existing R4/R6 decisions do not authorize broader
-destruction. The [maintenance review](IMPLEMENTATION_PLAN.md#f1--high-cleanup-can-delete-evidence-outside-the-selected-resource)
+destruction. The [maintenance review](history/IMPLEMENTATION_PLAN_2026_11_05.txt)
 owns the source, actual MariaDB 10.11.14 reproduction, correction boundary and verification needs; the central defect
 register records PERM-CLEANUP-EXACT-SCOPE once. No runtime correction or design exception is made by this review.
 
@@ -546,7 +561,7 @@ limiting the shared permission system to the initial operational hosts; universa
 This direction governs the current source correction, enforcement amendments and mechanism preparation.
 
 P2 is not declared complete. Its dormant generic storage foundation has fresh checks, but the conflict mechanism
-remains a proposal. The [saved plan](IMPLEMENTATION_PLAN.md#planned-conflict-handling-through-existing-owners--mechanism-not-approved)
+remains a proposal. The [saved historical plan](history/IMPLEMENTATION_PLAN_2026_11_05.txt)
 now names the real server comparison, Access draft, command and recovery owners; defines proposed comparison
 scope and bounded granularity; explains privacy, atomic saves, current authorization and explicit retry; and assigns
 verification and actual adoption order. No token consumer, new command protocol, comparison wrapper or browser

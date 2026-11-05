@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {QueryRunner} from 'typeorm';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import {AddNormalizedPermissionStorage1793318400000} from '../../src/backend/migrations/1793318400000-AddNormalizedPermissionStorage';
+import {CompilePermissionPolicies1793836800000} from '../../src/backend/migrations/1793836800000-CompilePermissionPolicies';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {DriversList} from '../../src/backend/modules/database/entities/drivers/DriversList';
@@ -10,8 +11,6 @@ import {PackingList} from '../../src/backend/modules/database/entities/packing/P
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {EntityPermissions} from '../../src/backend/modules/database/entities/permissions/EntityPermissions';
 import {EntityAdminAssignment} from '../../src/backend/modules/database/entities/permissions/EntityAdminAssignment';
-import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
-import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
 import {generateUniqueToken} from '../../src/backend/modules/lib/util';
 import {createPackingItemEntity} from '../factories/integrationEntityFactory';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
@@ -78,6 +77,9 @@ describe('normalized permission migration', () => {
         await initializeIntegrationDatabase();
         runner = AppDataSource.createQueryRunner();
         await runner.connect();
+        // Rehearse this frozen historical migration against its real preceding schema,
+        // rather than selecting new inline columns through today's header ORM metadata.
+        await new CompilePermissionPolicies1793836800000().down(runner);
         ownerId = (await persistIntegrationProfile()).id;
         const event = await AppDataSource.getRepository(Event).save({
             id: randomUUID(), owner: {id: ownerId}, title: 'Existing Event relationship',
@@ -343,28 +345,25 @@ describe('normalized permission migration', () => {
 
     it('retains distinct numeric policy namespaces, tracking and attribution across retry and rollback refusal', async () => {
         const instant = new Date('2026-01-01T12:00:00.000Z');
-        const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({id: 7001,
-            resourceType: 'packing', resourceId: rootId, profile: {id: ownerId}, createdBy: 42,
-            track: {createdAt: instant, updatedAt: instant}});
-        const audience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({id: 7001,
-            resourceType: 'packing', resourceId: rootId, audience: 'profile',
-            track: {createdAt: instant, updatedAt: instant}});
+        await runner.query('INSERT INTO permission_personal_policies (id, resource_type, resource_id, profile_id, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [7001, 'packing', rootId, ownerId, 42, instant, instant]);
+        await runner.query('INSERT INTO permission_audience_policies (id, resource_type, resource_id, audience, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+            [7001, 'packing', rootId, 'profile', instant, instant]);
         try {
             const before = await snapshotMigrationDatabase(runner);
             await migration.up(runner);
             expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-            expect(await AppDataSource.getRepository(PermissionPersonalPolicy).findOneByOrFail({id: personal.id}))
-                .toMatchObject({id: 7001, profileId: ownerId, createdBy: 42, track: {createdAt: instant, updatedAt: instant}});
-            expect(await AppDataSource.getRepository(PermissionAudiencePolicy).findOneByOrFail({id: audience.id}))
-                .toMatchObject({id: 7001, audience: 'profile', track: {createdAt: instant, updatedAt: instant}});
-            // Even an empty personal header carries membership meaning, so destructive down
-            // must refuse before its first DDL; preserving populated target state is mandatory.
+            expect(await runner.query('SELECT id, profile_id AS profileId, created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt FROM permission_personal_policies WHERE id = ?', [7001]))
+                .toEqual([{id: 7001, profileId: ownerId, createdBy: 42, createdAt: instant, updatedAt: instant}]);
+            expect(await runner.query('SELECT id, audience, created_at AS createdAt, updated_at AS updatedAt FROM permission_audience_policies WHERE id = ?', [7001]))
+                .toEqual([{id: 7001, audience: 'profile', createdAt: instant, updatedAt: instant}]);
+            // Even empty policy rows carry identity/lifetime meaning; this older down remains non-destructive.
             await expect(migration.down(runner)).rejects.toThrow();
             expect(await snapshotMigrationDatabase(runner)).toEqual(before);
             await expectLegacyPreserved();
         } finally {
-            await AppDataSource.getRepository(PermissionPersonalPolicy).delete(personal.id);
-            await AppDataSource.getRepository(PermissionAudiencePolicy).delete(audience.id);
+            await runner.query('DELETE FROM permission_personal_policies WHERE id = ?', [7001]);
+            await runner.query('DELETE FROM permission_audience_policies WHERE id = ?', [7001]);
         }
     });
 

@@ -4,14 +4,84 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-04
+last-verified: 2026-11-05
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: explicit encountered-finding repair authority recorded and applied narrowly; earlier decisions retained without later activation or installed conversion
+verification-scope: explicit concept-handoff and concise-plan preparation authority; pending independent persistence decisions and go-ahead distinguished from runtime authorization
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md
 next-review: explicit-maintainer-resumption-or-source-change
 -->
 
-## Operative amendment: correct encountered findings and review again — 2026-10-30
+## Operative amendment: D1/D2/G1 approval with row-only tracking — 2026-11-05
+
+The maintainer explicitly answers D1 approved, with individual cell tracking unnecessary, automatic TypeORM
+creation/update timestamps on the SQL entry only, and no unnecessary header overhead. D2 and G1 are approved.
+This is the actual response to the immediately preceding final answer's independent requests, not approval
+inferred from a document. It authorizes the ordered P2/P3 foundation implementation after the adapted concept
+has been reconciled; later route/UI activation, installed conversion/cutover and deployment remain excluded.
+
+The approval changes the proposed preservation contract deliberately: new canonical cells contain only finite
+capability/responsibility/Allow-or-Deny values, with no per-cell timestamps. Keep normal row-level TypeORM creation
+and update tracking. Eliminate the proposed extra one-to-one payload/header split by storing canonical JSON and
+compiled words/layout directly on the existing personal, audience and Group policy rows. Preserve essential
+logical identities, subject uniqueness, FKs, attribution, Group home/name and empty-policy lifetime; these are
+functional data, not additional wrapper/header rows. A policy edit updates its SQL row's normal update timestamp.
+This supersedes earlier per-cell tracking and separate-payload requirements within D1; it does not remove
+business/relationship data or authorize wholesale rekeying.
+
+The concept agent first returns the amended existing synthesis and handoff; root and an independent nonauthor
+reconcile those exact changes before runtime/schema source edits. Then use the existing permission feature,
+DBAL and settings owners for writer-only compilation, coherent ordinary prepared-policy TTL reuse, current
+transactional/secret/batch/query bypasses, compact collection queries and complete verification. G1 grants no
+permission to call the few-ms mixed-workload goal achieved from warm-only evidence. New migrations/disposable
+fixtures are authorized; no installed database action is requested. Earlier decisions remain below as history
+only where superseded by this precise amendment.
+
+## Earlier amendment: concept handoff and clearance preparation — 2026-11-05
+
+The maintainer directs implementing the preceding plan in this order: first prepare a complete handoff for the
+separate concept adaptations; resolve open choices now under approval policy; then update a concise central
+implementation plan with history in separate lookup files; finally present the plan for go-ahead clearance.
+This authorizes the handoff, preserved input pack, history relocation, current phase-contract routing and concise
+plan preparation. It does not supply the requested later clearance or approval of an independently undecided
+representation/projection change. Do not start dependent runtime/schema work while those choices or the concept
+adaptation remain unresolved.
+
+The preceding explicit direction selects a simple eventual global cache: normal getter on miss, successful-return
+timestamp, timestamp check on every hit, periodic stale cleanup, configurable settings thresholds, no cache-owned
+SQL/database writes and no writer invalidation. Writers update affected database records and reuse existing
+locking/current-conflict/transaction handling. No persisted Profile-by-entity effective documents are selected.
+These directions supersede the exploration's writer-invalidation recommendation; they do not approve an activation
+of later permission phases or erase earlier freshness requirements for current commands/credentials/assessments.
+
+Canonical JSON replacing scalar decision children (**D1**) and persisted writer-produced compiled vectors (**D2**)
+are independent proposals requiring actual answers. The complete contract is prepared in the
+[handoff](CONCEPT_ADAPTATION_HANDOFF.md); **G1** separately clears the ordered P2/P3 foundation work, including the
+ordinary prepared-policy getter/cache. All three remain pending. These identifiers refer only to the new clearance
+request. Earlier approved R1 comparison/admission, R7 identity ordering, lifetime, preservation and phase boundaries
+retain their exact authority. The returned concept must be reconciled before runtime implementation.
+
+The central [plan](IMPLEMENTATION_PLAN.md) now contains only operative work. The former mixed entry point is
+preserved byte-for-byte as `history/IMPLEMENTATION_PLAN_2026_11_05.txt`, with a hash/section manifest and a separate
+history lookup. Live future requirements are retained in `FUTURE_PHASE_CONTRACTS.md`; no original requirement or
+review finding is discarded by the authorized reorganization. Run evidence is no longer accumulated in the plan.
+
+## Operative amendment: performance repair and R1 admission — 2026-11-04
+
+The maintainer explicitly directs implementing the preceding performance repair plan and approves that final
+answer's **R1 — Bounded permission-read admission**. This authorizes the evaluator/source/query corrections,
+comparative measurements and permission-only bounded admission at the existing shared snapshot entry. Capacity
+failure is retryable unavailability, never Allow or ordinary Deny; capture admitted inputs synchronously and retain
+transaction/connection ownership on every exit. It does not authorize global datasource admission, new schema,
+installed identity normalization, cached effective authority across writes, a new lock protocol or P3 cutover.
+
+The maintainer additionally directs investigating UUID shape/normalization costs, request-local source reuse,
+static/prepared statements, full emitted SQL and worst cases if retests lack substantial improvement. Investigation
+does not itself resolve a conflicting identity or freshness decision. Preserve the handover's source completeness,
+exact logical/physical identities, private provenance, query-before-pagination and approved conflict/lock owners.
+Record actual evidence and independent/root review at the existing implementation plan; no numeric target is
+certified by the authorization. The earlier audit and failed acceptance remain at their original scopes.
+
+## Earlier amendment: correct encountered findings and review again — 2026-10-30
 
 The maintainer explicitly directs: “Fix all issues that have been encountered and perform a fresh review answering
 all the same questions afterwards.” This authorizes correcting the five critical-review findings and directly
@@ -135,7 +205,7 @@ and later scoped directions recorded here. Its documentary-only continuation res
 explicit implementation request only for P3. The existing saved-plan/summary presentation exception remains.
 Issuer/creator claim semantics belong to P8; evaluating current policy sources here creates no replacement issuer,
 creator-existence gate or decision on that unresolved application boundary. Actual implementation, corrected
-findings, executed checks and limits are recorded in the current P3 section of [the plan](IMPLEMENTATION_PLAN.md).
+findings, executed checks and limits are preserved in the [archived plan](history/IMPLEMENTATION_PLAN_2026_11_05.txt).
 
 ## Operative amendment: correct rejected lifecycle ownership — 2026-10-30
 

@@ -5,22 +5,21 @@ import {EventRegistration} from '../../src/backend/modules/database/entities/eve
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
-import {PermissionAudienceDecision} from '../../src/backend/modules/database/entities/permissions/PermissionAudienceDecision';
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
-import {PermissionPersonalDecision} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalDecision';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
-import {PermissionGroupDecision} from '../../src/backend/modules/database/entities/permissions/PermissionGroupDecision';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import {readPermissionInputsOnManager} from '../../src/backend/modules/database/services/EntityAdminService';
+import {readPermissionInputsOnManager, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {loadPermissionSources} from '../../src/backend/modules/permissions/sources';
 import {evaluatePermissionBatch, evaluatePermissions} from '../../src/backend/modules/permissions/evaluator';
 import {withPermissionQuery} from '../../src/backend/modules/permissions/query';
-import type {PermissionCapabilityId, PermissionRecipient, PermissionResourceReference, PermissionSourceLoad} from '../../src/types/PermissionPolicyTypes';
+import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
+import type {PermissionRecipient, PermissionResourceReference, PermissionSourceLoad} from '../../src/types/PermissionPolicyTypes';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {createPackingItemEntity} from '../factories/integrationEntityFactory';
+import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
 
 const read = {capability: 'resource.read' as const, responsibility: 'use' as const};
@@ -78,11 +77,12 @@ describe('complete permission source loading', () => {
             {kind: 'eventOwner', table: 'events', column: 'owner_id'},
             {kind: 'personal', table: 'permission_personal_policies', column: 'profile_id'},
             {kind: 'eventReference', table: 'packing_lists', column: 'event_id'},
-            {kind: 'groupDecision', table: 'permission_group_decisions', column: 'group_id'},
             {kind: 'groupMember', table: 'permission_group_members', column: 'profile_id'},
             {kind: 'registration', table: 'event_registrations', column: 'profile_id'},
         ] as const;
 
+        // Decision-child FK aliases now belong to the old-to-inline migration
+        // preflight suite; the live schema keeps only the member reference.
         // Run before deliberately malformed later fixtures: each SQL completeness scope sees only its own case.
         for (const uppercase of [false, true]) {
             for (const testCase of cases) {
@@ -110,9 +110,9 @@ describe('complete permission source loading', () => {
                     if (testCase.kind === 'registration') {
                         const event = await createRoot('event', owner.id);
                         const target = await createRoot('packing', owner.id, event.resourceId);
-                        const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...target, audience: 'participant'});
+                        const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...target, audience: 'participant',
+                            policyData: inlinePolicyData('packing', [{...read, value: 'allow'}])});
                         policies.push(policy.id);
-                        await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId: policy.id, ...read, value: 'allow'});
                         await register(event.resourceId, spelling(actor.id));
                         return target;
                     }
@@ -125,21 +125,20 @@ describe('complete permission source loading', () => {
                     }
                     const target = await createRoot('packing', owner.id);
                     if (testCase.kind === 'personal') {
-                        const policy = await AppDataSource.getRepository(PermissionPersonalPolicy).save({...target, profile: {id: spelling(actor.id)}});
+                        const policy = await AppDataSource.getRepository(PermissionPersonalPolicy).save({...target, profile: {id: spelling(actor.id)},
+                            policyData: inlinePolicyData('packing', [{...read, value: 'allow'}])});
                         personalPolicies.push(policy.id);
-                        await AppDataSource.getRepository(PermissionPersonalDecision).save({policyId: policy.id, ...read, value: 'allow'});
                         return target;
                     }
-                    const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...target, audience: 'everyone'});
+                    const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...target, audience: 'everyone',
+                        policyData: inlinePolicyData('packing', [{...read, value: 'allow'}])});
                     policies.push(policy.id);
-                    await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId: policy.id, ...read, value: 'allow'});
                     const group = await AppDataSource.getRepository(PermissionGroup).save({...target,
-                        id: `a${randomUUID().slice(1)}`, name: 'Decision parent identity'});
+                        id: `a${randomUUID().slice(1)}`, name: 'Policy parent identity',
+                        policyData: inlinePolicyData('packing', [{...read, value: 'deny'}])});
                     groups.push(group.id);
                     await AppDataSource.getRepository(PermissionGroupMember).save({groupId: group.id,
                         profileId: testCase.kind === 'groupMember' ? spelling(actor.id) : actor.id});
-                    await AppDataSource.getRepository(PermissionGroupDecision).save({groupId: testCase.kind === 'groupDecision' ? spelling(group.id) : group.id,
-                        ...read, value: 'deny'});
                     return target;
                 }
 
@@ -161,7 +160,6 @@ describe('complete permission source loading', () => {
                                 .toMatchObject({id: reference.resourceId, ownerId: expectedOwners.get(reference.resourceId), title: 'Source loading'});
                         }
                         if (testCase.kind === 'personal') expect(await AppDataSource.getRepository(PermissionPersonalPolicy).countBy(roots[0]!)).toBe(0);
-                        if (testCase.kind === 'groupDecision') expect(await AppDataSource.getRepository(PermissionGroupDecision).countBy({groupId: groups[0]!})).toBe(0);
                         if (testCase.kind === 'groupMember') expect(await AppDataSource.getRepository(PermissionGroupMember).countBy({groupId: groups[0]!})).toBe(0);
                         if (testCase.kind === 'registration') expect(await AppDataSource.getRepository(EventRegistration).countBy({event: {id: roots[0]!.resourceId}})).toBe(0);
                         expect(await AppDataSource.getRepository(Profile).findOneByOrFail({id: actor.id}))
@@ -180,7 +178,7 @@ describe('complete permission source loading', () => {
                         expect(batch).toEqual({status: 'failed', resource: target, reason: 'incomplete'});
                         expect(sql).toEqual({status: 'failed', reason: 'incomplete'});
                     } else {
-                        const allowed = uppercase && !['groupDecision', 'groupMember'].includes(testCase.kind);
+                        const allowed = uppercase && testCase.kind !== 'groupMember';
                         expect(direct).toMatchObject({status: 'complete', results: [{effectiveValue: allowed ? 'allow' : 'unavailable'}]});
                         expect(batch).toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: allowed ? 'allow' : 'unavailable'}]}]});
                         expect(sql).toEqual({status: 'complete', value: allowed ? 1 : 0});
@@ -203,17 +201,18 @@ describe('complete permission source loading', () => {
         const other = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
         await AppDataSource.getRepository(PermissionPersonalPolicy).save([
-            {...root, profile: {id: viewer.id}}, {...root, profile: {id: other.id}},
+            {...root, profile: {id: viewer.id}, policyData: inlinePolicyData('packing')},
+            {...root, profile: {id: other.id}, policyData: inlinePolicyData('packing')},
         ]);
-        const audience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...root, audience: 'guest'});
-        await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId: audience.id, ...read, value: 'deny'});
+        await AppDataSource.getRepository(PermissionAudiencePolicy).save({...root, audience: 'guest',
+            policyData: inlinePolicyData('packing', [{...read, value: 'deny'}])});
         const groups = await AppDataSource.getRepository(PermissionGroup).save([
-            {...root, name: 'Viewer group'}, {...root, name: 'Private unrelated group'},
+            {...root, name: 'Viewer group', policyData: inlinePolicyData('packing', [{...read, value: 'allow'}])},
+            {...root, name: 'Private unrelated group', policyData: inlinePolicyData('packing', [{...read, value: 'allow'}])},
         ]);
         await AppDataSource.getRepository(PermissionGroupMember).save([
             {groupId: groups[0]!.id, profileId: viewer.id}, {groupId: groups[1]!.id, profileId: other.id},
         ]);
-        await AppDataSource.getRepository(PermissionGroupDecision).save(groups.map(group => ({groupId: group.id, ...read, value: 'allow' as const})));
 
         const facts = complete((await load([root], {accountKind: 'fullAccount', profileId: viewer.id}))[0]);
         expect(facts).toMatchObject({ownerProfileId: owner.id, participant: false, personalHeaderExists: true,
@@ -280,8 +279,8 @@ describe('complete permission source loading', () => {
             // Pin a real consistent read before a second connection commits both changing source families.
             await readPermissionInputsOnManager(manager, [child], viewer.id);
             await register(event.resourceId, viewer.id);
-            const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...event, audience: 'profile'});
-            await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId: policy.id, ...read, value: 'allow'});
+            await withLockedPermissionWrite(event, [], writer => writePermissionDecisions(writer, event,
+                {kind: 'audience', audience: 'profile'}, [{...read, value: 'allow'}]));
             return complete((await loadPermissionSources([child], recipient, manager))[0]);
         });
         expect(old.participant).toBe(false);
@@ -291,7 +290,7 @@ describe('complete permission source loading', () => {
         expect(current.eventSource?.event.decisions).toHaveLength(1);
     });
 
-    it('preserves request order and duplicate references, but fails absent roots and malformed source decisions', async () => {
+    it('preserves request order and duplicate references, but fails absent roots and unavailable source frames', async () => {
         const owner = await persistIntegrationProfile();
         const root = await resource('survey', owner.id);
         const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: owner.id};
@@ -299,10 +298,12 @@ describe('complete permission source loading', () => {
         const result = await load([root, missing, root], recipient);
         expect(result[0]).toEqual(result[2]);
         expect(result[1]).toEqual({status: 'failed', resource: missing, reason: 'incomplete'});
-        const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...root, audience: 'everyone'});
-        await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId: policy.id,
-            capability: 'unrecognized.future.capability' as PermissionCapabilityId, responsibility: 'use', value: 'allow'});
-        expect(await load([root], recipient)).toEqual([{status: 'failed', resource: root, reason: 'incomplete'}]);
+        const data = inlinePolicyData('survey');
+        await AppDataSource.getRepository(PermissionAudiencePolicy).save({...root, audience: 'everyone',
+            policyData: {...data, allow5: null}});
+        // Retired scalar vocabulary corruption is covered by migration preflight.
+        // A live reader must refuse a missing stored word, never repair it.
+        expect(await load([root], recipient)).toEqual([{status: 'failed', resource: root, reason: 'unavailable'}]);
         await expect(load([root], {accountKind: 'guest', profileId: ''})).rejects.toThrow();
     });
 
@@ -317,8 +318,8 @@ describe('complete permission source loading', () => {
     it('refuses a malformed case-variant stored root type that MariaDB would otherwise match and JavaScript drop', async () => {
         const owner = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
-        const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...root, resourceType: 'PACKING' as 'packing', audience: 'everyone'});
-        await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId: policy.id, ...read, value: 'deny'});
+        await AppDataSource.getRepository(PermissionAudiencePolicy).save({...root, resourceType: 'PACKING' as 'packing', audience: 'everyone',
+            policyData: inlinePolicyData('packing', [{...read, value: 'deny'}])});
 
         // The actual disposable column collation admits this match. Source completeness must reject
         // its malformed stored identity before exact JavaScript grouping can silently discard the Deny.
@@ -333,9 +334,9 @@ describe('complete permission source loading', () => {
         const owner = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
         const group = await AppDataSource.getRepository(PermissionGroup).save({...root,
-            resourceType: 'packing ' as 'packing', name: 'Malformed stored group'});
+            resourceType: 'packing ' as 'packing', name: 'Malformed stored group',
+            policyData: inlinePolicyData('packing', [{...read, value: 'deny'}])});
         await AppDataSource.getRepository(PermissionGroupMember).save({groupId: group.id, profileId: owner.id});
-        await AppDataSource.getRepository(PermissionGroupDecision).save({groupId: group.id, ...read, value: 'deny'});
 
         // SQL text equality ignores this trailing space, while the application identity is exact.
         expect(await AppDataSource.getRepository(PermissionGroup).countBy(root)).toBe(1);
@@ -371,8 +372,8 @@ describe('complete permission source loading', () => {
         const root = await resource('packing', owner.id);
         const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: viewer.id};
         const request = {resource: root, recipient, context: 'ordinary' as const, pairs: [read]};
-        const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...root, audience: 'profile'});
-        await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId: policy.id, ...read, value: 'allow'});
+        await withLockedPermissionWrite(root, [], manager => writePermissionDecisions(manager, root,
+            {kind: 'audience', audience: 'profile'}, [{...read, value: 'allow'}]));
         const direct = await evaluatePermissions(request);
         const batch = await evaluatePermissionBatch({recipient, requests: [request, request]});
         expect(direct.status).toBe('complete');
@@ -380,8 +381,9 @@ describe('complete permission source loading', () => {
         expect(batch).toEqual({status: 'complete', entries: [{resource: root, results: direct.results}, {resource: root, results: direct.results}]});
         expect(direct.results[0]?.effectiveValue).toBe('allow');
 
-        // A later mutation forces another snapshot; the public facade has no cross-command authority cache.
-        await AppDataSource.getRepository(PermissionAudienceDecision).update({policyId: policy.id, ...read}, {value: 'deny'});
+        // Detailed direct/batch APIs keep fresh provenance and bypass the ordinary prepared-mask TTL cache.
+        await withLockedPermissionWrite(root, [], manager => writePermissionDecisions(manager, root,
+            {kind: 'audience', audience: 'profile'}, [{...read, value: 'deny'}]));
         expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'unavailable', winningValue: 'deny'}]});
         const missing = {...root, resourceId: randomUUID()};
         expect(await evaluatePermissionBatch({recipient, requests: [request, {...request, resource: missing}]}))

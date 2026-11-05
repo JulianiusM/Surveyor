@@ -1,6 +1,7 @@
 import type {PermissionAudience, PermissionPair, PermissionPairValidationOptions, PermissionPolicyTarget,
     PermissionRecipient, PermissionResourceType, PermissionSourcePosition} from '../../../types/PermissionPolicyTypes';
-import type {PermissionDecisionAlgebra, PermissionDecisionInput, PermissionResolutionSlot, PermissionSourceSelector} from '../../../types/PermissionResolutionTypes';
+import type {PermissionDecisionAlgebra, PermissionDecisionInput, PermissionEffectiveResolutionFacts, PermissionEventResolutionFacts,
+    PermissionLocalResolutionFacts, PermissionResolutionInputs, PermissionResolutionSlot, PermissionSourceSelector} from '../../../types/PermissionResolutionTypes';
 import {isUuidIdentity, sameUuid} from '../lib/util';
 import {isPermissionCapabilityApplicable} from './catalogue';
 import {PERMISSION_AUDIENCES, PERMISSION_RESPONSIBILITIES} from './values';
@@ -109,6 +110,61 @@ export function resolvePermissionWinner<T, Result>(inputs: readonly PermissionDe
     return winner;
 }
 
+/** Apply one shared fixed-audience qualification to a logical bit/word/SQL value. */
+function qualifiedSource<T>(value: T, qualification: 'always' | 'participant' | 'never', participant: T,
+    algebra: PermissionDecisionAlgebra<T>): T {
+    if (qualification === 'never') return algebra.falseValue;
+    return qualification === 'participant' ? algebra.and(participant, value) : value;
+}
+
+/** Resolve upstream values and winning classes before any child-inheritance qualification.
+ * Source materialization selects the actual account branch; this shared owner applies live participation. */
+export function resolvePermissionEvent<T, Winner>(recipient: PermissionRecipient, facts: PermissionEventResolutionFacts<T>,
+    algebra: PermissionDecisionAlgebra<T>, chooseWinner: (condition: T, position: number, otherwise: Winner) => Winner,
+    empty: Winner): {allow: T; winner: Winner} {
+    const sources = permissionRecipientSources(recipient);
+    const inputs = sources.map((source, position) => ({
+        allow: qualifiedSource(facts.decisions[position]!.allow, source.qualification, facts.participant, algebra),
+        deny: qualifiedSource(facts.decisions[position]!.deny, source.qualification, facts.participant, algebra),
+    }));
+    inputs.push({allow: algebra.and(facts.applicable, facts.owner), deny: algebra.falseValue});
+    return {allow: resolvePermissionAllow(inputs, algebra), winner: resolvePermissionWinner(inputs, algebra, chooseWinner, empty)};
+}
+
+/** Compose the identical local/inherited classes for direct word evaluation and relational selection.
+ * Only the winning Event class flows, local ties retain precedence, and the two positive floors stay separate. */
+export function resolvePermissionInputs<T>(recipient: PermissionRecipient, facts: PermissionLocalResolutionFacts<T>,
+    algebra: PermissionDecisionAlgebra<T>): PermissionResolutionInputs<T> {
+    const sources = permissionRecipientSources(recipient);
+    /** An accepted optional input is qualified by its actual upstream winner and genuine Event registration. */
+    function inherited(position: PermissionSourcePosition, allow: boolean): T {
+        if (recipient.profileId === null) return algebra.falseValue;
+        let winner = algebra.falseValue;
+        for (const [source, sourcePosition] of PERMISSION_SOURCE_POSITIONS.entries()) {
+            if (permissionInheritedPosition(sourcePosition) === position) winner = algebra.or(winner, facts.eventWinner(source));
+        }
+        if (position === 'personal') winner = algebra.or(winner, facts.eventWinner(PERMISSION_SOURCE_POSITIONS.length));
+        const value = allow ? facts.eventAllowed : algebra.not(facts.eventAllowed);
+        const qualified = algebra.and(winner, value);
+        const registered = position === 'participant' ? algebra.and(facts.eventParticipant, qualified) : qualified;
+        return algebra.and(algebra.not(facts.mandatoryPairs), algebra.and(facts.accepted, registered));
+    }
+    const decisions = PERMISSION_RESOLUTION_SLOTS.map(slot => {
+        const position = PERMISSION_SOURCE_POSITIONS.indexOf(slot.position);
+        return slot.origin === 'event' ? {allow: inherited(slot.position, true), deny: inherited(slot.position, false)}
+            : {allow: qualifiedSource(facts.decisions[position]!.allow, sources[position]!.qualification, facts.participant, algebra),
+                deny: qualifiedSource(facts.decisions[position]!.deny, sources[position]!.qualification, facts.participant, algebra)};
+    });
+    const floor = recipient.profileId !== null ? algebra.and(facts.mandatoryPairs, facts.eventAllowed) : algebra.falseValue;
+    return {decisions, mandatory: floor};
+}
+
+/** Complete source evidence, protected actual ownership, ordinary precedence and mandatory floors meet here. */
+export function resolvePermissionEffective<T>(facts: PermissionEffectiveResolutionFacts<T>, algebra: PermissionDecisionAlgebra<T>): T {
+    const ordinary = resolvePermissionAllow(facts.decisions, algebra);
+    return algebra.and(facts.complete, algebra.or(facts.owner, algebra.or(facts.mandatory, ordinary)));
+}
+
 /** Reject malformed structural recipients; callers still own actual current identity/control admission. */
 export function assertPermissionRecipient(recipient: PermissionRecipient): void {
     if (!recipient || (recipient.accountKind === 'anonymous' ? recipient.profileId !== null
@@ -117,8 +173,23 @@ export function assertPermissionRecipient(recipient: PermissionRecipient): void 
     }
 }
 
+/** Capture only admitted identity scalars; structural callers may carry large/private unrelated properties. */
+export function capturePermissionRecipient(recipient: PermissionRecipient): PermissionRecipient {
+    const captured = {accountKind: recipient.accountKind, profileId: recipient.profileId} as PermissionRecipient;
+    assertPermissionRecipient(captured);
+    return Object.freeze(captured);
+}
+
 /** Validate a finite selection independently of current host-operation bindings. */
 export function assertPermissionPairs(type: PermissionResourceType, pairs: readonly PermissionPair[],
+    options: PermissionPairValidationOptions = {invalid: 'Invalid permission selection', repeated: 'Repeated permission selection'}): void {
+    visitPermissionPairs(type, pairs, undefined, options);
+}
+
+/** Validate and synchronously consume each captured scalar pair once, without cloning a large request mask.
+ * All consumers retain the same applicability, duplicate and runtime error rules. */
+export function visitPermissionPairs(type: PermissionResourceType, pairs: readonly PermissionPair[],
+    consume?: (capability: PermissionPair['capability'], responsibility: PermissionPair['responsibility']) => void,
     options: PermissionPairValidationOptions = {invalid: 'Invalid permission selection', repeated: 'Repeated permission selection'}): void {
     const seen = new Set<string>();
     // Empty selections remain scoped to a real application root as well.
@@ -130,12 +201,14 @@ export function assertPermissionPairs(type: PermissionResourceType, pairs: reado
             const ErrorType = pair === null || pair === undefined ? options.missingPairError ?? RangeError : RangeError;
             throw new ErrorType(options.invalid);
         }
-        if (!isPermissionCapabilityApplicable(type, pair.capability)
-            || !PERMISSION_RESPONSIBILITIES.includes(pair.responsibility)) {
+        const capability = pair.capability, responsibility = pair.responsibility;
+        if (!isPermissionCapabilityApplicable(type, capability)
+            || !PERMISSION_RESPONSIBILITIES.includes(responsibility)) {
             throw new RangeError(options.invalid);
         }
-        const key = `${pair.capability}:${pair.responsibility}`;
+        const key = `${capability}:${responsibility}`;
         if (seen.has(key)) throw new RangeError(options.repeated);
         seen.add(key);
+        consume?.(capability, responsibility);
     }
 }

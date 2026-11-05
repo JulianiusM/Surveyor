@@ -1,0 +1,2949 @@
+{
+  "date": "2026-11-05",
+  "authority": "D1 qualified: no cell tracking or redundant headers, normal automatic row timestamps; D2 and G1 approved. Concept-first gate completed. No P4+, installed conversion/cutover or deployment.",
+  "disposition": "Bounded functional foundation verified; cold/collection performance and storage-efficiency requirements NOT met.",
+  "environment": {
+    "identity": {
+      "db": "surveyor_permission_foundation_test_20261105",
+      "account": "permissionfoundation20261105@%",
+      "version": "10.11.14-MariaDB-ubu2204"
+    },
+    "runtime": {
+      "node": "v24.13.0",
+      "platform": "win32",
+      "architecture": "x64",
+      "poolConnectionLimit": 10
+    },
+    "settings": {
+      "concurrency": 8,
+      "queue": 4096,
+      "waitMs": 2000,
+      "ttlMs": 1000,
+      "cleanupMs": 5000,
+      "maxEntries": 4096,
+      "maxBytes": 16777216,
+      "maxPending": 4096
+    },
+    "workload": {
+      "resources": 1000,
+      "actors": 64,
+      "masks": "1/4/84 independent pairs, rotating start and recipient offset",
+      "sources": "1000audience+1000personal+2000sparseGroup policy rows; one extra root with1000denseGroups;4000direct memberships"
+    }
+  },
+  "mainBenchmark": {
+    "startedAt": "2026-11-05T14:55:46.502Z",
+    "finishedAt": "2026-11-05T14:56:08.398Z",
+    "workloads": {
+      "serialCold100": {
+        "requests": 100,
+        "complete": 100,
+        "allowed": 91,
+        "denied": 9,
+        "failed": 0,
+        "totalMs": 1188.8276000000005,
+        "latencyMs": {
+          "samples": 100,
+          "p50": 7.66530000000057,
+          "p95": 33.75489999999991,
+          "p99": 106.6938999999984,
+          "max": 106.6938999999984
+        },
+        "completeLatencyMs": {
+          "samples": 100,
+          "p50": 7.66530000000057,
+          "p95": 33.75489999999991,
+          "p99": 106.6938999999984,
+          "max": 106.6938999999984
+        },
+        "sqlStatements": 400,
+        "totalSqlAwaitMs": 1108.9770999999892,
+        "sampledPeakHeapDeltaMiB": 38.13023376464844,
+        "retainedHeapDeltaMiB": -0.5423583984375,
+        "heapAtApiSettlementDeltaMiB": 38.13023376464844,
+        "rssDeltaMiB": 1.8203125,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 0,
+          "misses": 100,
+          "loads": 100,
+          "coalesced": 0,
+          "expired": 0,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 0,
+          "entries": 100,
+          "bytes": 68300,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      },
+      "coldMixed1000": {
+        "requests": 1000,
+        "complete": 520,
+        "allowed": 459,
+        "denied": 61,
+        "failed": 480,
+        "totalMs": 2156.523000000001,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 1973.9761999999973,
+          "p95": 2048.6525,
+          "p99": 2051.247599999999,
+          "max": 2087.2668000000012
+        },
+        "completeLatencyMs": {
+          "samples": 520,
+          "p50": 1093.2633999999998,
+          "p95": 1956.625799999998,
+          "p99": 2079.3512999999984,
+          "max": 2087.2668000000012
+        },
+        "sqlStatements": 2080,
+        "totalSqlAwaitMs": 15560.110200000188,
+        "sampledPeakHeapDeltaMiB": 61.93182373046875,
+        "retainedHeapDeltaMiB": 4.5854644775390625,
+        "heapAtApiSettlementDeltaMiB": 56.59449005126953,
+        "rssDeltaMiB": 4.1640625,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 0,
+          "misses": 1000,
+          "loads": 1000,
+          "coalesced": 0,
+          "expired": 0,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 480,
+          "entries": 520,
+          "bytes": 355800,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      },
+      "repeatMixed1000DefaultTtl": {
+        "requests": 1000,
+        "complete": 784,
+        "allowed": 697,
+        "denied": 87,
+        "failed": 216,
+        "totalMs": 2105.875899999999,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 1093.7852999999996,
+          "p95": 2044.4530999999988,
+          "p99": 2044.6980000000003,
+          "max": 2075.8752999999997
+        },
+        "completeLatencyMs": {
+          "samples": 784,
+          "p50": 617.3421000000017,
+          "p95": 1891.8467000000019,
+          "p99": 2052.6242999999995,
+          "max": 2075.8752999999997
+        },
+        "sqlStatements": 2248,
+        "totalSqlAwaitMs": 15996.483400000016,
+        "sampledPeakHeapDeltaMiB": 55.865196228027344,
+        "retainedHeapDeltaMiB": 0.41692352294921875,
+        "heapAtApiSettlementDeltaMiB": 49.905120849609375,
+        "rssDeltaMiB": 2.84375,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 222,
+          "misses": 1778,
+          "loads": 1778,
+          "coalesced": 0,
+          "expired": 298,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 696,
+          "entries": 784,
+          "bytes": 536824,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      },
+      "prewarm64": {
+        "requests": 64,
+        "complete": 64,
+        "allowed": 45,
+        "denied": 19,
+        "failed": 0,
+        "totalMs": 266.54369999999835,
+        "latencyMs": {
+          "samples": 64,
+          "p50": 108.87980000000243,
+          "p95": 259.79199999999764,
+          "p99": 262.78830000000016,
+          "max": 262.78830000000016
+        },
+        "completeLatencyMs": {
+          "samples": 64,
+          "p50": 108.87980000000243,
+          "p95": 259.79199999999764,
+          "p99": 262.78830000000016,
+          "max": 262.78830000000016
+        },
+        "sqlStatements": 256,
+        "totalSqlAwaitMs": 1940.157699999996,
+        "sampledPeakHeapDeltaMiB": 24.334022521972656,
+        "retainedHeapDeltaMiB": 0.10811614990234375,
+        "heapAtApiSettlementDeltaMiB": 24.334022521972656,
+        "rssDeltaMiB": 1.69921875,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 0,
+          "misses": 64,
+          "loads": 64,
+          "coalesced": 0,
+          "expired": 0,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 0,
+          "entries": 64,
+          "bytes": 43790,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      },
+      "warm1000Across64Keys": {
+        "requests": 1000,
+        "complete": 1000,
+        "allowed": 704,
+        "denied": 296,
+        "failed": 0,
+        "totalMs": 38.59149999999863,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 18.730100000000675,
+          "p95": 34.97680000000037,
+          "p99": 37.60290000000168,
+          "max": 38.1913999999997
+        },
+        "completeLatencyMs": {
+          "samples": 1000,
+          "p50": 18.730100000000675,
+          "p95": 34.97680000000037,
+          "p99": 37.60290000000168,
+          "max": 38.1913999999997
+        },
+        "sqlStatements": 0,
+        "totalSqlAwaitMs": 0,
+        "sampledPeakHeapDeltaMiB": 12.688072204589844,
+        "retainedHeapDeltaMiB": 0.09351348876953125,
+        "heapAtApiSettlementDeltaMiB": 12.688072204589844,
+        "rssDeltaMiB": 0.16796875,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 1000,
+          "misses": 64,
+          "loads": 64,
+          "coalesced": 0,
+          "expired": 0,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 0,
+          "entries": 64,
+          "bytes": 43790,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      },
+      "warm1000PreparedCheckerAcross64Keys": {
+        "requests": 1000,
+        "complete": 1000,
+        "allowed": 704,
+        "denied": 296,
+        "failed": 0,
+        "totalMs": 5.278999999998632,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 3.0116999999991094,
+          "p95": 4.341899999999441,
+          "p99": 4.490000000001601,
+          "max": 4.655399999999645
+        },
+        "completeLatencyMs": {
+          "samples": 1000,
+          "p50": 3.0116999999991094,
+          "p95": 4.341899999999441,
+          "p99": 4.490000000001601,
+          "max": 4.655399999999645
+        },
+        "sqlStatements": 0,
+        "totalSqlAwaitMs": 0,
+        "sampledPeakHeapDeltaMiB": 3.1883392333984375,
+        "retainedHeapDeltaMiB": 0.0769500732421875,
+        "heapAtApiSettlementDeltaMiB": 3.1883392333984375,
+        "rssDeltaMiB": 0.42578125,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 2000,
+          "misses": 64,
+          "loads": 64,
+          "coalesced": 0,
+          "expired": 0,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 0,
+          "entries": 64,
+          "bytes": 43790,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      },
+      "warm1000StaticSelectionsAcross64Keys": {
+        "requests": 1000,
+        "complete": 1000,
+        "allowed": 704,
+        "denied": 296,
+        "failed": 0,
+        "totalMs": 6.290799999998853,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 4.017700000000332,
+          "p95": 5.63640000000305,
+          "p99": 5.769500000002154,
+          "max": 5.946899999999005
+        },
+        "completeLatencyMs": {
+          "samples": 1000,
+          "p50": 4.017700000000332,
+          "p95": 5.63640000000305,
+          "p99": 5.769500000002154,
+          "max": 5.946899999999005
+        },
+        "sqlStatements": 0,
+        "totalSqlAwaitMs": 0,
+        "sampledPeakHeapDeltaMiB": 3.1983566284179688,
+        "retainedHeapDeltaMiB": 0.08818817138671875,
+        "heapAtApiSettlementDeltaMiB": 3.1983566284179688,
+        "rssDeltaMiB": 0.00390625,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 3000,
+          "misses": 64,
+          "loads": 64,
+          "coalesced": 0,
+          "expired": 0,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 0,
+          "entries": 64,
+          "bytes": 43790,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      },
+      "warm1000ThreeStaticChecksPerRequest": {
+        "requests": 1000,
+        "complete": 1000,
+        "allowed": 328,
+        "denied": 672,
+        "failed": 0,
+        "totalMs": 11.315599999998085,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 7.685399999998481,
+          "p95": 9.818500000001222,
+          "p99": 10.038400000001275,
+          "max": 10.288100000001577
+        },
+        "completeLatencyMs": {
+          "samples": 1000,
+          "p50": 7.685399999998481,
+          "p95": 9.818500000001222,
+          "p99": 10.038400000001275,
+          "max": 10.288100000001577
+        },
+        "sqlStatements": 0,
+        "totalSqlAwaitMs": 0,
+        "sampledPeakHeapDeltaMiB": 3.6496658325195312,
+        "retainedHeapDeltaMiB": 0.08982086181640625,
+        "heapAtApiSettlementDeltaMiB": 3.6496658325195312,
+        "rssDeltaMiB": 0,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 4000,
+          "misses": 64,
+          "loads": 64,
+          "coalesced": 0,
+          "expired": 0,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 0,
+          "entries": 64,
+          "bytes": 43790,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      },
+      "warm1000ThreeChecks": {
+        "requests": 1000,
+        "complete": 1000,
+        "allowed": 328,
+        "denied": 672,
+        "failed": 0,
+        "totalMs": 221.65049999999974,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 171.99500000000262,
+          "p95": 194.76380000000063,
+          "p99": 207.9429999999993,
+          "max": 212.231200000002
+        },
+        "completeLatencyMs": {
+          "samples": 1000,
+          "p50": 171.99500000000262,
+          "p95": 194.76380000000063,
+          "p99": 207.9429999999993,
+          "max": 212.231200000002
+        },
+        "sqlStatements": 96,
+        "totalSqlAwaitMs": 334.3185000000012,
+        "sampledPeakHeapDeltaMiB": 48.75648498535156,
+        "retainedHeapDeltaMiB": 0.0858917236328125,
+        "heapAtApiSettlementDeltaMiB": 48.75648498535156,
+        "rssDeltaMiB": -1.09375,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 6882,
+          "misses": 182,
+          "loads": 88,
+          "coalesced": 94,
+          "expired": 24,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 0,
+          "entries": 64,
+          "bytes": 43790,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      },
+      "expired1000Across64Keys": {
+        "requests": 1000,
+        "complete": 1000,
+        "allowed": 704,
+        "denied": 296,
+        "failed": 0,
+        "totalMs": 310.9814000000006,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 191.81069999999818,
+          "p95": 289.84100000000035,
+          "p99": 304.71050000000105,
+          "max": 308.079099999999
+        },
+        "completeLatencyMs": {
+          "samples": 1000,
+          "p50": 191.81069999999818,
+          "p95": 289.84100000000035,
+          "p99": 304.71050000000105,
+          "max": 308.079099999999
+        },
+        "sqlStatements": 256,
+        "totalSqlAwaitMs": 2080.0998,
+        "sampledPeakHeapDeltaMiB": 6.1092681884765625,
+        "retainedHeapDeltaMiB": -1.6827850341796875,
+        "heapAtApiSettlementDeltaMiB": 3.9621124267578125,
+        "rssDeltaMiB": 0.11328125,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 6882,
+          "misses": 1182,
+          "loads": 152,
+          "coalesced": 1030,
+          "expired": 88,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 0,
+          "entries": 64,
+          "bytes": 43790,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      },
+      "dense1000GroupsCold": {
+        "requests": 1,
+        "complete": 1,
+        "allowed": 0,
+        "denied": 1,
+        "failed": 0,
+        "totalMs": 49.258099999999104,
+        "latencyMs": {
+          "samples": 1,
+          "p50": 49.243900000001304,
+          "p95": 49.243900000001304,
+          "p99": 49.243900000001304,
+          "max": 49.243900000001304
+        },
+        "completeLatencyMs": {
+          "samples": 1,
+          "p50": 49.243900000001304,
+          "p95": 49.243900000001304,
+          "p99": 49.243900000001304,
+          "max": 49.243900000001304
+        },
+        "sqlStatements": 4,
+        "totalSqlAwaitMs": 35.2554999999993,
+        "sampledPeakHeapDeltaMiB": 7.092979431152344,
+        "retainedHeapDeltaMiB": 0.00260162353515625,
+        "heapAtApiSettlementDeltaMiB": 0.1112060546875,
+        "rssDeltaMiB": 0.4921875,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 0,
+          "misses": 1,
+          "loads": 1,
+          "coalesced": 0,
+          "expired": 0,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 0,
+          "entries": 1,
+          "bytes": 685,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      },
+      "dense1000GroupsWarm1000": {
+        "requests": 1000,
+        "complete": 1000,
+        "allowed": 0,
+        "denied": 1000,
+        "failed": 0,
+        "totalMs": 7.1467999999986205,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 3.702499999999418,
+          "p95": 6.29490000000078,
+          "p99": 6.706600000001345,
+          "max": 6.797900000001391
+        },
+        "completeLatencyMs": {
+          "samples": 1000,
+          "p50": 3.702499999999418,
+          "p95": 6.29490000000078,
+          "p99": 6.706600000001345,
+          "max": 6.797900000001391
+        },
+        "sqlStatements": 0,
+        "totalSqlAwaitMs": 0,
+        "sampledPeakHeapDeltaMiB": 4.157249450683594,
+        "retainedHeapDeltaMiB": 0.07964324951171875,
+        "heapAtApiSettlementDeltaMiB": 4.157249450683594,
+        "rssDeltaMiB": 0.05859375,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 1000,
+          "misses": 1,
+          "loads": 1,
+          "coalesced": 0,
+          "expired": 0,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 0,
+          "entries": 1,
+          "bytes": 685,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      },
+      "writerOverlapHot1000": {
+        "requests": 1000,
+        "complete": 1000,
+        "allowed": 1000,
+        "denied": 0,
+        "failed": 0,
+        "totalMs": 9.774999999997817,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 4.378199999999197,
+          "p95": 8.591199999998935,
+          "p99": 9.015199999998003,
+          "max": 9.349999999998545
+        },
+        "completeLatencyMs": {
+          "samples": 1000,
+          "p50": 4.378199999999197,
+          "p95": 8.591199999998935,
+          "p99": 9.015199999998003,
+          "max": 9.349999999998545
+        },
+        "sqlStatements": 0,
+        "totalSqlAwaitMs": 0,
+        "sampledPeakHeapDeltaMiB": 4.790351867675781,
+        "retainedHeapDeltaMiB": 0.06756591796875,
+        "heapAtApiSettlementDeltaMiB": 4.790351867675781,
+        "rssDeltaMiB": 0.05078125,
+        "processLifetimePeakRssMiB": 365.51953125,
+        "cacheStats": {
+          "hits": 1000,
+          "misses": 1,
+          "loads": 1,
+          "coalesced": 0,
+          "expired": 0,
+          "evicted": 0,
+          "oversized": 0,
+          "failures": 0,
+          "bypassed": 0,
+          "accountingErrors": 0,
+          "uncacheable": 0,
+          "entries": 1,
+          "bytes": 685,
+          "pendingLoads": 0,
+          "closed": false
+        }
+      }
+    },
+    "writerSparseEditMs": {
+      "samples": 12,
+      "p50": 21.52599999999802,
+      "p95": 104.65519999999742,
+      "p99": 104.65519999999742,
+      "max": 104.65519999999742
+    },
+    "writerFreshness": {
+      "currentAndExpiredObservedDeny": true,
+      "elapsedMs": 1205.1719000000012
+    },
+    "logicalPolicyBytes": [
+      {
+        "family": "audience",
+        "rowsCount": "1000",
+        "canonicalBytes": "7349000"
+      },
+      {
+        "family": "personal",
+        "rowsCount": "1001",
+        "canonicalBytes": "95092"
+      },
+      {
+        "family": "group",
+        "rowsCount": "3000",
+        "canonicalBytes": "6673999"
+      }
+    ]
+  },
+  "collectionDiagnostic": {
+    "sourceRoots": 16,
+    "selectedGroups": 1000,
+    "limits": "Two diagnostic executions, shared host, no latency distribution or SLO claim.",
+    "cases": [
+      {
+        "pairs": 1,
+        "result": {
+          "status": "complete",
+          "value": 16
+        },
+        "elapsedMs": 166.73939999999948
+      },
+      {
+        "pairs": 84,
+        "result": {
+          "status": "complete",
+          "value": 15
+        },
+        "elapsedMs": 186.13680000000022
+      }
+    ],
+    "limitsOnAcceptance": "Only two diagnostics; no large-collection distribution/SLO acceptance."
+  },
+  "preparedSqlDiagnostic": [
+    {
+      "name": "unlinked",
+      "rows": 3,
+      "plainMedianMs": 8.88839999999982,
+      "preparedMedianMs": 6.420000000000073,
+      "samplesPerVariant": 20,
+      "adopted": false
+    },
+    {
+      "name": "linked",
+      "rows": 11,
+      "plainMedianMs": 8.632000000000517,
+      "preparedMedianMs": 5.371200000000499,
+      "samplesPerVariant": 20,
+      "adopted": false
+    },
+    {
+      "name": "event",
+      "rows": 8,
+      "plainMedianMs": 7.630799999999908,
+      "preparedMedianMs": 5.322799999999916,
+      "samplesPerVariant": 20,
+      "adopted": false
+    },
+    {
+      "name": "dense1000Groups",
+      "rows": 1002,
+      "plainMedianMs": 22.920599999999467,
+      "preparedMedianMs": 19.433399999999892,
+      "samplesPerVariant": 20,
+      "adopted": false
+    }
+  ],
+  "transactionPrototype": {
+    "adopted": false,
+    "reason": "Remaining297refusals, variable controls and extra pooled-session cleanup/ORM exception; no new decision requested.",
+    "limits": "Artifact-only SET NEXT RR + one implicit-autocommit graph SELECT versus production explicit ORM RR transaction. Same actual source parser/mask/capture/R1; no authority cache, schema or committed data changes. Protocol exception is NOT approved for production.",
+    "controls": {
+      "startedAt": "2026-11-05T15:32:28.732Z",
+      "sources": [
+        "https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/set-commands/set-transaction",
+        "https://mariadb.com/docs/server/reference/sql-statements/transactions/start-transaction"
+      ],
+      "limits": "Only owned MariaDB10.11.14 native InnoDB fixture. This tests SET NEXT RR with one full graph SELECT; no production protocol approval.",
+      "cases": [
+        {
+          "isolation": "REPEATABLE READ",
+          "before": {
+            "allow0": "4294967295",
+            "deny0": "0"
+          },
+          "oneShot": {
+            "allow0": "4294967295",
+            "deny0": "0"
+          },
+          "after": {
+            "allow0": "4294967295",
+            "deny0": "0"
+          },
+          "state": {
+            "autocommit": "1",
+            "inTransaction": "0",
+            "isolation": "REPEATABLE-READ"
+          }
+        },
+        {
+          "isolation": "READ COMMITTED",
+          "before": {
+            "allow0": "4294967295",
+            "deny0": "0"
+          },
+          "oneShot": {
+            "allow0": "4294967295",
+            "deny0": "0"
+          },
+          "after": {
+            "allow0": "4294967295",
+            "deny0": "0"
+          },
+          "state": {
+            "autocommit": "1",
+            "inTransaction": "0",
+            "isolation": "READ-COMMITTED"
+          }
+        },
+        {
+          "isolation": "READ UNCOMMITTED",
+          "before": {
+            "allow0": "0",
+            "deny0": "4294967295"
+          },
+          "oneShot": {
+            "allow0": "4294967295",
+            "deny0": "0"
+          },
+          "after": {
+            "allow0": "0",
+            "deny0": "4294967295"
+          },
+          "state": {
+            "autocommit": "1",
+            "inTransaction": "0",
+            "isolation": "READ-UNCOMMITTED"
+          }
+        },
+        {
+          "failure": "beforeSelect",
+          "cleanup": "real ORM BEGIN/ROLLBACK",
+          "after": {
+            "allow0": "0",
+            "deny0": "4294967295"
+          },
+          "state": {
+            "autocommit": "1",
+            "inTransaction": "0",
+            "isolation": "READ-UNCOMMITTED"
+          }
+        },
+        {
+          "failure": "sqlError",
+          "cleanup": "real ORM BEGIN/ROLLBACK",
+          "after": {
+            "allow0": "0",
+            "deny0": "4294967295"
+          },
+          "state": {
+            "autocommit": "1",
+            "inTransaction": "0",
+            "isolation": "READ-UNCOMMITTED"
+          }
+        }
+      ],
+      "graph": {
+        "resource": {
+          "resourceType": "packing",
+          "resourceId": "f2f1406e-a6e2-41ab-a70b-1874986e8a74"
+        },
+        "sql": "SELECT compiledSource.* FROM (WITH `compiledReadSeed` AS (SELECT COUNT(*) AS `seed` FROM `packing_lists` `compiledSeed` WHERE 0), `compiledRequestedKeys` AS ((SELECT ? AS `resourceType`, BINARY CONVERT(? USING utf8mb4) AS `resourceKey` FROM `compiledReadSeed` `seed`)), `compiledRequestedRoots` AS ((SELECT ? AS `kind`, sourceKey.resourceType AS `scopeType`, CONVERT(sourceKey.resourceKey USING utf8mb4) AS `scopeId`, ? AS `resourceType`, CONVERT(`compiledRoot`.`id` USING utf8mb4) AS `resourceId`, NULL AS `policyId`, NULL AS `groupId`, NULL AS `profileId`, NULL AS `memberGroupId`, NULL AS `audience`, NULL AS `capability`, NULL AS `responsibility`, CONVERT(`compiledRoot`.`owner_id` USING utf8mb4) AS `ownerProfileId`, CONVERT(compiledRoot.`event_id` USING utf8mb4) AS `eventId`, CONVERT(`physicalCandidate`.`id` USING utf8mb4) AS `physicalCandidateId`, NULL AS `layout`, NULL AS `allow0`, NULL AS `deny0`, NULL AS `allow1`, NULL AS `deny1`, NULL AS `allow2`, NULL AS `deny2`, NULL AS `allow3`, NULL AS `deny3`, NULL AS `allow4`, NULL AS `deny4`, NULL AS `allow5`, NULL AS `deny5` FROM `packing_lists` `compiledRoot` INNER JOIN `compiledRequestedKeys` `sourceKey` ON sourceKey.resourceType = ? AND ((COERCIBILITY(`compiledRoot`.`id`) = 5 AND `compiledRoot`.`id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN CONVERT(sourceKey.resourceKey USING utf8mb4) ELSE NULL END))) OR (COERCIBILITY(`compiledRoot`.`id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`compiledRoot`.`id`) USING utf8mb4) = BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4)) ELSE (BINARY CONVERT(`compiledRoot`.`id` USING utf8mb4) = BINARY CONVERT(CONVERT(sourceKey.resourceKey USING utf8mb4) USING utf8mb4)) END)))  LEFT JOIN `packing_lists` `physicalCandidate` ON `physicalCandidate`.`id` = `compiledRoot`.`id` WHERE ((COERCIBILITY(`compiledRoot`.`id`) = 5 AND `compiledRoot`.`id` = JSON_UNQUOTE(JSON_QUOTE(?))) OR (COERCIBILITY(`compiledRoot`.`id`) <> 5 AND (BINARY CONVERT(LOWER(`compiledRoot`.`id`) USING utf8mb4) = BINARY CONVERT(LOWER(?) USING utf8mb4)))))), `compiledSourceKeys` AS ((SELECT requested.resourceType AS `resourceType`, requested.resourceKey AS `resourceKey` FROM `compiledRequestedKeys` `requested`) UNION (SELECT ? AS `resourceType`, BINARY CONVERT(CASE WHEN BINARY CONVERT(LOWER(CONVERT(requested.eventId USING utf8mb4)) USING utf8mb4) REGEXP ? THEN LOWER(CONVERT(requested.eventId USING utf8mb4)) ELSE CONVERT(requested.eventId USING utf8mb4) END USING utf8mb4) AS `resourceKey` FROM `compiledRequestedRoots` `requested` WHERE requested.eventId IS NOT NULL AND CHAR_LENGTH(requested.eventId) > 0)) SELECT source.* FROM ((SELECT localRoot.* FROM `compiledRequestedRoots` `localRoot`) UNION ALL (SELECT ? AS `kind`, sourceKey.resourceType AS `scopeType`, CONVERT(sourceKey.resourceKey USING utf8mb4) AS `scopeId`, ? AS `resourceType`, CONVERT(`compiledRoot`.`id` USING utf8mb4) AS `resourceId`, NULL AS `policyId`, NULL AS `groupId`, NULL AS `profileId`, NULL AS `memberGroupId`, NULL AS `audience`, NULL AS `capability`, NULL AS `responsibility`, CONVERT(`compiledRoot`.`owner_id` USING utf8mb4) AS `ownerProfileId`, NULL AS `eventId`, CONVERT(`physicalCandidate`.`id` USING utf8mb4) AS `physicalCandidateId`, NULL AS `layout`, NULL AS `allow0`, NULL AS `deny0`, NULL AS `allow1`, NULL AS `deny1`, NULL AS `allow2`, NULL AS `deny2`, NULL AS `allow3`, NULL AS `deny3`, NULL AS `allow4`, NULL AS `deny4`, NULL AS `allow5`, NULL AS `deny5` FROM `events` `compiledRoot` INNER JOIN `compiledSourceKeys` `sourceKey` ON sourceKey.resourceType = ? AND ((COERCIBILITY(`compiledRoot`.`id`) = 5 AND `compiledRoot`.`id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN CONVERT(sourceKey.resourceKey USING utf8mb4) ELSE NULL END))) OR (COERCIBILITY(`compiledRoot`.`id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`compiledRoot`.`id`) USING utf8mb4) = BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4)) ELSE (BINARY CONVERT(`compiledRoot`.`id` USING utf8mb4) = BINARY CONVERT(CONVERT(sourceKey.resourceKey USING utf8mb4) USING utf8mb4)) END)))  LEFT JOIN `events` `physicalCandidate` ON `physicalCandidate`.`id` = `compiledRoot`.`id`) UNION ALL (SELECT ? AS `kind`, sourceKey.resourceType AS `scopeType`, CONVERT(sourceKey.resourceKey USING utf8mb4) AS `scopeId`, CONVERT(`compiledPolicy`.`resource_type` USING utf8mb4) AS `resourceType`, CONVERT(`compiledPolicy`.`resource_id` USING utf8mb4) AS `resourceId`, (`compiledPolicy`.`id`) AS `policyId`, NULL AS `groupId`, CONVERT(`compiledPolicy`.`profile_id` USING utf8mb4) AS `profileId`, NULL AS `memberGroupId`, NULL AS `audience`, NULL AS `capability`, NULL AS `responsibility`, NULL AS `ownerProfileId`, NULL AS `eventId`, NULL AS `physicalCandidateId`, CONVERT(`compiledPolicy`.`policy_layout` USING utf8mb4) AS `layout`, (`compiledPolicy`.`allow_0`) AS `allow0`, (`compiledPolicy`.`deny_0`) AS `deny0`, (`compiledPolicy`.`allow_1`) AS `allow1`, (`compiledPolicy`.`deny_1`) AS `deny1`, (`compiledPolicy`.`allow_2`) AS `allow2`, (`compiledPolicy`.`deny_2`) AS `deny2`, (`compiledPolicy`.`allow_3`) AS `allow3`, (`compiledPolicy`.`deny_3`) AS `deny3`, (`compiledPolicy`.`allow_4`) AS `allow4`, (`compiledPolicy`.`deny_4`) AS `deny4`, (`compiledPolicy`.`allow_5`) AS `allow5`, (`compiledPolicy`.`deny_5`) AS `deny5` FROM `permission_personal_policies` `compiledPolicy` INNER JOIN `compiledSourceKeys` `sourceKey` ON `compiledPolicy`.`resource_type` = JSON_UNQUOTE(JSON_QUOTE(sourceKey.resourceType)) AND (`compiledPolicy`.`resource_id` = JSON_UNQUOTE(JSON_QUOTE(CONVERT(sourceKey.resourceKey USING utf8mb4))) OR (COALESCE(RIGHT(COLLATION(`compiledPolicy`.`resource_id`), 3), '') <> '_ci' AND ((COERCIBILITY(`compiledPolicy`.`resource_id`) = 5 AND `compiledPolicy`.`resource_id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN CONVERT(sourceKey.resourceKey USING utf8mb4) ELSE NULL END))) OR (COERCIBILITY(`compiledPolicy`.`resource_id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`compiledPolicy`.`resource_id`) USING utf8mb4) = BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4)) ELSE (BINARY CONVERT(`compiledPolicy`.`resource_id` USING utf8mb4) = BINARY CONVERT(CONVERT(sourceKey.resourceKey USING utf8mb4) USING utf8mb4)) END))))) WHERE ((COERCIBILITY(`compiledPolicy`.`profile_id`) = 5 AND `compiledPolicy`.`profile_id` = ?) OR (COERCIBILITY(`compiledPolicy`.`profile_id`) <> 5 AND LOWER(`compiledPolicy`.`profile_id`) = ?))) UNION ALL (SELECT ? AS `kind`, sourceKey.resourceType AS `scopeType`, CONVERT(sourceKey.resourceKey USING utf8mb4) AS `scopeId`, CONVERT(`compiledPolicy`.`resource_type` USING utf8mb4) AS `resourceType`, CONVERT(`compiledPolicy`.`resource_id` USING utf8mb4) AS `resourceId`, (`compiledPolicy`.`id`) AS `policyId`, NULL AS `groupId`, NULL AS `profileId`, NULL AS `memberGroupId`, CONVERT(`compiledPolicy`.`audience` USING utf8mb4) AS `audience`, NULL AS `capability`, NULL AS `responsibility`, NULL AS `ownerProfileId`, NULL AS `eventId`, NULL AS `physicalCandidateId`, CONVERT(`compiledPolicy`.`policy_layout` USING utf8mb4) AS `layout`, (`compiledPolicy`.`allow_0`) AS `allow0`, (`compiledPolicy`.`deny_0`) AS `deny0`, (`compiledPolicy`.`allow_1`) AS `allow1`, (`compiledPolicy`.`deny_1`) AS `deny1`, (`compiledPolicy`.`allow_2`) AS `allow2`, (`compiledPolicy`.`deny_2`) AS `deny2`, (`compiledPolicy`.`allow_3`) AS `allow3`, (`compiledPolicy`.`deny_3`) AS `deny3`, (`compiledPolicy`.`allow_4`) AS `allow4`, (`compiledPolicy`.`deny_4`) AS `deny4`, (`compiledPolicy`.`allow_5`) AS `allow5`, (`compiledPolicy`.`deny_5`) AS `deny5` FROM `permission_audience_policies` `compiledPolicy` INNER JOIN `compiledSourceKeys` `sourceKey` ON `compiledPolicy`.`resource_type` = JSON_UNQUOTE(JSON_QUOTE(sourceKey.resourceType)) AND (`compiledPolicy`.`resource_id` = JSON_UNQUOTE(JSON_QUOTE(CONVERT(sourceKey.resourceKey USING utf8mb4))) OR (COALESCE(RIGHT(COLLATION(`compiledPolicy`.`resource_id`), 3), '') <> '_ci' AND ((COERCIBILITY(`compiledPolicy`.`resource_id`) = 5 AND `compiledPolicy`.`resource_id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN CONVERT(sourceKey.resourceKey USING utf8mb4) ELSE NULL END))) OR (COERCIBILITY(`compiledPolicy`.`resource_id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`compiledPolicy`.`resource_id`) USING utf8mb4) = BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4)) ELSE (BINARY CONVERT(`compiledPolicy`.`resource_id` USING utf8mb4) = BINARY CONVERT(CONVERT(sourceKey.resourceKey USING utf8mb4) USING utf8mb4)) END)))))) UNION ALL (SELECT ? AS `kind`, sourceKey.resourceType AS `scopeType`, CONVERT(sourceKey.resourceKey USING utf8mb4) AS `scopeId`, CONVERT(`compiledPolicy`.`resource_type` USING utf8mb4) AS `resourceType`, CONVERT(`compiledPolicy`.`resource_id` USING utf8mb4) AS `resourceId`, NULL AS `policyId`, CONVERT(`compiledPolicy`.`id` USING utf8mb4) AS `groupId`, CONVERT(`compiledMember`.`profile_id` USING utf8mb4) AS `profileId`, CONVERT(`compiledMember`.`group_id` USING utf8mb4) AS `memberGroupId`, NULL AS `audience`, NULL AS `capability`, NULL AS `responsibility`, NULL AS `ownerProfileId`, NULL AS `eventId`, NULL AS `physicalCandidateId`, CONVERT(`compiledPolicy`.`policy_layout` USING utf8mb4) AS `layout`, (`compiledPolicy`.`allow_0`) AS `allow0`, (`compiledPolicy`.`deny_0`) AS `deny0`, (`compiledPolicy`.`allow_1`) AS `allow1`, (`compiledPolicy`.`deny_1`) AS `deny1`, (`compiledPolicy`.`allow_2`) AS `allow2`, (`compiledPolicy`.`deny_2`) AS `deny2`, (`compiledPolicy`.`allow_3`) AS `allow3`, (`compiledPolicy`.`deny_3`) AS `deny3`, (`compiledPolicy`.`allow_4`) AS `allow4`, (`compiledPolicy`.`deny_4`) AS `deny4`, (`compiledPolicy`.`allow_5`) AS `allow5`, (`compiledPolicy`.`deny_5`) AS `deny5` FROM `permission_groups` `compiledPolicy` INNER JOIN `compiledSourceKeys` `sourceKey` ON `compiledPolicy`.`resource_type` = JSON_UNQUOTE(JSON_QUOTE(sourceKey.resourceType)) AND (`compiledPolicy`.`resource_id` = JSON_UNQUOTE(JSON_QUOTE(CONVERT(sourceKey.resourceKey USING utf8mb4))) OR (COALESCE(RIGHT(COLLATION(`compiledPolicy`.`resource_id`), 3), '') <> '_ci' AND ((COERCIBILITY(`compiledPolicy`.`resource_id`) = 5 AND `compiledPolicy`.`resource_id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN CONVERT(sourceKey.resourceKey USING utf8mb4) ELSE NULL END))) OR (COERCIBILITY(`compiledPolicy`.`resource_id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`compiledPolicy`.`resource_id`) USING utf8mb4) = BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4)) ELSE (BINARY CONVERT(`compiledPolicy`.`resource_id` USING utf8mb4) = BINARY CONVERT(CONVERT(sourceKey.resourceKey USING utf8mb4) USING utf8mb4)) END)))))  INNER JOIN `permission_group_members` `compiledMember` ON `compiledMember`.`group_id` = `compiledPolicy`.`id` WHERE ((COERCIBILITY(`compiledMember`.`profile_id`) = 5 AND `compiledMember`.`profile_id` = ?) OR (COERCIBILITY(`compiledMember`.`profile_id`) <> 5 AND LOWER(`compiledMember`.`profile_id`) = ?))) UNION ALL (SELECT ? AS `kind`, sourceKey.resourceType AS `scopeType`, CONVERT(sourceKey.resourceKey USING utf8mb4) AS `scopeId`, CONVERT(`compiledPolicy`.`resource_type` USING utf8mb4) AS `resourceType`, CONVERT(`compiledPolicy`.`resource_id` USING utf8mb4) AS `resourceId`, NULL AS `policyId`, NULL AS `groupId`, NULL AS `profileId`, NULL AS `memberGroupId`, NULL AS `audience`, CONVERT(`compiledPolicy`.`capability` USING utf8mb4) AS `capability`, CONVERT(`compiledPolicy`.`responsibility` USING utf8mb4) AS `responsibility`, NULL AS `ownerProfileId`, NULL AS `eventId`, NULL AS `physicalCandidateId`, NULL AS `layout`, NULL AS `allow0`, NULL AS `deny0`, NULL AS `allow1`, NULL AS `deny1`, NULL AS `allow2`, NULL AS `deny2`, NULL AS `allow3`, NULL AS `deny3`, NULL AS `allow4`, NULL AS `deny4`, NULL AS `allow5`, NULL AS `deny5` FROM `permission_acceptances` `compiledPolicy` INNER JOIN `compiledSourceKeys` `sourceKey` ON `compiledPolicy`.`resource_type` = JSON_UNQUOTE(JSON_QUOTE(sourceKey.resourceType)) AND (`compiledPolicy`.`resource_id` = JSON_UNQUOTE(JSON_QUOTE(CONVERT(sourceKey.resourceKey USING utf8mb4))) OR (COALESCE(RIGHT(COLLATION(`compiledPolicy`.`resource_id`), 3), '') <> '_ci' AND ((COERCIBILITY(`compiledPolicy`.`resource_id`) = 5 AND `compiledPolicy`.`resource_id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN CONVERT(sourceKey.resourceKey USING utf8mb4) ELSE NULL END))) OR (COERCIBILITY(`compiledPolicy`.`resource_id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`compiledPolicy`.`resource_id`) USING utf8mb4) = BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4)) ELSE (BINARY CONVERT(`compiledPolicy`.`resource_id` USING utf8mb4) = BINARY CONVERT(CONVERT(sourceKey.resourceKey USING utf8mb4) USING utf8mb4)) END)))))) UNION ALL (SELECT ? AS `kind`, NULL AS `scopeType`, NULL AS `scopeId`, NULL AS `resourceType`, NULL AS `resourceId`, NULL AS `policyId`, NULL AS `groupId`, CONVERT(`profile`.`id` USING utf8mb4) AS `profileId`, NULL AS `memberGroupId`, NULL AS `audience`, NULL AS `capability`, NULL AS `responsibility`, NULL AS `ownerProfileId`, NULL AS `eventId`, NULL AS `physicalCandidateId`, NULL AS `layout`, NULL AS `allow0`, NULL AS `deny0`, NULL AS `allow1`, NULL AS `deny1`, NULL AS `allow2`, NULL AS `deny2`, NULL AS `allow3`, NULL AS `deny3`, NULL AS `allow4`, NULL AS `deny4`, NULL AS `allow5`, NULL AS `deny5` FROM `profiles` `profile` WHERE ((COERCIBILITY(`profile`.`id`) = 5 AND `profile`.`id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(?) USING utf8mb4) REGEXP ? THEN ? ELSE NULL END))) OR (COERCIBILITY(`profile`.`id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(?) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`profile`.`id`) USING utf8mb4) = BINARY CONVERT(LOWER(?) USING utf8mb4)) ELSE (BINARY CONVERT(`profile`.`id` USING utf8mb4) = BINARY CONVERT(? USING utf8mb4)) END))) LIMIT 2) UNION ALL (SELECT ? AS `kind`, NULL AS `scopeType`, NULL AS `scopeId`, NULL AS `resourceType`, CONVERT(`registration`.`event_id` USING utf8mb4) AS `resourceId`, NULL AS `policyId`, NULL AS `groupId`, CONVERT(`registration`.`profile_id` USING utf8mb4) AS `profileId`, NULL AS `memberGroupId`, NULL AS `audience`, NULL AS `capability`, NULL AS `responsibility`, NULL AS `ownerProfileId`, NULL AS `eventId`, NULL AS `physicalCandidateId`, NULL AS `layout`, NULL AS `allow0`, NULL AS `deny0`, NULL AS `allow1`, NULL AS `deny1`, NULL AS `allow2`, NULL AS `deny2`, NULL AS `allow3`, NULL AS `deny3`, NULL AS `allow4`, NULL AS `deny4`, NULL AS `allow5`, NULL AS `deny5` FROM `event_registrations` `registration` INNER JOIN `compiledSourceKeys` `sourceKey` ON sourceKey.resourceType = 'event' AND (`registration`.`event_id` = JSON_UNQUOTE(JSON_QUOTE(CONVERT(sourceKey.resourceKey USING utf8mb4))) OR (COALESCE(RIGHT(COLLATION(`registration`.`event_id`), 3), '') <> '_ci' AND ((COERCIBILITY(`registration`.`event_id`) = 5 AND `registration`.`event_id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN CONVERT(sourceKey.resourceKey USING utf8mb4) ELSE NULL END))) OR (COERCIBILITY(`registration`.`event_id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`registration`.`event_id`) USING utf8mb4) = BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4)) ELSE (BINARY CONVERT(`registration`.`event_id` USING utf8mb4) = BINARY CONVERT(CONVERT(sourceKey.resourceKey USING utf8mb4) USING utf8mb4)) END))))) WHERE (`registration`.`profile_id` = ? OR ((COERCIBILITY(`registration`.`profile_id`) = 5 AND `registration`.`profile_id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(?) USING utf8mb4) REGEXP ? THEN ? ELSE NULL END))) OR (COERCIBILITY(`registration`.`profile_id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(?) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`registration`.`profile_id`) USING utf8mb4) = BINARY CONVERT(LOWER(?) USING utf8mb4)) ELSE (BINARY CONVERT(`registration`.`profile_id` USING utf8mb4) = BINARY CONVERT(? USING utf8mb4)) END))))) UNION ALL (SELECT ? AS `kind`, NULL AS `scopeType`, NULL AS `scopeId`, NULL AS `resourceType`, CONVERT(`event`.`id` USING utf8mb4) AS `resourceId`, NULL AS `policyId`, NULL AS `groupId`, NULL AS `profileId`, NULL AS `memberGroupId`, NULL AS `audience`, NULL AS `capability`, NULL AS `responsibility`, NULL AS `ownerProfileId`, NULL AS `eventId`, NULL AS `physicalCandidateId`, NULL AS `layout`, NULL AS `allow0`, NULL AS `deny0`, NULL AS `allow1`, NULL AS `deny1`, NULL AS `allow2`, NULL AS `deny2`, NULL AS `allow3`, NULL AS `deny3`, NULL AS `allow4`, NULL AS `deny4`, NULL AS `allow5`, NULL AS `deny5` FROM `events` `event` INNER JOIN `compiledSourceKeys` `sourceKey` ON sourceKey.resourceType = 'event' AND ((COERCIBILITY(`event`.`id`) = 5 AND `event`.`id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN CONVERT(sourceKey.resourceKey USING utf8mb4) ELSE NULL END))) OR (COERCIBILITY(`event`.`id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`event`.`id`) USING utf8mb4) = BINARY CONVERT(LOWER(CONVERT(sourceKey.resourceKey USING utf8mb4)) USING utf8mb4)) ELSE (BINARY CONVERT(`event`.`id` USING utf8mb4) = BINARY CONVERT(CONVERT(sourceKey.resourceKey USING utf8mb4) USING utf8mb4)) END))) WHERE EXISTS (SELECT 1 FROM `event_registrations` `registration` WHERE (((COERCIBILITY(`registration`.`profile_id`) = 5 AND `registration`.`profile_id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(?) USING utf8mb4) REGEXP ? THEN ? ELSE NULL END))) OR (COERCIBILITY(`registration`.`profile_id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(?) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`registration`.`profile_id`) USING utf8mb4) = BINARY CONVERT(LOWER(?) USING utf8mb4)) ELSE (BINARY CONVERT(`registration`.`profile_id` USING utf8mb4) = BINARY CONVERT(? USING utf8mb4)) END))) AND ((BINARY CONVERT(`registration`.`profile_id` USING utf8mb4) = BINARY CONVERT(? USING utf8mb4)) OR (SELECT COUNT(*) FROM `profiles` `profile` WHERE ((COERCIBILITY(`profile`.`id`) = 5 AND `profile`.`id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(?) USING utf8mb4) REGEXP ? THEN ? ELSE NULL END))) OR (COERCIBILITY(`profile`.`id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(?) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`profile`.`id`) USING utf8mb4) = BINARY CONVERT(LOWER(?) USING utf8mb4)) ELSE (BINARY CONVERT(`profile`.`id` USING utf8mb4) = BINARY CONVERT(? USING utf8mb4)) END)))) = 1)) AND (((COERCIBILITY(`registration`.`event_id`) = 5 AND `registration`.`event_id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(`event`.`id`) USING utf8mb4) REGEXP ? THEN `event`.`id` ELSE NULL END))) OR (COERCIBILITY(`registration`.`event_id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(`event`.`id`) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`registration`.`event_id`) USING utf8mb4) = BINARY CONVERT(LOWER(`event`.`id`) USING utf8mb4)) ELSE (BINARY CONVERT(`registration`.`event_id` USING utf8mb4) = BINARY CONVERT(`event`.`id` USING utf8mb4)) END))) AND ((BINARY CONVERT(`registration`.`event_id` USING utf8mb4) = BINARY CONVERT(`event`.`id` USING utf8mb4)) OR (SELECT COUNT(*) FROM `events` `identityEvent` WHERE ((COERCIBILITY(`identityEvent`.`id`) = 5 AND `identityEvent`.`id` = JSON_UNQUOTE(JSON_QUOTE(CASE WHEN BINARY CONVERT(LOWER(`event`.`id`) USING utf8mb4) REGEXP ? THEN `event`.`id` ELSE NULL END))) OR (COERCIBILITY(`identityEvent`.`id`) <> 5 AND (CASE WHEN BINARY CONVERT(LOWER(`event`.`id`) USING utf8mb4) REGEXP ? THEN (BINARY CONVERT(LOWER(`identityEvent`.`id`) USING utf8mb4) = BINARY CONVERT(LOWER(`event`.`id`) USING utf8mb4)) ELSE (BINARY CONVERT(`identityEvent`.`id` USING utf8mb4) = BINARY CONVERT(`event`.`id` USING utf8mb4)) END)))) = 1))))) `source`) `compiledSource`",
+        "parameters": [
+          "packing",
+          "f2f1406e-a6e2-41ab-a70b-1874986e8a74",
+          "root",
+          "packing",
+          "packing",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "f2f1406e-a6e2-41ab-a70b-1874986e8a74",
+          "f2f1406e-a6e2-41ab-a70b-1874986e8a74",
+          "event",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "root",
+          "event",
+          "event",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "personal",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "audience",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "group",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "accepted",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "profile",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "registration",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "participant",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "03375bdd-bfa0-47f6-8ddd-542b4ff07eed",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+          "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])"
+        ]
+      },
+      "finishedAt": "2026-11-05T15:32:29.680Z"
+    },
+    "workloads": {
+      "productionFourStatementsSerial100": {
+        "requests": 100,
+        "complete": 100,
+        "allowed": 91,
+        "denied": 9,
+        "failed": 0,
+        "totalMs": 1159.8706999999995,
+        "latencyMs": {
+          "samples": 100,
+          "p50": 7.238100000000486,
+          "p95": 45.006900000000314,
+          "p99": 110.89099999999962,
+          "max": 110.89099999999962
+        },
+        "completeLatencyMs": {
+          "samples": 100,
+          "p50": 7.238100000000486,
+          "p95": 45.006900000000314,
+          "p99": 110.89099999999962,
+          "max": 110.89099999999962
+        },
+        "sqlStatements": 400,
+        "totalSqlAwaitMs": 1090.5008999999918,
+        "sampledPeakHeapDeltaMiB": 37.21769714355469,
+        "retainedHeapDeltaMiB": -0.28833770751953125,
+        "heapAtApiSettlementDeltaMiB": 37.21769714355469,
+        "rssDeltaMiB": 1.6015625,
+        "processLifetimePeakRssMiB": 347.96484375
+      },
+      "productionFourStatements1000": {
+        "requests": 1000,
+        "complete": 548,
+        "allowed": 484,
+        "denied": 64,
+        "failed": 452,
+        "totalMs": 2091.6531000000014,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 1856.4359999999997,
+          "p95": 2028.6250999999993,
+          "p99": 2028.9267,
+          "max": 2066.9416999999994
+        },
+        "completeLatencyMs": {
+          "samples": 548,
+          "p50": 987.4165999999987,
+          "p95": 1896.2057000000004,
+          "p99": 2059.382600000001,
+          "max": 2066.9416999999994
+        },
+        "sqlStatements": 2192,
+        "totalSqlAwaitMs": 15843.992500000008,
+        "sampledPeakHeapDeltaMiB": 55.33660888671875,
+        "retainedHeapDeltaMiB": 0.7639007568359375,
+        "heapAtApiSettlementDeltaMiB": 52.847068786621094,
+        "rssDeltaMiB": 4.6796875,
+        "processLifetimePeakRssMiB": 349.765625
+      },
+      "prototypeTwoStatementsSerial100": {
+        "requests": 100,
+        "complete": 100,
+        "allowed": 91,
+        "denied": 9,
+        "failed": 0,
+        "totalMs": 886.1363000000001,
+        "latencyMs": {
+          "samples": 100,
+          "p50": 5.768599999999424,
+          "p95": 27.702400000000125,
+          "p99": 80.45030000000042,
+          "max": 80.45030000000042
+        },
+        "completeLatencyMs": {
+          "samples": 100,
+          "p50": 5.768599999999424,
+          "p95": 27.702400000000125,
+          "p99": 80.45030000000042,
+          "max": 80.45030000000042
+        },
+        "sqlStatements": 200,
+        "totalSqlAwaitMs": 819.0287999999946,
+        "sampledPeakHeapDeltaMiB": 31.34593963623047,
+        "retainedHeapDeltaMiB": 0.139678955078125,
+        "heapAtApiSettlementDeltaMiB": 31.34593963623047,
+        "rssDeltaMiB": 3.05078125,
+        "processLifetimePeakRssMiB": 349.765625
+      },
+      "prototypeTwoStatements1000": {
+        "requests": 1000,
+        "complete": 703,
+        "allowed": 624,
+        "denied": 79,
+        "failed": 297,
+        "totalMs": 2149.193500000001,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 1405.4525999999987,
+          "p95": 2009.1714999999986,
+          "p99": 2010.9671999999991,
+          "max": 2086.2250000000004
+        },
+        "completeLatencyMs": {
+          "samples": 703,
+          "p50": 1021.8944999999985,
+          "p95": 1928.5175000000017,
+          "p99": 2025.7727999999988,
+          "max": 2086.2250000000004
+        },
+        "sqlStatements": 1406,
+        "totalSqlAwaitMs": 15601.030800000011,
+        "sampledPeakHeapDeltaMiB": 56.006195068359375,
+        "retainedHeapDeltaMiB": 0.2350616455078125,
+        "heapAtApiSettlementDeltaMiB": 24.98534393310547,
+        "rssDeltaMiB": 1.0546875,
+        "processLifetimePeakRssMiB": 349.765625
+      },
+      "productionFourStatements1000Repeat": {
+        "requests": 1000,
+        "complete": 464,
+        "allowed": 411,
+        "denied": 53,
+        "failed": 536,
+        "totalMs": 2079.9095000000016,
+        "latencyMs": {
+          "samples": 1000,
+          "p50": 2013.0362999999998,
+          "p95": 2019.6591999999982,
+          "p99": 2020.157699999998,
+          "max": 2060.5204000000012
+        },
+        "completeLatencyMs": {
+          "samples": 464,
+          "p50": 1052.0622000000003,
+          "p95": 1905.9480999999996,
+          "p99": 2045.7338999999993,
+          "max": 2060.5204000000012
+        },
+        "sqlStatements": 1856,
+        "totalSqlAwaitMs": 15642.109599999982,
+        "sampledPeakHeapDeltaMiB": 54.96887969970703,
+        "retainedHeapDeltaMiB": 0.18896484375,
+        "heapAtApiSettlementDeltaMiB": 16.13079071044922,
+        "rssDeltaMiB": 1.51953125,
+        "processLifetimePeakRssMiB": 349.765625
+      }
+    },
+    "diagnostic": {
+      "preconditions": [
+        {
+          "label": "before waves",
+          "connections": [
+            {
+              "id": 219,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 220,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 221,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 222,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 223,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 224,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 225,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 226,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            }
+          ]
+        },
+        {
+          "label": "after waves",
+          "connections": [
+            {
+              "id": 220,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 224,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 222,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 225,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 221,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 219,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 226,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            },
+            {
+              "id": 223,
+              "autocommit": "1",
+              "inTransaction": "0",
+              "isolation": "REPEATABLE-READ"
+            }
+          ]
+        }
+      ],
+      "selects": 803,
+      "drains": 0,
+      "unsupported": 0
+    }
+  },
+  "rawMigrationAllocation": {
+    "warning": "Schema round trips left higher reported allocation; a physical table rebuild removed it. Exact DDL algorithm and page payload mechanism were not traced. Raw sizes are NOT a fair intrinsic layout comparison.",
+    "result": {
+      "note": "Raw actual migration round-trip allocation observation only; not a fair intrinsic layout comparison. Exact DDL algorithm and physical retained-payload mechanism were not traced.",
+      "identity": {
+        "db": "surveyor_permission_foundation_test_20261105",
+        "account": "permissionfoundation20261105@%",
+        "version": "10.11.14-MariaDB-ubu2204"
+      },
+      "before": {
+        "permission_personal_policies": {
+          "rows": 1001,
+          "sha256": "76516c91e74ef97b48c2f63147379aa67f65b1725001be7613cf9f74000365e2"
+        },
+        "permission_audience_policies": {
+          "rows": 1000,
+          "sha256": "29702728680476e4a27602d128763903673684838c08a4cd461794bba37fb4a2"
+        },
+        "permission_groups": {
+          "rows": 3000,
+          "sha256": "202d2e720645d92f381c2fb9f298b26f5e30545ad1757d2d3b70c35afa34a591"
+        },
+        "profiles": {
+          "rows": 64,
+          "sha256": "f8c9c096b12080ed04f69c1400aa613dc322475c1aaf6a467286719e428ae417"
+        },
+        "users": {
+          "rows": 64,
+          "sha256": "a454c4b85f097f4ed55046343bc28a43e1539c05b18f66882387ab9532695037"
+        },
+        "events": {
+          "rows": 200,
+          "sha256": "d9292c5e3c759e54bfc2f36650d4ec940eb656463134dee3c69138312c1dcf57"
+        },
+        "packing_lists": {
+          "rows": 201,
+          "sha256": "26ac2e58c13e87abd556ed61a9afe5b75297e168df8376fa023d19785c76d84a"
+        },
+        "drivers_lists": {
+          "rows": 200,
+          "sha256": "1101722784183258109005b8b2aa6494c4fc7b0b98cbd12441df0e78a413cb13"
+        },
+        "activity_plans": {
+          "rows": 200,
+          "sha256": "841e4a7d60847c3803919cf362248f89ccdbc846339196e7e98f304efed2dab9"
+        },
+        "surveys": {
+          "rows": 200,
+          "sha256": "67bfa3254a21c2019aad9a086d3afffa709244b384c569c05556bb3280efc885"
+        },
+        "event_registrations": {
+          "rows": 200,
+          "sha256": "f98b3fa4096d59de80499c519b9b0afbaff7031707152122e8775a81dfeb6a00"
+        },
+        "permission_group_members": {
+          "rows": 4000,
+          "sha256": "95e6274511abe96cd1ab00445d3fc249f74faf7969930b0c820814b1cc237784"
+        },
+        "permission_acceptances": {
+          "rows": 600,
+          "sha256": "7ea43b437a259d6ec45632f7ce608eec9beac7c48dfff121cac2cb51e579aa1f"
+        },
+        "permission_links": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "permission_link_pairs": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "entity_permissions": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "entity_admin_assignments": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        }
+      },
+      "inline": {
+        "tables": [
+          {
+            "table": "permission_acceptances",
+            "rows": 600,
+            "dataBytes": 114688,
+            "indexBytes": 0
+          },
+          {
+            "table": "permission_audience_policies",
+            "rows": 1000,
+            "dataBytes": 12075008,
+            "indexBytes": 114688
+          },
+          {
+            "table": "permission_groups",
+            "rows": 3000,
+            "dataBytes": 14204928,
+            "indexBytes": 294912
+          },
+          {
+            "table": "permission_group_members",
+            "rows": 4000,
+            "dataBytes": 507904,
+            "indexBytes": 212992
+          },
+          {
+            "table": "permission_links",
+            "rows": 0,
+            "dataBytes": 16384,
+            "indexBytes": 32768
+          },
+          {
+            "table": "permission_link_pairs",
+            "rows": 0,
+            "dataBytes": 16384,
+            "indexBytes": 0
+          },
+          {
+            "table": "permission_personal_policies",
+            "rows": 1001,
+            "dataBytes": 360448,
+            "indexBytes": 196608
+          }
+        ],
+        "totalDataBytes": 27295744,
+        "totalIndexBytes": 851968,
+        "totalRows": 9601
+      },
+      "reverseMs": 29453.381999999998,
+      "normalized": {
+        "tables": [
+          {
+            "table": "permission_acceptances",
+            "rows": 600,
+            "dataBytes": 114688,
+            "indexBytes": 0
+          },
+          {
+            "table": "permission_audience_decisions",
+            "rows": 94400,
+            "dataBytes": 26820608,
+            "indexBytes": 0
+          },
+          {
+            "table": "permission_audience_policies",
+            "rows": 1000,
+            "dataBytes": 12075008,
+            "indexBytes": 114688
+          },
+          {
+            "table": "permission_groups",
+            "rows": 3000,
+            "dataBytes": 14204928,
+            "indexBytes": 294912
+          },
+          {
+            "table": "permission_group_decisions",
+            "rows": 86000,
+            "dataBytes": 19480576,
+            "indexBytes": 0
+          },
+          {
+            "table": "permission_group_members",
+            "rows": 4000,
+            "dataBytes": 507904,
+            "indexBytes": 212992
+          },
+          {
+            "table": "permission_links",
+            "rows": 0,
+            "dataBytes": 16384,
+            "indexBytes": 32768
+          },
+          {
+            "table": "permission_link_pairs",
+            "rows": 0,
+            "dataBytes": 16384,
+            "indexBytes": 0
+          },
+          {
+            "table": "permission_personal_decisions",
+            "rows": 1001,
+            "dataBytes": 98304,
+            "indexBytes": 0
+          },
+          {
+            "table": "permission_personal_policies",
+            "rows": 1001,
+            "dataBytes": 376832,
+            "indexBytes": 196608
+          }
+        ],
+        "totalDataBytes": 73711616,
+        "totalIndexBytes": 851968,
+        "totalRows": 191002
+      },
+      "forwardMs": 25943.3266,
+      "after": {
+        "permission_personal_policies": {
+          "rows": 1001,
+          "sha256": "76516c91e74ef97b48c2f63147379aa67f65b1725001be7613cf9f74000365e2"
+        },
+        "permission_audience_policies": {
+          "rows": 1000,
+          "sha256": "29702728680476e4a27602d128763903673684838c08a4cd461794bba37fb4a2"
+        },
+        "permission_groups": {
+          "rows": 3000,
+          "sha256": "202d2e720645d92f381c2fb9f298b26f5e30545ad1757d2d3b70c35afa34a591"
+        },
+        "profiles": {
+          "rows": 64,
+          "sha256": "f8c9c096b12080ed04f69c1400aa613dc322475c1aaf6a467286719e428ae417"
+        },
+        "users": {
+          "rows": 64,
+          "sha256": "a454c4b85f097f4ed55046343bc28a43e1539c05b18f66882387ab9532695037"
+        },
+        "events": {
+          "rows": 200,
+          "sha256": "d9292c5e3c759e54bfc2f36650d4ec940eb656463134dee3c69138312c1dcf57"
+        },
+        "packing_lists": {
+          "rows": 201,
+          "sha256": "26ac2e58c13e87abd556ed61a9afe5b75297e168df8376fa023d19785c76d84a"
+        },
+        "drivers_lists": {
+          "rows": 200,
+          "sha256": "1101722784183258109005b8b2aa6494c4fc7b0b98cbd12441df0e78a413cb13"
+        },
+        "activity_plans": {
+          "rows": 200,
+          "sha256": "841e4a7d60847c3803919cf362248f89ccdbc846339196e7e98f304efed2dab9"
+        },
+        "surveys": {
+          "rows": 200,
+          "sha256": "67bfa3254a21c2019aad9a086d3afffa709244b384c569c05556bb3280efc885"
+        },
+        "event_registrations": {
+          "rows": 200,
+          "sha256": "f98b3fa4096d59de80499c519b9b0afbaff7031707152122e8775a81dfeb6a00"
+        },
+        "permission_group_members": {
+          "rows": 4000,
+          "sha256": "95e6274511abe96cd1ab00445d3fc249f74faf7969930b0c820814b1cc237784"
+        },
+        "permission_acceptances": {
+          "rows": 600,
+          "sha256": "7ea43b437a259d6ec45632f7ce608eec9beac7c48dfff121cac2cb51e579aa1f"
+        },
+        "permission_links": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "permission_link_pairs": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "entity_permissions": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "entity_admin_assignments": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        }
+      },
+      "exactParentAndBusinessHashesPreserved": true,
+      "restored": {
+        "tables": [
+          {
+            "table": "permission_acceptances",
+            "rows": 600,
+            "dataBytes": 114688,
+            "indexBytes": 0
+          },
+          {
+            "table": "permission_audience_policies",
+            "rows": 1000,
+            "dataBytes": 28852224,
+            "indexBytes": 114688
+          },
+          {
+            "table": "permission_groups",
+            "rows": 3000,
+            "dataBytes": 30949376,
+            "indexBytes": 294912
+          },
+          {
+            "table": "permission_group_members",
+            "rows": 4000,
+            "dataBytes": 507904,
+            "indexBytes": 212992
+          },
+          {
+            "table": "permission_links",
+            "rows": 0,
+            "dataBytes": 16384,
+            "indexBytes": 32768
+          },
+          {
+            "table": "permission_link_pairs",
+            "rows": 0,
+            "dataBytes": 16384,
+            "indexBytes": 0
+          },
+          {
+            "table": "permission_personal_policies",
+            "rows": 1001,
+            "dataBytes": 1589248,
+            "indexBytes": 196608
+          }
+        ],
+        "totalDataBytes": 62046208,
+        "totalIndexBytes": 851968,
+        "totalRows": 9601
+      },
+      "finishedAt": "2026-11-05T15:24:16.421Z"
+    }
+  },
+  "verification": {
+    "unit": {
+      "passed": 239,
+      "files": 5
+    },
+    "native": {
+      "passed": 77,
+      "files": 4
+    },
+    "retained": {
+      "passed": 22,
+      "skipped": 98,
+      "fullLegacySuitePassed": false
+    },
+    "inlineMigration": {
+      "passed": 13
+    },
+    "priorStorageHistoricalMigration": {
+      "passed": 99
+    },
+    "currentTrackingConcurrencySubset": {
+      "passed": 3,
+      "skipped": 70,
+      "overlapsStorageSuite": true
+    },
+    "serverTypes": "passed",
+    "fullTestTypes": "passed",
+    "engineering": "passed",
+    "whitespace": "passed",
+    "advisoryDocumentation": "No semantic/path/link/metadata/script/stale findings; source fingerprint unregistered; no baseline amendment."
+  },
+  "evidence": [
+    {
+      "path": "artifacts/permission-foundation-benchmark-final-valid.json",
+      "bytes": 125778,
+      "sha256": "c3d410e7993339ba1c1b043e84f86051f5957e122ad81874947d8d2a85256e6c"
+    },
+    {
+      "path": "artifacts/permission-foundation-benchmark.cjs",
+      "bytes": 21186,
+      "sha256": "953c81988b1aecc5c97be35f0995d2fabefdbc4f933ae22020ec349e43cf65ba"
+    },
+    {
+      "path": "artifacts/permission-foundation-query-plan-consolidated.json",
+      "bytes": 1057298,
+      "sha256": "9a94bc2bf8c17814e7695b083aeaec5ebab4eb244e63c407402b06c55a38d590"
+    },
+    {
+      "path": "artifacts/permission-foundation-source-analysis.json",
+      "bytes": 459955,
+      "sha256": "b3cb5fc4f3e95f44bbfd7e069acd576e2a48562353819c729da31e30dc300c11"
+    },
+    {
+      "path": "artifacts/permission-foundation-source-prune-compare.json",
+      "bytes": 137783,
+      "sha256": "95b34ccfdd8dcab399b0f11baca8f18bdeeb37ab499a9f9560a96a1a06815513"
+    },
+    {
+      "path": "artifacts/permission-foundation-source-straight-compare.json",
+      "bytes": 733801,
+      "sha256": "b5dcd103442ff095dc5766a3e7db3e3fe4c17217febd1d52c5730c82ad50a809"
+    },
+    {
+      "path": "artifacts/permission-foundation-autocommit-probe.json",
+      "bytes": 27557,
+      "sha256": "50d4d6a8b2fee061590d3a1bd0bc3a7bfa8ef29fbb8e60b8015d7a715e8513b3"
+    },
+    {
+      "path": "artifacts/permission-foundation-autocommit-workload.json",
+      "bytes": 158527,
+      "sha256": "e7e551d981b6f84e625e9c8577bc22cf9622856aa9a4812fb4505e239b2e7340"
+    },
+    {
+      "path": "artifacts/permission-foundation-autocommit-workload.cjs",
+      "bytes": 7445,
+      "sha256": "0257a81a482e1192bca1a24a2b603a2bbff4d04442092da064b7c41524ea7ae3"
+    },
+    {
+      "path": "artifacts/permission-foundation-storage-footprint.json",
+      "bytes": 8920,
+      "sha256": "1208067286280d2ecf2e8018ea67106fdd49087e90d7a2a0604f96baffd57cc3"
+    },
+    {
+      "path": "artifacts/permission-foundation-final-unit.log",
+      "bytes": 230,
+      "sha256": "2722a08dfc6ec917050ac825ec7d69218facea9023797dcd687d056f26bc3685"
+    },
+    {
+      "path": "artifacts/permission-foundation-source-pruned-native.log",
+      "bytes": 431,
+      "sha256": "94443852def929d8b0a2e6b46bce8f2d603b658de58cab49dfb82e55b74049f2"
+    },
+    {
+      "path": "artifacts/permission-foundation-source-pruned-retained.log",
+      "bytes": 430,
+      "sha256": "769321a607901c1bc291afdaea83549b5e757c0bb5fa0ced5fa3b9cc419d4044"
+    },
+    {
+      "path": "artifacts/permission-foundation-inline-migration-final-reverse.log",
+      "bytes": 3977,
+      "sha256": "cb4898b1053b656b95af6218bf65ec33b9b1a140a984b98a1f9076592920d4e5"
+    },
+    {
+      "path": "artifacts/permission-foundation-storage-first.log",
+      "bytes": 21260,
+      "sha256": "025b04dcf00e13b53cee0314aa971d360d7e25455c562f011c022c0033cb9841"
+    },
+    {
+      "path": "artifacts/permission-foundation-storage-tracking-final.log",
+      "bytes": 14782,
+      "sha256": "5709c277e2fbcb26a074201a0607d80c2e15b635e69981f03937eaf027db1683"
+    },
+    {
+      "path": "artifacts/permission-foundation-final-server-types.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "artifacts/permission-foundation-final-test-types.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "artifacts/permission-foundation-final-development.log",
+      "bytes": 3461,
+      "sha256": "d977fdd23f3cb15e298bc22eaf433d132eea85232a2917f968f2ea4a8c61d28e"
+    },
+    {
+      "path": "artifacts/permission-foundation-storage-footprint-rebuilt.json",
+      "bytes": 37823,
+      "sha256": "d3e171b8da261f33f28c3be12861c8b9e3d9f795a5a3e888635224737dc3c26c"
+    },
+    {
+      "path": "artifacts/permission-foundation-storage-footprint-compacted.json",
+      "bytes": 39541,
+      "sha256": "036d2eb8e445a574f0694cbea3171252bb3e4958fd5204a895d05063f9825628"
+    },
+    {
+      "path": "artifacts/permission-foundation-storage-footprint-assessment.json",
+      "bytes": 2184,
+      "sha256": "96c07dbd87f7cb220c2301b1b6149b967ec371428475fcb454a62740f7e13ed4"
+    },
+    {
+      "path": "artifacts/permission-foundation-footprint-compacted.cjs",
+      "bytes": 9532,
+      "sha256": "20be07c62d16c60a5e5cbf23eea9972fc1cfa1864a5554ea449a261e0cc792fb"
+    },
+    {
+      "path": "artifacts/permission-foundation-cleanup.json",
+      "bytes": 533,
+      "sha256": "48b08870a9cc0cb23cb0cc00ca50d7bb8da9e511281bae370b09792e1787c88a"
+    }
+  ],
+  "methodology": {
+    "oracle": "Expected masks use independently constructed fixture facts through the production word resolver; this is a source-loading check, not an independent semantic engine. Separate detailed/word parity and direct expected-value tests cross-check semantics.",
+    "memory": "Logical cache weights are estimates. Warm cache was populated before the checker wave; its retained heap delta includes harness outcomes. Cold delta includes harness/driver/runtime warmup. No exact cache-only V8 heap measurement.",
+    "latency": "API settlement inclusive of R1 wait and database work; oracle validation runs only after the whole timed wave; all refusals counted."
+  },
+  "physicalStorageComparison": {
+    "assessment": {
+      "result": "Fully compacted inline canonical JSON plus compiled words uses more MariaDB-reported allocation on this fixture than the historical normalized layout.",
+      "inlineBytes": 26918912,
+      "normalizedBytes": 16809984,
+      "inlineLargerBytes": 10108928,
+      "inlinePercentLarger": 60.136452241715396,
+      "rows": {
+        "inline": 9601,
+        "normalized": 191002
+      },
+      "phases": {
+        "inline": {
+          "beforeRebuildBytes": 26918912,
+          "afterRebuildBytes": 26918912,
+          "dataFreeBytes": 0,
+          "tablesRebuilt": 3,
+          "exactDDL": true,
+          "exactRebuildRows": true
+        },
+        "normalized": {
+          "beforeRebuildBytes": 73334784,
+          "afterRebuildBytes": 16809984,
+          "dataFreeBytes": 0,
+          "tablesRebuilt": 6,
+          "exactDDL": true,
+          "exactRebuildRows": true
+        },
+        "restored": {
+          "beforeRebuildBytes": 25952256,
+          "afterRebuildBytes": 26918912,
+          "dataFreeBytes": 0,
+          "tablesRebuilt": 3,
+          "exactDDL": true,
+          "exactRebuildRows": true
+        }
+      },
+      "exactParentAndBusinessHashesPreserved": true,
+      "artifacts": {
+        "raw": "artifacts/permission-foundation-storage-footprint.json",
+        "parentsOnly": "artifacts/permission-foundation-storage-footprint-rebuilt.json",
+        "fullyCompacted": "artifacts/permission-foundation-storage-footprint-compacted.json"
+      },
+      "limits": [
+        "MariaDB DATA_LENGTH plus INDEX_LENGTH after ANALYZE, not filesystem-level allocation or a universal compression ratio.",
+        "One exact 5001-policy fixture with 181401 canonical cells; installed distributions were not inspected.",
+        "Normalized comparison uses the actual historical child schema including normal cell timestamp columns, not a proposed no-cell-tracking normalized redesign.",
+        "Schema round trips left higher reported allocation; COPY rebuild removed it. No page inspection or exact algorithm trace supports a claim about retained payload bytes or the migration chosen ADD/DROP algorithm.",
+        "Durations may overlap root CPU-only work and are not clean migration latency benchmarks.",
+        "Diagnostic rebuild is not a migration source change or installed maintenance/adoption instruction."
+      ],
+      "dbWindowReleased": true
+    },
+    "fullyCompacted": {
+      "rawObservation": "artifacts/permission-foundation-storage-footprint.json",
+      "parentRebuiltObservation": "artifacts/permission-foundation-storage-footprint-rebuilt.json",
+      "note": "Same guarded disposable fixture and actual production down/up. Each layout uses explicit ALGORITHM=COPY FORCE rebuilds of every policy table present, including all three historical child tables in the normalized phase, then ANALYZE TABLE. D1 intentionally retires per-cell history. MariaDB-reported data/index allocation is not physical filesystem space or a general compression ratio.",
+      "timingLimit": "Root CPU-only checks may overlap. Durations are operational diagnostic observations, not clean migration or query latency benchmarks.",
+      "startedAt": "2026-11-05T15:45:28.103Z",
+      "identity": {
+        "db": "surveyor_permission_foundation_test_20261105",
+        "account": "permissionfoundation20261105@%",
+        "version": "10.11.14-MariaDB-ubu2204"
+      },
+      "before": {
+        "permission_personal_policies": {
+          "rows": 1001,
+          "sha256": "76516c91e74ef97b48c2f63147379aa67f65b1725001be7613cf9f74000365e2"
+        },
+        "permission_audience_policies": {
+          "rows": 1000,
+          "sha256": "29702728680476e4a27602d128763903673684838c08a4cd461794bba37fb4a2"
+        },
+        "permission_groups": {
+          "rows": 3000,
+          "sha256": "202d2e720645d92f381c2fb9f298b26f5e30545ad1757d2d3b70c35afa34a591"
+        },
+        "profiles": {
+          "rows": 64,
+          "sha256": "f8c9c096b12080ed04f69c1400aa613dc322475c1aaf6a467286719e428ae417"
+        },
+        "users": {
+          "rows": 64,
+          "sha256": "a454c4b85f097f4ed55046343bc28a43e1539c05b18f66882387ab9532695037"
+        },
+        "events": {
+          "rows": 200,
+          "sha256": "d9292c5e3c759e54bfc2f36650d4ec940eb656463134dee3c69138312c1dcf57"
+        },
+        "packing_lists": {
+          "rows": 201,
+          "sha256": "26ac2e58c13e87abd556ed61a9afe5b75297e168df8376fa023d19785c76d84a"
+        },
+        "drivers_lists": {
+          "rows": 200,
+          "sha256": "1101722784183258109005b8b2aa6494c4fc7b0b98cbd12441df0e78a413cb13"
+        },
+        "activity_plans": {
+          "rows": 200,
+          "sha256": "841e4a7d60847c3803919cf362248f89ccdbc846339196e7e98f304efed2dab9"
+        },
+        "surveys": {
+          "rows": 200,
+          "sha256": "67bfa3254a21c2019aad9a086d3afffa709244b384c569c05556bb3280efc885"
+        },
+        "event_registrations": {
+          "rows": 200,
+          "sha256": "f98b3fa4096d59de80499c519b9b0afbaff7031707152122e8775a81dfeb6a00"
+        },
+        "permission_group_members": {
+          "rows": 4000,
+          "sha256": "95e6274511abe96cd1ab00445d3fc249f74faf7969930b0c820814b1cc237784"
+        },
+        "permission_acceptances": {
+          "rows": 600,
+          "sha256": "7ea43b437a259d6ec45632f7ce608eec9beac7c48dfff121cac2cb51e579aa1f"
+        },
+        "permission_links": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "permission_link_pairs": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "entity_permissions": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "entity_admin_assignments": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        }
+      },
+      "inline": {
+        "beforeRebuild": {
+          "tables": [
+            {
+              "table": "permission_acceptances",
+              "rows": 600,
+              "dataBytes": 114688,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_audience_policies",
+              "rows": 1000,
+              "dataBytes": 14172160,
+              "indexBytes": 81920,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_groups",
+              "rows": 3000,
+              "dataBytes": 11026432,
+              "indexBytes": 229376,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_group_members",
+              "rows": 4000,
+              "dataBytes": 507904,
+              "indexBytes": 212992,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_links",
+              "rows": 0,
+              "dataBytes": 16384,
+              "indexBytes": 32768,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_link_pairs",
+              "rows": 0,
+              "dataBytes": 16384,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_personal_policies",
+              "rows": 1001,
+              "dataBytes": 360448,
+              "indexBytes": 147456,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            }
+          ],
+          "totalDataBytes": 26214400,
+          "totalIndexBytes": 704512,
+          "totalRows": 9601
+        },
+        "hashesBeforeRebuild": {
+          "permission_personal_policies": {
+            "rows": 1001,
+            "sha256": "76516c91e74ef97b48c2f63147379aa67f65b1725001be7613cf9f74000365e2"
+          },
+          "permission_audience_policies": {
+            "rows": 1000,
+            "sha256": "29702728680476e4a27602d128763903673684838c08a4cd461794bba37fb4a2"
+          },
+          "permission_groups": {
+            "rows": 3000,
+            "sha256": "202d2e720645d92f381c2fb9f298b26f5e30545ad1757d2d3b70c35afa34a591"
+          },
+          "profiles": {
+            "rows": 64,
+            "sha256": "f8c9c096b12080ed04f69c1400aa613dc322475c1aaf6a467286719e428ae417"
+          },
+          "users": {
+            "rows": 64,
+            "sha256": "a454c4b85f097f4ed55046343bc28a43e1539c05b18f66882387ab9532695037"
+          },
+          "events": {
+            "rows": 200,
+            "sha256": "d9292c5e3c759e54bfc2f36650d4ec940eb656463134dee3c69138312c1dcf57"
+          },
+          "packing_lists": {
+            "rows": 201,
+            "sha256": "26ac2e58c13e87abd556ed61a9afe5b75297e168df8376fa023d19785c76d84a"
+          },
+          "drivers_lists": {
+            "rows": 200,
+            "sha256": "1101722784183258109005b8b2aa6494c4fc7b0b98cbd12441df0e78a413cb13"
+          },
+          "activity_plans": {
+            "rows": 200,
+            "sha256": "841e4a7d60847c3803919cf362248f89ccdbc846339196e7e98f304efed2dab9"
+          },
+          "surveys": {
+            "rows": 200,
+            "sha256": "67bfa3254a21c2019aad9a086d3afffa709244b384c569c05556bb3280efc885"
+          },
+          "event_registrations": {
+            "rows": 200,
+            "sha256": "f98b3fa4096d59de80499c519b9b0afbaff7031707152122e8775a81dfeb6a00"
+          },
+          "permission_group_members": {
+            "rows": 4000,
+            "sha256": "95e6274511abe96cd1ab00445d3fc249f74faf7969930b0c820814b1cc237784"
+          },
+          "permission_acceptances": {
+            "rows": 600,
+            "sha256": "7ea43b437a259d6ec45632f7ce608eec9beac7c48dfff121cac2cb51e579aa1f"
+          },
+          "permission_links": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "permission_link_pairs": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "entity_permissions": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "entity_admin_assignments": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          }
+        },
+        "rebuilds": [
+          {
+            "table": "permission_personal_policies",
+            "statement": "ALTER TABLE `permission_personal_policies` FORCE, ALGORITHM=COPY",
+            "durationMs": 217.89660000000003,
+            "exactDefinitionPreserved": true
+          },
+          {
+            "table": "permission_audience_policies",
+            "statement": "ALTER TABLE `permission_audience_policies` FORCE, ALGORITHM=COPY",
+            "durationMs": 359.3824000000004,
+            "exactDefinitionPreserved": true
+          },
+          {
+            "table": "permission_groups",
+            "statement": "ALTER TABLE `permission_groups` FORCE, ALGORITHM=COPY",
+            "durationMs": 401.2501999999995,
+            "exactDefinitionPreserved": true
+          }
+        ],
+        "hashesAfterRebuild": {
+          "permission_personal_policies": {
+            "rows": 1001,
+            "sha256": "76516c91e74ef97b48c2f63147379aa67f65b1725001be7613cf9f74000365e2"
+          },
+          "permission_audience_policies": {
+            "rows": 1000,
+            "sha256": "29702728680476e4a27602d128763903673684838c08a4cd461794bba37fb4a2"
+          },
+          "permission_groups": {
+            "rows": 3000,
+            "sha256": "202d2e720645d92f381c2fb9f298b26f5e30545ad1757d2d3b70c35afa34a591"
+          },
+          "profiles": {
+            "rows": 64,
+            "sha256": "f8c9c096b12080ed04f69c1400aa613dc322475c1aaf6a467286719e428ae417"
+          },
+          "users": {
+            "rows": 64,
+            "sha256": "a454c4b85f097f4ed55046343bc28a43e1539c05b18f66882387ab9532695037"
+          },
+          "events": {
+            "rows": 200,
+            "sha256": "d9292c5e3c759e54bfc2f36650d4ec940eb656463134dee3c69138312c1dcf57"
+          },
+          "packing_lists": {
+            "rows": 201,
+            "sha256": "26ac2e58c13e87abd556ed61a9afe5b75297e168df8376fa023d19785c76d84a"
+          },
+          "drivers_lists": {
+            "rows": 200,
+            "sha256": "1101722784183258109005b8b2aa6494c4fc7b0b98cbd12441df0e78a413cb13"
+          },
+          "activity_plans": {
+            "rows": 200,
+            "sha256": "841e4a7d60847c3803919cf362248f89ccdbc846339196e7e98f304efed2dab9"
+          },
+          "surveys": {
+            "rows": 200,
+            "sha256": "67bfa3254a21c2019aad9a086d3afffa709244b384c569c05556bb3280efc885"
+          },
+          "event_registrations": {
+            "rows": 200,
+            "sha256": "f98b3fa4096d59de80499c519b9b0afbaff7031707152122e8775a81dfeb6a00"
+          },
+          "permission_group_members": {
+            "rows": 4000,
+            "sha256": "95e6274511abe96cd1ab00445d3fc249f74faf7969930b0c820814b1cc237784"
+          },
+          "permission_acceptances": {
+            "rows": 600,
+            "sha256": "7ea43b437a259d6ec45632f7ce608eec9beac7c48dfff121cac2cb51e579aa1f"
+          },
+          "permission_links": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "permission_link_pairs": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "entity_permissions": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "entity_admin_assignments": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          }
+        },
+        "exactRowsPreservedByRebuild": true,
+        "afterRebuild": {
+          "tables": [
+            {
+              "table": "permission_acceptances",
+              "rows": 600,
+              "dataBytes": 114688,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_audience_policies",
+              "rows": 1000,
+              "dataBytes": 14172160,
+              "indexBytes": 81920,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_groups",
+              "rows": 3000,
+              "dataBytes": 11026432,
+              "indexBytes": 229376,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_group_members",
+              "rows": 4000,
+              "dataBytes": 507904,
+              "indexBytes": 212992,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_links",
+              "rows": 0,
+              "dataBytes": 16384,
+              "indexBytes": 32768,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_link_pairs",
+              "rows": 0,
+              "dataBytes": 16384,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_personal_policies",
+              "rows": 1001,
+              "dataBytes": 360448,
+              "indexBytes": 147456,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            }
+          ],
+          "totalDataBytes": 26214400,
+          "totalIndexBytes": 704512,
+          "totalRows": 9601
+        }
+      },
+      "reverseMs": 31075.9439,
+      "normalized": {
+        "beforeRebuild": {
+          "tables": [
+            {
+              "table": "permission_acceptances",
+              "rows": 600,
+              "dataBytes": 114688,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_audience_decisions",
+              "rows": 94400,
+              "dataBytes": 26820608,
+              "indexBytes": 0,
+              "dataFreeBytes": 7340032,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_audience_policies",
+              "rows": 1000,
+              "dataBytes": 14172160,
+              "indexBytes": 81920,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_groups",
+              "rows": 3000,
+              "dataBytes": 11026432,
+              "indexBytes": 229376,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_group_decisions",
+              "rows": 86000,
+              "dataBytes": 19480576,
+              "indexBytes": 0,
+              "dataFreeBytes": 4194304,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_group_members",
+              "rows": 4000,
+              "dataBytes": 507904,
+              "indexBytes": 212992,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_links",
+              "rows": 0,
+              "dataBytes": 16384,
+              "indexBytes": 32768,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_link_pairs",
+              "rows": 0,
+              "dataBytes": 16384,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_personal_decisions",
+              "rows": 1001,
+              "dataBytes": 98304,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_personal_policies",
+              "rows": 1001,
+              "dataBytes": 376832,
+              "indexBytes": 147456,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            }
+          ],
+          "totalDataBytes": 72630272,
+          "totalIndexBytes": 704512,
+          "totalRows": 191002
+        },
+        "hashesBeforeRebuild": {
+          "permission_personal_policies": {
+            "rows": 1001,
+            "sha256": "04f81d6a720743e19d1f0f14c5a63253a8826ee3b0b427466690c8ba9daacd09"
+          },
+          "permission_audience_policies": {
+            "rows": 1000,
+            "sha256": "2991a4884379d18ac22d4a3e046bf6b04dbdecd20db4a2fdcaffe5b1b4903fbc"
+          },
+          "permission_groups": {
+            "rows": 3000,
+            "sha256": "89fd41ec08084164109d305a6300917441163df8033794023441708fde27efd0"
+          },
+          "permission_personal_decisions": {
+            "rows": 1001,
+            "sha256": "ba3ab83f8e7c3a1d5fe318812b14a61164f1974f16b73021fc596bad20f08d0e"
+          },
+          "permission_audience_decisions": {
+            "rows": 94400,
+            "sha256": "68a69d3ae5e0a93cc2464943f0dbaf37a46a924bf760eb45df7c0d2aa09fdb77"
+          },
+          "permission_group_decisions": {
+            "rows": 86000,
+            "sha256": "0820b4b3b673691df7875a4a83e6758b95d5f326bc468e2e65fe4fe6b8ec54eb"
+          },
+          "profiles": {
+            "rows": 64,
+            "sha256": "f8c9c096b12080ed04f69c1400aa613dc322475c1aaf6a467286719e428ae417"
+          },
+          "users": {
+            "rows": 64,
+            "sha256": "a454c4b85f097f4ed55046343bc28a43e1539c05b18f66882387ab9532695037"
+          },
+          "events": {
+            "rows": 200,
+            "sha256": "d9292c5e3c759e54bfc2f36650d4ec940eb656463134dee3c69138312c1dcf57"
+          },
+          "packing_lists": {
+            "rows": 201,
+            "sha256": "26ac2e58c13e87abd556ed61a9afe5b75297e168df8376fa023d19785c76d84a"
+          },
+          "drivers_lists": {
+            "rows": 200,
+            "sha256": "1101722784183258109005b8b2aa6494c4fc7b0b98cbd12441df0e78a413cb13"
+          },
+          "activity_plans": {
+            "rows": 200,
+            "sha256": "841e4a7d60847c3803919cf362248f89ccdbc846339196e7e98f304efed2dab9"
+          },
+          "surveys": {
+            "rows": 200,
+            "sha256": "67bfa3254a21c2019aad9a086d3afffa709244b384c569c05556bb3280efc885"
+          },
+          "event_registrations": {
+            "rows": 200,
+            "sha256": "f98b3fa4096d59de80499c519b9b0afbaff7031707152122e8775a81dfeb6a00"
+          },
+          "permission_group_members": {
+            "rows": 4000,
+            "sha256": "95e6274511abe96cd1ab00445d3fc249f74faf7969930b0c820814b1cc237784"
+          },
+          "permission_acceptances": {
+            "rows": 600,
+            "sha256": "7ea43b437a259d6ec45632f7ce608eec9beac7c48dfff121cac2cb51e579aa1f"
+          },
+          "permission_links": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "permission_link_pairs": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "entity_permissions": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "entity_admin_assignments": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          }
+        },
+        "rebuilds": [
+          {
+            "table": "permission_personal_policies",
+            "statement": "ALTER TABLE `permission_personal_policies` FORCE, ALGORITHM=COPY",
+            "durationMs": 118.60989999999583,
+            "exactDefinitionPreserved": true
+          },
+          {
+            "table": "permission_audience_policies",
+            "statement": "ALTER TABLE `permission_audience_policies` FORCE, ALGORITHM=COPY",
+            "durationMs": 143.76049999999668,
+            "exactDefinitionPreserved": true
+          },
+          {
+            "table": "permission_groups",
+            "statement": "ALTER TABLE `permission_groups` FORCE, ALGORITHM=COPY",
+            "durationMs": 262.4864000000016,
+            "exactDefinitionPreserved": true
+          },
+          {
+            "table": "permission_personal_decisions",
+            "statement": "ALTER TABLE `permission_personal_decisions` FORCE, ALGORITHM=COPY",
+            "durationMs": 58.35689999999886,
+            "exactDefinitionPreserved": true
+          },
+          {
+            "table": "permission_audience_decisions",
+            "statement": "ALTER TABLE `permission_audience_decisions` FORCE, ALGORITHM=COPY",
+            "durationMs": 576.1836000000039,
+            "exactDefinitionPreserved": true
+          },
+          {
+            "table": "permission_group_decisions",
+            "statement": "ALTER TABLE `permission_group_decisions` FORCE, ALGORITHM=COPY",
+            "durationMs": 434.54269999999815,
+            "exactDefinitionPreserved": true
+          }
+        ],
+        "hashesAfterRebuild": {
+          "permission_personal_policies": {
+            "rows": 1001,
+            "sha256": "04f81d6a720743e19d1f0f14c5a63253a8826ee3b0b427466690c8ba9daacd09"
+          },
+          "permission_audience_policies": {
+            "rows": 1000,
+            "sha256": "2991a4884379d18ac22d4a3e046bf6b04dbdecd20db4a2fdcaffe5b1b4903fbc"
+          },
+          "permission_groups": {
+            "rows": 3000,
+            "sha256": "89fd41ec08084164109d305a6300917441163df8033794023441708fde27efd0"
+          },
+          "permission_personal_decisions": {
+            "rows": 1001,
+            "sha256": "ba3ab83f8e7c3a1d5fe318812b14a61164f1974f16b73021fc596bad20f08d0e"
+          },
+          "permission_audience_decisions": {
+            "rows": 94400,
+            "sha256": "68a69d3ae5e0a93cc2464943f0dbaf37a46a924bf760eb45df7c0d2aa09fdb77"
+          },
+          "permission_group_decisions": {
+            "rows": 86000,
+            "sha256": "0820b4b3b673691df7875a4a83e6758b95d5f326bc468e2e65fe4fe6b8ec54eb"
+          },
+          "profiles": {
+            "rows": 64,
+            "sha256": "f8c9c096b12080ed04f69c1400aa613dc322475c1aaf6a467286719e428ae417"
+          },
+          "users": {
+            "rows": 64,
+            "sha256": "a454c4b85f097f4ed55046343bc28a43e1539c05b18f66882387ab9532695037"
+          },
+          "events": {
+            "rows": 200,
+            "sha256": "d9292c5e3c759e54bfc2f36650d4ec940eb656463134dee3c69138312c1dcf57"
+          },
+          "packing_lists": {
+            "rows": 201,
+            "sha256": "26ac2e58c13e87abd556ed61a9afe5b75297e168df8376fa023d19785c76d84a"
+          },
+          "drivers_lists": {
+            "rows": 200,
+            "sha256": "1101722784183258109005b8b2aa6494c4fc7b0b98cbd12441df0e78a413cb13"
+          },
+          "activity_plans": {
+            "rows": 200,
+            "sha256": "841e4a7d60847c3803919cf362248f89ccdbc846339196e7e98f304efed2dab9"
+          },
+          "surveys": {
+            "rows": 200,
+            "sha256": "67bfa3254a21c2019aad9a086d3afffa709244b384c569c05556bb3280efc885"
+          },
+          "event_registrations": {
+            "rows": 200,
+            "sha256": "f98b3fa4096d59de80499c519b9b0afbaff7031707152122e8775a81dfeb6a00"
+          },
+          "permission_group_members": {
+            "rows": 4000,
+            "sha256": "95e6274511abe96cd1ab00445d3fc249f74faf7969930b0c820814b1cc237784"
+          },
+          "permission_acceptances": {
+            "rows": 600,
+            "sha256": "7ea43b437a259d6ec45632f7ce608eec9beac7c48dfff121cac2cb51e579aa1f"
+          },
+          "permission_links": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "permission_link_pairs": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "entity_permissions": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "entity_admin_assignments": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          }
+        },
+        "exactRowsPreservedByRebuild": true,
+        "afterRebuild": {
+          "tables": [
+            {
+              "table": "permission_acceptances",
+              "rows": 600,
+              "dataBytes": 114688,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_audience_decisions",
+              "rows": 94400,
+              "dataBytes": 6832128,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_audience_policies",
+              "rows": 1000,
+              "dataBytes": 114688,
+              "indexBytes": 81920,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_groups",
+              "rows": 3000,
+              "dataBytes": 376832,
+              "indexBytes": 229376,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_group_decisions",
+              "rows": 86000,
+              "dataBytes": 7913472,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_group_members",
+              "rows": 4000,
+              "dataBytes": 507904,
+              "indexBytes": 212992,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_links",
+              "rows": 0,
+              "dataBytes": 16384,
+              "indexBytes": 32768,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_link_pairs",
+              "rows": 0,
+              "dataBytes": 16384,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_personal_decisions",
+              "rows": 1001,
+              "dataBytes": 81920,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_personal_policies",
+              "rows": 1001,
+              "dataBytes": 131072,
+              "indexBytes": 147456,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            }
+          ],
+          "totalDataBytes": 16105472,
+          "totalIndexBytes": 704512,
+          "totalRows": 191002
+        }
+      },
+      "forwardMs": 30863.14020000001,
+      "afterMigration": {
+        "permission_personal_policies": {
+          "rows": 1001,
+          "sha256": "76516c91e74ef97b48c2f63147379aa67f65b1725001be7613cf9f74000365e2"
+        },
+        "permission_audience_policies": {
+          "rows": 1000,
+          "sha256": "29702728680476e4a27602d128763903673684838c08a4cd461794bba37fb4a2"
+        },
+        "permission_groups": {
+          "rows": 3000,
+          "sha256": "202d2e720645d92f381c2fb9f298b26f5e30545ad1757d2d3b70c35afa34a591"
+        },
+        "profiles": {
+          "rows": 64,
+          "sha256": "f8c9c096b12080ed04f69c1400aa613dc322475c1aaf6a467286719e428ae417"
+        },
+        "users": {
+          "rows": 64,
+          "sha256": "a454c4b85f097f4ed55046343bc28a43e1539c05b18f66882387ab9532695037"
+        },
+        "events": {
+          "rows": 200,
+          "sha256": "d9292c5e3c759e54bfc2f36650d4ec940eb656463134dee3c69138312c1dcf57"
+        },
+        "packing_lists": {
+          "rows": 201,
+          "sha256": "26ac2e58c13e87abd556ed61a9afe5b75297e168df8376fa023d19785c76d84a"
+        },
+        "drivers_lists": {
+          "rows": 200,
+          "sha256": "1101722784183258109005b8b2aa6494c4fc7b0b98cbd12441df0e78a413cb13"
+        },
+        "activity_plans": {
+          "rows": 200,
+          "sha256": "841e4a7d60847c3803919cf362248f89ccdbc846339196e7e98f304efed2dab9"
+        },
+        "surveys": {
+          "rows": 200,
+          "sha256": "67bfa3254a21c2019aad9a086d3afffa709244b384c569c05556bb3280efc885"
+        },
+        "event_registrations": {
+          "rows": 200,
+          "sha256": "f98b3fa4096d59de80499c519b9b0afbaff7031707152122e8775a81dfeb6a00"
+        },
+        "permission_group_members": {
+          "rows": 4000,
+          "sha256": "95e6274511abe96cd1ab00445d3fc249f74faf7969930b0c820814b1cc237784"
+        },
+        "permission_acceptances": {
+          "rows": 600,
+          "sha256": "7ea43b437a259d6ec45632f7ce608eec9beac7c48dfff121cac2cb51e579aa1f"
+        },
+        "permission_links": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "permission_link_pairs": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "entity_permissions": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "entity_admin_assignments": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        }
+      },
+      "restored": {
+        "beforeRebuild": {
+          "tables": [
+            {
+              "table": "permission_acceptances",
+              "rows": 600,
+              "dataBytes": 114688,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_audience_policies",
+              "rows": 1000,
+              "dataBytes": 13123584,
+              "indexBytes": 81920,
+              "dataFreeBytes": 4194304,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_groups",
+              "rows": 3000,
+              "dataBytes": 11026432,
+              "indexBytes": 229376,
+              "dataFreeBytes": 4194304,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_group_members",
+              "rows": 4000,
+              "dataBytes": 507904,
+              "indexBytes": 212992,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_links",
+              "rows": 0,
+              "dataBytes": 16384,
+              "indexBytes": 32768,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_link_pairs",
+              "rows": 0,
+              "dataBytes": 16384,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_personal_policies",
+              "rows": 1001,
+              "dataBytes": 442368,
+              "indexBytes": 147456,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            }
+          ],
+          "totalDataBytes": 25247744,
+          "totalIndexBytes": 704512,
+          "totalRows": 9601
+        },
+        "hashesBeforeRebuild": {
+          "permission_personal_policies": {
+            "rows": 1001,
+            "sha256": "76516c91e74ef97b48c2f63147379aa67f65b1725001be7613cf9f74000365e2"
+          },
+          "permission_audience_policies": {
+            "rows": 1000,
+            "sha256": "29702728680476e4a27602d128763903673684838c08a4cd461794bba37fb4a2"
+          },
+          "permission_groups": {
+            "rows": 3000,
+            "sha256": "202d2e720645d92f381c2fb9f298b26f5e30545ad1757d2d3b70c35afa34a591"
+          },
+          "profiles": {
+            "rows": 64,
+            "sha256": "f8c9c096b12080ed04f69c1400aa613dc322475c1aaf6a467286719e428ae417"
+          },
+          "users": {
+            "rows": 64,
+            "sha256": "a454c4b85f097f4ed55046343bc28a43e1539c05b18f66882387ab9532695037"
+          },
+          "events": {
+            "rows": 200,
+            "sha256": "d9292c5e3c759e54bfc2f36650d4ec940eb656463134dee3c69138312c1dcf57"
+          },
+          "packing_lists": {
+            "rows": 201,
+            "sha256": "26ac2e58c13e87abd556ed61a9afe5b75297e168df8376fa023d19785c76d84a"
+          },
+          "drivers_lists": {
+            "rows": 200,
+            "sha256": "1101722784183258109005b8b2aa6494c4fc7b0b98cbd12441df0e78a413cb13"
+          },
+          "activity_plans": {
+            "rows": 200,
+            "sha256": "841e4a7d60847c3803919cf362248f89ccdbc846339196e7e98f304efed2dab9"
+          },
+          "surveys": {
+            "rows": 200,
+            "sha256": "67bfa3254a21c2019aad9a086d3afffa709244b384c569c05556bb3280efc885"
+          },
+          "event_registrations": {
+            "rows": 200,
+            "sha256": "f98b3fa4096d59de80499c519b9b0afbaff7031707152122e8775a81dfeb6a00"
+          },
+          "permission_group_members": {
+            "rows": 4000,
+            "sha256": "95e6274511abe96cd1ab00445d3fc249f74faf7969930b0c820814b1cc237784"
+          },
+          "permission_acceptances": {
+            "rows": 600,
+            "sha256": "7ea43b437a259d6ec45632f7ce608eec9beac7c48dfff121cac2cb51e579aa1f"
+          },
+          "permission_links": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "permission_link_pairs": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "entity_permissions": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "entity_admin_assignments": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          }
+        },
+        "rebuilds": [
+          {
+            "table": "permission_personal_policies",
+            "statement": "ALTER TABLE `permission_personal_policies` FORCE, ALGORITHM=COPY",
+            "durationMs": 176.60490000000573,
+            "exactDefinitionPreserved": true
+          },
+          {
+            "table": "permission_audience_policies",
+            "statement": "ALTER TABLE `permission_audience_policies` FORCE, ALGORITHM=COPY",
+            "durationMs": 360.087400000004,
+            "exactDefinitionPreserved": true
+          },
+          {
+            "table": "permission_groups",
+            "statement": "ALTER TABLE `permission_groups` FORCE, ALGORITHM=COPY",
+            "durationMs": 437.76230000000214,
+            "exactDefinitionPreserved": true
+          }
+        ],
+        "hashesAfterRebuild": {
+          "permission_personal_policies": {
+            "rows": 1001,
+            "sha256": "76516c91e74ef97b48c2f63147379aa67f65b1725001be7613cf9f74000365e2"
+          },
+          "permission_audience_policies": {
+            "rows": 1000,
+            "sha256": "29702728680476e4a27602d128763903673684838c08a4cd461794bba37fb4a2"
+          },
+          "permission_groups": {
+            "rows": 3000,
+            "sha256": "202d2e720645d92f381c2fb9f298b26f5e30545ad1757d2d3b70c35afa34a591"
+          },
+          "profiles": {
+            "rows": 64,
+            "sha256": "f8c9c096b12080ed04f69c1400aa613dc322475c1aaf6a467286719e428ae417"
+          },
+          "users": {
+            "rows": 64,
+            "sha256": "a454c4b85f097f4ed55046343bc28a43e1539c05b18f66882387ab9532695037"
+          },
+          "events": {
+            "rows": 200,
+            "sha256": "d9292c5e3c759e54bfc2f36650d4ec940eb656463134dee3c69138312c1dcf57"
+          },
+          "packing_lists": {
+            "rows": 201,
+            "sha256": "26ac2e58c13e87abd556ed61a9afe5b75297e168df8376fa023d19785c76d84a"
+          },
+          "drivers_lists": {
+            "rows": 200,
+            "sha256": "1101722784183258109005b8b2aa6494c4fc7b0b98cbd12441df0e78a413cb13"
+          },
+          "activity_plans": {
+            "rows": 200,
+            "sha256": "841e4a7d60847c3803919cf362248f89ccdbc846339196e7e98f304efed2dab9"
+          },
+          "surveys": {
+            "rows": 200,
+            "sha256": "67bfa3254a21c2019aad9a086d3afffa709244b384c569c05556bb3280efc885"
+          },
+          "event_registrations": {
+            "rows": 200,
+            "sha256": "f98b3fa4096d59de80499c519b9b0afbaff7031707152122e8775a81dfeb6a00"
+          },
+          "permission_group_members": {
+            "rows": 4000,
+            "sha256": "95e6274511abe96cd1ab00445d3fc249f74faf7969930b0c820814b1cc237784"
+          },
+          "permission_acceptances": {
+            "rows": 600,
+            "sha256": "7ea43b437a259d6ec45632f7ce608eec9beac7c48dfff121cac2cb51e579aa1f"
+          },
+          "permission_links": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "permission_link_pairs": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "entity_permissions": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          "entity_admin_assignments": {
+            "rows": 0,
+            "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          }
+        },
+        "exactRowsPreservedByRebuild": true,
+        "afterRebuild": {
+          "tables": [
+            {
+              "table": "permission_acceptances",
+              "rows": 600,
+              "dataBytes": 114688,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_audience_policies",
+              "rows": 1000,
+              "dataBytes": 14172160,
+              "indexBytes": 81920,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_groups",
+              "rows": 3000,
+              "dataBytes": 11026432,
+              "indexBytes": 229376,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_group_members",
+              "rows": 4000,
+              "dataBytes": 507904,
+              "indexBytes": 212992,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_links",
+              "rows": 0,
+              "dataBytes": 16384,
+              "indexBytes": 32768,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_link_pairs",
+              "rows": 0,
+              "dataBytes": 16384,
+              "indexBytes": 0,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            },
+            {
+              "table": "permission_personal_policies",
+              "rows": 1001,
+              "dataBytes": 360448,
+              "indexBytes": 147456,
+              "dataFreeBytes": 0,
+              "rowFormat": "Dynamic",
+              "createOptions": ""
+            }
+          ],
+          "totalDataBytes": 26214400,
+          "totalIndexBytes": 704512,
+          "totalRows": 9601
+        }
+      },
+      "after": {
+        "permission_personal_policies": {
+          "rows": 1001,
+          "sha256": "76516c91e74ef97b48c2f63147379aa67f65b1725001be7613cf9f74000365e2"
+        },
+        "permission_audience_policies": {
+          "rows": 1000,
+          "sha256": "29702728680476e4a27602d128763903673684838c08a4cd461794bba37fb4a2"
+        },
+        "permission_groups": {
+          "rows": 3000,
+          "sha256": "202d2e720645d92f381c2fb9f298b26f5e30545ad1757d2d3b70c35afa34a591"
+        },
+        "profiles": {
+          "rows": 64,
+          "sha256": "f8c9c096b12080ed04f69c1400aa613dc322475c1aaf6a467286719e428ae417"
+        },
+        "users": {
+          "rows": 64,
+          "sha256": "a454c4b85f097f4ed55046343bc28a43e1539c05b18f66882387ab9532695037"
+        },
+        "events": {
+          "rows": 200,
+          "sha256": "d9292c5e3c759e54bfc2f36650d4ec940eb656463134dee3c69138312c1dcf57"
+        },
+        "packing_lists": {
+          "rows": 201,
+          "sha256": "26ac2e58c13e87abd556ed61a9afe5b75297e168df8376fa023d19785c76d84a"
+        },
+        "drivers_lists": {
+          "rows": 200,
+          "sha256": "1101722784183258109005b8b2aa6494c4fc7b0b98cbd12441df0e78a413cb13"
+        },
+        "activity_plans": {
+          "rows": 200,
+          "sha256": "841e4a7d60847c3803919cf362248f89ccdbc846339196e7e98f304efed2dab9"
+        },
+        "surveys": {
+          "rows": 200,
+          "sha256": "67bfa3254a21c2019aad9a086d3afffa709244b384c569c05556bb3280efc885"
+        },
+        "event_registrations": {
+          "rows": 200,
+          "sha256": "f98b3fa4096d59de80499c519b9b0afbaff7031707152122e8775a81dfeb6a00"
+        },
+        "permission_group_members": {
+          "rows": 4000,
+          "sha256": "95e6274511abe96cd1ab00445d3fc249f74faf7969930b0c820814b1cc237784"
+        },
+        "permission_acceptances": {
+          "rows": 600,
+          "sha256": "7ea43b437a259d6ec45632f7ce608eec9beac7c48dfff121cac2cb51e579aa1f"
+        },
+        "permission_links": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "permission_link_pairs": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "entity_permissions": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "entity_admin_assignments": {
+          "rows": 0,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        }
+      },
+      "exactParentAndBusinessHashesPreserved": true,
+      "finishedAt": "2026-11-05T15:46:44.648Z"
+    },
+    "parentOnlyWarning": "Historical child allocation was not compacted; do not use as final fair comparison."
+  },
+  "cleanup": {
+    "finishedAt": "2026-11-05T15:50:09.2272117Z",
+    "verifiedContainerId": "25f97385d1630769531f67fee09d3d955fc6b30ba1c3dea67fd8c0107129444f",
+    "verifiedAnonymousVolume": "48cf5f05ab47028bf32a871c31433a453ddd6f2d4038153ed79b0c4d50165370",
+    "soleVolumeOwnerVerified": true,
+    "containerAbsent": true,
+    "volumeAbsent": true,
+    "exactTemporaryCredentialFileAbsent": true,
+    "scope": "Only the owned disposable permission foundation container, its solely owned anonymous volume and exact named temporary credential file."
+  },
+  "review": {
+    "independentReviewer": "architecture_review (nonauthor)",
+    "independentOutcome": "Bounded functional foundation accepted; no cold/collection/storage-efficiency or later activation acceptance.",
+    "rootOutcome": "Root reconciled exact source, authority, current tests, adverse results and corrected final wording.",
+    "finalAnswerWordingReviewed": true,
+    "remainingApprovalQuestions": []
+  }
+}

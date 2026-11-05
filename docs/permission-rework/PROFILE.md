@@ -4,9 +4,9 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-04
+last-verified: 2026-11-05
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: bounded corrections and fresh P0-P3 review evidence; original narrow authority and earlier failed acceptance retained
+verification-scope: approved D1/D2/G1 foundation with row-only tracking and inline policy records; concept-first gate and prior phase boundaries retained
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: authorized-next-phase-or-scope-change
 activation-scope: shared permission rework, permission conversion and migration planning, its inventories, decision preparation, implementation or cutover review
@@ -14,7 +14,43 @@ activation-scope: shared permission rework, permission conversion and migration 
 
 Apply this profile after both general policies. It owns temporary task context and confers no implementation approval.
 
-## Current authority: fix encountered findings and perform a fresh review — 2026-10-30
+## Current task: approved D1/D2/G1 foundation — 2026-11-05
+
+The maintainer approves D1 with no per-cell tracking, automatic SQL-row creation/update tracking and no redundant
+header overhead, plus D2 and G1. Follow the [exact approval amendment](AUTHORIZATION.md#operative-amendment-d1d2g1-approval-with-row-only-tracking--2026-11-05).
+Canonical JSON and compiled data belong directly on the existing personal/audience/Group policy rows, retaining
+their essential identity, relationships, attribution and empty-row lifetime; no separate one-to-one payload row
+or per-cell timestamp is needed. The [adapted concept](SURVEYOR_PERMISSION_CONCEPT.md) and handoff have now been
+returned and independently/root reconciled for this scope; no concept choice remains pending before implementation.
+Then implement the ordered P2/P3 foundation through existing owners and owned disposable verification. No later
+route/UI activation, installed conversion/cutover or deployment is included. Do not reask the approved choices.
+
+## Earlier task: concept handoff and implementation clearance — 2026-11-05
+
+The maintainer directs preparing the [concept adaptation handoff](CONCEPT_ADAPTATION_HANDOFF.md), deciding its
+new choices under the approval policy, then maintaining a concise [central implementation plan](IMPLEMENTATION_PLAN.md)
+with history separate. Present the plan for go-ahead clearance. Follow the exact
+[preparation amendment](AUTHORIZATION.md#operative-amendment-concept-handoff-and-clearance-preparation--2026-11-05).
+No runtime/schema implementation starts before the independent D1/D2 decisions, G1 clearance and reconciliation
+of the concept agent's returned amendments. The already directed ordinary TTL/no-invalidation design is not a
+new approval question. Existing R1/R7 and all later-phase activation boundaries retain their actual scope.
+
+Historical reviews are preserved under `history/`; they are lookup evidence, not part of the current plan.
+Current P3–P11 obligations remain at the phase-contract reference routed from that plan. Read history only when
+its exact evidence is needed; relocation does not retire live requirements or restore withdrawn acceptance.
+
+## Current authority: performance repair and approved R1 — 2026-11-04
+
+The maintainer now explicitly directs implementing the preceding performance plan and approves its R1 bounded
+permission-read admission. Follow the [exact scoped amendment](AUTHORIZATION.md#operative-amendment-performance-repair-and-r1-admission--2026-11-04).
+Correct CPU work, source reads/materialization and relational construction through the existing owners, preserve
+complete current-source and identity semantics, and obtain comparative measurements plus fresh nonauthor/root
+review. Keep the earlier bounded correctness evidence and newly observed performance defects distinct.
+P3 remains dormant. This instruction does not authorize schema/installed identity conversion, cached effective
+authority across writes, global admission, new lock protocols or later activation. Conditional UUID/caching/SQL
+investigations remain evidence gathering until a concrete changed boundary receives its own decision.
+
+## Earlier authority: fix encountered findings and perform a fresh review — 2026-10-30
 
 The latest explicit instruction authorizes fixing all encountered issues and then a fresh review answering the
 same saved questions. Apply the [bounded repair amendment](AUTHORIZATION.md#operative-amendment-correct-encountered-findings-and-review-again--2026-10-30)
@@ -26,7 +62,7 @@ that correction. Context warnings and actual reconciliation notes remain visible
 
 The five findings and related identity/scope defects have current correction, selected real-caller execution
 and fresh nonauthor/root review. Exact final wording and owned-fixture retirement are verified within those bounds.
-The [current review](IMPLEMENTATION_PLAN.md#current-correction-and-fresh-critical-review--2026-11-04) owns all eight
+The [recorded bounded review](history/IMPLEMENTATION_PLAN_2026_11_05.txt) owns all eight
 questions, actual source/check evidence and limits. Earlier intermediate results are not current completion evidence.
 Physical-key preparation preserves actual source/transaction stages; no new lock protocol is approved. Raw physical cursor
 progress and common-encoding logical comparison remain separate responsibilities. The existing OIDC caller adopts only
@@ -38,7 +74,7 @@ not revived. P3 remains dormant; current source and actual evidence must be reco
 
 The latest maintainer instruction requests a full, highly critical review against the handover and all development
 policies, and asks to save and answer eight non-exhaustive example questions. This is review/report scope. The
-[current maintenance review](IMPLEMENTATION_PLAN.md#subsequent-critical-reassessment--2026-10-30) owns the verbatim
+[recorded maintenance review](history/IMPLEMENTATION_PLAN_2026_11_05.txt) owns the verbatim
 criteria, five findings, evidence, answers and limits; the central defect register routes each unresolved item.
 Affected earlier P2 preservation/completion acceptance and P3 blanket completion/compliance acceptance are
 withdrawn. Do not carry those historical conclusions into continuation as current acceptance. Existing approved

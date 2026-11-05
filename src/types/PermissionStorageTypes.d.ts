@@ -1,4 +1,4 @@
-import type {PermissionExplicitValue, PermissionPair, PermissionPolicyTarget, PermissionResourceReference} from './PermissionPolicyTypes';
+import type {PermissionAudience, PermissionExplicitValue, PermissionPair, PermissionPolicyTarget, PermissionResourceReference} from './PermissionPolicyTypes';
 import type {EntityManager} from 'typeorm';
 import type {ArchiveTarget, LockedArchiveContext} from './ArchiveTypes';
 import type {ProfileReferenceFact} from './UserTypes';
@@ -30,6 +30,38 @@ export interface PermissionPolicyHandle {
 
 export interface PermissionStoredDecision extends PermissionPair {
     readonly value: PermissionExplicitValue;
+}
+
+/** Exact inline SQL projection; compiled-only readers deliberately omit the canonical JSON column. */
+export interface PermissionPolicyDataSourceRow {
+    readonly canonical?: unknown;
+    readonly layout: string | null;
+    readonly allow0: number | null;
+    readonly allow1: number | null;
+    readonly allow2: number | null;
+    readonly allow3: number | null;
+    readonly allow4: number | null;
+    readonly allow5: number | null;
+    readonly deny0: number | null;
+    readonly deny1: number | null;
+    readonly deny2: number | null;
+    readonly deny3: number | null;
+    readonly deny4: number | null;
+    readonly deny5: number | null;
+}
+
+/** Separate numeric policy namespaces retain each actual parent even when its canonical cell list is empty. */
+export interface PermissionPolicySourceRow extends PermissionResourceReference, PermissionPolicyDataSourceRow {
+    readonly id: number;
+    readonly profileId: string | null;
+    readonly audience: PermissionAudience | null;
+}
+
+/** Recipient-scoped Group/member headers, excluding repeated cells, rosters, names and tracking. */
+export interface PermissionGroupSourceRow extends PermissionResourceReference, PermissionPolicyDataSourceRow {
+    readonly groupId: string;
+    readonly memberProfileId: string;
+    readonly memberGroupId: string;
 }
 
 /** Raw persistence facts; the permission feature owns applicability, precedence and disclosure. */

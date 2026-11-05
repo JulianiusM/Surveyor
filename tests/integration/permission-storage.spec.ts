@@ -7,6 +7,7 @@ import * as eventController from '../../src/backend/controller/eventController';
 import * as packingController from '../../src/backend/controller/packingController';
 import * as surveyController from '../../src/backend/controller/surveyController';
 import {AddNormalizedPermissionStorage1793318400000} from '../../src/backend/migrations/1793318400000-AddNormalizedPermissionStorage';
+import {CompilePermissionPolicies1793836800000} from '../../src/backend/migrations/1793836800000-CompilePermissionPolicies';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migration-helper';
 import {NumericProfileBase} from '../../src/backend/modules/database/entities/abstract/Base';
@@ -18,11 +19,8 @@ import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey
 import {EntityPermissions} from '../../src/backend/modules/database/entities/permissions/EntityPermissions';
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
-import {PermissionPersonalDecision} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalDecision';
-import {PermissionAudienceDecision} from '../../src/backend/modules/database/entities/permissions/PermissionAudienceDecision';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
-import {PermissionGroupDecision} from '../../src/backend/modules/database/entities/permissions/PermissionGroupDecision';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {PermissionLink} from '../../src/backend/modules/database/entities/permissions/PermissionLink';
 import {PermissionLinkPair} from '../../src/backend/modules/database/entities/permissions/PermissionLinkPair';
@@ -31,6 +29,9 @@ import {Session} from '../../src/backend/modules/database/entities/session/Sessi
 import * as admin from '../../src/backend/modules/database/services/EntityAdminService';
 import * as lifecycle from '../../src/backend/modules/database/services/EntityLifecycleService';
 import * as storage from '../../src/backend/modules/database/services/PermissionStorageService';
+import * as policies from '../../src/backend/modules/permissions/policies';
+import {compilePermissionPolicy} from '../../src/backend/modules/permissions/compilation';
+import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
@@ -44,7 +45,7 @@ import {generateUniqueToken} from '../../src/backend/modules/lib/util';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import type {PermissionCell} from '../../src/types/PermissionDraftTypes';
 import type {PermissionPair, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionHeaderTarget} from '../../src/types/PermissionStorageTypes';
+import type {PermissionCellParent, PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
 import type {EntityType} from '../../src/types/UtilTypes';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
@@ -53,6 +54,24 @@ import {isProfileReferenceDiscoveryQuery, observeQuery, pauseAfterQuery, require
 const reading: PermissionPair = {capability: 'resource.read', responsibility: 'use'};
 const description: PermissionPair = {capability: 'description.read', responsibility: 'use'};
 const allowRead: PermissionCell = {...reading, value: 'allow'};
+
+/** Read the actual policy row; a removed parent has no surviving canonical cells. */
+async function policyCells(kind: PermissionCellParent['kind'], id: number | string | undefined, manager = AppDataSource.manager) {
+    if (id === undefined) throw new Error('The physical fixture requires an exact policy ID');
+    const entity = kind === 'personal' ? PermissionPersonalPolicy : kind === 'audience' ? PermissionAudiencePolicy : PermissionGroup;
+    const row = await manager.getRepository<PermissionPersonalPolicy | PermissionAudiencePolicy | PermissionGroup>(entity)
+        .findOneBy({id: id as never});
+    return row?.policyData?.canonical?.cells ?? [];
+}
+
+/** Deliberate physical fixtures write real canonical/compiled columns on the selected parent. */
+async function setPolicyCells(kind: PermissionCellParent['kind'], id: number | string, cells: readonly PermissionStoredDecision[]) {
+    const entity = kind === 'personal' ? PermissionPersonalPolicy : kind === 'audience' ? PermissionAudiencePolicy : PermissionGroup;
+    const repository = AppDataSource.getRepository<PermissionPersonalPolicy | PermissionAudiencePolicy | PermissionGroup>(entity);
+    const row = await repository.findOneByOrFail({id: id as never});
+    const type = ['activity', 'drivers', 'event', 'packing', 'survey'].includes(row.resourceType) ? row.resourceType : 'survey';
+    await repository.update(id as never, {policyData: inlinePolicyData(type, cells)});
+}
 
 /** Create real application roots, including a noninitial host, without inventing its business recipe. */
 async function createResource(type: EntityType = 'packing', suppliedOwner?: Profile, eventId?: string, id: string = randomUUID()) {
@@ -92,13 +111,13 @@ function personalPolicy(resource: PermissionResourceReference, profileId: string
 /** Populate every ordinary source family through production DBAL on the actual root transaction. */
 async function seedSources(resource: PermissionResourceReference, profileId: string) {
     return locked(resource, async manager => {
-        await admin.ensurePermissionPolicy(manager, resource, {kind: 'personal', profileId}, 42);
-        await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId}, [allowRead]);
-        await admin.ensurePermissionPolicy(manager, resource, {kind: 'audience', audience: 'profile'});
-        await admin.writePermissionDecisions(manager, resource, {kind: 'audience', audience: 'profile'}, [{...reading, value: 'deny'}]);
-        const group = await storage.createPermissionGroup(manager, resource, 'Resource helpers');
+        await policies.ensurePermissionPolicy(manager, resource, {kind: 'personal', profileId}, 42);
+        await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId}, [allowRead]);
+        await policies.ensurePermissionPolicy(manager, resource, {kind: 'audience', audience: 'profile'});
+        await policies.writePermissionDecisions(manager, resource, {kind: 'audience', audience: 'profile'}, [{...reading, value: 'deny'}]);
+        const group = await policies.createPermissionGroup(manager, resource, 'Resource helpers');
         await storage.replacePermissionGroupMembers(manager, resource, group.id, [profileId]);
-        await storage.writePermissionGroupDecisions(manager, resource, group.id, [allowRead]);
+        await policies.writePermissionGroupDecisions(manager, resource, group.id, [allowRead]);
         const link = await storage.createPermissionLink(manager, {resource, issuerProfileId: profileId, pairs: [reading]});
         return {group, link};
     }, [profileId]);
@@ -112,7 +131,7 @@ async function expectSourcesRemoved(resource: PermissionResourceReference, group
     expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(resource)).toBe(0);
     expect(await AppDataSource.getRepository(PermissionLink).countBy(resource)).toBe(0);
     expect(await AppDataSource.getRepository(PermissionGroupMember).countBy({groupId})).toBe(0);
-    expect(await AppDataSource.getRepository(PermissionGroupDecision).countBy({groupId})).toBe(0);
+    expect((await policyCells('group', groupId)).length).toBe(0);
     expect(await AppDataSource.getRepository(PermissionLinkPair).countBy({linkId})).toBe(0);
 }
 
@@ -121,7 +140,7 @@ async function seedPhysicalPermissionEvidence(resource: {resourceType: string; r
     const reference = {...resource, resourceType: resource.resourceType as EntityType};
     // Separate owners with the same physical reference expose destructive scope
     // expansion as well as discovery collapse; fixed selections must survive too.
-    const group = await AppDataSource.getRepository(PermissionGroup).save({...reference, name: `Physical evidence ${randomUUID()}`});
+    const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...reference, name: `Physical evidence ${randomUUID()}`});
     const link = await AppDataSource.getRepository(PermissionLink).save({...reference, token: generateUniqueToken(), issuerProfileId,
         remainingUses: 1, expiresAt: null, revoked: false});
     await AppDataSource.getRepository(PermissionLinkPair).insert({linkId: link.id, ...reading});
@@ -135,6 +154,7 @@ describe('normalized permission persistence', () => {
         await runner.connect();
         try {
             await new AddNormalizedPermissionStorage1793318400000().up(runner);
+            await new CompilePermissionPolicies1793836800000().up(runner);
         } finally {
             await runner.release();
         }
@@ -143,31 +163,37 @@ describe('normalized permission persistence', () => {
 
     it('preserves separate numeric policy namespaces, creator attribution and empty personal headers', async () => {
         const {owner, resource} = await createResource();
-        const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({id: 7001,
-            ...resource, profile: {id: owner.id}, createdBy: 42});
-        const audience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({id: 7001,
+        const originalTime = new Date('2020-01-01T00:00:00.000Z');
+        const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({policyData: inlinePolicyData('survey'), id: 7001,
+            ...resource, profile: {id: owner.id}, createdBy: 42, track: {createdAt: originalTime, updatedAt: originalTime}});
+        const audience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('survey'), id: 7001,
             ...resource, audience: 'profile'});
         const target: PermissionHeaderTarget = {kind: 'personal', profileId: owner.id};
         await locked(resource, async manager => {
-            expect(await admin.ensurePermissionPolicy(manager, resource, target)).toEqual({kind: 'personal', id: personal.id});
-            await admin.writePermissionDecisions(manager, resource, target, [allowRead,
+            expect(await policies.ensurePermissionPolicy(manager, resource, target)).toEqual({kind: 'personal', id: personal.id});
+            await policies.writePermissionDecisions(manager, resource, target, [allowRead,
                 {...reading, responsibility: 'share', value: 'deny'}, {...description, value: 'allow'}]);
-            await admin.writePermissionDecisions(manager, resource, {kind: 'audience', audience: 'profile'}, [{...reading, value: 'deny'}]);
-            await admin.writePermissionDecisions(manager, resource, target, [{...reading, value: 'inherit'}]);
+            await policies.writePermissionDecisions(manager, resource, {kind: 'audience', audience: 'profile'}, [{...reading, value: 'deny'}]);
+            await policies.writePermissionDecisions(manager, resource, target, [{...reading, value: 'inherit'}]);
         }, [owner.id]);
-        expect(await AppDataSource.getRepository(PermissionPersonalDecision).findBy({policyId: personal.id}))
+        expect(await policyCells('personal', personal.id))
             .toEqual(expect.arrayContaining([expect.objectContaining({responsibility: 'share', value: 'deny'}),
                 expect.objectContaining({capability: 'description.read', value: 'allow'})]));
-        expect(await AppDataSource.getRepository(PermissionPersonalDecision).countBy({policyId: personal.id})).toBe(2);
-        expect(await AppDataSource.getRepository(PermissionAudienceDecision).findOneByOrFail({policyId: audience.id}))
+        expect((await policyCells('personal', personal.id)).length).toBe(2);
+        for (const cell of await policyCells('personal', personal.id)) {
+            expect(Object.keys(cell).sort()).toEqual(['capability', 'responsibility', 'value']);
+        }
+        expect((await policyCells('audience', audience.id))[0])
             .toMatchObject({value: 'deny'});
-        await locked(resource, manager => admin.writePermissionDecisions(manager, resource, target, [
+        await locked(resource, manager => policies.writePermissionDecisions(manager, resource, target, [
             {...reading, responsibility: 'share', value: 'inherit'}, {...description, value: 'inherit'}]), [owner.id]);
-        expect(await AppDataSource.getRepository(PermissionPersonalDecision).countBy({policyId: personal.id})).toBe(0);
-        expect(await personalPolicy(resource, owner.id)).toMatchObject({id: personal.id, createdBy: 42});
+        expect((await policyCells('personal', personal.id)).length).toBe(0);
+        const emptyPersonal = await personalPolicy(resource, owner.id);
+        expect(emptyPersonal).toMatchObject({id: personal.id, createdBy: 42, track: {createdAt: originalTime}});
+        expect(emptyPersonal.track.updatedAt.getTime()).toBeGreaterThan(originalTime.getTime());
         await locked(resource, manager => admin.removePermissionPolicy(manager, resource, {kind: 'audience', audience: 'profile'}));
         expect(await personalPolicy(resource, owner.id)).toMatchObject({id: personal.id});
-        expect(await AppDataSource.getRepository(PermissionAudienceDecision).countBy({policyId: audience.id})).toBe(0);
+        expect((await policyCells('audience', audience.id)).length).toBe(0);
     });
 
     it('rejects missing/wrong subjects and missing roots instead of broadening storage predicates', async () => {
@@ -176,14 +202,14 @@ describe('normalized permission persistence', () => {
         const before = await admin.readPermissionAccess([resource]);
         for (const target of [{kind: 'personal'}, {kind: 'audience'}, {kind: 'group', groupId: randomUUID()},
             {kind: 'personal', profileId: ''}, {kind: 'audience', audience: 'unknown'}]) {
-            await expect(locked(resource, manager => admin.ensurePermissionPolicy(manager, resource, target as PermissionHeaderTarget)))
+            await expect(locked(resource, manager => policies.ensurePermissionPolicy(manager, resource, target as PermissionHeaderTarget)))
                 .rejects.toThrow();
             await expect(locked(resource, manager => admin.removePermissionPolicy(manager, resource, target as PermissionHeaderTarget)))
                 .rejects.toThrow();
         }
-        await expect(AppDataSource.transaction(manager => admin.ensurePermissionPolicy(manager,
+        await expect(AppDataSource.transaction(manager => policies.ensurePermissionPolicy(manager,
             {...resource, resourceId: randomUUID()}, {kind: 'personal', profileId: owner.id}))).rejects.toThrow();
-        await expect(admin.ensurePermissionPolicy(AppDataSource.manager, resource, {kind: 'personal', profileId: owner.id}))
+        await expect(policies.ensurePermissionPolicy(AppDataSource.manager, resource, {kind: 'personal', profileId: owner.id}))
             .rejects.toThrow('transaction');
         expect(await admin.readPermissionAccess([resource])).toEqual(before);
     });
@@ -192,13 +218,9 @@ describe('normalized permission persistence', () => {
         expect(PermissionPersonalPolicy.prototype instanceof NumericProfileBase).toBe(true);
         expect(PermissionAudiencePolicy.prototype instanceof NumericBase).toBe(true);
         for (const entity of [PermissionGroup, PermissionLink]) expect(entity.prototype instanceof UuidBase).toBe(true);
-        for (const entity of [PermissionPersonalDecision, PermissionAudienceDecision, PermissionGroupMember,
-            PermissionGroupDecision, PermissionAcceptance, PermissionLinkPair]) expect(entity.prototype instanceof TrackedBase).toBe(true);
+        for (const entity of [PermissionGroupMember, PermissionAcceptance, PermissionLinkPair]) expect(entity.prototype instanceof TrackedBase).toBe(true);
         const expectedKeys = new Map([
-            ['permission_personal_decisions', ['policy_id', 'capability', 'responsibility']],
-            ['permission_audience_decisions', ['policy_id', 'capability', 'responsibility']],
             ['permission_group_members', ['group_id', 'profile_id']],
-            ['permission_group_decisions', ['group_id', 'capability', 'responsibility']],
             ['permission_acceptances', ['resource_type', 'resource_id', 'capability', 'responsibility']],
             ['permission_link_pairs', ['link_id', 'capability', 'responsibility']],
         ]);
@@ -215,42 +237,59 @@ describe('normalized permission persistence', () => {
             }
             expect(await runner.hasTable('permission_associations')).toBe(false);
             expect(await runner.hasTable('permission_policies')).toBe(false);
+            for (const name of ['permission_personal_policies', 'permission_audience_policies', 'permission_groups']) {
+                const table = (await runner.getTable(name))!;
+                expect(table.findColumnByName('policy_json')).toBeDefined();
+                expect(table.findColumnByName('policy_layout')).toMatchObject({type: 'varchar', length: '64'});
+                for (const value of ['allow', 'deny']) for (let word = 0; word < 6; word++) {
+                    expect(table.findColumnByName(value + '_' + word)).toMatchObject({type: 'int', unsigned: true});
+                }
+            }
+            for (const name of ['permission_personal_decisions', 'permission_audience_decisions', 'permission_group_decisions']) {
+                expect(await runner.hasTable(name)).toBe(false);
+            }
         } finally {
             await runner.release();
         }
     });
 
-    it('enforces independent scalar uniqueness and keeps policy ID namespaces separate in MariaDB', async () => {
+    it('keeps SQL subject uniqueness and rejects duplicate or invalid canonical cells before persistence', async () => {
         const {owner, resource} = await createResource();
-        const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({...resource, profile: {id: owner.id}});
-        await expect(AppDataSource.getRepository(PermissionPersonalPolicy).insert({...resource, profile: {id: owner.id}})).rejects.toThrow();
-        await expect(AppDataSource.getRepository(PermissionPersonalPolicy).insert({...resource, profile: {id: randomUUID()}})).rejects.toThrow();
-        const audience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...resource, audience: 'profile'});
-        await expect(AppDataSource.getRepository(PermissionAudiencePolicy).insert({...resource, audience: 'profile'})).rejects.toThrow();
-        const identity = {policyId: personal.id, ...reading};
-        await AppDataSource.getRepository(PermissionPersonalDecision).insert({...identity, value: 'allow'});
-        await expect(AppDataSource.getRepository(PermissionPersonalDecision).insert({...identity, value: 'deny'})).rejects.toThrow();
-        await AppDataSource.getRepository(PermissionPersonalDecision).insert({...identity, responsibility: 'share', value: 'deny'});
-        await AppDataSource.getRepository(PermissionAudienceDecision).insert({policyId: audience.id, ...reading, value: 'deny'});
-        await expect(AppDataSource.getRepository(PermissionPersonalDecision).insert({...identity,
-            responsibility: 'owner' as never, value: 'allow'})).rejects.toThrow();
-        await expect(AppDataSource.getRepository(PermissionPersonalDecision).insert({...identity,
-            responsibility: 'appoint', value: 'inherit' as never})).rejects.toThrow();
-        expect(await AppDataSource.getRepository(PermissionPersonalDecision).countBy({policyId: personal.id})).toBe(2);
+        const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({policyData: inlinePolicyData('survey'),
+            ...resource, profile: {id: owner.id}});
+        await expect(AppDataSource.getRepository(PermissionPersonalPolicy).insert({policyData: inlinePolicyData('survey'),
+            ...resource, profile: {id: owner.id}})).rejects.toThrow();
+        await expect(AppDataSource.getRepository(PermissionPersonalPolicy).insert({policyData: inlinePolicyData('survey'),
+            ...resource, profile: {id: randomUUID()}})).rejects.toThrow();
+        const audience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('survey'),
+            ...resource, audience: 'profile'});
+        await expect(AppDataSource.getRepository(PermissionAudiencePolicy).insert({policyData: inlinePolicyData('survey'),
+            ...resource, audience: 'profile'})).rejects.toThrow();
+        const target = {kind: 'personal', profileId: owner.id} as const;
+        await locked(resource, manager => policies.writePermissionDecisions(manager, resource, target,
+            [allowRead, {...reading, responsibility: 'share', value: 'deny'}]), [owner.id]);
+        for (const cells of [[allowRead, {...reading, value: 'deny'}],
+            [{...reading, responsibility: 'owner', value: 'allow'}], [{...reading, value: 'unknown'}]]) {
+            await expect(locked(resource, manager => policies.writePermissionDecisions(manager, resource, target,
+                cells as PermissionCell[]), [owner.id])).rejects.toThrow();
+        }
+        await setPolicyCells('audience', audience.id, [{...reading, value: 'deny'}]);
+        expect((await policyCells('personal', personal.id)).length).toBe(2);
+        expect(await policyCells('audience', audience.id)).toEqual([{...reading, value: 'deny'}]);
     });
 
     it('serializes concurrent sparse writes through the existing source owner without losing independent cells', async () => {
         const {owner, resource} = await createResource();
         const target: PermissionHeaderTarget = {kind: 'personal', profileId: owner.id};
         const handles = await Promise.all(['use', 'share'].map(responsibility => locked(resource, async manager => {
-            const header = await admin.ensurePermissionPolicy(manager, resource, target, 42);
-            await admin.writePermissionDecisions(manager, resource, target, [{...reading,
+            const header = await policies.ensurePermissionPolicy(manager, resource, target, 42);
+            await policies.writePermissionDecisions(manager, resource, target, [{...reading,
                 responsibility: responsibility as 'use' | 'share', value: 'allow'}]);
             return header;
         }, [owner.id])));
         expect(handles[0]).toEqual(handles[1]);
         expect(await AppDataSource.getRepository(PermissionPersonalPolicy).countBy({...resource, profile: {id: owner.id}})).toBe(1);
-        expect(await AppDataSource.getRepository(PermissionPersonalDecision).findBy({policyId: handles[0]!.id}))
+        expect(await policyCells('personal', handles[0]!.id))
             .toEqual(expect.arrayContaining([expect.objectContaining({responsibility: 'use', value: 'allow'}),
                 expect.objectContaining({responsibility: 'share', value: 'allow'})]));
     });
@@ -276,7 +315,7 @@ describe('normalized permission persistence', () => {
             .toMatchObject({profileId: nextId});
         await AppDataSource.getRepository(Profile).delete(nextId);
         expect(await AppDataSource.getRepository(PermissionPersonalPolicy).findOneBy({id: header.id})).toBeNull();
-        expect(await AppDataSource.getRepository(PermissionPersonalDecision).countBy({policyId: header.id})).toBe(0);
+        expect((await policyCells('personal', header.id)).length).toBe(0);
         expect(await AppDataSource.getRepository(PermissionGroupMember).countBy({groupId: group.id})).toBe(0);
         expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).not.toBeNull();
         expect(await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: link.id}))
@@ -293,7 +332,7 @@ describe('normalized permission persistence', () => {
             const clock = manager.queryRunner!;
             try {
                 await clock.query('SET timestamp = 1700000000');
-                const group = await storage.createPermissionGroup(manager, resource, 'Tracked group');
+                const group = await policies.createPermissionGroup(manager, resource, 'Tracked group');
                 await storage.replacePermissionGroupMembers(manager, resource, group.id, [owner.id]);
                 await storage.replacePermissionAcceptedPairs(manager, resource, [reading]);
                 const beforeMember = await manager.getRepository(PermissionGroupMember).findOneByOrFail({groupId: group.id, profileId: owner.id});
@@ -389,7 +428,7 @@ describe('normalized permission persistence', () => {
         const link = await locked(resource, async manager => {
             const created = await storage.createPermissionLink(manager, {resource, issuerProfileId: issuer.id, pairs: [reading]});
             await storage.updatePermissionLinkMetadata(manager, resource, created.id, {remainingUses: null});
-            await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id}, [allowRead]);
+            await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id}, [allowRead]);
             return created;
         }, [owner.id]);
         await AppDataSource.getRepository(Profile).delete(issuer.id);
@@ -398,8 +437,8 @@ describe('normalized permission persistence', () => {
         expect(await locked(resource, manager => storage.decrementPermissionLink(manager, resource, link.id))).toBe(true);
         expect(await AppDataSource.getRepository(PermissionLinkPair).findBy({linkId: link.id})).toEqual([expect.objectContaining(reading)]);
         const header = await personalPolicy(resource, owner.id);
-        expect(await AppDataSource.getRepository(PermissionPersonalDecision).findOneByOrFail({policyId: header.id})).toMatchObject({value: 'allow'});
-        expect(AppDataSource.getMetadata(PermissionPersonalDecision).columns.map(column => column.databaseName))
+        expect((await policyCells('personal', header.id))[0]).toMatchObject({value: 'allow'});
+        expect(AppDataSource.getMetadata(PermissionPersonalPolicy).columns.map(column => column.databaseName))
             .toEqual(expect.not.arrayContaining(['link_id', 'issuer_profile_id', 'claim_id']));
     });
 
@@ -431,7 +470,7 @@ describe('normalized permission persistence', () => {
             await entered.promise;
             membership = locked(resource, async manager => {
                 await storage.replacePermissionGroupMembers(manager, resource, group.id, [owner.id, guest.profile.id]);
-                await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: recipient.id}, [allowRead]);
+                await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: recipient.id}, [allowRead]);
             }, [owner.id, guest.profile.id, recipient.id])
                 .finally(() => { settled = true; });
             // The receiver is a real second policy target of this same Save, so its owner
@@ -473,7 +512,7 @@ describe('normalized permission persistence', () => {
         })));
         const memberIds = [accountProfile.id, sibling.id, ...padding.map(profile => profile.id)].sort();
         const {resource} = await createResource();
-        const group = await locked(resource, manager => storage.createPermissionGroup(manager, resource, 'Default-lock composition'));
+        const group = await locked(resource, manager => policies.createPermissionGroup(manager, resource, 'Default-lock composition'));
         const held = pauseAfterQuery((query, parameters) => query.includes('FROM `profiles`') && query.includes('FOR UPDATE')
             && parameters?.includes(selectedId) === true);
         const ownerAttempt = Promise.withResolvers<void>();
@@ -552,9 +591,9 @@ describe('normalized permission persistence', () => {
         });
         const discovery = pauseAfterQuery(isProfileReferenceDiscoveryQuery, 2);
         const writes = Promise.all(roots.map(({resource}, index) => locked(resource, async manager => {
-            const group = await storage.createPermissionGroup(manager, resource, 'Reciprocal owner set');
+            const group = await policies.createPermissionGroup(manager, resource, 'Reciprocal owner set');
             await storage.replacePermissionGroupMembers(manager, resource, group.id, [...profileIds].reverse());
-            await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: accounts[index].id}, [allowRead]);
+            await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: accounts[index].id}, [allowRead]);
             return group;
         }, index === 0 ? profileIds : [...profileIds].reverse())));
         try {
@@ -586,7 +625,7 @@ describe('normalized permission persistence', () => {
             callbackEntered = true;
             await storage.renamePermissionGroup(manager, resource, group.id, 'Must never be persisted');
             await storage.replacePermissionGroupMembers(manager, resource, group.id, [guest.profile.id]);
-            await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: guest.profile.id}, [allowRead]);
+            await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: guest.profile.id}, [allowRead]);
             await storage.updatePermissionLinkMetadata(manager, resource, link.id, {remainingUses: 23});
         }, [owner.id, guest.profile.id]);
         try {
@@ -613,7 +652,7 @@ describe('normalized permission persistence', () => {
         await expect(locked(resource, async manager => {
             await storage.renamePermissionGroup(manager, resource, group.id, 'Rolled-back group name');
             await storage.replacePermissionGroupMembers(manager, resource, group.id, [proposed.id]);
-            await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: proposed.id}, [{...reading, value: 'deny'}]);
+            await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: proposed.id}, [{...reading, value: 'deny'}]);
             await storage.updatePermissionLinkMetadata(manager, resource, link.id, {remainingUses: 42});
             throw new Error('Reject whole permission Save');
         }, [owner.id, proposed.id])).rejects.toThrow('Reject whole permission Save');
@@ -646,7 +685,7 @@ describe('normalized permission persistence', () => {
             await admin.withLockedPermissionWrite(resource, [owner.id], async (manager, context) => {
                 callbackRunner = manager.queryRunner;
                 expect(context.profileReferences).toEqual([{id: owner.id, userId: owner.user!.id, guestId: null}]);
-                const group = await storage.createPermissionGroup(manager, resource, 'Session-owned admitted Save');
+                const group = await policies.createPermissionGroup(manager, resource, 'Session-owned admitted Save');
                 await storage.replacePermissionGroupMembers(manager, resource, group.id, [owner.id]);
             }, {session: {id: session.id, validate: stored => {
                 stages.push('admission');
@@ -660,7 +699,7 @@ describe('normalized permission persistence', () => {
         expect(runners).toEqual(new Set([callbackRunner]));
         const before = await admin.readPermissionAccess([resource]);
         await expect(admin.withLockedPermissionWrite(resource, [owner.id], async manager => {
-            await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id}, [allowRead]);
+            await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id}, [allowRead]);
         }, {session: {id: session.id, validate: () => { throw new Error('Stored admission changed'); }}})).rejects.toThrow('Stored admission changed');
         expect(await admin.readPermissionAccess([resource])).toEqual(before);
     });
@@ -670,13 +709,13 @@ describe('normalized permission persistence', () => {
         const second = await createResource();
         const {group} = await seedSources(second.resource, second.owner.id);
         const header = await personalPolicy(second.resource, second.owner.id);
-        const audience = await locked(second.resource, manager => admin.ensurePermissionPolicy(manager, second.resource,
+        const audience = await locked(second.resource, manager => policies.ensurePermissionPolicy(manager, second.resource,
             {kind: 'audience', audience: 'guest'}));
         const before = await admin.readPermissionAccess([first.resource, second.resource]);
         for (const parent of [{kind: 'personal' as const, id: header.id}, audience, {kind: 'group' as const, id: group.id}]) {
             await expect(locked(first.resource, async manager => {
-                await storage.createPermissionGroup(manager, first.resource, 'Must roll back before wrong-parent write');
-                await storage.writePermissionCells(manager, parent, [{...reading, value: 'deny'}]);
+                await policies.createPermissionGroup(manager, first.resource, 'Must roll back before wrong-parent write');
+                await storage.writePreparedPermissionPolicy(manager, parent, compilePermissionPolicy(first.resource.resourceType, [{...reading, value: 'deny'}]));
             }, [second.owner.id])).rejects.toThrow();
         }
         expect(await admin.readPermissionAccess([first.resource, second.resource])).toEqual(before);
@@ -712,7 +751,7 @@ describe('normalized permission persistence', () => {
         })).rejects.toThrow();
         let formerManager: EntityManager | undefined;
         await locked(resource, async manager => { formerManager = manager; }, [owner.id]);
-        await expect(admin.ensurePermissionPolicy(formerManager!, resource, {kind: 'personal', profileId: owner.id})).rejects.toThrow();
+        await expect(policies.ensurePermissionPolicy(formerManager!, resource, {kind: 'personal', profileId: owner.id})).rejects.toThrow();
         expect(await admin.readPermissionAccess([resource])).toEqual(before);
         expect(await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({id: group.id})).toMatchObject({name: group.name});
         expect(await AppDataSource.getRepository(PackingList).findOneByOrFail({id: resource.resourceId})).toMatchObject({title});
@@ -725,7 +764,7 @@ describe('normalized permission persistence', () => {
         const held = pauseAfterQuery((query, parameters) => query.includes('FROM `profiles`') && query.includes('LOCK IN SHARE MODE')
             && parameters?.includes(subject.id) === true, 2);
         const writes = Promise.all([first.resource, second.resource].map(resource => locked(resource,
-            manager => admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: subject.id}, [allowRead]), [subject.id])));
+            manager => policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: subject.id}, [allowRead]), [subject.id])));
         try {
             // Both real transactions retain their Profile S lock before either header
             // lookup. A joined FOR UPDATE would now create a reproducible S→X cycle.
@@ -798,7 +837,7 @@ describe('normalized permission persistence', () => {
         const save = admin.withLockedPermissionWrite(resource, [owner.id, source.id, recipient.id], async (manager, context) => {
             expect(context.profileReferences).toContainEqual({id: source.id, userId: recipient.user!.id, guestId: null});
             await storage.replacePermissionGroupMembers(manager, resource, group.id, [owner.id, source.id, recipient.id]);
-            await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: source.id}, [allowRead]);
+            await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: source.id}, [allowRead]);
         });
         try {
             await requireQueryAttempt(discovery.reached, save);
@@ -820,7 +859,7 @@ describe('normalized permission persistence', () => {
         expect(link.token).toMatch(/^[0-9a-f]{64}$/);
         expect(link).toMatchObject({remainingUses: 1, expiresAt: null, revoked: false});
         await expect(locked(resource, async manager => {
-            await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id}, [allowRead]);
+            await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id}, [allowRead]);
             expect(await storage.decrementPermissionLink(manager, resource, link.id)).toBe(true);
             throw new Error('Abort initiating operation');
         }, [owner.id])).rejects.toThrow('Abort initiating operation');
@@ -845,7 +884,7 @@ describe('normalized permission persistence', () => {
         await AppDataSource.getRepository(Profile).update(owner.id, {migrationToken: privateMigrationToken});
         await locked(resource, async manager => {
             await storage.replacePermissionGroupMembers(manager, resource, group.id, [owner.id, outsider.id]);
-            await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: outsider.id}, [{...reading, value: 'deny'}]);
+            await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: outsider.id}, [{...reading, value: 'deny'}]);
         }, [owner.id, outsider.id]);
         const [inputs] = await admin.readPermissionInputs([resource], owner.id);
         expect(inputs).toMatchObject({resource, exists: true, ownerProfileId: owner.id,
@@ -898,8 +937,8 @@ describe('normalized permission persistence', () => {
             await Promise.race([paused, readingInputs.then(() => { throw new Error('Reader did not reach the scheduling boundary'); })]);
             await locked(resource, async manager => {
                 await admin.removePermissionPolicy(manager, resource, {kind: 'personal', profileId: owner.id});
-                await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id}, [{...reading, value: 'deny'}]);
-                await storage.writePermissionGroupDecisions(manager, resource, group.id, [{...reading, value: 'deny'}]);
+                await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id}, [{...reading, value: 'deny'}]);
+                await policies.writePermissionGroupDecisions(manager, resource, group.id, [{...reading, value: 'deny'}]);
             }, [owner.id]);
             releaseReader();
             const [before] = await readingInputs;
@@ -925,15 +964,15 @@ describe('normalized permission persistence', () => {
         await supplied.startTransaction('REPEATABLE READ');
         try {
             // Pin a real old consistent snapshot before a different source transaction commits.
-            expect(await supplied.manager.getRepository(PermissionPersonalDecision).findOneByOrFail({policyId: original.id}))
+            expect((await policyCells('personal', original.id, supplied.manager))[0])
                 .toMatchObject({value: 'allow'});
             await locked(resource, async manager => {
-                await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id}, [{...reading, value: 'deny'}]);
-                await storage.writePermissionGroupDecisions(manager, resource, group.id, [{...reading, value: 'deny'}]);
-                await admin.ensurePermissionPolicy(manager, resource, {kind: 'audience', audience: 'guest'});
+                await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id}, [{...reading, value: 'deny'}]);
+                await policies.writePermissionGroupDecisions(manager, resource, group.id, [{...reading, value: 'deny'}]);
+                await policies.ensurePermissionPolicy(manager, resource, {kind: 'audience', audience: 'guest'});
                 await storage.updatePermissionLinkMetadata(manager, resource, link.id, {remainingUses: 9});
             }, [owner.id]);
-            expect(await supplied.manager.getRepository(PermissionPersonalDecision).findOneByOrFail({policyId: original.id}))
+            expect((await policyCells('personal', original.id, supplied.manager))[0])
                 .toMatchObject({value: 'allow'});
             const current = await admin.readCurrentPermissionInputs(supplied.manager, resource, owner.id);
             expect(current.personal?.decisions).toEqual([{...reading, value: 'deny'}]);
@@ -943,7 +982,7 @@ describe('normalized permission persistence', () => {
             expect(guest).toBeDefined();
             // Current reads may compose with an existing source transaction, but a write
             // cannot retrofit its identity scope after that transaction has root locks.
-            await expect(admin.ensurePermissionPolicy(supplied.manager, resource, {kind: 'audience', audience: 'guest'}))
+            await expect(policies.ensurePermissionPolicy(supplied.manager, resource, {kind: 'audience', audience: 'guest'}))
                 .rejects.toThrow();
             await expect(storage.renamePermissionGroup(supplied.manager, resource, group.id, 'Unadmitted command name')).rejects.toThrow();
             expect(await storage.readCurrentPermissionLinks(supplied.manager, resource))
@@ -981,7 +1020,7 @@ describe('normalized permission persistence', () => {
             const recipient = await persistIntegrationProfile();
             await locked(resource, async manager => {
                 await storage.replacePermissionGroupMembers(manager, resource, group.id, [owner.id, recipient.id]);
-                await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: recipient.id}, [allowRead]);
+                await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: recipient.id}, [allowRead]);
             }, [owner.id, recipient.id]);
             expect(await supplied.manager.getRepository(Profile).findOneBy({id: recipient.id})).toBeNull();
             const current = await admin.readCurrentPermissionInputs(supplied.manager, resource, recipient.id);
@@ -1001,9 +1040,9 @@ describe('normalized permission persistence', () => {
             startDate: '2027-06-01', endDate: '2027-06-03'});
         const survey = {...resource, resourceType: 'survey' as const};
         const event = {...resource, resourceType: 'event' as const};
-        await locked(resource, manager => admin.writePermissionDecisions(manager, resource, {kind: 'audience', audience: 'profile'}, [allowRead]));
-        await locked(survey, manager => admin.writePermissionDecisions(manager, survey, {kind: 'audience', audience: 'guest'}, [{...reading, value: 'deny'}]));
-        await locked(event, manager => admin.writePermissionDecisions(manager, event, {kind: 'audience', audience: 'everyone'}, [allowRead]));
+        await locked(resource, manager => policies.writePermissionDecisions(manager, resource, {kind: 'audience', audience: 'profile'}, [allowRead]));
+        await locked(survey, manager => policies.writePermissionDecisions(manager, survey, {kind: 'audience', audience: 'guest'}, [{...reading, value: 'deny'}]));
+        await locked(event, manager => policies.writePermissionDecisions(manager, event, {kind: 'audience', audience: 'everyone'}, [allowRead]));
         const surveySources = await seedSources(survey, owner.id);
         await expect(locked(survey, manager => storage.replacePermissionAcceptedPairs(manager, survey, [reading])))
             .rejects.toThrow('Event relationship');
@@ -1073,8 +1112,8 @@ describe('normalized permission persistence', () => {
         await deleteManagedResource(resource, owner, owner.id.toUpperCase());
         expect(await lifecycle.getRootRepository(AppDataSource.manager, type).findOneBy({id: resource.resourceId})).toBeNull();
         await expectSourcesRemoved(resource, group.id, link.id);
-        expect(await AppDataSource.getRepository(PermissionPersonalDecision).countBy({policyId: personal.id})).toBe(0);
-        expect(await AppDataSource.getRepository(PermissionAudienceDecision).countBy({policyId: audience.id})).toBe(0);
+        expect((await policyCells('personal', personal.id)).length).toBe(0);
+        expect((await policyCells('audience', audience.id)).length).toBe(0);
         expect(await AppDataSource.getRepository(EntityPermissions).countBy({entityType: type, entityId: resource.resourceId})).toBe(1);
     });
 
@@ -1222,7 +1261,7 @@ describe('normalized permission persistence', () => {
             // Only this disposable fixture's text comparison is changed temporarily.
             await runner.changeColumn(table, original, binary);
             changed = true;
-            const group = await AppDataSource.getRepository(PermissionGroup).save({...resource,
+            const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...resource,
                 resourceId: `AbCdEf${resource.resourceId.slice(6)}`, name: 'Mixed-case binary reference'});
             groupId = group.id;
             await deleteManagedResource(resource, owner);
@@ -1264,7 +1303,7 @@ describe('normalized permission persistence', () => {
             changed = true;
             expect(await getMigrationColumnStorage(runner, 'permission_groups', columnName)).toMatchObject({characterSet: charset, collation});
             for (const reference of references) {
-                const group = await AppDataSource.getRepository(PermissionGroup).save({...reference, name: 'Physical charset cursor evidence'});
+                const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...reference, name: 'Physical charset cursor evidence'});
                 groups.push(group.id);
             }
             const seen = new Set<string>();
@@ -1298,30 +1337,30 @@ describe('normalized permission persistence', () => {
         const {resource} = await createResource('packing', owner, parent.root.id, `abcdef${randomUUID().slice(6)}`);
         const physical = {...resource, resourceType: malformed === 'kind' ? 'pácking' as EntityType : resource.resourceType,
             resourceId: malformed === 'resourceId' ? `á${resource.resourceId.slice(1)}` : resource.resourceId};
-        const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({...physical, profile: {id: owner.id}, createdBy: 42});
-        const audience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...physical, audience: 'profile'});
+        const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({policyData: inlinePolicyData('survey'), ...physical, profile: {id: owner.id}, createdBy: 42});
+        const audience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('survey'), ...physical, audience: 'profile'});
         const {group, link} = await seedPhysicalPermissionEvidence(physical, owner.id);
-        await AppDataSource.getRepository(PermissionPersonalDecision).insert({policyId: personal.id, ...reading, value: 'allow'});
-        await AppDataSource.getRepository(PermissionAudienceDecision).insert({policyId: audience.id, ...reading, value: 'allow'});
-        await AppDataSource.getRepository(PermissionGroupDecision).insert({groupId: group.id, ...reading, value: 'allow'});
+        await setPolicyCells('personal', personal.id, [{...reading, value: 'allow'}]);
+        await setPolicyCells('audience', audience.id, [{...reading, value: 'allow'}]);
+        await setPolicyCells('group', group.id, [{...reading, value: 'allow'}]);
         await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: group.id, profileId: owner.id});
         await AppDataSource.getRepository(PermissionAcceptance).insert({...physical, ...reading});
         try {
             // Go through the real admitted reference/root-lock entry. A numeric
             // parent or separately selected group/link ID cannot widen that scope.
             for (const target of [{kind: 'personal', profileId: owner.id}, {kind: 'audience', audience: 'profile'}] as const) {
-                await expect(locked(resource, manager => admin.ensurePermissionPolicy(manager, resource, target), [owner.id])).rejects.toThrow();
-                await expect(locked(resource, manager => admin.writePermissionDecisions(manager, resource, target, [{...reading, value: 'deny'}]), [owner.id]))
+                await expect(locked(resource, manager => policies.ensurePermissionPolicy(manager, resource, target), [owner.id])).rejects.toThrow();
+                await expect(locked(resource, manager => policies.writePermissionDecisions(manager, resource, target, [{...reading, value: 'deny'}]), [owner.id]))
                     .rejects.toThrow();
                 await locked(resource, manager => admin.removePermissionPolicy(manager, resource, target), [owner.id]);
             }
             for (const selected of [{kind: 'personal', id: personal.id}, {kind: 'audience', id: audience.id}, {kind: 'group', id: group.id}] as const) {
-                await expect(locked(resource, manager => storage.writePermissionCells(manager, selected, [{...reading, value: 'deny'}]), [owner.id]))
+                await expect(locked(resource, manager => storage.writePreparedPermissionPolicy(manager, selected, compilePermissionPolicy(resource.resourceType, [{...reading, value: 'deny'}])), [owner.id]))
                     .rejects.toThrow();
             }
             await expect(locked(resource, manager => storage.renamePermissionGroup(manager, resource, group.id, 'Changed'))).rejects.toThrow();
             await expect(locked(resource, manager => storage.replacePermissionGroupMembers(manager, resource, group.id, []), [owner.id])).rejects.toThrow();
-            await expect(locked(resource, manager => storage.writePermissionGroupDecisions(manager, resource, group.id, [{...reading, value: 'deny'}])))
+            await expect(locked(resource, manager => policies.writePermissionGroupDecisions(manager, resource, group.id, [{...reading, value: 'deny'}])))
                 .rejects.toThrow();
             await expect(locked(resource, manager => storage.deletePermissionGroup(manager, resource, group.id))).rejects.toThrow();
             await expect(locked(resource, manager => storage.updatePermissionLinkMetadata(manager, resource, link.id, {remainingUses: 99}))).rejects.toThrow();
@@ -1338,9 +1377,9 @@ describe('normalized permission persistence', () => {
                 .toEqual([expect.objectContaining({...physical, ...reading})]);
             expect(await AppDataSource.getRepository(PermissionPersonalPolicy).findOneBy({id: personal.id})).toMatchObject({createdBy: 42});
             expect(await AppDataSource.getRepository(PermissionAudiencePolicy).findOneBy({id: audience.id})).not.toBeNull();
-            expect(await AppDataSource.getRepository(PermissionPersonalDecision).findOneBy({policyId: personal.id})).toMatchObject({value: 'allow'});
-            expect(await AppDataSource.getRepository(PermissionAudienceDecision).findOneBy({policyId: audience.id})).toMatchObject({value: 'allow'});
-            expect(await AppDataSource.getRepository(PermissionGroupDecision).findOneBy({groupId: group.id})).toMatchObject({value: 'allow'});
+            expect(((await policyCells('personal', personal.id))[0] ?? null)).toMatchObject({value: 'allow'});
+            expect(((await policyCells('audience', audience.id))[0] ?? null)).toMatchObject({value: 'allow'});
+            expect(((await policyCells('group', group.id))[0] ?? null)).toMatchObject({value: 'allow'});
             expect(await AppDataSource.getRepository(PermissionGroupMember).countBy({groupId: group.id, profileId: owner.id})).toBe(1);
             expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).not.toBeNull();
             expect(await AppDataSource.getRepository(PermissionLink).findOneBy({id: link.id})).toMatchObject({remainingUses: 1, revoked: false});
@@ -1357,48 +1396,47 @@ describe('normalized permission persistence', () => {
     it.each(['Profile', 'profile '] as const)('uses the actual canonical audience stored by the native enum for input %j', async audience => {
         const {resource} = await createResource();
         const repository = AppDataSource.getRepository(PermissionAudiencePolicy);
-        const header = await repository.save({...resource, audience: audience as 'profile'});
-        await AppDataSource.getRepository(PermissionAudienceDecision).insert({policyId: header.id, ...reading, value: 'deny'});
+        const header = await repository.save({...resource, audience: audience as 'profile', policyData: inlinePolicyData('survey')});
+        await setPolicyCells('audience', header.id, [{...reading, value: 'deny'}]);
         const target = {kind: 'audience', audience: 'profile'} as const;
         try {
             // MariaDB's real enum canonicalizes these accepted spellings. The
             // persisted value, not the attempted fixture text, defines this header.
             expect(await repository.findOneBy({id: header.id})).toMatchObject({audience: 'profile'});
-            expect(await locked(resource, manager => admin.ensurePermissionPolicy(manager, resource, target)))
+            expect(await locked(resource, manager => policies.ensurePermissionPolicy(manager, resource, target)))
                 .toEqual({kind: 'audience', id: header.id});
-            await locked(resource, manager => admin.writePermissionDecisions(manager, resource, target, [allowRead]));
-            expect(await AppDataSource.getRepository(PermissionAudienceDecision).findOneBy({policyId: header.id})).toMatchObject({value: 'allow'});
+            await locked(resource, manager => policies.writePermissionDecisions(manager, resource, target, [allowRead]));
+            expect(((await policyCells('audience', header.id))[0] ?? null)).toMatchObject({value: 'allow'});
             await locked(resource, manager => admin.removePermissionPolicy(manager, resource, target));
             expect(await repository.findOneBy({id: header.id})).toBeNull();
-            expect(await AppDataSource.getRepository(PermissionAudienceDecision).countBy({policyId: header.id})).toBe(0);
+            expect((await policyCells('audience', header.id)).length).toBe(0);
         } finally {
             await repository.delete(header.id);
         }
     });
 
-    it.each(['personal', 'audience', 'group'] as const)('preserves unselected physical scalar aliases in sparse %s writes', async kind => {
+    it.each(['personal', 'audience', 'group'] as const)('refuses invalid retained canonical cells before a sparse %s writer can replace them', async kind => {
         const {owner, resource} = await createResource();
+        const target = kind === 'personal' ? {kind, profileId: owner.id} as const
+            : kind === 'audience' ? {kind, audience: 'profile'} as const : null;
         const parent = await locked(resource, async manager => {
-            if (kind === 'group') return {kind, id: (await storage.createPermissionGroup(manager, resource, 'Sparse physical source')).id} as const;
-            const target = kind === 'personal' ? {kind, profileId: owner.id} as const : {kind, audience: 'profile'} as const;
-            return admin.ensurePermissionPolicy(manager, resource, target);
+            if (kind === 'group') return {kind, id: (await policies.createPermissionGroup(manager, resource, 'Sparse physical source')).id} as const;
+            return policies.ensurePermissionPolicy(manager, resource, target!);
         }, [owner.id]);
-        const entity = kind === 'personal' ? PermissionPersonalDecision : kind === 'audience' ? PermissionAudienceDecision : PermissionGroupDecision;
-        const repository = AppDataSource.getRepository<PermissionPersonalDecision | PermissionAudienceDecision | PermissionGroupDecision>(entity);
-        const parentColumn = kind === 'group' ? 'groupId' : 'policyId';
-        const where = {[parentColumn]: parent.id};
-        await repository.insert([{...where, ...reading, capability: 'resource.read ' as PermissionPair['capability'], value: 'deny'},
-            {...where, ...description, value: 'deny'}]);
-        // PAD SPACE comparisons can collide even on a case-sensitive binary text
-        // column. Both removal and upsert must reject that unselected physical tuple.
+        const entity = kind === 'personal' ? PermissionPersonalPolicy : kind === 'audience' ? PermissionAudiencePolicy : PermissionGroup;
+        const repository = AppDataSource.getRepository<PermissionPersonalPolicy | PermissionAudiencePolicy | PermissionGroup>(entity);
+        const invalid = [{...reading, capability: 'resource.read ' as PermissionPair['capability'], value: 'deny' as const},
+            {...description, value: 'deny' as const}];
+        const data = inlinePolicyData(resource.resourceType);
+        data.canonical = {version: 1, cells: invalid};
+        await repository.update(parent.id as never, {policyData: data});
+        // This deliberate canonical-only maintenance corruption is rejected by the fresh writer;
+        // ordinary compact reads are governed by their separate compiled-frame contract.
         for (const value of ['inherit', 'allow'] as const) {
-            await expect(locked(resource, manager => storage.writePermissionCells(manager, parent,
-                [{...description, value: 'allow'}, {...reading, value}]), [owner.id])).rejects.toThrow();
-            expect(await repository.findBy(where)).toEqual(expect.arrayContaining([
-                expect.objectContaining({capability: 'resource.read ', value: 'deny'}),
-                expect.objectContaining({...description, value: 'deny'}),
-            ]));
-            expect(await repository.countBy(where)).toBe(2);
+            await expect(locked(resource, manager => policies.writePermissionPolicy(manager, resource,
+                target ?? {kind: 'group', groupId: String(parent.id)}, [{...description, value: 'allow'}, {...reading, value}]),
+            [owner.id])).rejects.toThrow();
+            expect(await policyCells(kind, parent.id)).toEqual(invalid);
         }
     });
 
@@ -1471,7 +1509,7 @@ describe('normalized permission persistence', () => {
     it('protects a same-ID creator against an orphan sweep holding the real missing-root gap lock', async () => {
         const owner = await persistIntegrationProfile();
         const resource: PermissionResourceReference = {resourceType: 'drivers', resourceId: randomUUID()};
-        const orphan = await AppDataSource.getRepository(PermissionGroup).save({...resource, name: 'Prior orphan metadata'});
+        const orphan = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...resource, name: 'Prior orphan metadata'});
         const held = pauseAfterQuery((query, parameters) => query.includes('FROM `drivers_lists`')
             && query.includes('FOR UPDATE') && Boolean(parameters?.includes(resource.resourceId)));
         const sweep = cleanupOrphanPermissionState(2);
@@ -1493,7 +1531,7 @@ describe('normalized permission persistence', () => {
             expect(result[0]).toMatchObject({status: 'fulfilled'});
             expect(result[1]).toEqual({status: 'fulfilled', value: resource.resourceId});
             expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: orphan.id})).toBeNull();
-            await locked(resource, manager => admin.writePermissionDecisions(manager, resource,
+            await locked(resource, manager => policies.writePermissionDecisions(manager, resource,
                 {kind: 'personal', profileId: owner.id}, [allowRead]), [owner.id]);
             expect(await personalPolicy(resource, owner.id)).toBeDefined();
             expect((await admin.readPermissionInputs([resource], owner.id))[0]?.personal?.decisions).toEqual([allowRead]);
@@ -1518,13 +1556,13 @@ describe('normalized permission persistence', () => {
         // correctly refuse creating metadata for absent roots. Every family must be discoverable.
         for (const type of ['event', 'activity', 'packing', 'drivers', 'survey'] as const) {
             const resource = {resourceType: type, resourceId: randomUUID()};
-            const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({...resource, profile: {id: live.owner.id}});
-            const audience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...resource, audience: 'profile'});
-            await AppDataSource.getRepository(PermissionPersonalDecision).insert({policyId: personal.id, ...reading, value: 'allow'});
-            await AppDataSource.getRepository(PermissionAudienceDecision).insert({policyId: audience.id, ...reading, value: 'deny'});
-            const group = await AppDataSource.getRepository(PermissionGroup).save({...resource, name: 'Orphan source'});
+            const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({policyData: inlinePolicyData('survey'), ...resource, profile: {id: live.owner.id}});
+            const audience = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('survey'), ...resource, audience: 'profile'});
+            await setPolicyCells('personal', personal.id, [{...reading, value: 'allow'}]);
+            await setPolicyCells('audience', audience.id, [{...reading, value: 'deny'}]);
+            const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...resource, name: 'Orphan source'});
             await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: group.id, profileId: live.owner.id});
-            await AppDataSource.getRepository(PermissionGroupDecision).insert({groupId: group.id, ...reading, value: 'allow'});
+            await setPolicyCells('group', group.id, [{...reading, value: 'allow'}]);
             await AppDataSource.getRepository(PermissionAcceptance).insert({...resource, ...reading});
             const link = await AppDataSource.getRepository(PermissionLink).save({...resource, token: generateUniqueToken(), issuerProfileId: live.owner.id,
                 remainingUses: 1, expiresAt: null, revoked: false});
@@ -1535,8 +1573,8 @@ describe('normalized permission persistence', () => {
         await runPermissionCleanup();
         for (const orphan of orphans) {
             await expectSourcesRemoved(orphan.resource, orphan.group.id, orphan.link.id);
-            expect(await AppDataSource.getRepository(PermissionPersonalDecision).countBy({policyId: orphan.personal.id})).toBe(0);
-            expect(await AppDataSource.getRepository(PermissionAudienceDecision).countBy({policyId: orphan.audience.id})).toBe(0);
+            expect((await policyCells('personal', orphan.personal.id)).length).toBe(0);
+            expect((await policyCells('audience', orphan.audience.id)).length).toBe(0);
         }
         expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: liveSources.group.id})).not.toBeNull();
         expect(await AppDataSource.getRepository(PermissionLink).findOneBy({id: liveSources.link.id})).not.toBeNull();
@@ -1553,22 +1591,22 @@ describe('normalized permission persistence', () => {
         // to cover groups/links/acceptances merely because the first root cleanup deletes them all.
         switch (family) {
             case 'personal': {
-                const header = await AppDataSource.getRepository(PermissionPersonalPolicy).save({...resource, profile: {id: owner.id}});
+                const header = await AppDataSource.getRepository(PermissionPersonalPolicy).save({policyData: inlinePolicyData('survey'), ...resource, profile: {id: owner.id}});
                 policyId = header.id;
-                await AppDataSource.getRepository(PermissionPersonalDecision).insert({policyId, ...reading, value: 'allow'});
+                await setPolicyCells('personal', policyId, [{...reading, value: 'allow'}]);
                 break;
             }
             case 'audience': {
-                const header = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...resource, audience: 'profile'});
+                const header = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('survey'), ...resource, audience: 'profile'});
                 policyId = header.id;
-                await AppDataSource.getRepository(PermissionAudienceDecision).insert({policyId, ...reading, value: 'deny'});
+                await setPolicyCells('audience', policyId, [{...reading, value: 'deny'}]);
                 break;
             }
             case 'group': {
-                const group = await AppDataSource.getRepository(PermissionGroup).save({...resource, name: 'Only orphan family'});
+                const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...resource, name: 'Only orphan family'});
                 groupId = group.id;
                 await AppDataSource.getRepository(PermissionGroupMember).insert({groupId, profileId: owner.id});
-                await AppDataSource.getRepository(PermissionGroupDecision).insert({groupId, ...reading, value: 'allow'});
+                await setPolicyCells('group', groupId, [{...reading, value: 'allow'}]);
                 break;
             }
             case 'acceptance': await AppDataSource.getRepository(PermissionAcceptance).insert({...resource, ...reading}); break;
@@ -1584,19 +1622,19 @@ describe('normalized permission persistence', () => {
         for (const entity of [PermissionPersonalPolicy, PermissionAudiencePolicy, PermissionGroup, PermissionAcceptance, PermissionLink]) {
             expect(await AppDataSource.getRepository<PermissionResourceReference>(entity).countBy(resource)).toBe(0);
         }
-        if (family === 'personal') expect(await AppDataSource.getRepository(PermissionPersonalDecision).countBy({policyId})).toBe(0);
-        if (family === 'audience') expect(await AppDataSource.getRepository(PermissionAudienceDecision).countBy({policyId})).toBe(0);
+        if (family === 'personal') expect((await policyCells('personal', policyId)).length).toBe(0);
+        if (family === 'audience') expect((await policyCells('audience', policyId)).length).toBe(0);
         if (groupId) {
             expect(await AppDataSource.getRepository(PermissionGroupMember).countBy({groupId})).toBe(0);
-            expect(await AppDataSource.getRepository(PermissionGroupDecision).countBy({groupId})).toBe(0);
+            expect((await policyCells('group', groupId)).length).toBe(0);
         }
         if (linkId) expect(await AppDataSource.getRepository(PermissionLinkPair).countBy({linkId})).toBe(0);
     });
 
     it('preserves unsupported kinds and malformed identity evidence while continuing later cleanup pages', async () => {
-        const unsupported = await AppDataSource.getRepository(PermissionGroup).save({
+        const unsupported = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'),
             resourceType: 'future-extension' as EntityType, resourceId: randomUUID(), name: 'Unknown source evidence'});
-        const malformed = await AppDataSource.getRepository(PermissionGroup).save({
+        const malformed = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'),
             resourceType: 'survey', resourceId: 'preserved-legacy-source', name: 'Malformed source evidence'});
         try {
             const result = await cleanupOrphanPermissionState(1);
@@ -1616,7 +1654,7 @@ describe('normalized permission persistence', () => {
             const kinds = {'accented-kind': 'pácking', 'uppercase-kind': 'PACKING', 'trailing-kind': 'packing ', 'accented-id': 'packing'};
             const retained = await seedPhysicalPermissionEvidence({resourceType: kinds[variant],
                 resourceId: variant === 'accented-id' ? `á${resource.resourceId.slice(1)}` : resource.resourceId}, owner.id);
-            const canonical = await AppDataSource.getRepository(PermissionGroup).save({...resource, name: 'Canonical orphan evidence'});
+            const canonical = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...resource, name: 'Canonical orphan evidence'});
             try {
                 // A page of one forces both DISTINCT and page-boundary comparisons
                 // to retain byte-distinct references within the same owner family.

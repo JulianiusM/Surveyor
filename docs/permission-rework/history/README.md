@@ -1,0 +1,43 @@
+# Permission implementation history lookup
+<!--
+documentation-metadata
+audience: maintainers; agents investigating a specific prior decision or measurement
+owner: permission rework maintainers
+status: current
+last-verified: 2026-11-05
+verification-baseline: docs-baseline-2026-09-06-d14
+verification-scope: dated plan snapshot and lookup classified separately from current plan and live phase contracts
+source-anchors: docs/permission-rework/IMPLEMENTATION_PLAN.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/history/IMPLEMENTATION_PLAN_2026_11_05_MANIFEST.json
+next-review: new-history-snapshot-or-routing-change
+-->
+
+Start implementation at the [current plan](../IMPLEMENTATION_PLAN.md). Read this lookup only for a specific
+historical question; snapshots are not new authority or current acceptance. Live phase requirements remain in
+[future-phase contracts](../FUTURE_PHASE_CONTRACTS.md), with actual decisions at [authorization](../AUTHORIZATION.md).
+
+The [approved foundation review](FOUNDATION_2026_11_05_REVIEW.md) records the current implementation, bounded
+functional verification, unmet cold/collection performance requirement and adverse compacted storage result. Its adjacent machine results retain
+the final valid workload and diagnostic evidence; earlier unsuccessful fixture attempts remain separately labelled.
+
+The [5 November plan snapshot](IMPLEMENTATION_PLAN_2026_11_05.txt) preserves the former mixed entry point exactly:
+239,215 bytes, SHA-256 `5856acd79b732999b7a1c3d59680ee19683e7cfed40ea183c3099604facea0e6`.
+Its [manifest](IMPLEMENTATION_PLAN_2026_11_05_MANIFEST.json) contains every section title and original line number.
+No content was discarded or made approved by relocation. Links inside this frozen text retain their original
+base directory; resolve them relative to `docs/permission-rework/`, not this history directory.
+
+| Lookup | Section title in the frozen snapshot |
+|---|---|
+| Simple TTL cache, JSON proposal and CPU placement | Continued direction: simple eventual policy caching — 2026-11-05 |
+| Initial read/write/TTL/collection experiments and scope limits | Read architecture exploration and comparisons — 2026-11-05 |
+| Implemented R1 repair and all-success/default-admission measurements | Current performance implementation and bounded verification — 2026-11-04 |
+| Original performance baseline | Baseline performance audit — 2026-11-04 |
+| Latest bounded correctness review and all eight saved answers | Earlier bounded correction and critical review — 2026-11-04 |
+| Five critical defects and withdrawn earlier acceptance | Subsequent critical reassessment — 2026-10-30 |
+| Earlier correction attempts and fresh reassessment | Corrections and fresh reassessment — 2026-10-30 |
+| Earlier P3 delivery and governing correction | Earlier P3 delivery and governing correction — acceptance superseded |
+| Counter-free storage and approved mechanisms | P2 — normalized persistence, identity and DBAL |
+| Approved current-value comparison/draft-owner proposal | Earlier conflict-mechanism proposal — pending when presented |
+
+Older pre/post-handover and rejected-delivery text snapshots remain unchanged alongside this file. Their existing
+manifests identify source bytes. Historical pending statements and successful checks retain only their attributed
+scope; consult later actual decisions before interpreting them.

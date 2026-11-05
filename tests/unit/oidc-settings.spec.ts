@@ -64,6 +64,18 @@ describe('operator-controlled OIDC email trust', () => {
 });
 
 describe('configured production bounds', () => {
+    it('applies permission read bounds through CSV and environment with zero queue allowed', async () => {
+        vi.stubEnv('NODE_ENV', 'test');
+        vi.stubEnv('SETTINGS_FILE', '');
+        vi.stubEnv('PERMISSION_READ_CONCURRENCY', '3');
+        vi.stubEnv('PERMISSION_READ_QUEUE_LIMIT', '0');
+        vi.stubEnv('PERMISSION_READ_WAIT_MS', '500');
+        const settings = await readSettings('PERMISSION_READ_CONCURRENCY,2\nPERMISSION_READ_QUEUE_LIMIT,10\nPERMISSION_READ_WAIT_MS,100\n');
+        expect(settings.value.permissionReadConcurrency).toBe(3);
+        expect(settings.value.permissionReadQueueLimit).toBe(0);
+        expect(settings.value.permissionReadWaitMs).toBe(500);
+    });
+
     it('uses the existing CSV, environment and E2E precedence for duration and shared login budgets', async () => {
         vi.stubEnv('NODE_ENV', 'e2e');
         vi.stubEnv('SETTINGS_FILE', '');
@@ -86,6 +98,10 @@ describe('configured production bounds', () => {
         ['AUTH_MAIL_RECIPIENT_LIMIT', 'not-a-number'],
         ['AUTH_GUEST_CREATION_CLIENT_LIMIT', '9007199254740992'],
         ['AUTH_LOGIN_WINDOW_MINUTES', '40000'],
+        ['PERMISSION_READ_CONCURRENCY', '0'],
+        ['PERMISSION_READ_QUEUE_LIMIT', '-1'],
+        ['PERMISSION_READ_WAIT_MS', '1.5'],
+        ['PERMISSION_READ_WAIT_MS', '2147483648'],
     ])('rejects unusable %s configuration before admission becomes ready', async (key, value) => {
         vi.stubEnv('NODE_ENV', 'test');
         vi.stubEnv('SETTINGS_FILE', '');

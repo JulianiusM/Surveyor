@@ -41,6 +41,18 @@ const defaults: Settings = {
     dbPassword: "password",
     dbName: "database",
 
+    // Bound dormant permission reads independently of the shared pool's other consumers.
+    // These limits control admission, never permission semantics or transaction cancellation.
+    permissionReadConcurrency: 8,
+    permissionReadQueueLimit: 4096,
+    permissionReadWaitMs: 2000,
+    // Ordinary complete prepared policies reuse one return-stamped lease, without writer invalidation.
+    permissionPolicyCacheTtlMs: 1000,
+    permissionPolicyCacheCleanupIntervalMs: 5000,
+    permissionPolicyCacheMaxEntries: 4096,
+    permissionPolicyCacheMaxBytes: 16777216,
+    permissionPolicyCacheMaxPendingLoads: 4096,
+
     smtpPool: true,
     smtpHost: "smtp.example.com",
     smtpPort: 465,
@@ -114,6 +126,14 @@ const keyMap: Record<string, keyof Settings> = {
     DB_NAME: "dbName",
     DB_USER: "dbUser",
     DB_PASSWORD: "dbPassword",
+    PERMISSION_READ_CONCURRENCY: 'permissionReadConcurrency',
+    PERMISSION_READ_QUEUE_LIMIT: 'permissionReadQueueLimit',
+    PERMISSION_READ_WAIT_MS: 'permissionReadWaitMs',
+    PERMISSION_POLICY_CACHE_TTL_MS: 'permissionPolicyCacheTtlMs',
+    PERMISSION_POLICY_CACHE_CLEANUP_INTERVAL_MS: 'permissionPolicyCacheCleanupIntervalMs',
+    PERMISSION_POLICY_CACHE_MAX_ENTRIES: 'permissionPolicyCacheMaxEntries',
+    PERMISSION_POLICY_CACHE_MAX_BYTES: 'permissionPolicyCacheMaxBytes',
+    PERMISSION_POLICY_CACHE_MAX_PENDING_LOADS: 'permissionPolicyCacheMaxPendingLoads',
     SMTP_POOL: "smtpPool",
     SMTP_HOST: "smtpHost",
     SMTP_PORT: "smtpPort",
@@ -166,6 +186,14 @@ const coerce: Partial<Record<keyof Settings, (v: string) => any>> = {
     dbPort: Number,
     smtpPort: Number,
     appPort: Number,
+    permissionReadConcurrency: Number,
+    permissionReadQueueLimit: Number,
+    permissionReadWaitMs: Number,
+    permissionPolicyCacheTtlMs: Number,
+    permissionPolicyCacheCleanupIntervalMs: Number,
+    permissionPolicyCacheMaxEntries: Number,
+    permissionPolicyCacheMaxBytes: Number,
+    permissionPolicyCacheMaxPendingLoads: Number,
     smtpPool: (v) => /^(1|true|yes|on)$/i.test(v),
     smtpSecure: (v) => /^(1|true|yes|on)$/i.test(v),
     localLoginEnabled: (v) => /^(1|true|yes|on)$/i.test(v),
@@ -204,6 +232,23 @@ function validateProductionBounds(target: Settings): void {
     // The existing settings map owns names and coercion; select these numeric
     // policies without another loader or a duplicate source of default values.
     for (const [environmentKey, settingsKey] of Object.entries(keyMap)) {
+        if (environmentKey.startsWith('PERMISSION_POLICY_CACHE_')) {
+            const value = target[settingsKey];
+            if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1
+                || environmentKey === 'PERMISSION_POLICY_CACHE_CLEANUP_INTERVAL_MS' && value > 2_147_483_647) {
+                throw new Error(`${environmentKey} must be a positive safe cache bound within its supported range`);
+            }
+            continue;
+        }
+        if (environmentKey.startsWith('PERMISSION_READ_')) {
+            const value = target[settingsKey];
+            const minimum = environmentKey === 'PERMISSION_READ_QUEUE_LIMIT' ? 0 : 1;
+            if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum
+                || environmentKey === 'PERMISSION_READ_WAIT_MS' && value > 2_147_483_647) {
+                throw new Error(`${environmentKey} must be a safe admission bound within its supported range`);
+            }
+            continue;
+        }
         if (!environmentKey.startsWith('AUTH_') && environmentKey !== 'ACTIVITY_MAX_DURATION_DAYS') continue;
         const value = target[settingsKey];
         if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {

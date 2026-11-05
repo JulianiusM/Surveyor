@@ -5,9 +5,9 @@ documentation-metadata
 audience: operators; site reliability engineers; maintainers
 owner: application operators
 status: current
-last-verified: 2026-10-28
+last-verified: 2026-11-05
 verification-baseline: docs-baseline-2026-09-05-d00
-verification-scope: approved authentication budgets, exact provider identity and display projection, and configurable Activity duration reconciled with current settings/source; prior archival/settings reference retained; no deployment certification
+verification-scope: approved permission admission and ordinary TTL cache settings; prior authentication, Activity, archival and settings references retained; no deployment certification
 source-anchors: src/backend/modules/entityArchival.ts; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/settings.ts; src/backend/server.ts; src/backend/app.ts; src/backend/modules/email.ts; src/backend/modules/oidc.ts; src/backend/modules/identity.ts; src/backend/middleware/identityAdmission.ts; src/backend/routes/api/v1/auth.ts; src/backend/modules/database/services/UserService.ts; contracts/api/v1/auth.yaml; src/backend/controller/activityController.ts; src/backend/modules/activity/autoAssignment.ts; src/common/lib/civilDate.ts; src/backend/modules/lib/fileCommons.ts; src/backend/modules/invoice/retention.ts; src/backend/modules/database/services/EventInvoiceService.ts; .github/workflows/ci.yml
 next-review: configuration-or-authentication-boundary-change
 -->
@@ -161,6 +161,32 @@ contract used by this documentation; production rules identify defaults that mus
 The application does not run migrations automatically. Always use the repository's wrapped migration commands as
 described in [Database and Migrations](DATABASE.md); those commands load this same settings contract before starting
 the TypeORM CLI.
+
+### Permission reads and ordinary policy cache
+
+These bounds apply to the dormant permission evaluator and relational selector, which share the existing
+database pool. Limits apply per application process. They do not resize that pool or change admission for current legacy routes, sessions or writes.
+Capacity failure returns retryable unavailability rather than a permission Allow or Deny.
+
+| Setting | Type | Built-in default | Used for | Production rule |
+|---|---|---|---|---|
+| `PERMISSION_READ_CONCURRENCY` | Positive safe integer | `8` | Maximum executing or pending-acquisition permission snapshots. | Choose from measured database capacity; other operations use the same pool. |
+| `PERMISSION_READ_QUEUE_LIMIT` | Non-negative safe integer | `4096` | Maximum waiting permission evaluations. | Zero rejects immediately when all permission read slots are occupied. |
+| `PERMISSION_READ_WAIT_MS` | Positive integer milliseconds, at most `2147483647` | `2000` | Combined admission and connection-acquisition deadline. | Running transactions finish normally. A late connection is released without executing the rejected evaluation. |
+| `PERMISSION_POLICY_CACHE_TTL_MS` | Positive safe integer milliseconds | `1000` | Maximum reuse age since a successful ordinary getter returned. | Every hit checks expiry; hits do not extend the deadline. |
+| `PERMISSION_POLICY_CACHE_CLEANUP_INTERVAL_MS` | Positive integer milliseconds, at most `2147483647` | `5000` | Periodic removal of expired cache entries. | Cleanup only releases memory; it never refreshes data or calls the database. |
+| `PERMISSION_POLICY_CACHE_MAX_ENTRIES` | Positive safe integer | `4096` | Maximum retained prepared policies per process. | Old entries are evicted when a limit is reached. |
+| `PERMISSION_POLICY_CACHE_MAX_BYTES` | Positive safe integer | `16777216` | Maximum estimated cache bytes, including values, keys and metadata. | This accounting limit is not an exact process heap bound. Oversized values remain uncached. |
+| `PERMISSION_POLICY_CACHE_MAX_PENDING_LOADS` | Positive safe integer | `4096` | Maximum tracked distinct loads for miss coalescing. | Overflow uses the normal getter without cache bookkeeping; ordinary read admission still applies. |
+
+Accepted scalar inputs are captured before asynchronous waiting. Overload never creates cached permission authority
+or automatically retries a command. These bounds limit retained work; they do not certify a latency or throughput.
+
+Only complete ordinary single-resource prepared masks enter the cache. Its short TTL deliberately permits eventual
+consistency across permission changes; writers update actual policy rows without invalidating the process cache.
+Detailed explanations, batches, collection authorization, policy previews and current command/secret checks use
+fresh evidence. Cache reuse does not admit a Profile or confer control of it. The five cache settings use the same
+CSV/environment precedence and validation as other settings.
 
 ### SMTP and email branding
 

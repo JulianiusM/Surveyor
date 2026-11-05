@@ -1,30 +1,28 @@
-import {Equal, In, Raw, type EntityManager, type EntityTarget, type FindOptionsWhere, type ObjectLiteral, type Repository, type SelectQueryBuilder} from 'typeorm';
-import type {PermissionCell} from '../../../../types/PermissionDraftTypes';
+import {Equal, In, Raw, type EntityManager, type EntityTarget, type FindOptionsWhere, type ObjectLiteral, type SelectQueryBuilder} from 'typeorm';
+import type {CanonicalPolicyDocument, CompiledPermissionFrame, ExistingPolicyRecord, PreparedPolicyRecord} from '../../../../types/PermissionCompiledTypes';
 import type {PermissionPair, PermissionResourceReference} from '../../../../types/PermissionPolicyTypes';
 import type {PermissionCellParent, PermissionCleanupReference, PermissionLinkInsert, PermissionLinkMetadataPatch, PermissionResourceVisitor, PermissionStoredLink} from '../../../../types/PermissionStorageTypes';
 import {generateUniqueId, generateUniqueToken, isEntityType, isUuidIdentity, sameUuid, uuidKey} from '../../lib/util';
-import {PERMISSION_LOCAL_VALUES, PERMISSION_RESPONSIBILITIES} from '../../permissions/values';
+import {PERMISSION_RESPONSIBILITIES} from '../../permissions/values';
 import {AppDataSource} from '../dataSource';
 import {PermissionAcceptance} from '../entities/permissions/PermissionAcceptance';
-import {PermissionAudienceDecision} from '../entities/permissions/PermissionAudienceDecision';
 import {PermissionGroup} from '../entities/permissions/PermissionGroup';
-import {PermissionGroupDecision} from '../entities/permissions/PermissionGroupDecision';
 import {PermissionGroupMember} from '../entities/permissions/PermissionGroupMember';
 import {PermissionLink} from '../entities/permissions/PermissionLink';
 import {PermissionLinkPair} from '../entities/permissions/PermissionLinkPair';
-import {PermissionPersonalDecision} from '../entities/permissions/PermissionPersonalDecision';
+import {PermissionPolicyColumns} from '../entities/abstract/PermissionRecord';
 import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
 import {PermissionAudiencePolicy} from '../entities/permissions/PermissionAudiencePolicy';
 import {getRootEventColumn, getRootRepository, lockRootIdentity, RootIdentityScopeError} from './EntityLifecycleService';
 import {assertProfileReferenceScope} from './UserService';
-import {sqlTextEqual, sqlUuidEqual} from '../utils/textComparison';
+import {sqlIdentityCandidate, sqlTextEqual, sqlUuidEqual} from '../utils/textComparison';
 
 // This callback lifetime retains only the admitted root for containment. It does
 // not stand in for SQL locks, Profile ownership, actor admission or authorization.
 const permissionWriteRoots = new WeakMap<EntityManager, PermissionResourceReference>();
 
-// Concrete normalized storage belongs here. Real parent FKs remove its scalar
-// decisions, memberships and fixed link pairs; legacy policy tables are separate.
+// Concrete permission storage belongs here. Inline policies leave with their actual
+// owner row; parent FKs remove direct memberships and fixed link pairs. Legacy policies stay separate.
 const permissionResourceTargets = [PermissionPersonalPolicy, PermissionAudiencePolicy, PermissionGroup,
     PermissionAcceptance, PermissionLink] as const;
 
@@ -33,6 +31,14 @@ export class PermissionStorageScopeError extends Error {
     constructor() {
         super('Stored permission identity is inconsistent or ambiguous');
         this.name = 'PermissionStorageScopeError';
+    }
+}
+
+/** Missing or unrepresentable derived data is unavailable, distinct from a malformed identity/canonical scope. */
+export class PermissionCompiledStorageError extends Error {
+    constructor() {
+        super('Stored permission compilation is unavailable');
+        this.name = 'PermissionCompiledStorageError';
     }
 }
 
@@ -65,25 +71,28 @@ export function permissionResourceWhere(reference: PermissionResourceReference):
 }
 
 /** Retain both physical collation matches and legitimate UUID-case candidates for source inspection. */
-function permissionResourceCandidate(reference: PermissionResourceReference, index: number): FindOptionsWhere<PermissionResourceReference> {
+function permissionResourceCandidate(reference: PermissionResourceReference, index: number, current: boolean): FindOptionsWhere<PermissionResourceReference> {
     const ref = normalizePermissionResource(reference);
     if (!isUuidIdentity(ref.resourceId)) return ref;
     const parameter = `permissionSourceResource${index}`;
     // Ordinary comparison deliberately retains malformed collation aliases for
     // assertPermissionResourceScope; the second branch adds binary-text UUID cases.
-    return {...ref, resourceId: Raw(alias => `(${alias} = :${parameter} OR ${sqlUuidEqual(alias, `:${parameter}`)})`,
+    return {...ref, resourceId: Raw(alias => current
+        ? `(${alias} = :${parameter} OR ${sqlUuidEqual(alias, `:${parameter}`)})`
+        : sqlIdentityCandidate(alias, `:${parameter}`, sqlUuidEqual(alias, `:${parameter}`)),
         {[parameter]: ref.resourceId})};
 }
 
 /** Compose one nonempty source batch for ordinary readers and recipient-only membership joins alike. */
-export function permissionResourceCandidates(references: readonly PermissionResourceReference[]): FindOptionsWhere<PermissionResourceReference>[] {
+export function permissionResourceCandidates(references: readonly PermissionResourceReference[], current = false): FindOptionsWhere<PermissionResourceReference>[] {
     if (!references.length) throw new TypeError('A nonempty permission source scope is required');
-    return references.map(permissionResourceCandidate);
+    // Locking readers keep their established predicate and access-plan scope.
+    return references.map((reference, index) => permissionResourceCandidate(reference, index, current));
 }
 
 /** Reject per-reference physical aliases before a complete batch can hide them behind another valid resource. */
 export async function assertPermissionResourceQueryScope<T extends ObjectLiteral>(query: SelectQueryBuilder<T>,
-    references: readonly PermissionResourceReference[]): Promise<void> {
+    references: readonly PermissionResourceReference[], current = false): Promise<void> {
     // Single-resource reads retain their existing row guard. Actual current-read
     // callers are singletons, so this snapshot preflight introduces no lock stage.
     if (references.length < 2) return;
@@ -99,7 +108,9 @@ export async function assertPermissionResourceQueryScope<T extends ObjectLiteral
         // reference. Belonging exactly to A cannot excuse being a CI alias of B.
         mismatches.push({resourceType: ref.resourceType, resourceId: Raw(alias => {
             const exact = compare(alias, `:${parameter}`);
-            const candidate = isUuidIdentity(ref.resourceId) ? `(${alias} = :${parameter} OR ${exact})` : `${alias} = :${parameter}`;
+            const candidate = isUuidIdentity(ref.resourceId)
+                ? current ? `(${alias} = :${parameter} OR ${exact})` : sqlIdentityCandidate(alias, `:${parameter}`, exact)
+                : `${alias} = :${parameter}`;
             return `(${candidate} AND NOT ${exact})`;
         }, {[parameter]: ref.resourceId})});
     }
@@ -246,10 +257,10 @@ export async function readPermissionResourceRows<T extends ObjectLiteral & Permi
     // Preserve paired polymorphic identities rather than cross-matching separate IN lists.
     for (let offset = 0; offset < resources.length; offset += 100) {
         const batch = resources.slice(offset, offset + 100);
-        const query = manager.getRepository(entity).createQueryBuilder('stored').where(permissionResourceCandidates(batch));
+        const query = manager.getRepository(entity).createQueryBuilder('stored').where(permissionResourceCandidates(batch, current));
         selection?.(query);
         if (current) query.setLock('pessimistic_read');
-        await assertPermissionResourceQueryScope(query, batch);
+        await assertPermissionResourceQueryScope(query, batch, current);
         const rows = await query.getMany();
         // MariaDB's case/accent-insensitive text equality may return an unknown stored type.
         // Reject it before exact JavaScript grouping can discard a source; retain UUID spelling as evidence.
@@ -282,24 +293,48 @@ function requireLinkMetadata(patch: PermissionLinkMetadataPatch): void {
         && (!(patch.expiresAt instanceof Date) || !Number.isFinite(patch.expiresAt.getTime()))) throw new TypeError('Invalid link expiry');
 }
 
-/** Reject physical tuple aliases before a sparse command can overwrite or remove an unselected cell. */
-async function requirePermissionCellScope(repository: Repository<ObjectLiteral>, parentColumn: string,
-    parentId: number | string, cells: readonly PermissionCell[]): Promise<void> {
-    const requested = new Set(cells.map(cell => `${cell.capability}:${cell.responsibility}`));
-    // The already locked parent serializes normal writers. Current child reads
-    // also see rows committed while this transaction waited for that parent lock.
-    for (let offset = 0; offset < cells.length; offset += 100) {
-        const where = cells.slice(offset, offset + 100).map(cell => ({[parentColumn]: parentId,
-            capability: cell.capability, responsibility: cell.responsibility}));
-        const stored = await repository.find({where, select: {capability: true, responsibility: true}, lock: {mode: 'pessimistic_write'}});
-        if (stored.some(cell => !requested.has(`${cell.capability}:${cell.responsibility}`))) {
-            throw new PermissionStorageScopeError();
-        }
+/** Decode only the stored JSON envelope; finite vocabulary and policy meaning belong to the feature. */
+export function permissionCanonicalDocument(value: unknown): CanonicalPolicyDocument {
+    let document = value;
+    if (typeof document === 'string') {
+        try { document = JSON.parse(document); } catch { throw new PermissionStorageScopeError(); }
     }
+    if (!document || typeof document !== 'object' || Array.isArray(document)
+        || (document as CanonicalPolicyDocument).version !== 1 || !Array.isArray((document as CanonicalPolicyDocument).cells)) {
+        throw new PermissionStorageScopeError();
+    }
+    return document as CanonicalPolicyDocument;
 }
 
-/** One sparse writer serves real separate FK owners without merging their identity namespaces. */
-export async function writePermissionCells(manager: EntityManager, parent: PermissionCellParent, cells: readonly PermissionCell[]): Promise<void> {
+/** Extract the fixed physical frame without interpreting its catalogue layout or permission bits. */
+export function permissionCompiledFrame(data: PermissionPolicyColumns): CompiledPermissionFrame {
+    const allow = [data?.allow0, data?.allow1, data?.allow2, data?.allow3, data?.allow4, data?.allow5];
+    const deny = [data?.deny0, data?.deny1, data?.deny2, data?.deny3, data?.deny4, data?.deny5];
+    if (typeof data?.layout !== 'string' || !data.layout.length
+        || [...allow, ...deny].some(word => typeof word !== 'number' || !Number.isInteger(word) || word < 0 || word > 0xffff_ffff)) {
+        throw new PermissionCompiledStorageError();
+    }
+    return {layout: data.layout, allow: allow as number[], deny: deny as number[]};
+}
+
+/** Map a feature-prepared record to the same embedded scalar columns on every real policy family. */
+export function permissionPreparedColumns(record: PreparedPolicyRecord): PermissionPolicyColumns {
+    if (!record || !record.compiled || record.compiled.allow.length !== 6 || record.compiled.deny.length !== 6) {
+        throw new TypeError('A complete six-word prepared policy record is required');
+    }
+    const data = Object.assign(new PermissionPolicyColumns(), {canonical: permissionCanonicalDocument(record.canonical),
+        layout: record.compiled.layout, allow0: record.compiled.allow[0], allow1: record.compiled.allow[1],
+        allow2: record.compiled.allow[2], allow3: record.compiled.allow[3], allow4: record.compiled.allow[4], allow5: record.compiled.allow[5],
+        deny0: record.compiled.deny[0], deny1: record.compiled.deny[1], deny2: record.compiled.deny[2],
+        deny3: record.compiled.deny[3], deny4: record.compiled.deny[4], deny5: record.compiled.deny[5]});
+    // Reject physically unrepresentable values before UPDATE; this is not catalogue validation or compilation.
+    permissionCompiledFrame(data);
+    return data;
+}
+
+/** Persist one final feature-prepared value on its existing policy row and held root transaction.
+ * The feature has merged current state and compiled it; this DBAL never interprets submitted cell deltas. */
+export async function writePreparedPermissionPolicy(manager: EntityManager, parent: PermissionCellParent, record: PreparedPolicyRecord): Promise<void> {
     requirePermissionTransaction(manager);
     if (!parent || !['personal', 'audience', 'group'].includes(parent.kind)
         || (parent.kind === 'group' ? typeof parent.id !== 'string' || !parent.id.length
@@ -317,19 +352,8 @@ export async function writePermissionCells(manager: EntityManager, parent: Permi
         throw new Error('Permission parent does not belong to this admitted resource');
     }
     if (parent.kind === 'personal') assertProfileReferenceScope(manager, [owner.profileId!]);
-    requirePairs(cells);
-    if (cells.some(cell => !PERMISSION_LOCAL_VALUES.includes(cell.value))) throw new TypeError('Invalid permission value');
-    const entity = parent.kind === 'personal' ? PermissionPersonalDecision
-        : parent.kind === 'audience' ? PermissionAudienceDecision : PermissionGroupDecision;
-    const parentColumn = parent.kind === 'group' ? 'groupId' : 'policyId';
-    const repository = manager.getRepository<ObjectLiteral>(entity);
-    await requirePermissionCellScope(repository, parentColumn, owner.id, cells);
-    // Inherit removes precisely one tuple. Other cells and empty personal headers remain intact.
-    for (const cell of cells) {
-        const identity = {[parentColumn]: owner.id, capability: cell.capability, responsibility: cell.responsibility};
-        if (cell.value === 'inherit') await repository.delete(identity);
-        else await repository.upsert({...identity, value: cell.value}, [parentColumn, 'capability', 'responsibility']);
-    }
+    // Canonical JSON and all words update together; normal row tracking belongs to this actual SQL policy.
+    await manager.getRepository<ObjectLiteral>(ownerEntity).update(owner.id, {policyData: permissionPreparedColumns(record)});
 }
 
 /** Retain exact root containment for every group mutation, including deletion. */
@@ -344,10 +368,11 @@ async function requireGroup(manager: EntityManager, reference: PermissionResourc
 }
 
 /** Create a genuinely new selectable identity without enrolling members or manufacturing grants. */
-export async function createPermissionGroup(manager: EntityManager, reference: PermissionResourceReference, name: string): Promise<PermissionGroup> {
+export async function createPermissionGroup(manager: EntityManager, reference: PermissionResourceReference, name: string,
+    initial: PreparedPolicyRecord): Promise<PermissionGroup> {
     const ref = await requirePermissionWriteResource(manager, reference);
     const repository = manager.getRepository(PermissionGroup);
-    const group = repository.create({...ref, id: generateUniqueId(), name});
+    const group = repository.create({...ref, id: generateUniqueId(), name, policyData: permissionPreparedColumns(initial)});
     await repository.insert(group);
     return group;
 }
@@ -376,10 +401,11 @@ export async function replacePermissionGroupMembers(manager: EntityManager, ref:
     }
 }
 
-/** Share scalar mechanics without moving group authorization into the DBAL. */
-export async function writePermissionGroupDecisions(manager: EntityManager, ref: PermissionResourceReference, groupId: string, cells: readonly PermissionCell[]): Promise<void> {
+/** Return current raw canonical/compiled data after the existing Group/root lock and scope proof. */
+export async function readPermissionGroupPolicyForWrite(manager: EntityManager, ref: PermissionResourceReference, groupId: string): Promise<ExistingPolicyRecord> {
     const group = await requireGroup(manager, ref, groupId);
-    await writePermissionCells(manager, {kind: 'group', id: group.id}, cells);
+    return {parent: {kind: 'group', id: group.id}, canonical: permissionCanonicalDocument(group.policyData?.canonical),
+        compiled: permissionCompiledFrame(group.policyData)};
 }
 
 /** Group FKs remove its decisions/members only, leaving independent personal settings untouched. */

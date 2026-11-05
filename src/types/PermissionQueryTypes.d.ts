@@ -1,22 +1,34 @@
-import type {PermissionQuerySelection, PermissionResourceType} from './PermissionPolicyTypes';
+import type {PermissionPair, PermissionQuerySelection} from './PermissionPolicyTypes';
 import type {ObjectLiteral} from 'typeorm';
-import type {PermissionDecisionAlgebra, PermissionDecisionInput, PermissionSourceSelector} from './PermissionResolutionTypes';
-
-/** Internal distinct source vocabulary, never recipient-facing policy or roster data. */
-export interface PermissionQueryIntegrityRow {
-    readonly resourceType: PermissionResourceType;
-    readonly storedResourceType: string;
-    readonly capability: string | null;
-    readonly responsibility: string | null;
-    readonly value: string | null;
-    readonly audience: string | null;
-    readonly kind: 'decision' | 'accepted';
-}
+import type {PermissionDecisionAlgebra, PermissionEffectiveResolutionFacts, PermissionEventResolutionFacts,
+    PermissionLocalResolutionFacts, PermissionResolutionInputs, PermissionSourceSelector} from './PermissionResolutionTypes';
 
 export interface PermissionQueryIntegrity {
     readonly missingEvent: boolean;
     readonly invalidIdentity: boolean;
-    readonly rows: readonly PermissionQueryIntegrityRow[];
+    readonly invalidCompiled: boolean;
+}
+
+/** Encoding facts supplied by the permission feature; SQL only inspects stored numeric fields. */
+export interface PermissionQueryFrame {
+    readonly layout: string;
+    readonly supported: readonly number[];
+    readonly acceptedCapabilities: readonly string[];
+}
+
+/** Exact finite relational labels supplied by the feature; malformed stored spellings remain failures. */
+export interface PermissionQueryVocabulary {
+    readonly audiences: readonly string[];
+    readonly responsibilities: readonly string[];
+}
+
+/** One nonempty requested word, with finite acceptance cells and feature-owned qualification masks. */
+export interface PermissionQueryWord {
+    readonly index: number;
+    readonly required: number;
+    readonly eventApplicable: number;
+    readonly mandatory: number;
+    readonly pairs: readonly (PermissionPair & {readonly mask: number})[];
 }
 
 /** Candidate construction precedes authorization; execution, projection and pagination are unavailable here. */
@@ -34,42 +46,22 @@ export interface PermissionQueryScopeBuilder {
 /** An explicit empty constraint selects the whole root kind; later result filters cannot widen this scope. */
 export type PermissionQueryScope = (query: PermissionQueryScopeBuilder) => void;
 
-export interface PermissionQueryEventFacts<T> {
-    readonly decisions: readonly PermissionDecisionInput<T>[];
-    readonly owner: T;
-    readonly participant: T;
-}
-
-export interface PermissionQueryLocalFacts<T> {
-    readonly decisions: readonly PermissionDecisionInput<T>[];
-    readonly participant: T;
-    readonly accepted: T;
-    readonly eventAllowed: T;
-    readonly eventParticipant: T;
-    eventWinner(position: number): T;
-}
-
-export interface PermissionQueryInputs<T> {
-    readonly decisions: readonly PermissionDecisionInput<T>[];
-    readonly mandatory: T;
-}
-
-export interface PermissionQueryEffectiveFacts<T> extends PermissionQueryInputs<T> {
-    readonly complete: T;
-    readonly owner: T;
-}
+export type PermissionQueryEventFacts<T> = PermissionEventResolutionFacts<T>;
+export type PermissionQueryLocalFacts<T> = PermissionLocalResolutionFacts<T>;
+export type PermissionQueryInputs<T> = PermissionResolutionInputs<T>;
+export type PermissionQueryEffectiveFacts<T> = PermissionEffectiveResolutionFacts<T>;
 
 /** Logical permission facts have no SQL aliases, column names or presence encoding. */
 export interface PermissionQuerySemantics {
     readonly sources: readonly PermissionSourceSelector[];
-    readonly eventApplicable: readonly boolean[];
-    event<T, Winner>(index: number, facts: PermissionQueryEventFacts<T>, algebra: PermissionDecisionAlgebra<T>,
+    readonly words: readonly PermissionQueryWord[];
+    event<T, Winner>(facts: PermissionQueryEventFacts<T>, algebra: PermissionDecisionAlgebra<T>,
         chooseWinner: (condition: T, position: number, otherwise: Winner) => Winner, empty: Winner): {allow: T; winner: Winner};
-    inputs<T>(index: number, facts: PermissionQueryLocalFacts<T>, algebra: PermissionDecisionAlgebra<T>): PermissionQueryInputs<T>;
+    inputs<T>(facts: PermissionQueryLocalFacts<T>, algebra: PermissionDecisionAlgebra<T>): PermissionQueryInputs<T>;
     effective<T>(facts: PermissionQueryEffectiveFacts<T>, algebra: PermissionDecisionAlgebra<T>): T;
 }
 
-/** DBAL may partition physical projections while the feature retains each chunk's complete logical semantics. */
+/** The feature supplies each selected pair's semantics; DBAL owns fixed-width relational projection and composition. */
 export type PermissionQuerySemanticsFactory = (selection: PermissionQuerySelection) => PermissionQuerySemantics;
 
 /** A failed source read cannot be presented as an empty authorized selection. */

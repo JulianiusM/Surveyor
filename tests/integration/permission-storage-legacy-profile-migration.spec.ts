@@ -31,9 +31,7 @@ import {EventPoolAssignment} from '../../src/backend/modules/database/entities/e
 import {EventRegistrationDietary} from '../../src/backend/modules/database/entities/event/EventRegistrationDietary';
 import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
-import {PermissionGroupDecision} from '../../src/backend/modules/database/entities/permissions/PermissionGroupDecision';
 import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
-import {PermissionAudienceDecision} from '../../src/backend/modules/database/entities/permissions/PermissionAudienceDecision';
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {EntityPermissions} from '../../src/backend/modules/database/entities/permissions/EntityPermissions';
 import {EntityAdminAssignment} from '../../src/backend/modules/database/entities/permissions/EntityAdminAssignment';
@@ -55,11 +53,14 @@ import * as driversController from '../../src/backend/controller/driversControll
 import * as packingController from '../../src/backend/controller/packingController';
 import * as surveyController from '../../src/backend/controller/surveyController';
 import * as storageService from '../../src/backend/modules/database/services/PermissionStorageService';
+import * as policies from '../../src/backend/modules/permissions/policies';
+import {inlinePolicyData} from '../factories/permissionStorageFactory';
+import type {PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
 import {cleanupOrphanPermissionState, deleteRootWithPermissionState} from '../../src/backend/modules/permissions/cleanup';
 import {getArchivePresentations, savePersonalVisibility} from '../../src/backend/modules/entityArchival';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import {deleteEvent, getEventParticipationQuery, getEventRegistrationSourceQuery, getOwnedEventSourceQuery, getRegisteredEventsFor, isRegisteredForEvent} from '../../src/backend/modules/database/services/EventService';
-import {evaluatePermissionBatch, evaluatePermissions} from '../../src/backend/modules/permissions/evaluator';
+import {checkPermissions, closePermissionPolicyCache, evaluatePermissionBatch, evaluatePermissions} from '../../src/backend/modules/permissions/evaluator';
 import {loadPermissionSources} from '../../src/backend/modules/permissions/sources';
 import {withPermissionQuery} from '../../src/backend/modules/permissions/query';
 import {changeEntityEvent} from '../../src/backend/modules/event/linkage';
@@ -106,12 +107,12 @@ const localParticipationCases = [
 ] as const;
 type HistoricalIdentityTable = 'profiles' | 'guests' | 'events' | 'activity_plans' | 'packing_lists' | 'drivers_lists' | 'surveys';
 
-/** Retain full production metadata while changing only a historical identity's physical storage and actual FKs. */
+/** Retain current production metadata while changing a historical identity's physical storage and actual FKs.
+ * Dedicated migration cases below build their own historical prefix; runtime cases need no repeated conversion. */
 async function prepareTextIdentity(tableName: HistoricalIdentityTable | readonly HistoricalIdentityTable[], storage: 'char' | 'varchar',
-    collation: 'utf8mb4_bin' | 'utf8mb4_general_ci' | 'ucs2_bin' | 'ucs2_general_ci' = 'utf8mb4_bin',
+    collation: 'utf8mb4_bin' | 'utf8mb4_general_ci' | 'ucs2_bin' | 'ucs2_general_ci' | 'utf8mb4_uca1400_ai_cs' | 'uca1400_ai_cs' = 'utf8mb4_bin',
     characterSet: 'utf8mb4' | 'ucs2' = 'utf8mb4', legacyTuples = false): Promise<void> {
     await AppDataSource.synchronize(true);
-    await migration.down(runner);
     const tableNames: Array<{name: string}> = await runner.query(`SELECT TABLE_NAME AS name
         FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`);
     const tables = await runner.getTables(tableNames.map(table => table.name));
@@ -135,6 +136,25 @@ async function prepareTextIdentity(tableName: HistoricalIdentityTable | readonly
         }
         await runner.query(`ALTER TABLE ${target} MODIFY id ${storage}(36) CHARACTER SET ${characterSet} COLLATE ${collation} NOT NULL`);
         for (const {table, key} of references) await runner.createForeignKey(table.name, key);
+        if (target === 'profiles') {
+            // Observe current target references, rather than assuming that sync or TypeScript UUIDs prove compatibility.
+            const physical = await runner.query(`SELECT columns.DATA_TYPE AS storage, columns.CHARACTER_MAXIMUM_LENGTH AS width,
+                columns.CHARACTER_SET_NAME AS characterSet, columns.COLLATION_NAME AS collation,
+                rules.DELETE_RULE AS onDelete, rules.UPDATE_RULE AS onUpdate
+                FROM information_schema.KEY_COLUMN_USAGE keysUsed
+                JOIN information_schema.COLUMNS columns ON columns.TABLE_SCHEMA = keysUsed.TABLE_SCHEMA
+                    AND columns.TABLE_NAME = keysUsed.TABLE_NAME AND columns.COLUMN_NAME = keysUsed.COLUMN_NAME
+                JOIN information_schema.REFERENTIAL_CONSTRAINTS rules ON rules.CONSTRAINT_SCHEMA = keysUsed.CONSTRAINT_SCHEMA
+                    AND rules.TABLE_NAME = keysUsed.TABLE_NAME AND rules.CONSTRAINT_NAME = keysUsed.CONSTRAINT_NAME
+                WHERE keysUsed.TABLE_SCHEMA = DATABASE() AND keysUsed.REFERENCED_TABLE_NAME = 'profiles'
+                    AND keysUsed.TABLE_NAME IN ('permission_personal_policies', 'permission_group_members')
+                    AND keysUsed.COLUMN_NAME = 'profile_id'`) as Array<{storage: string; width: number; characterSet: string;
+                        collation: string; onDelete: string; onUpdate: string}>;
+            expect(physical).toHaveLength(2);
+            const physicalCollation = collation === 'uca1400_ai_cs' ? `${characterSet}_${collation}` : collation;
+            for (const column of physical) expect({...column, width: Number(column.width)})
+                .toEqual({storage, width: 36, characterSet, collation: physicalCollation, onDelete: 'CASCADE', onUpdate: 'CASCADE'});
+        }
     }
     if (legacyTuples) for (const tableName of ['entity_admin_assignments', 'entity_permissions']) {
         const table = tables.find(table => table.name === tableName)!;
@@ -146,7 +166,22 @@ async function prepareTextIdentity(tableName: HistoricalIdentityTable | readonly
             await runner.changeColumn(table, column, changed);
         }
     }
-    await migration.up(runner);
+}
+
+/** Persist deliberate physical policy fixtures through the real compiler and current row shape. */
+async function setPolicyCells(kind: 'audience' | 'group', id: number | string, cells: readonly PermissionStoredDecision[]) {
+    const entity = kind === 'audience' ? PermissionAudiencePolicy : PermissionGroup;
+    const repository = AppDataSource.getRepository<PermissionAudiencePolicy | PermissionGroup>(entity);
+    const row = await repository.findOneByOrFail({id: id as never});
+    await repository.update(id as never, {policyData: inlinePolicyData(row.resourceType, cells)});
+}
+
+/** Exercise actual supported case-sensitive/accent-insensitive storage without substituting database comparisons. */
+async function findAiCsCollation() {
+    const allowed = ['utf8mb4_uca1400_ai_cs', 'uca1400_ai_cs'] as const;
+    const available = await runner.query(`SELECT COLLATION_NAME AS name FROM information_schema.COLLATIONS
+        WHERE COLLATION_NAME IN (?, ?)`, [...allowed]) as Array<{name: string}>;
+    return allowed.find(name => available.some(row => row.name === name));
 }
 
 /** Seed each real local participation model without substituting its production query owner. */
@@ -1216,10 +1251,9 @@ describe('normalized permission persistence with historical text identities', ()
         await AppDataSource.getRepository(Event).save({id: storedId, title: 'Retained binary Event root', owner: {id: owner.id},
             startDate: '2027-06-01', endDate: '2027-06-03'});
         const reference = {resourceType: 'event' as const, resourceId: canonicalId};
-        const group = await AppDataSource.getRepository(PermissionGroup).save({...reference, name: 'Live retained metadata'});
-        const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...reference, audience: 'participant'});
-        await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId: policy.id,
-            capability: 'resource.read', responsibility: 'use', value: 'allow'});
+        const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), ...reference, name: 'Live retained metadata'});
+        const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...reference, audience: 'participant'});
+        await setPolicyCells('audience', policy.id, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
         await AppDataSource.getRepository(EventRegistration).save({event: {id: storedId}, profile: {id: viewer.id},
             arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
         const before = await snapshotMigrationDatabase(runner);
@@ -1243,7 +1277,7 @@ describe('normalized permission persistence with historical text identities', ()
 
         await admin.withLockedPermissionWrite(reference, [owner.id], async (manager, context) => {
             expect(context.root?.id).toBe(storedId);
-            await admin.writePermissionDecisions(manager, reference, {kind: 'personal', profileId: owner.id}, [{...read, value: 'allow'}]);
+            await policies.writePermissionDecisions(manager, reference, {kind: 'personal', profileId: owner.id}, [{...read, value: 'allow'}]);
             const current = await admin.readCurrentPermissionInputs(manager, reference, owner.id);
             expect(current.resource).toEqual(reference);
             expect(current.ownerProfileId).toBe(owner.id);
@@ -1317,7 +1351,7 @@ describe('normalized permission persistence with historical text identities', ()
             expect(context.root?.id).toBe(list.id);
             expect(context.parents.get(firstId)?.id).toBe(first.id);
             expect(context.parents.get(secondId)?.id).toBe(second.id);
-            await admin.writePermissionDecisions(manager, reference, {kind: 'personal', profileId: owner.id}, [{...read, value: 'allow'}]);
+            await policies.writePermissionDecisions(manager, reference, {kind: 'personal', profileId: owner.id}, [{...read, value: 'allow'}]);
             await storageService.replacePermissionAcceptedPairs(manager, reference, [read]);
             expect(await admin.readCurrentPermissionInputs(manager, reference, owner.id)).toMatchObject({resource: reference,
                 exists: true, eventId: first.id, acceptedPairs: [read]});
@@ -1330,7 +1364,7 @@ describe('normalized permission persistence with historical text identities', ()
             // A current primitive consumes its already prepared physical source
             // key even when this same manager has an older ordinary RR snapshot.
             await supplied.manager.getRepository(Profile).findOneByOrFail({id: owner.id});
-            await admin.withLockedPermissionWrite(reference, [owner.id], manager => admin.writePermissionDecisions(manager, reference,
+            await admin.withLockedPermissionWrite(reference, [owner.id], manager => policies.writePermissionDecisions(manager, reference,
                 {kind: 'personal', profileId: owner.id}, [{...read, value: 'deny'}]));
             expect(await admin.readCurrentPermissionInputs(supplied.manager, {...reference, resourceId: list.id}, owner.id))
                 .toMatchObject({resource: reference, ownerProfileId: owner.id, personal: {decisions: [{...read, value: 'deny'}]}});
@@ -1376,8 +1410,8 @@ describe('normalized permission persistence with historical text identities', ()
             owner: {id: owner.id}, event: {id: alias}});
         expect(await AppDataSource.getRepository(PackingList).createQueryBuilder('root').select('root.event_id', 'eventId')
             .where({id: list.id}).getRawOne()).toEqual({eventId: alias});
-        await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'packing', resourceId: list.id, name: 'Retained child evidence'});
-        await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'event', resourceId: eventId, name: 'Retained Event evidence'});
+        await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'packing', resourceId: list.id, name: 'Retained child evidence'});
+        await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: eventId, name: 'Retained Event evidence'});
         const before = await snapshotMigrationDatabase(runner);
 
         // Prove the real native FK consequence, then restore it before exercising
@@ -1429,7 +1463,7 @@ describe('normalized permission persistence with historical text identities', ()
             } finally {
                 random.mockRestore();
             }
-            await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'event', resourceId: id, name: 'Fresh Root state'});
+            await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Fresh Root state'});
             const before = await snapshotMigrationDatabase(runner);
             held.release();
             await deletion;
@@ -1460,7 +1494,7 @@ describe('normalized permission persistence with historical text identities', ()
         } finally {
             random.mockRestore();
         }
-        const state = await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'event', resourceId: id,
+        const state = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id,
             name: 'Current Root metadata must survive'});
         const before = await snapshotMigrationDatabase(runner);
         let entered = false;
@@ -1497,7 +1531,7 @@ describe('normalized permission persistence with historical text identities', ()
             } finally {
                 random.mockRestore();
             }
-            await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'event', resourceId: id,
+            await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id,
                 name: 'Replacement permission state must survive'});
             const before = await snapshotMigrationDatabase(runner);
             held.release();
@@ -1519,7 +1553,7 @@ describe('normalized permission persistence with historical text identities', ()
         const currentPath = 'uploads/current-event-header.png';
         await AppDataSource.getRepository(Event).insert({id, title: 'Concurrent header change', owner: {id: owner.id},
             startDate: '2027-06-01', endDate: '2027-06-03', headerImg: oldPath});
-        const state = await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'event', resourceId: id, name: 'Deleted with Event'});
+        const state = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Deleted with Event'});
         const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('header_img')
             && !query.includes('FOR UPDATE') && parameters?.includes(id) === true);
         let deletionRunner: QueryRunner | undefined;
@@ -1565,8 +1599,8 @@ describe('normalized permission persistence with historical text identities', ()
         const lists = AppDataSource.getRepository(PackingList);
         await lists.save({id: id.toUpperCase(), title: 'Physical cascading child', owner: {id: owner.id}, event: {id: deleting.id}});
         await lists.save({id, title: 'Surviving logical companion', owner: {id: owner.id}, event: {id: surviving.id}});
-        await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'packing', resourceId: id, name: 'Retained child metadata'});
-        await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'event', resourceId: deleting.id, name: 'Retained parent metadata'});
+        await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'packing', resourceId: id, name: 'Retained child metadata'});
+        await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: deleting.id, name: 'Retained parent metadata'});
         const before = await snapshotMigrationDatabase(runner);
         let entered = false;
         await expect(deleteRootWithPermissionState({type: 'event', id: deleting.id}, async manager => {
@@ -1590,7 +1624,7 @@ describe('normalized permission persistence with historical text identities', ()
         const healthy = await events.save({id: randomUUID(), title: 'Unrelated healthy source', owner: {id: owner.id},
             startDate: '2027-06-01', endDate: '2027-06-03'});
         const child = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Ambiguous associated Event', owner: {id: owner.id}, event: {id}});
-        await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'event', resourceId: id, name: 'Ambiguous root state must survive'});
+        await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Ambiguous root state must survive'});
         const recipient = {accountKind: 'fullAccount' as const, profileId: owner.id};
         const read = {capability: 'resource.read', responsibility: 'use'} as const;
         for (const reference of [{resourceType: 'event', resourceId: id}, {resourceType: 'packing', resourceId: child.id}] as const) {
@@ -1691,8 +1725,8 @@ describe('normalized permission persistence with historical text identities', ()
         await expect(userService.getOverviewPages(viewer.id, [{...overview, type: 'event'}])).rejects.toMatchObject({name: 'RootIdentityScopeError'});
         expect(await snapshotMigrationDatabase(runner)).toEqual(incompleteBefore);
 
-        const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({resourceType: 'event', resourceId: ids[0], audience: 'participant'});
-        await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId: policy.id, ...read, value: 'allow'});
+        const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: ids[0], audience: 'participant'});
+        await setPolicyCells('audience', policy.id, [{...read, value: 'allow'}]);
         await AppDataSource.getRepository(EventRegistration).save({event: {id: ids[0]}, profile: {id: viewer.id},
             arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
         const visitor = {accountKind: 'fullAccount' as const, profileId: viewer.id};
@@ -1741,8 +1775,8 @@ describe('normalized permission persistence with historical text identities', ()
         await events.save({id: specialId, title: 'Opaque text expression transport', owner: {id: owner.id},
             startDate: '2027-06-01', endDate: '2027-06-03'});
         const specialResource = {resourceType: 'event', resourceId: specialId} as const;
-        const specialPolicy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...specialResource, audience: 'everyone'});
-        await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId: specialPolicy.id, ...read, value: 'allow'});
+        const specialPolicy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...specialResource, audience: 'everyone'});
+        await setPolicyCells('audience', specialPolicy.id, [{...read, value: 'allow'}]);
         expect(await evaluatePermissions({resource: specialResource, recipient: visitor, context: 'ordinary', pairs: [read]}))
             .toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
         expect(await withPermissionQuery({resourceType: 'event', recipient: visitor, context: 'ordinary', requiredPairs: [read]},
@@ -1751,9 +1785,9 @@ describe('normalized permission persistence with historical text identities', ()
         // Direct memberships use a separate minimal join, so they must adopt the
         // same per-reference batch guard rather than relying on header readers.
         await AppDataSource.getRepository(PermissionAudiencePolicy).delete(policy.id);
-        const group = await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'event', resourceId: ids[0], name: 'Opaque direct member source'});
+        const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: ids[0], name: 'Opaque direct member source'});
         await AppDataSource.getRepository(PermissionGroupMember).save({groupId: group.id, profileId: viewer.id});
-        await AppDataSource.getRepository(PermissionGroupDecision).save({groupId: group.id, ...read, value: 'allow'});
+        await setPolicyCells('group', group.id, [{...read, value: 'allow'}]);
         expect(await evaluatePermissionBatch({recipient: visitor, requests})).toMatchObject({status: 'failed', reason: 'incomplete'});
         expect(await withPermissionQuery({resourceType: 'event', recipient: visitor, context: 'ordinary', requiredPairs: [read]},
             scope => scope.where(`${scope.alias}.id IN (:...ids)`, {ids}), query => query.getCount())).toEqual({status: 'failed', reason: 'incomplete'});
@@ -1779,7 +1813,7 @@ describe('normalized permission persistence with historical text identities', ()
         // on the uppercase metadata spelling cannot protect the canonical creator.
         await events.save({id: 'abcdef00-0000-0000-0000-000000000001', title: 'Separate physical gaps', owner: {id: owner.id},
             startDate: '2027-06-01', endDate: '2027-06-03'});
-        const orphan = await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'event', resourceId: canonicalId.toUpperCase(), name: 'Old orphan'});
+        const orphan = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: canonicalId.toUpperCase(), name: 'Old orphan'});
         const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('FOR UPDATE')
             && parameters?.includes(canonicalId) === true);
         const sweep = cleanupOrphanPermissionState(1);
@@ -1816,11 +1850,11 @@ describe('normalized permission persistence with historical text identities', ()
         await expect(AppDataSource.transaction(async manager => {
             await storageService.requirePermissionResource(manager, {resourceType: 'event', resourceId: requestedId});
             entered = true;
-            await manager.getRepository(PermissionGroup).save({resourceType: 'event', resourceId: requestedId, name: 'Must remain absent'});
+            await manager.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: requestedId, name: 'Must remain absent'});
         })).rejects.toMatchObject({name: 'PermissionStorageScopeError'});
         expect(entered).toBe(false);
         expect(await AppDataSource.getRepository(PermissionGroup).count()).toBe(0);
-        await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'event', resourceId: requestedId, name: 'Wrong-root state must survive'});
+        await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: requestedId, name: 'Wrong-root state must survive'});
         const beforeDeletion = await snapshotMigrationDatabase(runner);
         let deleted = false;
         await expect(deleteRootWithPermissionState({type: 'event', id: requestedId}, async manager => {
@@ -1830,7 +1864,7 @@ describe('normalized permission persistence with historical text identities', ()
         expect(deleted).toBe(false);
         expect(await snapshotMigrationDatabase(runner)).toEqual(beforeDeletion);
         const shadow = await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({resourceType: 'event', resourceId: requestedId});
-        const orphan = await AppDataSource.getRepository(PermissionGroup).save({resourceType: 'event', resourceId: randomUUID(), name: 'Unrelated real orphan'});
+        const orphan = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: randomUUID(), name: 'Unrelated real orphan'});
         // This reference must be preserved after its own transaction rolls back;
         // it cannot halt the worker before the unrelated orphan is inspected.
         expect(await cleanupOrphanPermissionState(1)).toEqual({removedResources: 1, preservedReferences: 1});
@@ -1977,7 +2011,7 @@ describe('normalized permission persistence with historical text identities', ()
                 const values = {id: randomUUID(), title: 'Ambiguous owner must survive', owner: {id: ownerId},
                     startDate: '2027-06-01', endDate: '2027-06-03'};
                 const root = await getRootRepository(AppDataSource.manager, type).save(values);
-                const group = await AppDataSource.getRepository(PermissionGroup).save({resourceType: type, resourceId: root.id,
+                const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: type, resourceId: root.id,
                     name: 'Preserve before owner qualification'});
                 selected.push({type, root, group, actor});
             }
@@ -2020,7 +2054,7 @@ describe('normalized permission persistence with historical text identities', ()
             const values = {id: randomUUID(), title: 'Unique retained owner', owner: {id: upper},
                 startDate: '2027-06-01', endDate: '2027-06-03'};
             const root = await getRootRepository(AppDataSource.manager, type).save(values);
-            const group = await AppDataSource.getRepository(PermissionGroup).save({resourceType: type, resourceId: root.id, name: 'Delete after proof'});
+            const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: type, resourceId: root.id, name: 'Delete after proof'});
             await removers[type](root.id, canonicalSession);
             expect(await getRootRepository(AppDataSource.manager, type).findOneBy({id: root.id})).toBeNull();
             expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).toBeNull();
@@ -2031,9 +2065,9 @@ describe('normalized permission persistence with historical text identities', ()
         const {owner, profileId, resource} = await createBinaryProfileFixture(encoding, false);
         const groupId = await admin.withLockedPermissionWrite(resource, [owner.id, profileId], async (manager, context) => {
             expect(context.profileReferences).toEqual([{id: profileId, userId: owner.user!.id, guestId: null}]);
-            await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id},
+            await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id},
                 [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
-            const group = await storageService.createPermissionGroup(manager, resource, 'Historical spelling member');
+            const group = await policies.createPermissionGroup(manager, resource, 'Historical spelling member');
             await storageService.replacePermissionGroupMembers(manager, resource, group.id, [owner.id, profileId]);
             expect(await manager.getRepository(PermissionGroupMember).findBy({groupId: group.id}))
                 .toEqual([expect.objectContaining({profileId})]);
@@ -2185,8 +2219,8 @@ describe('normalized permission persistence with historical text identities', ()
         const read = {capability: 'resource.read', responsibility: 'use'} as const;
         const healthy = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Independent healthy source', owner: {id: owner.id}});
         const healthyResource = {resourceType: 'packing', resourceId: healthy.id} as const;
-        const healthyPolicy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...healthyResource, audience: 'everyone'});
-        await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId: healthyPolicy.id, ...read, value: 'allow'});
+        const healthyPolicy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...healthyResource, audience: 'everyone'});
+        await setPolicyCells('audience', healthyPolicy.id, [{...read, value: 'allow'}]);
 
         for (const uppercase of [false, true]) {
             const storedProfileId = uppercase ? profileId.toUpperCase() : `á${profileId.slice(1)}`;
@@ -2206,14 +2240,14 @@ describe('normalized permission persistence with historical text identities', ()
                     owner: {id: kind === 'owner' ? storedProfileId : owner.id}, ...(event ? {event: {id: event.id}} : {})});
                 const reference = {resourceType: 'packing', resourceId: root.id} as const;
                 if (kind === 'member') {
-                    group = await AppDataSource.getRepository(PermissionGroup).save({...reference, name: 'Physical member source'});
-                    await AppDataSource.getRepository(PermissionGroupDecision).save({groupId: group.id, ...read, value: 'allow'});
+                    group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), ...reference, name: 'Physical member source'});
+                    await setPolicyCells('group', group.id, [{...read, value: 'allow'}]);
                     await AppDataSource.getRepository(PermissionGroupMember).save({groupId: group.id, profileId: storedProfileId});
                 } else {
-                    const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...reference,
+                    const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...reference,
                         audience: kind === 'registration' ? 'participant' : 'everyone'});
                     policyId = policy.id;
-                    await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId, ...read, value: 'allow'});
+                    await setPolicyCells('audience', policyId, [{...read, value: 'allow'}]);
                     if (kind === 'registration') {
                         // Neither a registration nor ownership exists for this viewer yet.
                         expect(await isRegisteredForEvent(profileId, event!.id)).toBe(false);
@@ -2560,6 +2594,245 @@ describe('normalized permission persistence with historical text identities', ()
         expect(await modeQuery.getRawOne()).toEqual(currentMode);
     }, 30_000);
 
+    it('keeps canonical policy-source identity under supported ai_cs storage with an uppercase physical Event', async context => {
+        const collation = await findAiCsCollation();
+        if (!collation) context.skip('This server has no supported accent-insensitive, case-sensitive fixture collation');
+        await prepareTextIdentity('events', 'varchar');
+        const table = '`permission_audience_policies`';
+        const [before] = await runner.query(`SHOW CREATE TABLE ${table}`) as Array<Record<string, string>>;
+        const original = before!['Create Table']!.split('\n').map(line => line.trim())
+            .find(line => line.startsWith('`resource_id` '))!.replace(/,$/, '');
+        const owner = await persistIntegrationProfile();
+        const viewer = await persistIntegrationProfile();
+        const canonicalId = `abcdef${randomUUID().slice(6)}`;
+        const physicalId = canonicalId.toUpperCase();
+        const headers: number[] = [];
+        try {
+            await runner.query(`ALTER TABLE ${table} MODIFY resource_id char(36) CHARACTER SET utf8mb4 COLLATE ${collation} NOT NULL`);
+            await AppDataSource.getRepository(Event).save({id: physicalId, title: 'Uppercase retained Event source key',
+                owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+            const resource = {resourceType: 'event', resourceId: canonicalId} as const;
+            const recipient = {accountKind: 'fullAccount', profileId: viewer.id} as const;
+            const read = {capability: 'resource.read', responsibility: 'use'} as const;
+            const everyone = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...resource,
+                resourceId: physicalId, audience: 'everyone'});
+            headers.push(everyone.id);
+            const inactive = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...resource,
+                resourceId: `AbCdEf${canonicalId.slice(6)}`, audience: 'guest'});
+            headers.push(inactive.id);
+            await setPolicyCells('audience', everyone.id, [{...read, value: 'allow'}]);
+            await setPolicyCells('audience', inactive.id, [{...read, value: 'deny'}]);
+            const request = {resource, recipient, context: 'ordinary', pairs: [read]} as const;
+            const selection = {resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]} as const;
+            const scope = (query: {alias: string; where: (condition: string, values: {selectedId: string}) => unknown}) =>
+                query.where(`${query.alias}.id = :selectedId`, {selectedId: physicalId});
+            expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+            expect(await withPermissionQuery(selection, scope, query => query.getCount())).toEqual({status: 'complete', value: 1});
+
+            // Policy owners use canonical logical UUID scope, independently of
+            // the retained physical Root spelling.
+            for (const lower of [true, false]) {
+                await AppDataSource.getRepository(PermissionAudiencePolicy).update(inactive.id,
+                    {resourceId: lower ? `á${canonicalId.slice(1)}` : `Á${physicalId.slice(1)}`});
+                const direct = await evaluatePermissions(request);
+                const relational = await withPermissionQuery(selection, scope, query => query.getCount());
+                if (lower) {
+                    expect(direct).toEqual({status: 'failed', reason: 'incomplete'});
+                    expect(relational).toEqual({status: 'failed', reason: 'incomplete'});
+                } else {
+                    expect(direct).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+                    expect(relational).toEqual({status: 'complete', value: 1});
+                }
+            }
+        } finally {
+            if (headers.length) await AppDataSource.getRepository(PermissionAudiencePolicy).delete(headers);
+            await AppDataSource.getRepository(Event).delete(physicalId);
+            await runner.query(`ALTER TABLE ${table} MODIFY ${original}`);
+        }
+    }, 30_000);
+
+    it('keeps raw actor spelling in the cache key when ai_cs registration completeness differs', async context => {
+        const collation = await findAiCsCollation();
+        if (!collation) context.skip('This server has no supported accent-insensitive, case-sensitive fixture collation');
+        await prepareTextIdentity('profiles', 'varchar', collation);
+        const owner = await persistIntegrationProfile();
+        const actor = await persistIntegrationProfile();
+        const logicalId = `abcdef${randomUUID().slice(6)}`;
+        const physicalId = `A${logicalId.slice(1)}`;
+        await AppDataSource.getRepository(Profile).update(actor.id, {id: physicalId});
+        const event = await AppDataSource.getRepository(Event).save({id: randomUUID(), title: 'Raw actor cache isolation',
+            owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+        const resource = {resourceType: 'event' as const, resourceId: event.id};
+        const read = {capability: 'resource.read', responsibility: 'use'} as const;
+        await AppDataSource.getRepository(PermissionAudiencePolicy).save({...resource, audience: 'participant',
+            policyData: inlinePolicyData('event', [{...read, value: 'allow'}])});
+        await AppDataSource.getRepository(EventRegistration).save([
+            {event: {id: event.id}, profile: {id: physicalId}, arrivalDate: '2027-06-01', departureDate: '2027-06-03'},
+            {event: {id: event.id}, profile: {id: `Á${physicalId.slice(1)}`}, arrivalDate: '2027-06-01', departureDate: '2027-06-03'},
+        ]);
+        const lower = {resource, recipient: {accountKind: 'fullAccount' as const, profileId: logicalId},
+            context: 'ordinary' as const, pairs: [read]};
+        const upper = {...lower, recipient: {...lower.recipient, profileId: physicalId}};
+        closePermissionPolicyCache();
+        try {
+            // Both spellings name one UUID actor. Their broad physical candidate
+            // scopes differ, so a complete lower-case fill cannot hide upper-case malformed evidence.
+            expect(await evaluatePermissions(lower)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+            expect(await evaluatePermissions(upper)).toEqual({status: 'failed', reason: 'incomplete'});
+            expect(await checkPermissions(lower)).toEqual({status: 'complete', allowed: true});
+            expect(await checkPermissions(upper)).toEqual({status: 'failed', reason: 'incomplete'});
+            expect(await checkPermissions(lower)).toEqual({status: 'complete', allowed: true});
+        } finally {
+            closePermissionPolicyCache();
+        }
+    }, 30_000);
+
+    it('keeps ai_cs Event participation independent of standalone and associated source selection', async context => {
+        const collation = await findAiCsCollation();
+        if (!collation) context.skip('This server has no supported accent-insensitive, case-sensitive fixture collation');
+        await prepareTextIdentity('events', 'varchar', collation);
+        const owner = await persistIntegrationProfile();
+        const viewer = await persistIntegrationProfile();
+        const canonicalId = `abcdef${randomUUID().slice(6)}`;
+        const physicalId = `A${canonicalId.slice(1)}`;
+        const resource = {resourceType: 'event', resourceId: canonicalId} as const;
+        const recipient = {accountKind: 'fullAccount', profileId: viewer.id} as const;
+        const read = {capability: 'resource.read', responsibility: 'use'} as const;
+        const events = AppDataSource.getRepository(Event);
+        const registrations = AppDataSource.getRepository(EventRegistration);
+        const policies = AppDataSource.getRepository(PermissionAudiencePolicy);
+        const children = AppDataSource.getRepository(PackingList);
+        await events.save({id: physicalId, title: 'One logical Event across source owners', owner: {id: owner.id},
+            startDate: '2027-06-01', endDate: '2027-06-03'});
+        const child = await children.save({id: randomUUID(), title: 'Actual uppercase Event FK',
+            owner: {id: owner.id}, event: {id: physicalId}});
+        const childResource = {resourceType: 'packing', resourceId: child.id} as const;
+        const eventPolicy = await policies.save({...resource, audience: 'participant', policyData: inlinePolicyData('event', [{...read, value: 'allow'}])});
+        const childPolicy = await policies.save({...childResource, audience: 'participant', policyData: inlinePolicyData('packing', [{...read, value: 'allow'}])});
+        const genuine = await registrations.save({event: {id: physicalId}, profile: {id: viewer.id},
+            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        const alias = await registrations.save({event: {id: `Á${physicalId.slice(1)}`}, profile: {id: viewer.id},
+            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        const eventRequest = {resource, recipient, context: 'ordinary', pairs: [read]} as const;
+        const childRequest = {...eventRequest, resource: childResource};
+        try {
+            // The same real Event registration belongs to every source owner.
+            // Canonical UUID lookup excludes a differently cased opaque alias;
+            // raw stored FK evidence remains intact and actual participation stays true.
+            expect(await registrations.createQueryBuilder('registered').select('registered.event_id', 'eventId')
+                .where('registered.id = :id', {id: alias.id}).getRawOne()).toEqual({eventId: `Á${physicalId.slice(1)}`});
+            for (const request of [eventRequest, childRequest]) {
+                expect.soft(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+            }
+            for (const requests of [[eventRequest, childRequest], [childRequest, eventRequest]]) {
+                expect.soft(await evaluatePermissionBatch({recipient, requests}))
+                    .toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: 'allow'}]}, {results: [{effectiveValue: 'allow'}]}]});
+            }
+            for (const [resourceType, selectedId] of [['event', physicalId], ['packing', child.id]] as const) {
+                expect.soft(await withPermissionQuery({resourceType, recipient, context: 'ordinary', requiredPairs: [read]},
+                    scope => scope.where(`${scope.alias}.id = :selectedId`, {selectedId}), query => query.getCount()))
+                    .toEqual({status: 'complete', value: 1});
+            }
+        } finally {
+            await registrations.delete([genuine.id, alias.id]);
+            await policies.delete([eventPolicy.id, childPolicy.id]);
+            await children.delete(child.id);
+            await events.delete(physicalId);
+        }
+    }, 30_000);
+
+    it('validates ai_cs registrations against the complete selected Event set across transport chunks', async context => {
+        const collation = await findAiCsCollation();
+        if (!collation) context.skip('This server has no supported accent-insensitive, case-sensitive fixture collation');
+        await prepareTextIdentity('events', 'varchar', collation);
+        const owner = await persistIntegrationProfile();
+        const recipient = {accountKind: 'fullAccount', profileId: owner.id} as const;
+        const canonicalId = `abcdef${randomUUID().slice(6)}`;
+        const physicalId = canonicalId.toUpperCase();
+        const opaqueId = `á${canonicalId.slice(1)}`;
+        const events = AppDataSource.getRepository(Event);
+        const selected = [physicalId, ...Array.from({length: 100}, () => randomUUID()), opaqueId];
+        await events.insert(selected.map(id => ({id, title: 'Complete selected Event identity scope', owner: {id: owner.id},
+            startDate: '2027-06-01', endDate: '2027-06-03'})));
+        const registrations = AppDataSource.getRepository(EventRegistration);
+        const registration = await registrations.save({event: {id: opaqueId}, profile: {id: owner.id},
+            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        const read = {capability: 'resource.read', responsibility: 'use'} as const;
+        const request = (id: string) => ({resource: {resourceType: 'event' as const, resourceId: id}, recipient,
+            context: 'ordinary' as const, pairs: [read]});
+        const sql = (ids: readonly string[]) => withPermissionQuery({resourceType: 'event', recipient,
+            context: 'ordinary', requiredPairs: [read]}, scope => scope.where(`${scope.alias}.id IN (:...selectedIds)`,
+                {selectedIds: ids.map(id => id === canonicalId ? physicalId : id)}),
+        query => query.getCount());
+        try {
+            // A broad candidate for A is exact evidence for selected opaque B.
+            // Registration owns an expected-set proof, unlike header per-reference
+            // preflight. Neither input order nor the 100-ID transport boundary changes it.
+            for (const ids of [[canonicalId, opaqueId], [opaqueId, canonicalId],
+                [canonicalId, ...selected.slice(1, -1), opaqueId], [opaqueId, ...selected.slice(1, -1), canonicalId]]) {
+                expect.soft(await evaluatePermissionBatch({recipient, requests: ids.map(request)}))
+                    .toMatchObject({status: 'complete', entries: expect.any(Array)});
+                expect.soft(await sql(ids)).toEqual({status: 'complete', value: ids.length});
+            }
+            // With B outside the actual selection, its broad alias remains
+            // malformed evidence for A and an owner shortcut cannot hide it.
+            expect.soft(await evaluatePermissions(request(canonicalId))).toEqual({status: 'failed', reason: 'incomplete'});
+            expect.soft(await sql([canonicalId])).toEqual({status: 'failed', reason: 'incomplete'});
+        } finally {
+            await registrations.delete(registration.id);
+            await events.delete(selected);
+        }
+    }, 30_000);
+
+    it.each(ciIdentityStorage)('refuses mixed genuine and accent-aliased $characterSet CI registrations before authorization', async ({characterSet, collation}) => {
+        await prepareTextIdentity('events', 'char', collation, characterSet);
+        const owner = await persistIntegrationProfile();
+        const viewer = await persistIntegrationProfile();
+        const event = await AppDataSource.getRepository(Event).save({id: `abcdef${randomUUID().slice(6)}`,
+            title: 'Mixed physical registration sources', owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+        const resource = {resourceType: 'event', resourceId: event.id} as const;
+        const recipient = {accountKind: 'fullAccount', profileId: viewer.id} as const;
+        const read = {capability: 'resource.read', responsibility: 'use'} as const;
+        const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...resource, audience: 'everyone'});
+        await setPolicyCells('audience', policy.id, [{...read, value: 'allow'}]);
+        const registrations = AppDataSource.getRepository(EventRegistration);
+        const genuine = await registrations.save({event: {id: event.id}, profile: {id: viewer.id},
+            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        const alias = await registrations.save({event: {id: `á${event.id.slice(1)}`}, profile: {id: viewer.id},
+            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        const request = {resource, recipient, context: 'ordinary', pairs: [read]} as const;
+        try {
+            // Both rows physically satisfy the CI FK. The genuine row and an
+            // independent Allow must never hide the malformed row from completeness.
+            const raw = await registrations.createQueryBuilder('registered').select('registered.event_id', 'eventId')
+                .where('registered.id IN (:...ids)', {ids: [genuine.id, alias.id]}).orderBy('registered.id').getRawMany();
+            expect(raw).toEqual([{eventId: event.id}, {eventId: `á${event.id.slice(1)}`}]);
+            expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
+            expect(await evaluatePermissionBatch({recipient, requests: [request]}))
+                .toEqual({status: 'failed', resource, reason: 'incomplete'});
+            let entered = false;
+            const relational = await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
+                scope => scope.where(`${scope.alias}.id = :selectedEventId`, {selectedEventId: event.id}), query => {
+                    entered = true;
+                    return query.getCount();
+                });
+            expect.soft(relational).toEqual({status: 'failed', reason: 'incomplete'});
+            expect.soft(entered).toBe(false);
+
+            // Removing only the bad row restores actual current registration and
+            // shared authority; this is a live read, not a cached failure marker.
+            await registrations.delete(alias.id);
+            expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+            expect(await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
+                scope => scope.where(`${scope.alias}.id = :selectedEventId`, {selectedEventId: event.id}), query => query.getCount()))
+                .toEqual({status: 'complete', value: 1});
+        } finally {
+            await registrations.delete([genuine.id, alias.id]);
+            await AppDataSource.getRepository(PermissionAudiencePolicy).delete(policy.id);
+            await AppDataSource.getRepository(Event).delete(event.id);
+        }
+    }, 30_000);
+
     it.each(ciIdentityStorage)('keeps $characterSet CI Event references exact for registration and owner alternatives', async ({characterSet, collation}) => {
         await prepareTextIdentity('events', 'char', collation, characterSet);
         const owner = await persistIntegrationProfile();
@@ -2576,8 +2849,8 @@ describe('normalized permission persistence with historical text identities', ()
         const malformedEventId = `á${event.id.slice(1)}`;
         const recipient = {accountKind: 'fullAccount', profileId: viewer.id} as const;
         const read = {capability: 'resource.read', responsibility: 'use'} as const;
-        const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...reference, audience: 'participant'});
-        await AppDataSource.getRepository(PermissionAudienceDecision).save({policyId: policy.id, ...read, value: 'allow'});
+        const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...reference, audience: 'participant'});
+        await setPolicyCells('audience', policy.id, [{...read, value: 'allow'}]);
         const queryErrors = vi.spyOn(AppDataSource.logger, 'logQueryError');
         const child = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Legacy child Event admission',
             owner: {id: childOwner.id}, event: {id: event.id}});
@@ -2744,7 +3017,7 @@ describe('normalized permission persistence with historical text identities', ()
         try {
             await expect(admin.withLockedPermissionWrite(resource, [first.id, second.id], async manager => {
                 entered = true;
-                await storageService.createPermissionGroup(manager, resource, 'Must not exist');
+                await policies.createPermissionGroup(manager, resource, 'Must not exist');
             })).rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'ambiguous-owner'});
         } finally {
             observer.mockRestore();
@@ -2766,7 +3039,7 @@ describe('normalized permission persistence with historical text identities', ()
         let entered = false;
         const save = admin.withLockedPermissionWrite(resource, [first.id], async manager => {
             entered = true;
-            await admin.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: first.id},
+            await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: first.id},
                 [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
         });
         try {

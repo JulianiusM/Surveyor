@@ -24,6 +24,21 @@ export type Settings = {
     dbPassword: string;
     dbPort: number;
     dbUser: string;
+    /** Maximum concurrent permission read snapshots; this does not resize the shared database pool. */
+    permissionReadConcurrency: number;
+    /** Maximum waiting permission reads; zero rejects immediately when all read slots are occupied. */
+    permissionReadQueueLimit: number;
+    /** Maximum queue and connection-acquisition wait in milliseconds, before the snapshot begins. */
+    permissionReadWaitMs: number;
+    /** Fixed ordinary prepared-policy residence from successful getter return, in milliseconds. */
+    permissionPolicyCacheTtlMs: number;
+    /** Reclaim idle expired entries; hits enforce expiry independently of this process timer. */
+    permissionPolicyCacheCleanupIntervalMs: number;
+    permissionPolicyCacheMaxEntries: number;
+    /** Estimated retention includes hidden vectors/keys, rather than an exact JavaScript heap claim. */
+    permissionPolicyCacheMaxBytes: number;
+    /** Tracked pending cache keys; saturation delegates to normal service admission uncached. */
+    permissionPolicyCacheMaxPendingLoads: number;
     rootUrl: string;
     sessionSecret: string;
     smtpEmail: string;
