@@ -1,44 +1,18 @@
 <script setup lang="ts">
+import type {StatusNoticeProps, StatusNoticeEmits, StatusNoticeReadTimeDatetimeLabel} from '../../types/FrontendFeedbackTypes';
 import {computed, inject, ref} from 'vue';
-import type {MessageKey} from '../../types/LocalizationTypes';
-import type {FrontendNoticeAction} from '../../types/FrontendFeedbackTypes';
 import {createTranslator, formatReadTime} from '../../common/localization/translator';
 import {frontendContextKey, useClientInitialization, useFrontend} from '../app/context';
 import {isElementVisible, noticeTargetKey, readFailureMessage, useNoticePresentation, useTransientNotice} from '../composables/feedback';
 import ActionButton from './ActionButton.vue';
+import type {FrontendNoticeTimeKey} from '../../types/FrontendFeedbackTypes';
 
 // Teleport has no DOM element for automatic fallthrough. Preserve the original
 // alert's caller classes, IDs, ARIA attributes and listeners on its actual node.
 defineOptions({inheritAttrs: false});
 
-const props = withDefaults(defineProps<{
-    kind?: 'info' | 'warning' | 'danger' | 'success' | 'secondary';
-    noMargin?: boolean;
-    marginBottom?: 0 | 3 | 4;
-    transient?: boolean;
-    // The shell's own initial receipts already occupy its shared host on SSR.
-    // Descendant commands use notification to reach their nearest injected host.
-    placement?: 'content' | 'notification' | 'hosted';
-    disabled?: boolean;
-    renewal?: unknown;
-    notice?: MessageKey | null;
-    // Only a retained, readable projection supplies this successful-read receipt.
-    // Pending/failed reads and command confirmation never manufacture freshness.
-    lastUpdatedAt?: number;
-    // The read owner passes its existing server deadline only while retry is closed.
-    // This notice presents that decision without starting another timer or request.
-    retryAt?: number;
-    // A current read can add its validated issue to the generic stale/cold warning.
-    // The transport remains the trust boundary; arbitrary exception text is hidden.
-    readError?: Error | null;
-    // Existing plain notices may deliberately omit a live-region role. Undefined
-    // keeps the shared feedback default; null preserves that caller's semantics.
-    role?: 'alert' | 'status' | null;
-    // The caller retains dispatch, admission and cooldown. Only the repeated
-    // in-notice action layout belongs here, before the read diagnostics below.
-    action?: FrontendNoticeAction;
-}>(), {kind: 'info', noMargin: false, marginBottom: 3, transient: false, placement: 'content', disabled: false});
-const emit = defineEmits<{dismiss: []; action: [source: MouseEvent]}>();
+const props = withDefaults(defineProps<StatusNoticeProps>(), {kind: 'info', noMargin: false, marginBottom: 3, transient: false, placement: 'content', disabled: false});
+const emit = defineEmits<StatusNoticeEmits>();
 const element = ref<HTMLElement | null>(null);
 // The nearest shared dialog overrides the page host. No feature captures DOM
 // invokers or moves focus/scroll when an asynchronous result arrives.
@@ -60,8 +34,8 @@ const readIssue = computed(() => readFailureMessage(messages.value, props.readEr
 
 /** One validated timestamp presentation serves successful reads and server cooldowns.
  * Invalid/missing instants must never imply freshness or a usable retry deadline. */
-function readTime(timestamp: number | undefined, key: 'state.lastSuccessfulRefresh' | 'state.retryAvailableAt'):
-    {datetime: string; label: string} | undefined {
+function readTime(timestamp: number | undefined, key: FrontendNoticeTimeKey):
+    StatusNoticeReadTimeDatetimeLabel | undefined {
     if (!timestamp || !Number.isFinite(timestamp)) return;
     const instant = new Date(timestamp);
     if (!Number.isFinite(instant.getTime())) return;

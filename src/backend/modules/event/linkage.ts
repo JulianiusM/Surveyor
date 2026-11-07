@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type {EntityContextInvalidation, ReviewedEventContextValidation} from '../../../types/EventTypes';
 import Joi from 'joi';
 import crypto from 'node:crypto';
 import type {EntityManager} from 'typeorm';
@@ -37,6 +38,7 @@ import {clearPermissionAcceptedPairs} from '../database/services/PermissionStora
 import {invalidateGeneratedRecommendations} from '../database/services/ActivityRecommendationService';
 import {archiveKey} from '../archive/policy';
 import {getArchivePresentations, requireLockedArchiveRoot} from '../entityArchival';
+import type {EventLinkageDateReference} from '../../../types/EventTypes';
 
 /** Save admitted Event properties against current dates and timezone under the existing root lock. */
 export async function saveEventProperties(eventId: string, patch: Partial<Event>, dates: EventPropertyDateInput,
@@ -90,7 +92,7 @@ export async function searchEntityEvents(query: unknown, session: SessionLike) {
 const eventCursorKey = crypto.randomBytes(32);
 
 /** Authenticate both the seek position and the profile/filter scope as one opaque token. */
-function encodeEventCursor(position: {startDate: string; id: string}, scope: string): string {
+function encodeEventCursor(position: EventLinkageDateReference, scope: string): string {
     const iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv('aes-256-gcm', eventCursorKey, iv);
     const encrypted = Buffer.concat([cipher.update(JSON.stringify({position, scope}), 'utf8'), cipher.final()]);
@@ -98,7 +100,7 @@ function encodeEventCursor(position: {startDate: string; id: string}, scope: str
 }
 
 /** Reject changed filters, another profile's token, and modified bytes before querying. */
-function decodeEventCursor(token: string, scope: string): {startDate: string; id: string} {
+function decodeEventCursor(token: string, scope: string): EventLinkageDateReference {
     try {
         // Reassemble the original IV/tag/ciphertext envelope. GCM must authenticate
         // the bytes before their decoded seek position can become query input.
@@ -282,17 +284,17 @@ export function assertEntityPropertyContext(entity: EntityBase | null, expectedE
  * captured relationship and any versioned reviewed-token callback. Controller errors,
  * post-change archival presentation and view-admission redirects remain intact. */
 export function changeEntityEvent(type: EntityType, entity: EntityBase, body: unknown, session: SessionLike,
-    invalidateContext?: (id: string) => void, validateReviewedContext?: (manager: EntityManager) => Promise<void>): Promise<EntityEventChangeResult>;
+    invalidateContext?: EntityContextInvalidation, validateReviewedContext?: ReviewedEventContextValidation): Promise<EntityEventChangeResult>;
 
 /** A feature receipt replaces only postcommit presentation, sharing the same locked business operation. */
 export function changeEntityEvent<Result>(type: EntityType, entity: EntityBase, body: unknown, session: SessionLike,
-    invalidateContext: ((id: string) => void) | undefined,
-    validateReviewedContext: ((manager: EntityManager) => Promise<void>) | undefined,
+    invalidateContext: (EntityContextInvalidation) | undefined,
+    validateReviewedContext: (ReviewedEventContextValidation) | undefined,
     completion: EntityMutationCompletion<Result>): Promise<Result>;
 
 /** Keep shared presentation compatible while preparing an explicit feature completion before its final commit. */
 export async function changeEntityEvent<Result>(type: EntityType, entity: EntityBase, body: unknown, session: SessionLike,
-    invalidateContext?: (id: string) => void, validateReviewedContext?: (manager: EntityManager) => Promise<void>,
+    invalidateContext?: EntityContextInvalidation, validateReviewedContext?: ReviewedEventContextValidation,
     completion?: EntityMutationCompletion<Result>): Promise<EntityEventChangeResult | Result> {
     // Admit the existing profile/feature contract and normalize the explicit
     // relationship command before asking the DBAL to choose its parent locks.

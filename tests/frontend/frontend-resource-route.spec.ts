@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueCallback} from '../../src/types/TestTypes';
+import type {TestFrontendResourceRouteLocale} from '../../src/types/TestFrontendTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
@@ -13,7 +15,7 @@ import EventPage from '../../src/frontend/features/event/EventPage.vue';
 import ActivityPage from '../../src/frontend/features/activity/ActivityPage.vue';
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';
 
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -23,7 +25,7 @@ afterEach(async () => {
 
 /** Exercise actual route declarations, entry wrappers and generated HTTP decoding.
  * Only delivery is substituted; a URL spelling cannot select a different intent. */
-async function visit(path: string, handler: (request: Request) => unknown, locale: 'en' | 'de' = 'en') {
+async function visit(path: string, handler: TestValueCallback<Request, unknown>, locale: TestFrontendResourceRouteLocale = 'en') {
     const session = {...createFrontendEventSession(), locale};
     const request = vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(handler(input as Request)), {
         headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context},

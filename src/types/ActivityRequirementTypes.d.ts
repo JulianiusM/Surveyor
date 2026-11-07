@@ -178,7 +178,7 @@ export interface HypotheticalRoleCoverageResult {
 }
 
 export interface RequirementPlanInput {
-    assignmentMode: "FREE" | "REQUIRED";
+    assignmentMode: ActivityAssignmentMode;
     generalRequiredShifts?: number | null;
     roundingMode?: RoundingMode | null;
     startDate: string;
@@ -195,3 +195,67 @@ export interface BaselineSlotInput {
 }
 /** Read-only requirement collections use independent, bounded pages on oversized plans. */
 export type RequirementPageSection = 'stays' | 'roles' | 'overrides';
+
+export interface RequirementDaysWindow {
+    start: string;
+    end: string;
+    days: number;
+}
+
+export interface RequirementRolePosition {
+    slotId: string | number;
+    day: string;
+    roleId: number;
+    ordinal: number;
+}
+
+export interface RequirementFlowEdge {
+    to: number;
+    reverseIndex: number;
+    capacity: number;
+    cost: number;
+}
+
+export interface RequirementHeapEntry {
+    node: number;
+    distance: number;
+}
+
+export interface RequirementCandidateEvaluation {
+    baseline: number;
+    stayRequirements: StayRequirementInput[];
+    capacitySummary: RequirementCapacitySummary;
+}
+
+export type HypotheticalRoleCoverageOptions = {
+    plan: RequirementPlanInput;
+    participants: ParticipantAttendance[];
+    roleRequirements: RoleRequirementLike[];
+    overrides: RequirementOverrideLike[];
+    stayRequirements: StayRequirementInput[];
+    slots: RequirementCapacitySlot[];
+    baselineWeight?: (participant: ParticipantAttendance, roleId: number) => number;
+};
+
+export type RoleCoverageAssignmentEdge = {
+    participantIndex: number;
+    positionIndex: number;
+    edge: RequirementFlowEdge;
+    requirementBefore: number;
+    requirementAfter: number;
+};
+
+export type ShiftRequirementCalculationOptions = {
+    resolveFeasibleSlots?: (participant: ShiftParticipant) => Array<string | number>;
+    roundingMode?: RoundingMode
+};
+
+export type BaselineRequirementOptions = {
+    plan: Pick<RequirementPlanInput, "startDate" | "endDate" | "roundingMode">;
+    slots: BaselineSlotInput[];
+    participants: ParticipantAttendance[];
+    roleRequirements: RoleRequirementLike[];
+    overrides: RequirementOverrideLike[];
+};
+
+export type ActivityAssignmentMode = 'FREE' | 'REQUIRED';

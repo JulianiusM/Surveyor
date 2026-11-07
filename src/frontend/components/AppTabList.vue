@@ -1,18 +1,13 @@
 <script setup lang="ts">
+import type {AppTabListProps, AppTabListEmits} from '../../types/FrontendComponentTypes';
 import {RovingFocusGroup, RovingFocusItem} from 'reka-ui';
 
 /** The shared keyboard owner retains Bootstrap's tab behavior; Reka owns the roving tab stop.
  * Feature pages own their mounted panels.
  * Keeping panel visibility in the page preserves dirty editors when another tab is selected.
  * A pending owner disables both activation and registration in the focus sequence. */
-const props = withDefaults(defineProps<{
-    modelValue: string;
-    tabs: readonly {key: string; label: string; id: string; controls: string; icon?: string}[];
-    linkClass?: string;
-    variant?: 'pills' | 'tabs';
-    disabled?: boolean;
-}>(), {disabled: false, variant: 'pills'});
-const emit = defineEmits<{'update:modelValue': [value: string]}>();
+const props = withDefaults(defineProps<AppTabListProps>(), {disabled: false, variant: 'pills'});
+const emit = defineEmits<AppTabListEmits>();
 
 /** Guard focus as well as clicks: a programmatic event cannot switch a locked owner's panel. */
 function selectTab(key: string): void {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import type {FinancePoolEditorProps, FinancePoolEditorEmits, FinanceSubmissionAccessReview} from '../../../types/FrontendFinanceReviewTypes';
 import {fieldAttributes as creationFields} from '../../../../.generated/api/v1/browser/validateFinancePoolCreateInput.mjs';
 import {computed, reactive, ref, useId, watch} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand, useCommandReview} from '../../composables/command';
 import {useFinanceApi} from './api';
@@ -14,16 +14,8 @@ import FormField from '../../components/FormField.vue';
 
 // Creation and settings share only their matching base fields. Allocation is
 // creation input here; its later independent save belongs to FinanceAssignments.
-const props = defineProps<{
-    eventId: string;
-    pool?: components['schemas']['FinancePool'];
-    participants: NonNullable<components['schemas']['FinanceView']['participants']>;
-    pools?: components['schemas']['FinancePool'][];
-    open: boolean;
-    active: boolean;
-    refresh: () => Promise<void>;
-}>();
-const emit = defineEmits<{close: []; saved: []}>();
+const props = defineProps<FinancePoolEditorProps>();
+const emit = defineEmits<FinancePoolEditorEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useFinanceApi(context);
@@ -56,7 +48,7 @@ watch([() => props.eventId, context.epoch, () => context.session.value?.context]
 function initialDraft() {
     const settings = props.pool?.settings;
     // Existing pool names and allocation flags are not part of a settings save.
-    return {name: '', status: 'OPEN' as 'OPEN' | 'ORGANIZER_ONLY', description: props.pool?.description ?? '',
+    return {name: '', status: 'OPEN' as FinanceSubmissionAccessReview['status'], description: props.pool?.description ?? '',
         distribution: settings?.distribution ?? 'TIME_BASED', roundUpShares: settings?.roundUpShares ?? true,
         sendCalculationEmails: settings?.sendCalculationEmails ?? true, assignAll: true, isDefault: false,
         subtractPersonalInvoices: true, registrations: props.participants.map(participant => participant.id)};

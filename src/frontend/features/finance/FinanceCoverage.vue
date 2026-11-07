@@ -1,19 +1,17 @@
 <script setup lang="ts">
+import type {FinanceCoverageProps, FinanceCoverageEmits, FinanceGroup as Group} from '../../../types/FrontendFinanceReviewTypes';
 import {computed, ref, useId, watch} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useFrontend} from '../../app/context';
 import ActionButton from '../../components/ActionButton.vue';
 import FormField from '../../components/FormField.vue';
 import FinanceLedgerFooter from './FinanceLedgerFooter.vue';
 import {useFinancePagination} from './pagination';
 
-type Group = components['schemas']['FinancePool']['coverageGroups'][number];
 // Applied and pending rosters are separately supplied saved projections. This
 // reusable table emits only an explicitly enabled current-input edit shortcut;
 // it never writes relationships or treats a pending payer as applied.
-const props = defineProps<{groups: Group[]; known: boolean; registrationId?: string | null; editable?: boolean; disabled?: boolean;
-    needsRecalculation?: boolean}>();
-const emit = defineEmits<{edit: [payerId: string]}>();
+const props = defineProps<FinanceCoverageProps>();
+const emit = defineEmits<FinanceCoverageEmits>();
 const {messages, locale} = useFrontend();
 const id = useId();
 const search = ref('');

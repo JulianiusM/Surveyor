@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import {fieldAttributes as activityFields} from '../../../../.generated/api/v1/browser/validateActivityCreateInput.mjs';
-import {computed, ref} from 'vue';
+import type {ActivityMetadataFieldsProps, ActivityMetadataFieldsEmits} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
 import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../../types/FrontendEntityMetadataTypes';
 import type {FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import {fieldAttributes as activityFields} from '../../../../.generated/api/v1/browser/validateActivityCreateInput.mjs';
+import {computed, ref} from 'vue';
 import {useFrontend} from '../../app/context';
 import {activityKeys} from '../../app/queryKeys';
 import {normalizeNullableMetadataText, useMetadataEditorHandle} from '../../composables/metadataDraft';
@@ -15,8 +16,8 @@ import FormField from '../../components/FormField.vue';
 // the looser legacy metadata wire contract remains unchanged.
 // Activity supplies dated root fields; admitted reads, sparse values, comparison
 // review and departure protection remain with the shared metadata editor.
-const props = withDefaults(defineProps<{planId: string; planTitle?: string; disabled?: boolean; busy?: boolean; active?: boolean}>(), {active: true});
-const emit = defineEmits<{close: []; saved: []; accessLost: []}>();
+const props = withDefaults(defineProps<ActivityMetadataFieldsProps>(), {active: true});
+const emit = defineEmits<ActivityMetadataFieldsEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useActivityApi(context);

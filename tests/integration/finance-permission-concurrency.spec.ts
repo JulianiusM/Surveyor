@@ -1,3 +1,6 @@
+import type {TestVoidCallback, TestValueFactory} from '../../src/types/TestTypes';
+import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import type {SessionLike} from '../../src/types/PermissionTypes';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
@@ -9,8 +12,6 @@ import * as eventPoolController from '../../src/backend/controller/eventPoolCont
 
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import mailer from '../../src/backend/modules/email';
-import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {SessionLike} from '../../src/types/PermissionTypes';
 import {createIntegrationEvent, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
 
@@ -38,7 +39,7 @@ async function fixture() {
 function observeLocks(eventId: string, poolId: string) {
     let eventAttempts = 0;
     let poolAttempt = false;
-    const listeners = new Set<() => void>();
+    const listeners = new Set<TestVoidCallback>();
     const original = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
     const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, runner) => {
         if (query.includes('FOR UPDATE')) {
@@ -50,7 +51,7 @@ function observeLocks(eventId: string, poolId: string) {
     });
 
     /** Stop waiting on a missed milestone with a specific bounded diagnostic. */
-    async function waitFor(ready: () => boolean, description: string): Promise<void> {
+    async function waitFor(ready: TestValueFactory<boolean>, description: string): Promise<void> {
         if (ready()) return;
         const reached = Promise.withResolvers<void>();
         const timeout = setTimeout(() => reached.reject(new Error(`Missing Finance lock milestone: ${description}`)), 3000);

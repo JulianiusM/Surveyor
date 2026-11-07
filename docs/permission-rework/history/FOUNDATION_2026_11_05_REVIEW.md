@@ -3,15 +3,21 @@
 documentation-metadata
 audience: permission rework maintainers; implementation reviewers
 owner: permission rework maintainers
-status: current
+status: historical
 last-verified: 2026-11-05
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: approved D1/D2/G1 foundation, owned MariaDB measurements and bounded independent/root reconciliation; cold performance remains unaccepted
-source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/SURVEYOR_PERMISSION_CONCEPT.md; src/backend/modules/permissions/compilation.ts; src/backend/modules/permissions/policies.ts; src/backend/modules/permissions/cache.ts; src/backend/modules/permissions/evaluator.ts; src/backend/modules/database/services/PermissionSourceService.ts; src/backend/modules/database/services/EntityAdminService.ts; src/backend/modules/database/services/PermissionQueryService.ts; src/backend/migrations/1793836800000-CompilePermissionPolicies.ts
+verification-scope: historical D1/D2/G1 foundation evidence; later repair withdraws fixed-capacity approval attribution and supersedes the physical implementation
+source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/SURVEYOR_PERMISSION_CONCEPT.md; src/backend/modules/permissions/compilation.ts; src/backend/modules/permissions/policies.ts; src/backend/modules/permissions/cache.ts; src/backend/modules/permissions/evaluator.ts; src/backend/modules/database/services/PermissionSourceService.ts; src/backend/modules/database/services/EntityAdminService.ts; src/backend/modules/database/services/PermissionQueryService.ts; docs/permission-rework/history/FOUNDATION_2026_11_05_RESULTS.json
 next-review: cold-read-or-collection-performance-change
 -->
 
 ## Disposition and authority
+
+**Superseded later on 5 November 2026:** the retained original D2 request did not approve a six-word ceiling or
+bulk rewrites on catalogue additions. The latest maintainer repair rejects those details; their earlier approval
+attribution is withdrawn. Both unpublished development migrations are retired in favor of the direct final schema.
+The [current plan](../IMPLEMENTATION_PLAN.md) owns compact tuples, variable vectors and fresh verification. This
+historical record preserves the earlier implementation and measurements; it does not accept the replacement.
 
 The approved P2/P3 foundation is implemented. **The required performance and storage acceptance is not achieved.** Warm
 prepared checks meet the few-ms aim in the measured workload; distinct cold requests and dense source loads do

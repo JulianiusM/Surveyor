@@ -1,12 +1,12 @@
-import type {ComponentPublicInstance, ComputedRef, Ref, ShallowRef} from 'vue';
-import type {Query, QueryClient} from '@tanstack/vue-query';
-import type {i18n} from 'i18next';
-import type {NavigationFailure, RouteLocationNormalized} from 'vue-router';
-import type {components} from './api/v1';
-import type {LocalizationContext, Locale, MessageKey, MessageParameters, RichMessageKey} from './LocalizationTypes';
-import type {FrontendPageCompletion, FrontendBootstrap} from './FrontendTypes';
-import type {FrontendApi} from '../frontend/app/api';
 import type {HeadersOptions, Middleware} from 'openapi-fetch';
+import type {components} from './api/v1';
+import type {ComputedRef, Ref, ComponentPublicInstance, ShallowRef} from 'vue';
+import type {Query, QueryClient} from '@tanstack/vue-query';
+import type {MessageKey, RichMessageKey, MessageParameters, Locale, LocalizationContext} from './LocalizationTypes';
+import type {FrontendApi} from '../frontend/app/api';
+import type {FrontendBootstrap, FrontendPageCompletion} from './FrontendTypes';
+import type {i18n} from 'i18next';
+import type {RouteLocationNormalized, NavigationFailure} from 'vue-router';
 
 /** A controlled checkbox list renders values supplied by its feature owner.
  * Submitted spelling may differ from the domain value without another local draft. */
@@ -61,7 +61,7 @@ declare module 'vue-router' {
         loadingSkeleton?: FrontendLoadingSkeleton;
         /** Only a matched Help renderer supplies article/anchor readiness. */
         helpPage?: boolean;
-    }
+}
 }
 
 /** Browser-only collaborators must never enter the backend bootstrap declaration's import graph. */
@@ -97,6 +97,7 @@ export interface FrontendActionState {
 /** Native pending disabling can release focus on actions and retained fields.
  * Their shared presentation lifetime keeps no draft, request or authority state. */
 export type FrontendPendingFocusControl = HTMLButtonElement | HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
 export interface FrontendPendingFocusSource {
     element: Readonly<Ref<FrontendPendingFocusControl | null>>;
     pending: Readonly<Ref<boolean>>;
@@ -124,6 +125,9 @@ export interface FrontendDecodedResponse {
 export interface FrontendQueryRefreshOptions {
     allowEmpty?: boolean;
 }
+
+/** An eligible read chooses its next delay or stops automatic observation. */
+export type FrontendQueryRefreshInterval = number | false;
 
 /** Retention references the registered cache owner, never a copied response. */
 export type FrontendRetainedQuery<T> = Pick<Query<T>, 'queryKey' | 'state'>;
@@ -164,6 +168,7 @@ export type FrontendProblemPresentation = (problem: components['schemas']['Probl
 /** The feature owns its generated snapshot and wire values. Shared reconciliation needs
  * only the allowed field names and their values, never a particular feature's DTO. */
 export type FrontendMetadataField<TValues extends object> = Extract<keyof TValues, string>;
+
 export interface FrontendMetadataSnapshot<TValues extends object> {
     values: TValues;
     editableFields: FrontendMetadataField<TValues>[];
@@ -263,12 +268,15 @@ export interface FrontendCommandFeedback {
 /** Reuse neutral authored wire shapes while the caller owns its discovery endpoint,
  * authorization and cache family. Selectors do not depend on a particular feature path. */
 export type FrontendEventPickerQuery = components['schemas']['EventPickerQuery'];
+
 export type FrontendEventPickerOption = components['schemas']['EventPickerOption'];
+
 /** A current relationship can expose its ID without a readable title. Preserve
  * that nullable display projection; discovery choices still have required titles. */
 export type FrontendEventPickerSelection = Pick<FrontendEventPickerOption, 'id'>
     & {title: FrontendEventPickerOption['title'] | null}
     & Partial<Pick<FrontendEventPickerOption, 'archived'>>;
+
 export interface FrontendEventPickerSource {
     search(query: FrontendEventPickerQuery, scope: FrontendRequestScope, signal?: AbortSignal): Promise<components['schemas']['EventPickerOptions']>;
     pageKey(context: string | null | undefined, locale: string, filters: string, parameters: FrontendEventPickerQuery): readonly unknown[];
@@ -291,23 +299,6 @@ export interface FrontendEntityCardInteraction {
     removeDisabled?: boolean;
     /** Optional collection freshness policy pauses mutations while preserving navigation. */
     writesDisabled?: boolean;
-}
-
-/** A parent collection derives membership aggregates from this admitted query.
- * The receipt carries lifetime/key evidence only; the authorized DTO stays in QueryClient. */
-export interface FrontendOverviewCountRead {
-    scope: FrontendRequestScope;
-    key: readonly unknown[];
-    updatedAt: number;
-}
-
-/** The existing region read owner can present its controls in the collection's
- * accordion heading. Collapse geometry does not change its admission/lifetime. */
-export interface FrontendOverviewRegionProps {
-    collection: components['schemas']['OverviewRegion']['collection'];
-    region: components['schemas']['OverviewRegion']['region'];
-    active?: boolean;
-    collapseId?: string;
 }
 
 /** Guards cover initial DOM drafts, mounted drafts and unresolved status after an editor retires.
@@ -406,3 +397,58 @@ export interface FrontendPageReadiness {
     wait(destination: RouteLocationNormalized): Promise<boolean>;
     dispose(): void;
 }
+
+export type EventPickerOptions = Awaited<ReturnType<FrontendEventPickerSource['search']>>;
+
+export interface FrontendDraftOwner {
+    register(read: () => FrontendDraftState): () => void;
+    prepareDeparture(): (() => void) | undefined;
+    retainCommand(read: () => FrontendDraftState, scope: FrontendRequestScope, onDeparture?: () => void): () => void;
+}
+
+export interface FrontendRetainedCommand {
+    read: () => FrontendDraftState;
+    scope: FrontendRequestScope;
+    origin: string;
+    onDeparture?: () => void;
+}
+
+export type EventPickerHistoryCursorNumber = {cursor: string | undefined; number: number};
+
+export type EventPickerPendingActionKindGeneration = {kind: 'next' | 'previous' | 'retry'; generation: number};
+
+export type EventPickerCompletedReadGenerationDirection = {generation: number; direction: 'reset' | 'next' | 'previous' | 'current'; cursor: string | undefined; page: number};
+
+export type EventPickerConfirmedPageFamilyResult = {family: string; result: EventPickerOptions; updatedAt: number};
+
+export type CommandUseDraftProtectionOrigin = {origin: string};
+
+/** Shared browser callbacks retain only their declared values, never another owner's state. */
+
+export type FrontendVoidCallback = () => void;
+
+export type FrontendValueGetter<Value> = () => Value;
+
+export type FrontendAsyncOperation<Result = unknown> = () => Promise<Result>;
+
+export type FrontendScopedOperation<Result = unknown> = (scope: FrontendRequestScope) => Promise<Result>;
+
+export type FrontendFeatureApiConstructor<Adapter> = new (api: FrontendApi) => Adapter;
+
+export type FrontendQueryEligibility<T> = (query: Query<T>) => boolean;
+
+export type FrontendQueryReadObserver<T> = (data: T, updatedAt: number) => void;
+
+export type FrontendDispatchValidators<Validator> = [Validator, Validator | null, Validator];
+
+export type FrontendUploadProgress = (loaded: number, total: number | null, complete?: boolean) => void;
+
+export type FrontendScopeReadPredicate = (scope: FrontendRequestScope) => boolean;
+
+export type FrontendDebouncedSettlement = (value: string) => void;
+
+export type FrontendBinaryResourceKind = 'image' | 'proof';
+
+export type FrontendEventPickerNavigation = 'reset' | 'next' | 'previous' | 'current';
+
+export type FrontendEventPickerPageDirection = Extract<FrontendEventPickerNavigation, 'next' | 'previous'>;

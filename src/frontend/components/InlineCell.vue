@@ -1,31 +1,13 @@
 <script setup lang="ts">
+import type {InlineCellProps, InlineCellEmits} from '../../types/FrontendComponentTypes';
 import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue';
 import {useFrontend} from '../app/context';
 import {useDraftProtection} from '../composables/command';
 import {usePendingFocus} from '../composables/pendingFocus';
 import ActionButton from './ActionButton.vue';
 
-const props = withDefaults(defineProps<{
-    value: string | number | null;
-    token: string;
-    editable: boolean;
-    // Field affordance can be broader than its browser write guard.
-    // The feature supplies that distinction; this component derives no grants.
-    writeAdmission?: boolean;
-    label: string;
-    numeric?: boolean;
-    // Input presentation does not define a feature's accepted values. Callers opt
-    // into constraints only where their editor already enforces them.
-    required?: boolean;
-    maxLength?: number;
-    disabled?: boolean;
-    tag?: string;
-    multiline?: boolean;
-    rows?: number;
-    placeholder?: string;
-    save: (value: string, token: string) => Promise<boolean>;
-}>(), {writeAdmission: true});
-const emit = defineEmits<{editing: [active: boolean]; denied: [source?: Event]}>();
+const props = withDefaults(defineProps<InlineCellProps>(), {writeAdmission: true});
+const emit = defineEmits<InlineCellEmits>();
 const context = useFrontend();
 const {messages} = context;
 const editing = ref(false);

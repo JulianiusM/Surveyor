@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type {ActivitySelfAssignmentOperation} from '../../../types/ActivityTypes';
 import type {EntityManager} from 'typeorm';
 import type {ActivityPlan} from '../database/entities/activity/ActivityPlan';
 import type {ActivitySlot} from '../database/entities/activity/ActivitySlot';
@@ -23,8 +24,6 @@ import type {ActivityPropertyPatch} from '../../../types/ActivityTypes';
 import type {PermBundle, PermissionFieldRule, SessionLike} from '../../../types/PermissionTypes';
 import type {components} from '../../../types/api/v1';
 import * as activityService from '../database/services/ActivityService';
-import {assertAssociatedRootIdentity} from '../database/services/EntityLifecycleService';
-import {isSameProfileReference} from '../database/services/UserService';
 import * as eventService from '../database/services/EventService';
 import {collectManualAssignmentWarnings, overlapConfirmation, requireOverlapConfirmation} from './recommendations';
 import {invalidateEventContext, requireActivityDuration, requireRecommendationContext, projectActivityAssignees} from './autoAssignment';
@@ -32,6 +31,7 @@ import {invalidateGeneratedRecommendations} from '../database/services/ActivityR
 import {APIError} from '../lib/errors';
 import {ApiProblem} from '../api/problem';
 import {fromISOtoLocal, generateUniqueId, sameUuid, uuidKey} from '../lib/util';
+import type {ActivityRoleInput, ActivityAssignmentRoleReference} from '../../../types/ActivityTypes';
 
 /** Check self-assignment scope and optional role eligibility before removal exits.
  * Assign requests additionally require registration when configured; existing
@@ -40,7 +40,7 @@ export async function authorizeSelfAssignment(
     planId: string,
     slotId: string,
     profileId: string,
-    operation: 'assign' | 'unassign',
+    operation: ActivitySelfAssignmentOperation,
     roleName?: string,
 ) {
     // Establish the actual plan/slot relationship before applying either role
@@ -54,7 +54,7 @@ export async function authorizeSelfAssignment(
         throw new APIError('Activity slot not found in this plan', {planId, slotId}, 404);
     }
 
-    let requestedRole: {name: string; maxQty: number} | undefined;
+    let requestedRole: ActivityRoleInput | undefined;
     if (roleName !== undefined) {
         if (typeof roleName !== 'string' || !roleName.trim()) {
             throw new APIError('Activity role is required', {slotId, roleName}, 400, {cause: 'ACTIVITY_ROLE_REQUIRED'});
@@ -73,9 +73,6 @@ export async function authorizeSelfAssignment(
     // Registration constrains assign requests only. Removal already returned
     // above so changed enrollment cannot trap a saved assignment.
     if (!plan.allowExternalAssignees) {
-        // Only this assign branch consumes the parent relationship. Removal
-        // above and explicit external admission retain their original independence.
-        await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id);
         if (plan.event?.id) {
             const registration = await eventService.getRegistrationFor(profileId, plan.event.id);
             if (!registration) {
@@ -133,7 +130,7 @@ export async function updateRoleAssignments(slotId: string, body: any) {
         const currentAssignments = await activityService.getLockedPlanAssignments(manager, plan.id, slotId);
         const assignmentIds = new Set(currentAssignments.map((assignment) => assignment.id));
         const requestedCounts = new Map<string, number>();
-        const rows: {assignmentId: number; roleId: number}[] = [];
+        const rows: ActivityAssignmentRoleReference[] = [];
         // Validate every requested role and assignee before replacing any links.
         for (const entry of assignments) {
             const role = entry && byName.get(entry.role);
@@ -175,7 +172,7 @@ export async function assignActivityAssignmentRole(itemId: string, profileId: st
         // FK reads and inserts use the held physical plan key; overlap evidence
         // below retains the caller's existing logical comparison scope.
         const assignments = await activityService.getLockedPlanAssignments(manager, plan.id, itemId);
-        const existing = await findProfileAssignment(assignments, profileId, manager);
+        const existing = findProfileAssignment(assignments, profileId);
         if (!existing && !plan.allowOverfillAfterFull && slot.maxAssignees != null && assignments.length >= slot.maxAssignees) {
             throw new APIError('This activity slot is already full', {itemId}, 409, {cause: 'ACTIVITY_FULL'});
         }
@@ -212,17 +209,9 @@ export async function assignActivityAssignmentRole(itemId: string, profileId: st
     await activityService.withActivityTransaction(assignParticipant);
 }
 
-/** Select one already-scoped signup, retaining raw-exact identity before the case-only fallback. */
-async function findProfileAssignment(assignments: readonly ActivityAssignment[], profileId: string, manager: EntityManager): Promise<ActivityAssignment | undefined> {
-    if (!profileId) return undefined;
-    // An earlier peer spelling cannot block the actor's legitimate exact row.
-    // Only a newly added case equivalence needs the shared same-manager proof.
-    const exact = assignments.find(assignment => assignment.profileId === profileId);
-    if (exact) return exact;
-    for (const assignment of assignments) {
-        if (await isSameProfileReference(manager, assignment.profileId, profileId)) return assignment;
-    }
-    return undefined;
+/** Select the matching Profile UUID from the already-scoped signups. */
+function findProfileAssignment(assignments: readonly ActivityAssignment[], profileId: string): ActivityAssignment | undefined {
+    return assignments.find(assignment => sameUuid(assignment.profileId, profileId));
 }
 
 /** Check the persisted role links for one assignment without inferring role membership from names. */
@@ -263,7 +252,7 @@ export async function unassignActivityAssignmentRole(itemId: string, profileId: 
         // Decide from the locked persisted signup, rather than a previously
         // displayed roster or role selection that may no longer exist.
         const assignments = await activityService.getLockedPlanAssignments(manager, plan.id, itemId);
-        const assignment = await findProfileAssignment(assignments, profileId, manager);
+        const assignment = findProfileAssignment(assignments, profileId);
         if (!assignment) return;
         const role = assignment.activityAssignmentRoles.find((entry) => entry.role.title === roleName);
         if (roleName === 'default' || (role && assignment.activityAssignmentRoles.length === 1)) {

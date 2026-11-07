@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import type {TestNamedRow} from '../../src/types/TestTypes';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendContext} from '../../src/types/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {defineComponent, h, nextTick, ref} from 'vue';
@@ -16,8 +19,6 @@ import {useFinanceApi} from '../../src/frontend/features/finance/api';
 import StatusNotice from '../../src/frontend/components/StatusNotice.vue';
 import {ApiFailure} from '../../src/frontend/app/transport';
 import {validateProblem} from '../../.generated/api/v1/browser/validateProblem.mjs';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendContext} from '../../src/types/FrontendUiTypes';
 
 const session: components['schemas']['SessionView'] = {kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility}, context: 'binding-context',
     csrfToken: 'binding-csrf', locale: 'en', activeProfile: null, profiles: [], loginUrl: '/users/login',
@@ -150,7 +151,7 @@ describe('typed i18next-vue binding', () => {
             const [en, de] = await Promise.all([renderToString(english.app), renderToString(german.app)]);
             expect(en).toContain('id="binding-message">Save');
             expect(de).toContain('id="binding-message">Speichern');
-            expect(() => english.context.messages.value.t('app.activeProfile', {} as {name: string}))
+            expect(() => english.context.messages.value.t('app.activeProfile', {} as TestNamedRow))
                 .toThrow('Missing translation parameter: name');
         } finally { english.context.start()(); german.context.start()(); }
     });

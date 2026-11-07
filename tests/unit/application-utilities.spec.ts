@@ -59,8 +59,8 @@ describe('independent maintenance timer lifecycle', () => {
         vi.useFakeTimers();
         const first = vi.fn().mockResolvedValue(undefined);
         const second = vi.fn().mockResolvedValue(undefined);
-        const startFirst = createHourlyJob(first, vi.fn());
-        const startSecond = createHourlyJob(second, vi.fn());
+        const startFirst = createHourlyJob(first, vi.fn(), () => 3600000);
+        const startSecond = createHourlyJob(second, vi.fn(), () => 3600000);
         await startFirst();
         await startFirst();
         await startSecond();
@@ -77,7 +77,7 @@ describe('independent maintenance timer lifecycle', () => {
         const failure = new Error('Unavailable maintenance source');
         const task = vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(undefined);
         const report = vi.fn();
-        const start = createHourlyJob(task, report);
+        const start = createHourlyJob(task, report, () => 3600000);
         await expect(start()).rejects.toBe(failure);
         expect(vi.getTimerCount()).toBe(0);
         await start();

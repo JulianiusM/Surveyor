@@ -1,6 +1,7 @@
+import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
+import type {NextFunction, Request, Response} from 'express';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import express from 'express';
-import type {NextFunction, Request, Response} from 'express';
 import session from 'express-session';
 import flash from 'express-flash';
 import http from 'node:http';
@@ -17,7 +18,7 @@ const contextC = 'server-context-c-12345678901234567890';
 const csrfA = 'server-csrf-a-12345678901234567890123';
 const csrfB = 'server-csrf-b-12345678901234567890123';
 const csrfC = 'server-csrf-c-12345678901234567890123';
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async function disposeSessionFixtures(): Promise<void> {
     for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -26,7 +27,7 @@ afterEach(async function disposeSessionFixtures(): Promise<void> {
 
 /** Hold actual HTTP milestones without timer races or a substituted response. */
 function deferred<T>() {
-    let resolve!: (value: T) => void;
+    let resolve!: TestValueConsumer<T>;
     const promise = new Promise<T>(function retainResolution(settle) {
         resolve = settle;
     });

@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
+import type {OverviewCollection, OverviewRegion} from '../../src/types/UserTypes';
+import type {components} from '../../src/types/api/v1';
+
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {render} from '../../src/frontend/app/entry-server';
-import type {components} from '../../src/types/api/v1';
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const entityId = '22222222-2222-4222-8222-222222222222';
@@ -12,7 +14,7 @@ const session: components['schemas']['SessionView'] = {kind: 'anonymous', contex
     shell: {version: 'fixture', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy',
         localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'}};
 
-function region(collection: 'owner' | 'participant', visibility: 'main' | 'hidden'): components['schemas']['OverviewRegion'] {
+function region(collection: OverviewCollection, visibility: OverviewRegion): components['schemas']['OverviewRegion'] {
     return {collection, region: visibility, q: '', type: 'all', availableTypes: ['packing'], page: 1, childPage: 1,
         eventId: null, pageSize: 24, totalEntities: 2, hiddenEntities: 1, regionEntities: 1, matchingEntities: 1,
         totalCards: 1, totalChildren: 0, hasPrevious: false, hasNext: false, parent: null,

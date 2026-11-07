@@ -23,6 +23,7 @@ import {normalizeToArray} from '../lib/util';
 import {APIError} from '../lib/errors';
 import {invoiceText, getInvoiceValidationMessages, invoiceRejectionCause} from './wording';
 import type {InvoiceProofReconciliationManifest} from '../../../types/InvoiceProofTypes';
+import type {InvoiceEmailOptions, InvoiceSubmissionRevision} from '../../../types/InvoicePoolTypes';
 
 export const invoiceProofReconciliationActions = ['quarantine', 'restore', 'purge'] as const;
 const proofRecoveryDays = Joi.number().integer().min(1).max(100_000).required();
@@ -280,7 +281,7 @@ export function prepareCalculationOptions(body: unknown) {
         expectedRevision: Joi.number().integer().min(0).optional(),
     }).validate(body, {messages: getInvoiceValidationMessages(), allowUnknown: true});
     if (error) throw new APIError(error.message, {}, 400, {cause: invoiceRequestCause(error)});
-    return value as {sendEmails?: boolean | 'on' | ''; expectedRevision?: number};
+    return value as InvoiceEmailOptions;
 }
 
 /** Normalize the optional PDF example toggle while preserving the existing export's default contents. */
@@ -295,7 +296,7 @@ export function prepareSharesPdfOptions(query: unknown = {}): InvoiceSharesPdfOp
 }
 
 /** Normalize a submission-access transition without accepting a financial close through this operation. */
-export function preparePoolSubmissionState(body: unknown): {status: InvoicePoolSubmissionState; expectedRevision: number} {
+export function preparePoolSubmissionState(body: unknown): InvoiceSubmissionRevision {
     // The existing close/calculation command remains the only route to saved CLOSED shares.
     const {error, value} = Joi.object({
         status: Joi.string().valid(...invoicePoolSubmissionStates).required(),

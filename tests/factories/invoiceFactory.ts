@@ -1,14 +1,7 @@
+import type {InvoiceSubmissionCase} from '../../src/types/TestInvoiceTypes';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import settings from '../../src/backend/modules/settings';
-
-export interface InvoiceSubmissionCase {
-    amount: number;
-    description: string;
-    proofPath: string;
-    proofOriginalName: string;
-    proofMimeType: string;
-}
 
 export function createInvoiceSubmissionCase(overrides: Partial<InvoiceSubmissionCase> = {}): InvoiceSubmissionCase {
     return {

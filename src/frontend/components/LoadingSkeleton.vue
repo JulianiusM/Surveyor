@@ -1,15 +1,11 @@
 <script setup lang="ts">
-import {computed} from 'vue';
+import type {LoadingSkeletonProps} from '../../types/FrontendComponentTypes';
 import type {FrontendLoadingSkeleton} from '../../types/FrontendUiTypes';
+import {computed} from 'vue';
 import {useFrontend} from '../app/context';
 
 const props = withDefaults(
-    defineProps<FrontendLoadingSkeleton & {
-        label?: string;
-        page?: boolean;
-        decorative?: boolean;
-        fieldWidths?: readonly number[];
-    }>(),
+    defineProps<FrontendLoadingSkeleton & LoadingSkeletonProps>(),
     {variant: 'lines', rows: 3, columns: 5, page: false, decorative: false,
         // Keep absence distinct from an explicit layout override; Vue otherwise
         // casts an omitted Boolean prop to false before the family fallback.

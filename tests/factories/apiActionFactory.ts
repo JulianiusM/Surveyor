@@ -1,9 +1,7 @@
+import type {ApiActionFactoryCreateApiRequestOverridesBodyProfileId} from '../../src/types/TestIdentityTypes';
 import type {Request} from 'express';
 
-export function createApiRequest(overrides: {
-    body?: Request['body'];
-    profileId?: string;
-} = {}): Request {
+export function createApiRequest(overrides: ApiActionFactoryCreateApiRequestOverridesBodyProfileId = {}): Request {
     return {
         body: overrides.body ?? {title: 'Summer Camp'},
         session: {

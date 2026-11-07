@@ -1,10 +1,15 @@
 // @vitest-environment happy-dom
+import type {TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {FrontendShellNavigationHappyDOM} from '../../src/types/TestFrontendTypes';
+import type {Component} from 'vue';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {createSSRApp, defineComponent, h, ref} from 'vue';
-import type {Component} from 'vue';
 import {renderToString} from 'vue/server-renderer';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
@@ -21,10 +26,8 @@ import {createTranslator} from '../../src/common/localization/translator';
 import {noticeTargetKey, useFeedbackError} from '../../src/frontend/composables/feedback';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import {render} from '../../src/frontend/app/entry-server';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility}, context: 'shell-context-1234567890',
+const session: components['schemas']['SessionView'] & TestSessionProof = {kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility}, context: 'shell-context-1234567890',
     csrfToken: 'shell-csrf-1234567890', locale: 'en', activeProfile: null, profiles: [],
     loginUrl: '/users/login', logoutUrl: null, shell: {version: 'fixture-version', imprintUrl: '/fixture-imprint',
         privacyPolicyUrl: '/fixture-privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'}};
@@ -501,7 +504,7 @@ describe('native shell and help presentation contract', () => {
             + (variant.download ? ' download' : '') + '><span>Follow task</span></a>';
         const {wrapper, context, router} = await renderHelp({...help, content});
         const push = vi.spyOn(router, 'push');
-        const navigation = (window as unknown as {happyDOM: {settings: {navigation: Record<string, boolean>}}})
+        const navigation = (window as unknown as FrontendShellNavigationHappyDOM)
             .happyDOM.settings.navigation;
         const nativeNavigation = {...navigation};
         // The browser layer covers actual tab/document navigation. This DOM test
@@ -932,10 +935,10 @@ describe('native shell and help presentation contract', () => {
     });
 
     it.each([false, true])('keeps a pending lazy navigation when the locale response arrives (navigation first: %s)', async navigationFirst => {
-        let finishLocale!: (response: Response) => void;
+        let finishLocale!: TestValueConsumer<Response>;
         const request = vi.fn(() => new Promise<Response>(resolve => { finishLocale = resolve; }));
         const {wrapper, context, router} = await renderHelp(help, '/help?locale=en', request);
-        let finishRoute!: (component: Component) => void;
+        let finishRoute!: TestValueConsumer<Component>;
         const loadRoute = vi.fn(() => new Promise<Component>(resolve => { finishRoute = resolve; }));
         router.addRoute({path: '/users/login', component: loadRoute});
         let navigation: ReturnType<typeof router.push> | undefined;
@@ -962,10 +965,10 @@ describe('native shell and help presentation contract', () => {
     });
 
     it('synchronizes the new help destination after its lazy navigation settles', async () => {
-        let finishLocale!: (response: Response) => void;
+        let finishLocale!: TestValueConsumer<Response>;
         const request = vi.fn(() => new Promise<Response>(resolve => { finishLocale = resolve; }));
         const {wrapper, context, router} = await renderHelp(help, '/help?locale=en', request);
-        let finishRoute!: (component: Component) => void;
+        let finishRoute!: TestValueConsumer<Component>;
         const loadRoute = vi.fn(() => new Promise<Component>(resolve => { finishRoute = resolve; }));
         router.addRoute({path: '/help/next-fixture', component: loadRoute, meta: {helpPage: true}});
         try {

@@ -2,6 +2,7 @@ import type {RequestHandler} from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createPublicAssets, isPublicFile} from './publicAssets';
+import type {FrontendManifestEntry} from '../../types/FrontendServerTypes';
 
 /** Recognize the browser's ordinary equal-quality choice without interpreting
  * weighted parameters. Express remains the owner of all weighted negotiation. */
@@ -28,7 +29,7 @@ export function createFrontendAssets(directory: string): RequestHandler {
     // remains the source owner, while absent built files retain normal fallthrough.
     if (fs.existsSync(manifestPath)) {
         const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string,
-            {file: string; css?: string[]; assets?: string[]}>;
+            FrontendManifestEntry>;
         for (const chunk of Object.values(manifest)) {
             for (const filename of [chunk.file, ...chunk.css ?? [], ...chunk.assets ?? []]) {
                 // Vite owns these relative paths. Reject an unexpected escaping

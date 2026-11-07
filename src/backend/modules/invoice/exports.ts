@@ -21,6 +21,7 @@ import type {InvoiceCalculationDisplay, InvoiceCalculationFormula, InvoiceCalcul
     InvoiceCalculationSection, InvoiceMoneyMetric, InvoiceSharesPdfData, InvoiceSharesPdfOptions} from '../../../types/InvoicePoolTypes';
 import {PAGE_MARGINS, FONT_SIZE_BASE, FONT_SIZE_SMALL, FONT_SIZE_TITLE, FONT_SIZE_SECTION, formatDateTime, keyValueLine} from '../lib/pdf';
 import {formatInvoiceMoney, invoicePoolCalculation, invoicePoolCalculationBreakdown, invoiceSettlementRows, presentInvoiceShare, invoiceShareColumns} from './presentation';
+import type {InvoicePdfNodeIdentity} from '../../../types/InvoicePoolTypes';
 
 /** Add legal PDF line-break opportunities without truncating long names or saved notes. */
 function wrapInvoicePdfText(value: string): string {
@@ -180,7 +181,7 @@ export function buildInvoiceSharesPdfDefinition(data: InvoiceSharesPdfData, opti
 
     for (const share of data.shares) {
         const presentation = presentInvoiceShare(share);
-        const financialRow: Array<ContentText & {id?: string}> = [
+        const financialRow: Array<ContentText & InvoicePdfNodeIdentity> = [
             {text: wrapInvoicePdfText(share.name), bold: true},
             ...columns.map(column => amountCell(Number(share[column.key] ?? 0), column.key === 'shareAmount')),
             {text: presentation.statusLabel, fontSize: FONT_SIZE_SMALL},

@@ -1,5 +1,17 @@
-import type {PermissionAudience, PermissionEvaluationRequest, PermissionSourceLoad, PermissionSourcePosition,
-    PermissionSourceReference} from './PermissionPolicyTypes';
+import type {PermissionSourceFacts, PermissionEvaluationRequest, PermissionSourceLoad, PermissionSourcePosition, PermissionAudience, PermissionSourceReference, PermissionPair} from './PermissionPolicyTypes';
+
+export type PermissionEvaluationScope = {
+    seen: Set<string>;
+    active: boolean;
+    slot: number;
+};
+
+export type PermissionEvaluationBudget = {
+    remaining: number;
+    selected: Set<string>;
+};
+
+export type PermissionFactsIndexer<Index> = (facts: PermissionSourceFacts) => Index;
 
 /** One synchronous batch entry; compiled source indexes live only for this invocation. */
 export interface PermissionFactsEvaluationInput {
@@ -18,7 +30,6 @@ export interface PermissionDecisionAlgebra<T> {
     and(left: T, right: T): T;
     or(left: T, right: T): T;
     not(value: T): T;
-    choose(condition: T, whenTrue: T, whenFalse: T): T;
 }
 
 /** Logical source facts shared by boolean/word evaluation and bound SQL, without database aliases. */
@@ -64,3 +75,9 @@ export interface PermissionSourceSelector {
 
 /** Disclosure is separately admitted by the caller; local AD inspection grants no upstream roster access. */
 export type PermissionSourceDisclosure = (source: PermissionSourceReference) => boolean;
+
+export type PermissionEventResolution<Winner, T> = {allow: T; winner: Winner};
+
+export type PermissionWinnerChoice<T, Winner> = (condition: T, position: number, otherwise: Winner) => Winner;
+
+export type PermissionPairVisitor = (capability: PermissionPair['capability'], responsibility: PermissionPair['responsibility']) => void;

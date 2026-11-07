@@ -1,6 +1,8 @@
+import type {TestMigrationOwnerPreservationStorage, MigrationOwnerPreservationPrepareProfileStorageTableNameColumnName, MigrationOwnerPreservationProfilesIdUser_id} from '../../src/types/TestMigrationTypes';
+import type {TestNamedRow} from '../../src/types/TestTypes';
+import type {QueryRunner} from 'typeorm';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
-import type {QueryRunner} from 'typeorm';
 import {AddProfiles1785610467095} from '../../src/backend/migrations/1785610467095-AddProfiles';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
@@ -61,10 +63,10 @@ async function ownerEvidence() {
 
 /** Restore actual synchronized table definitions and values with one consistently
  * different UUID representation. This is fixture setup, never migration execution. */
-async function prepareProfileStorage(storage: 'text' | 'binary'): Promise<void> {
+async function prepareProfileStorage(storage: TestMigrationOwnerPreservationStorage): Promise<void> {
     const snapshot = await snapshotMigrationDatabase(runner);
     const identifiers = await runner.query(`SELECT TABLE_NAME AS tableName, COLUMN_NAME AS columnName
-        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND DATA_TYPE = 'uuid'`) as Array<{tableName: string; columnName: string}>;
+        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND DATA_TYPE = 'uuid'`) as Array<MigrationOwnerPreservationPrepareProfileStorageTableNameColumnName>;
     const definition = storage === 'text' ? 'varchar(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin' : 'binary(16)';
     // Restore a complete consistent graph, including its original constraints.
     // Creation ordering is isolated fixture preparation on the guarded schema;
@@ -106,7 +108,7 @@ async function prepareNumericOwners(): Promise<void> {
     for (const table of rootTables) {
         const foreignKeys = await runner.query(`SELECT CONSTRAINT_NAME AS name FROM information_schema.KEY_COLUMN_USAGE
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'owner_id'
-                AND REFERENCED_TABLE_NAME IS NOT NULL`, [table]) as Array<{name: string}>;
+                AND REFERENCED_TABLE_NAME IS NOT NULL`, [table]) as Array<TestNamedRow>;
         expect(foreignKeys).toHaveLength(1);
         for (const foreignKey of foreignKeys) {
             await runner.query(`ALTER TABLE \`${table}\` DROP FOREIGN KEY \`${foreignKey.name.replaceAll('`', '``')}\``);
@@ -204,7 +206,7 @@ describe('Profile migration preserves proven ownership across the complete appli
             if (scenario === 'missing user') {
                 const foreignKeys = await runner.query(`SELECT CONSTRAINT_NAME AS name FROM information_schema.KEY_COLUMN_USAGE
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'surveys' AND COLUMN_NAME = 'owner_id'
-                    AND REFERENCED_TABLE_NAME IS NOT NULL`) as Array<{name: string}>;
+                    AND REFERENCED_TABLE_NAME IS NOT NULL`) as Array<TestNamedRow>;
                 for (const foreignKey of foreignKeys) {
                     await runner.query(`ALTER TABLE surveys DROP FOREIGN KEY \`${foreignKey.name.replaceAll('`', '``')}\``);
                 }
@@ -230,7 +232,7 @@ describe('Profile migration preserves proven ownership across the complete appli
         await runner.query('UPDATE drivers_lists SET owner_id = ?, updated_at = updated_at', [newUser.id]);
         const before = await snapshotMigrationDatabase(runner);
         await migration.up(runner);
-        const profiles = await runner.query('SELECT id, user_id, name FROM profiles ORDER BY user_id') as Array<{id: string; user_id: number; name: string}>;
+        const profiles = await runner.query('SELECT id, user_id, name FROM profiles ORDER BY user_id') as Array<MigrationOwnerPreservationProfilesIdUser_id>;
         expect(profiles).toHaveLength(2);
         expect(profiles.find(row => row.id === profile.id)).toBeDefined();
         const created = profiles.find(row => row.user_id === newUser.id)!;
@@ -328,7 +330,7 @@ describe('Profile migration preserves proven ownership across the complete appli
         // parent. A plain varchar(36) destination would inherit this table default.
         const foreignKeys = await runner.query(`SELECT CONSTRAINT_NAME AS name FROM information_schema.KEY_COLUMN_USAGE
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'packing_items' AND COLUMN_NAME = 'profile_id'
-                AND REFERENCED_TABLE_NAME IS NOT NULL`) as Array<{name: string}>;
+                AND REFERENCED_TABLE_NAME IS NOT NULL`) as Array<TestNamedRow>;
         expect(foreignKeys).toHaveLength(1);
         for (const foreignKey of foreignKeys) {
             await runner.query(`ALTER TABLE packing_items DROP FOREIGN KEY \`${foreignKey.name.replaceAll('`', '``')}\``);

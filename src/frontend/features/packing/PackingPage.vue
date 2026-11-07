@@ -1,8 +1,13 @@
 <script setup lang="ts">
+import type {
+    PackingPageFreshItemTitle,
+    PackingApiItem as Item,
+    FrontendListPendingControl,
+    FrontendListQuickAddValues,
+    PackingInlineField
+} from '../../../types/FrontendListTypes';
 import {computed, onBeforeUnmount, onMounted, onUpdated, reactive, ref, shallowRef, watch} from 'vue';
 import {useRoute} from 'vue-router';
-import type {components} from '../../../types/api/v1';
-import type {FrontendListPendingControl, FrontendListQuickAddValues} from '../../../types/FrontendListTypes';
 import {usePackingApi} from './api';
 import {useFrontend} from '../../app/context';
 import {evictQueryFamilies, retireQueryFamily} from '../../app/queryCache';
@@ -28,7 +33,6 @@ import EntityListCounters from '../../components/EntityListCounters.vue';
 import RefreshButton from '../../components/RefreshButton.vue';
 import FormField from '../../components/FormField.vue';
 
-type Item = components['schemas']['PackingItemView'];
 const route = useRoute();
 const context = useFrontend();
 // Personal failure fallback still belongs to this mounted actor, even though its
@@ -46,7 +50,7 @@ const pendingPackedWrites = reactive(new Set<string>());
 const packedReadFailed = ref(false);
 const packedStorageUnavailable = computed(() => packedReadFailed.value || pendingPackedWrites.size > 0);
 const editing = ref(0);
-const freshItem = reactive<FrontendListQuickAddValues & {title: string}>({title: '', description: '', maxAssignees: 1});
+const freshItem = reactive<FrontendListQuickAddValues & PackingPageFreshItemTitle>({title: '', description: '', maxAssignees: 1});
 // Presentation identity only: request authority and completion remain with the
 // shared command. A disabled sibling must never claim this initiator's focus.
 const pendingControl = ref<FrontendListPendingControl | null>(null);
@@ -256,7 +260,7 @@ function isFull(item: Item): boolean {
  * left to the shared server/SQL boundary instead of coerced by this component. */
 async function patch(
     item: Item,
-    field: 'title' | 'description' | 'maxAssignees',
+    field: PackingInlineField,
     value: string,
     token: string,
 ): Promise<boolean> {

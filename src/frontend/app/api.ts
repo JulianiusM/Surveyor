@@ -1,6 +1,7 @@
+import type {FrontendApiSession as Session, FrontendApiIdentityEvidence as IdentityEvidence, FrontendTransportValidator} from '../../types/FrontendAppTypes';
+import type {FrontendContext, FrontendDecodedResponse, FrontendRequestScope, FrontendFeatureApiConstructor} from '../../types/FrontendUiTypes';
 import type {components} from '../../types/api/v1';
 import type {ApiOperationId} from '../../types/ApiTransportTypes';
-import type {FrontendContext, FrontendDecodedResponse, FrontendRequestScope} from '../../types/FrontendUiTypes';
 import {FrontendTransport, ObsoleteRequestError, UnconfirmedResponseError} from './transport';
 import {validateSessionView} from '../../../.generated/api/v1/browser/validateSessionView.mjs';
 import {validatePasswordResetCheck} from '../../../.generated/api/v1/browser/validatePasswordResetCheck.mjs';
@@ -10,13 +11,10 @@ import {validateMutationResult} from '../../../.generated/api/v1/browser/validat
 import {validateGuestEmailExists} from '../../../.generated/api/v1/browser/validateGuestEmailExists.mjs';
 import {validateProfileWorkflowCompletion} from '../../../.generated/api/v1/browser/validateProfileWorkflowCompletion.mjs';
 
-type Session = components['schemas']['SessionView'];
-type IdentityEvidence = {session: Pick<Session, 'context'>} | {resultingContext: Session['context']};
-
 /** Reuse one lazily constructed feature adapter per application transport.
  * Each feature creates its own resolver/cache; no feature registry is loaded and
  * request-local SSR transports never share adapters or captured actors. */
-export function createFeatureApiResolver<Adapter>(AdapterType: new (api: FrontendApi) => Adapter) {
+export function createFeatureApiResolver<Adapter>(AdapterType: FrontendFeatureApiConstructor<Adapter>) {
     const owners = new WeakMap<FrontendApi, Adapter>();
 
     /** Context wrappers may differ for localization while retaining this transport identity. */
@@ -81,7 +79,7 @@ export class FrontendApi extends FrontendTransport {
      * Only the existing authoritative session read can open the resulting identity. */
     private readIdentity<T extends IdentityEvidence>(operationId: ApiOperationId,
         result: FrontendDecodedResponse,
-        validate: (value: unknown) => value is T, scope: FrontendRequestScope): T {
+        validate: FrontendTransportValidator<T>, scope: FrontendRequestScope): T {
         if (!this.isCurrent(scope)) throw new ObsoleteRequestError();
 
         // Intentionally omit the old scope from ordinary response validation:

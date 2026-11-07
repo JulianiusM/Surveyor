@@ -1,4 +1,7 @@
 
+import type {TestValueFactory} from '../../src/types/TestTypes';
+import type {Event} from '../../src/backend/modules/database/entities/event/Event';
+import type {PermView, SessionLike} from '../../src/types/PermissionTypes';
 import {getEventLinkOptions} from '../../src/backend/modules/event/linkage';
 import {describe, expect, it} from 'vitest';
 import * as eventController from '../../src/backend/controller/eventController';
@@ -6,11 +9,9 @@ import {createProfile, deactivateProfile} from '../../src/backend/controller/use
 import {isDeactivationOwnershipRejection, requireAccountDeletion, updateProfile} from '../../src/backend/modules/identity';
 import {DataSource} from 'typeorm';
 import {normalizeBasicProperties} from '../../src/backend/controller/entityAdminController';
-import type {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {APIError, ValidationError} from '../../src/backend/modules/lib/errors';
 import {ApiProblem, classifyApiError, declaredApiProblem, validatedProblemBody} from '../../src/backend/modules/api/problem';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
-import type {PermView, SessionLike} from '../../src/types/PermissionTypes';
 
 const event = {id: '11111111-1111-4111-8111-111111111111'} as Event;
 const actor = {profile: {id: event.id, name: 'Saved profile name'},
@@ -23,7 +24,7 @@ const permissions: PermView = {mask: 0, parentMask: 0, bits: {},
 
 /** Exercise original feature/controller guards before their first persistence call.
  * No repository, transaction, validator or business operation is substituted. */
-async function rejection(operation: () => Promise<unknown>): Promise<APIError | ValidationError> {
+async function rejection(operation: TestValueFactory<Promise<unknown>>): Promise<APIError | ValidationError> {
     try { await operation(); } catch (error) {
         expect(error instanceof APIError || error instanceof ValidationError).toBe(true);
         return error as APIError | ValidationError;

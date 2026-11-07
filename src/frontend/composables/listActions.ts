@@ -1,13 +1,13 @@
 import {useFrontend} from '../app/context';
 import type {Ref} from 'vue';
 import type {FrontendListActionItem, FrontendListActionSource, FrontendListPendingControl} from '../../types/FrontendListTypes';
-import type {FrontendPlainMessageKey, FrontendRequestScope} from '../../types/FrontendUiTypes';
+import type {FrontendPlainMessageKey, FrontendAsyncOperation, FrontendScopedOperation, FrontendValueGetter, FrontendVoidCallback} from '../../types/FrontendUiTypes';
 
 /** Keep only this gesture's initiating control through its existing operation.
  * Retirement and newer gestures may replace the selection; an older completion
  * must not clear them. The command retains dispatch, authority and outcome ownership. */
 export async function presentAction<Selection, Result>(selection: Ref<Selection | null>, intent: Selection,
-    operation: () => Promise<Result>): Promise<Result> {
+    operation: FrontendAsyncOperation<Result>): Promise<Result> {
     selection.value = intent;
     // Normal refs may proxy an object; compare the actual assigned ref value.
     const initiator = selection.value;
@@ -33,8 +33,8 @@ export function useListActions(source: FrontendListActionSource) {
      * even a thrown failure releases presentation without replaying the operation.
      */
     async function perform(control: FrontendListPendingControl,
-        operation: (scope: FrontendRequestScope) => Promise<unknown>, success: () => FrontendPlainMessageKey,
-        reviewUnknown = false, confirmed?: () => void): Promise<void> {
+        operation: FrontendScopedOperation, success: FrontendValueGetter<FrontendPlainMessageKey>,
+        reviewUnknown = false, confirmed?: FrontendVoidCallback): Promise<void> {
         /** Complete the confirmed draft reset before releasing the initiating control. */
         async function submitCommand(): Promise<void> {
             const result = await source.command.run(operation, true, reviewUnknown, {success: success()});

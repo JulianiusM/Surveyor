@@ -1,3 +1,9 @@
+import type {PersonalVisibility} from '../../src/types/ArchiveTypes';
+import type {TestValueFactory} from '../../src/types/TestTypes';
+import type {FrontendCoreCaptureStateOptionsViewportOnlyReachable, FrontendCoreOrdersItemIdPosition, FrontendCoreConfirmationsTypeMessage, FrontendCoreWritesMethodPath, FrontendCoreHeldControlOperation as HeldControlOperation} from '../../src/types/TestFrontendTypes';
+import type {FrontendCoreChangedPermissionsKeyChecked} from '../../src/types/TestPermissionTypes';
+import type {TestSessionView as Session} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
 import {expect, test, type APIRequestContext, type Dialog, type Locator, type Page, type Request, type Route, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -7,15 +13,12 @@ import {createProfileForE2E, createResourceViaForm, expectMobileOverviewActionRo
     projectCreationPermissionDisclosure, readVisiblePresentation} from '../keywords/e2eCoreKeywords';
 import {createBrowserReadGate as readGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {readActivitySettingsForE2E} from '../keywords/frontendActivityE2EKeywords';
-import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-
-type Session = components['schemas']['SessionView'];
 
 /** Optional release evidence uses the actual mounted checkpoint, without replacing data or UI.
  * Restore the viewport and focused node before the rest of the normal journey continues. */
 async function captureState(page: Page, testInfo: TestInfo, name: string, target?: Locator,
-    options: {viewportOnly?: boolean; reachable?: Locator[]} = {}): Promise<void> {
+    options: FrontendCoreCaptureStateOptionsViewportOnlyReachable = {}): Promise<void> {
     if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS !== 'true') return;
     const viewport = page.viewportSize();
     const focused = await page.evaluateHandle(() => document.activeElement);
@@ -199,7 +202,7 @@ for (const width of [1280, 390]) {
         expect(created.items).toHaveLength(40);
         // Establish dense positions through the actual conditional operation so
         // the saved item and the scrolled control have an unambiguous row order.
-        const orders: Array<{itemId: string; position: number}> = [];
+        const orders: Array<FrontendCoreOrdersItemIdPosition> = [];
         for (const [position, initialItem] of items.entries()) {
             const persisted = created.items.find(candidate => candidate.title === initialItem.title);
             expect(persisted).toBeDefined();
@@ -605,7 +608,7 @@ for (const intent of ['create', 'duplicate'] as const) {
         let commands = 0;
         const png = readFileSync('src/public/img/logo.png');
         const title = `Early ${intent} ${randomUUID()}`;
-        const changedPermissions: {key: string; checked: boolean}[] = [];
+        const changedPermissions: FrontendCoreChangedPermissionsKeyChecked[] = [];
 
         async function holdClient(route: Route): Promise<void> {
             started.release();
@@ -710,7 +713,7 @@ async function readPacking(request: APIRequestContext, id: string): Promise<comp
 
 /** Wait for the actual command response, then let each journey assert the refreshed UI and persistence. */
 async function packingCommand(page: Page, id: string, suffix: string, method: string,
-    action: () => Promise<unknown>, status = 200): Promise<void> {
+    action: TestValueFactory<Promise<unknown>>, status = 200): Promise<void> {
     const response = page.waitForResponse(result => new URL(result.url()).pathname === `/api/v1/packing-lists/${id}${suffix}`
         && result.request().method() === method);
     await action();
@@ -719,12 +722,6 @@ async function packingCommand(page: Page, id: string, suffix: string, method: st
 
 /** The existing feature chooses its actual operation; this shared browser check
  * only delays genuine backend bytes and observes the retained native control. */
-interface HeldControlOperation {
-    endpoint: string;
-    method: 'PATCH' | 'PUT';
-    status: number;
-    activate(): Promise<unknown>;
-}
 
 /** Observe native pending blur and restoration across one real operation. The
  * feature still owns commands, reads, draft values and its available lifecycle. */
@@ -1109,7 +1106,7 @@ test('frontend navigates without replacing the document and preserves the legacy
     await expect(row.getByRole('checkbox')).toBeChecked();
     const quickTitle = page.getByLabel('Title *', {exact: true});
     await quickTitle.fill('Unsaved item to retain');
-    const confirmations: {type: string; message: string; accepted: boolean}[] = [];
+    const confirmations: FrontendCoreConfirmationsTypeMessage[] = [];
     page.once('dialog', async confirmation => {
         confirmations.push({type: confirmation.type(), message: confirmation.message(), accepted: false});
         await confirmation.dismiss();
@@ -2040,7 +2037,7 @@ async function openOverviewArchivalMenu(card: Locator): Promise<Locator> {
 
 /** Record actual browser-owned confirmation text and answer its native dialog.
  * Screenshots cover the rendered menus; they cannot capture browser chrome. */
-async function answerOverviewConfirmation(page: Page, action: () => Promise<unknown>, accepted: boolean) {
+async function answerOverviewConfirmation(page: Page, action: TestValueFactory<Promise<unknown>>, accepted: boolean) {
     const pending = page.waitForEvent('dialog');
     const activation = action();
     const confirmation = await pending;
@@ -2054,7 +2051,7 @@ async function answerOverviewConfirmation(page: Page, action: () => Promise<unkn
 
 /** Await the real versioned response. The caller separately checks all observed
  * browser writes and fresh private settings, so a label alone cannot prove save. */
-async function overviewLifecycleCommand(page: Page, path: string, method: string, action: () => Promise<unknown>): Promise<void> {
+async function overviewLifecycleCommand(page: Page, path: string, method: string, action: TestValueFactory<Promise<unknown>>): Promise<void> {
     const pending = page.waitForResponse(response => new URL(response.url()).pathname === path
         && response.request().method() === method);
     await action();
@@ -2096,10 +2093,10 @@ for (const width of [1280, 390]) {
             .toMatchObject({direct: true, autoArchivePaused: false, hasAutomaticSchedule: true});
         expect((await readActivitySettingsForE2E(page.request, linked.id)).archive.hasAutomaticSchedule).toBe(false);
 
-        const writes: Array<{method: string; path: string; body: unknown}> = [];
+        const writes: Array<FrontendCoreWritesMethodPath> = [];
         const navigation: string[] = [];
         const errors: string[] = [];
-        const confirmations: Array<{type: string; message: string; accepted: boolean}> = [];
+        const confirmations: Array<FrontendCoreConfirmationsTypeMessage> = [];
         const resumeWarning = 'Resume automatic archival? If its date period and the configured delay have already ended, '
             + 'the next automatic run can archive this entity.';
         const restoreWarning = 'Restore this entity for everyone? Automatic archival will be paused until you resume it.';
@@ -2316,7 +2313,7 @@ test('frontend overview preserves personal visibility, shared archive state and 
     await expect(archiveMenu).toBeHidden();
     await expect(archiveTrigger).toBeFocused();
 
-    async function preference(card: ReturnType<Page['locator']>, value: 'hidden' | 'shown' | 'default'): Promise<void> {
+    async function preference(card: ReturnType<Page['locator']>, value: PersonalVisibility): Promise<void> {
         await card.locator('summary').click();
         const response = page.waitForResponse(result => new URL(result.url()).pathname === `/api/v1/overview/packing/${standalone.id}/visibility`
             && result.request().method() === 'PUT');

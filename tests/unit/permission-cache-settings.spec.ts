@@ -6,7 +6,9 @@ import {SettingsStore} from '../../src/backend/modules/settings';
 
 const directories: string[] = [];
 const keys = ['PERMISSION_POLICY_CACHE_TTL_MS', 'PERMISSION_POLICY_CACHE_CLEANUP_INTERVAL_MS',
-    'PERMISSION_POLICY_CACHE_MAX_ENTRIES', 'PERMISSION_POLICY_CACHE_MAX_BYTES', 'PERMISSION_POLICY_CACHE_MAX_PENDING_LOADS'];
+    'PERMISSION_POLICY_CACHE_MAX_ENTRIES', 'PERMISSION_POLICY_CACHE_MAX_BYTES', 'PERMISSION_POLICY_CACHE_MAX_PENDING_LOADS',
+    'PERMISSION_POLICY_CACHE_ENTRY_OVERHEAD_BYTES', 'PERMISSION_POLICY_CACHE_PREPARED_OVERHEAD_BYTES', 'MAINTENANCE_JOB_INTERVAL_MS',
+    'PERMISSION_READ_BATCH_SIZE'];
 
 /** Use only a test-owned temporary CSV; normal settings loading owns coercion and precedence. */
 async function readSettings(csv: string) {
@@ -42,15 +44,18 @@ describe('ordinary permission cache operator settings', () => {
         expect(settings).toMatchObject({permissionPolicyCacheTtlMs: 1000, permissionPolicyCacheCleanupIntervalMs: 5000,
             permissionPolicyCacheMaxEntries: 4096, permissionPolicyCacheMaxBytes: 16777216,
             permissionPolicyCacheMaxPendingLoads: 4096, permissionReadConcurrency: 8,
-            permissionReadQueueLimit: 4096, permissionReadWaitMs: 2000});
+            permissionReadQueueLimit: 4096, permissionReadWaitMs: 2000, permissionReadBatchSize: 128, maintenanceJobIntervalMs: 3600000,
+            permissionPolicyCacheEntryOverheadBytes: 128, permissionPolicyCachePreparedOverheadBytes: 256});
     });
 
-    it('loads all five CSV settings and writes them back through the existing settings map', async () => {
+    it('loads cache and shared maintenance CSV settings and writes them through the existing map', async () => {
         ordinaryEnvironment();
-        const values = [500, 2000, 100, 1000000, 20];
+        const values = [500, 2000, 100, 1000000, 20, 64, 128, 60000, 7];
         const {settings, file} = await readSettings(keys.map((key, index) => key + ',' + values[index]).join('\n'));
         expect(settings.value).toMatchObject({permissionPolicyCacheTtlMs: 500, permissionPolicyCacheCleanupIntervalMs: 2000,
-            permissionPolicyCacheMaxEntries: 100, permissionPolicyCacheMaxBytes: 1000000, permissionPolicyCacheMaxPendingLoads: 20});
+            permissionPolicyCacheMaxEntries: 100, permissionPolicyCacheMaxBytes: 1000000, permissionPolicyCacheMaxPendingLoads: 20,
+            permissionPolicyCacheEntryOverheadBytes: 64, permissionPolicyCachePreparedOverheadBytes: 128, maintenanceJobIntervalMs: 60000,
+            permissionReadBatchSize: 7});
         await settings.write(file);
         const written = await readFile(file, 'utf8');
         for (const [index, key] of keys.entries()) expect(written).toContain(key + ',' + values[index] + '\n');
@@ -66,7 +71,9 @@ describe('ordinary permission cache operator settings', () => {
         }
         const {settings} = await readSettings(keys.map(key => key + ',50').join('\n'));
         expect(settings.value).toMatchObject({permissionPolicyCacheTtlMs: 200, permissionPolicyCacheCleanupIntervalMs: 201,
-            permissionPolicyCacheMaxEntries: 202, permissionPolicyCacheMaxBytes: 203, permissionPolicyCacheMaxPendingLoads: 204});
+            permissionPolicyCacheMaxEntries: 202, permissionPolicyCacheMaxBytes: 203, permissionPolicyCacheMaxPendingLoads: 204,
+            permissionPolicyCacheEntryOverheadBytes: 205, permissionPolicyCachePreparedOverheadBytes: 206, maintenanceJobIntervalMs: 207,
+            permissionReadBatchSize: 208});
     });
 
     it.each([
@@ -74,6 +81,10 @@ describe('ordinary permission cache operator settings', () => {
         ['PERMISSION_POLICY_CACHE_CLEANUP_INTERVAL_MS', '0'], ['PERMISSION_POLICY_CACHE_CLEANUP_INTERVAL_MS', '2147483648'],
         ['PERMISSION_POLICY_CACHE_MAX_ENTRIES', '-1'], ['PERMISSION_POLICY_CACHE_MAX_BYTES', 'not-a-number'],
         ['PERMISSION_POLICY_CACHE_MAX_BYTES', '9007199254740992'], ['PERMISSION_POLICY_CACHE_MAX_PENDING_LOADS', '0'],
+        ['PERMISSION_POLICY_CACHE_ENTRY_OVERHEAD_BYTES', '-1'], ['PERMISSION_POLICY_CACHE_PREPARED_OVERHEAD_BYTES', 'NaN'],
+        ['MAINTENANCE_JOB_INTERVAL_MS', '0'], ['MAINTENANCE_JOB_INTERVAL_MS', '2147483648'],
+        ['PERMISSION_READ_BATCH_SIZE', '0'], ['PERMISSION_READ_BATCH_SIZE', '-1'], ['PERMISSION_READ_BATCH_SIZE', '1.5'],
+        ['PERMISSION_READ_BATCH_SIZE', 'NaN'], ['PERMISSION_READ_BATCH_SIZE', '9007199254740992'],
     ])('rejects unusable %s=%s before the settings owner is ready', async (key, value) => {
         ordinaryEnvironment();
         vi.stubEnv(key, value);

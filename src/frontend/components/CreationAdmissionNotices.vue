@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type {CreationAdmissionNoticesEmits} from '../../types/FrontendCreationTypes';
 import type {FrontendCreationAdmissionNoticesProps} from '../../types/FrontendCreationTypes';
 import {useFrontend} from '../app/context';
 import StatusNotice from './StatusNotice.vue';
@@ -7,7 +8,7 @@ import StatusNotice from './StatusNotice.vue';
 // local drafts and retry operations. This owner presents their matching read
 // warnings only; it creates no query, command, timer or authority snapshot.
 defineProps<FrontendCreationAdmissionNoticesProps>();
-const emit = defineEmits<{retryRead: []; retrySubmission: []}>();
+const emit = defineEmits<CreationAdmissionNoticesEmits>();
 const {messages} = useFrontend();
 </script>
 

@@ -1,5 +1,6 @@
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import type {TestHttpResponseDefinition} from '../../src/types/TestFrontendTypes';
 import type {NextFunction, Request, Response} from 'express';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {handleGenericError} from '../../src/backend/middleware/genericErrorHandler';
 import {APIError, ExpectedError, ValidationError} from '../../src/backend/modules/lib/errors';
 import {ApiProblem, validatedProblemBody} from '../../src/backend/modules/api/problem';
@@ -14,7 +15,7 @@ afterEach(function restoreFailureInjection(): void {
 /** Capture only HTTP delivery: no renderer, session, database or asset server is
  * present, and the real handler/catalog resolve the ordinary fallback wording. */
 function genericErrorFixture(headersSent = false) {
-    const output: {status?: number; type?: string; headers: Record<string, string>; body?: unknown} = {headers: {}};
+    const output: TestHttpResponseDefinition = {headers: {}};
     const req = {method: 'POST', body: {password: privateInput}, originalUrl: `/private?token=${privateInput}`,
         get: (name: string) => name === 'X-Surveyor-Locale' ? 'de' : undefined,
         acceptsLanguages: () => ['de']} as unknown as Request;

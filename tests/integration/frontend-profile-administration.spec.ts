@@ -1,3 +1,5 @@
+import type {TestFrontendProfileAdministrationMethod, FrontendProfileAdministrationActor as Actor, FrontendProfileAdministrationSessionProof as SessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
 import {randomUUID} from 'node:crypto';
 import http from 'node:http';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
@@ -9,7 +11,6 @@ import {createTranslator} from '../../src/common/localization/translator';
 import settings from '../../src/backend/modules/settings';
 import {initializeFrontendRenderer} from '../../src/backend/modules/frontendRenderer';
 import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
-import type {components} from '../../src/types/api/v1';
 import {createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
     createSurveyWithCombinations, registerLocalAccount} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
@@ -109,9 +110,6 @@ function createHttpActor() {
     return {dispatch};
 }
 
-type Actor = {agent: ReturnType<typeof createHttpActor>; session: components['schemas']['SessionView']};
-type SessionProof = Pick<components['schemas']['SessionView'], 'context' | 'csrfToken' | 'deployment'>;
-
 /** Match the client transport's paired metadata omission without inventing anonymous headers. */
 function sessionHeaders(proof: SessionProof): Record<string, string> {
     // Established account/guest sessions send their exact server-issued pair.
@@ -142,7 +140,7 @@ async function guestActor(): Promise<Actor> {
 }
 
 /** Submit exactly the generated adapter's current captured actor/CSRF evidence. */
-function profileCommand(actor: Actor, method: 'POST' | 'PATCH', body: unknown,
+function profileCommand(actor: Actor, method: TestFrontendProfileAdministrationMethod, body: unknown,
     proof: SessionProof = actor.session) {
     return actor.agent.dispatch('/api/v1/profiles' + (method === 'PATCH' ? '/current' : ''), method, body, sessionHeaders(proof));
 }

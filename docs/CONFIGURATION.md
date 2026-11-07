@@ -5,9 +5,9 @@ documentation-metadata
 audience: operators; site reliability engineers; maintainers
 owner: application operators
 status: current
-last-verified: 2026-11-05
+last-verified: 2026-11-06
 verification-baseline: docs-baseline-2026-09-05-d00
-verification-scope: approved permission admission and ordinary TTL cache settings; prior authentication, Activity, archival and settings references retained; no deployment certification
+verification-scope: shared job cadence, permission coalescing, operational batch and approved SQL-template-cache settings reconciled; database support not narrowed; no deployment certification
 source-anchors: src/backend/modules/entityArchival.ts; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/settings.ts; src/backend/server.ts; src/backend/app.ts; src/backend/modules/email.ts; src/backend/modules/oidc.ts; src/backend/modules/identity.ts; src/backend/middleware/identityAdmission.ts; src/backend/routes/api/v1/auth.ts; src/backend/modules/database/services/UserService.ts; contracts/api/v1/auth.yaml; src/backend/controller/activityController.ts; src/backend/modules/activity/autoAssignment.ts; src/common/lib/civilDate.ts; src/backend/modules/lib/fileCommons.ts; src/backend/modules/invoice/retention.ts; src/backend/modules/database/services/EventInvoiceService.ts; .github/workflows/ci.yml
 next-review: configuration-or-authentication-boundary-change
 -->
@@ -21,7 +21,7 @@ A production instance should have all of the following before it is started:
 
 - A pre-created settings file selected with `SETTINGS_FILE` and readable only by the service account.
 - A stable, high-entropy `SESSION_SECRET` that is not the generated placeholder.
-- A dedicated MariaDB database and credentials.
+- A dedicated MySQL or MariaDB database and credentials.
 - A public `ROOT_URL` using HTTPS and no trailing slash.
 - Persistent relative upload paths below `uploads/`.
 - Working SMTP credentials if local registration, password reset, guest recovery, or notifications are used.
@@ -145,15 +145,15 @@ contract used by this documentation; production rules identify defaults that mus
 | `APP_NAME` | String | `Surveyor` | Page and transactional-email branding. | Set the service name users recognize. |
 | `ROOT_URL` | Absolute HTTP(S) URL | `http://localhost:3000` | Absolute activation, reset, event, email, logout, and navigation URLs; startup log label. | Set the exact public HTTPS origin without a trailing slash. |
 | `APP_PORT` | Integer | `3000` | TCP port used by the Node HTTP listener. | Bind behind the reverse proxy and restrict direct network access. |
-| `SESSION_SECRET` | Secret string | Generated `CHANGE__…` placeholder | Signs the session cookie; sessions themselves are stored in MariaDB. | Set a stable random secret before first start. Rotation signs users out and should be planned. |
+| `SESSION_SECRET` | Secret string | Generated `CHANGE__…` placeholder | Signs the session cookie; sessions themselves are stored in the configured database. | Set a stable random secret before first start. Rotation signs users out and should be planned. |
 
 ### Database
 
 | Setting | Type | Built-in default | Used for | Production rule |
 |---|---|---|---|---|
-| `DB_TYPE` | Enum: `mariadb` or `mysql` | `mariadb` | TypeORM database driver. | Use `mariadb` for the validated production baseline. |
+| `DB_TYPE` | Enum: `mariadb` or `mysql` | `mariadb` | TypeORM database driver. | Select the actual deployment engine. The MariaDB test environment does not remove MySQL production support. |
 | `DB_HOST` | Hostname or address | `localhost` | Runtime and wrapped migration database host. | Use the dedicated database endpoint; prefer a private network. |
-| `DB_PORT` | Integer | `3306` | Database TCP port. | Match the MariaDB listener. |
+| `DB_PORT` | Integer | `3306` | Database TCP port. | Match the configured MySQL or MariaDB listener. |
 | `DB_NAME` | String | `database` | Database/schema name. | Use a dedicated non-test database. |
 | `DB_USER` | String | `user` | Database login. | Use a dedicated account with the privileges described in the [database guide](DATABASE.md). |
 | `DB_PASSWORD` | Secret string | `password` | Database password. | Replace and protect it; do not expose it on a command line. |
@@ -170,23 +170,42 @@ Capacity failure returns retryable unavailability rather than a permission Allow
 
 | Setting | Type | Built-in default | Used for | Production rule |
 |---|---|---|---|---|
-| `PERMISSION_READ_CONCURRENCY` | Positive safe integer | `8` | Maximum executing or pending-acquisition permission snapshots. | Choose from measured database capacity; other operations use the same pool. |
-| `PERMISSION_READ_QUEUE_LIMIT` | Non-negative safe integer | `4096` | Maximum waiting permission evaluations. | Zero rejects immediately when all permission read slots are occupied. |
-| `PERMISSION_READ_WAIT_MS` | Positive integer milliseconds, at most `2147483647` | `2000` | Combined admission and connection-acquisition deadline. | Running transactions finish normally. A late connection is released without executing the rejected evaluation. |
+| `PERMISSION_READ_CONCURRENCY` | Positive safe integer | `8` | Maximum executing or pending-acquisition permission snapshots. | Ordinary batches and fresh reads share these slots; other operations retain the shared pool. |
+| `PERMISSION_READ_BATCH_SIZE` | Positive safe integer | `128` | Maximum ordinary misses for one captured Profile, account kind and context in a closed snapshot batch. | Groups close before admission; this bounds members, not catalogue fields or policy size. |
+| `PERMISSION_READ_QUEUE_LIMIT` | Non-negative safe integer | `4096` | Logical ordinary misses waiting for formation, admission or connection, plus individually queued fresh reads. | Zero uses the existing immediate point loader without formation; saturation refuses before opening another runner. |
+| `PERMISSION_READ_WAIT_MS` | Positive integer milliseconds, at most `2147483647` | `2000` | Combined formation, admission and connection-acquisition deadline. | A batch inherits its earliest member's deadline. Running transactions finish normally; late connections are released without executing rejected work. |
 | `PERMISSION_POLICY_CACHE_TTL_MS` | Positive safe integer milliseconds | `1000` | Maximum reuse age since a successful ordinary getter returned. | Every hit checks expiry; hits do not extend the deadline. |
 | `PERMISSION_POLICY_CACHE_CLEANUP_INTERVAL_MS` | Positive integer milliseconds, at most `2147483647` | `5000` | Periodic removal of expired cache entries. | Cleanup only releases memory; it never refreshes data or calls the database. |
 | `PERMISSION_POLICY_CACHE_MAX_ENTRIES` | Positive safe integer | `4096` | Maximum retained prepared policies per process. | Old entries are evicted when a limit is reached. |
 | `PERMISSION_POLICY_CACHE_MAX_BYTES` | Positive safe integer | `16777216` | Maximum estimated cache bytes, including values, keys and metadata. | This accounting limit is not an exact process heap bound. Oversized values remain uncached. |
-| `PERMISSION_POLICY_CACHE_MAX_PENDING_LOADS` | Positive safe integer | `4096` | Maximum tracked distinct loads for miss coalescing. | Overflow uses the normal getter without cache bookkeeping; ordinary read admission still applies. |
+| `PERMISSION_POLICY_CACHE_MAX_PENDING_LOADS` | Positive safe integer | `4096` | Maximum tracked distinct loads for miss coalescing. | New distinct overflow fails unavailable before loading; an already pending key still joins its one load. |
+| `PERMISSION_POLICY_CACHE_ENTRY_OVERHEAD_BYTES` | Positive safe integer | `128` | Estimated retained entry bookkeeping beyond key and payload. | Logical accounting estimate, not an exact JavaScript heap measurement. |
+| `PERMISSION_POLICY_CACHE_PREPARED_OVERHEAD_BYTES` | Positive safe integer | `256` | Estimated prepared-mask bookkeeping beyond vectors and scalar strings. | Both Allow and explicit Deny vectors contribute to retained bytes. |
+| `PERMISSION_STORAGE_BATCH_SIZE` | Positive safe integer | `100` | Bounded permission persistence transfers. | Applies to storage reads and mutations without changing their transaction or lock owners. |
+| `PERMISSION_SOURCE_BATCH_SIZE` | Positive safe integer | `100` | Bounded source/query transport chunks. | A chunk boundary does not create another permission authority or transaction. |
+| `IDENTITY_LOOKUP_BATCH_SIZE` | Positive safe integer | `100` | Shared Root/Profile identity lookup chunks used by lifecycle and permission coordination. | Changes transport size only, preserving each caller's snapshot, order and lock stages. |
+| `PERMISSION_SOURCE_TEMPLATE_CACHE_MAX_ENTRIES` | Positive safe integer | `20` | Maximum retained point-read SQL templates per datasource. | Retains generated syntax only; actual identities and byte bounds are rebound for every database read on its held snapshot. |
+| `PERMISSION_CLEANUP_BATCH_SIZE` | Positive safe integer | `200` | Default discovery page for permission cleanup. | Must not exceed `PERMISSION_CLEANUP_MAX_BATCH_SIZE`. |
+| `PERMISSION_CLEANUP_MAX_BATCH_SIZE` | Positive safe integer | `1000` | Maximum requested cleanup discovery page. | Preserves complete traversal while bounding each page. |
+| `MAINTENANCE_JOB_INTERVAL_MS` | Positive integer milliseconds, at most `2147483647` | `3600000` | Shared cadence for invoice retention, archival and permission orphan cleanup. | Each job retains its existing task and overlap owner; ordinary cache cleanup uses its separate cache interval above. |
 
 Accepted scalar inputs are captured before asynchronous waiting. Overload never creates cached permission authority
 or automatically retries a command. These bounds limit retained work; they do not certify a latency or throughput.
 
-Only complete ordinary single-resource prepared masks enter the cache. Its short TTL deliberately permits eventual
+Only complete ordinary single-resource prepared masks enter the cache. Distinct ordinary misses for the same
+captured recipient/context can share one coherent service-owned snapshot; each result enters the cache only after
+that transaction commits. Defaults permit eight closed batches of at most 128 members, with at most 4,096 logical
+ordinary members waiting through acquisition. Transport chunks remain on that snapshot. Invalid source evidence
+can be isolated there, while infrastructure failure is not retried. A zero queue limit keeps the prior immediate
+point getter and its normal same-key/full-mask reuse. No setting resizes the pool or changes database engine options.
+
+The short TTL deliberately permits eventual
 consistency across permission changes; writers update actual policy rows without invalidating the process cache.
-Detailed explanations, batches, collection authorization, policy previews and current command/secret checks use
-fresh evidence. Cache reuse does not admit a Profile or confer control of it. The five cache settings use the same
-CSV/environment precedence and validation as other settings.
+Detailed explanations, explicit assessment batches, collection authorization, policy previews and current command/secret checks use
+fresh evidence. Cache reuse does not admit a Profile or confer control of it. All these settings use the same
+CSV/environment precedence and validation as other settings, and changes require a process restart. The cache owns
+RAM only; its periodic purge is registered through the existing shared job owner and never creates a cache or loads
+sources. Expiry, eviction, oversized values and failed accounting can require a later ordinary reload.
 
 ### SMTP and email branding
 

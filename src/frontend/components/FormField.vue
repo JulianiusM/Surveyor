@@ -1,50 +1,16 @@
 <script setup lang="ts">
-import {computed, ref} from 'vue';
-import type {ComponentPublicInstance} from 'vue';
+import type {FormFieldProps, FormFieldEmits} from '../../types/FrontendComponentTypes';
 import type {FrontendFormFieldControlSlot} from '../../types/FrontendUiTypes';
+import type {ComponentPublicInstance} from 'vue';
+import {computed, ref} from 'vue';
 import {useClientInitialization} from '../app/context';
 import {usePendingFocus} from '../composables/pendingFocus';
 
 const props = withDefaults(
-    defineProps<{
-        id: string;
-        name?: string | null;
-        label: string;
-        labelFor?: string;
-        labelClass?: string;
-        requiredMarker?: boolean;
-        modelValue?: string;
-        checked?: boolean;
-        checkboxValue?: string;
-        multiline?: boolean;
-        rows?: number;
-        type?: string;
-        lexicalNumber?: boolean;
-        required?: boolean;
-        maxLength?: number;
-        minLength?: number;
-        min?: string | number;
-        max?: string | number;
-        step?: string | number;
-        autocomplete?: string;
-        disabled?: boolean;
-        pending?: boolean;
-        readOnly?: boolean;
-        controlClass?: string;
-        placeholder?: string;
-        labelIcon?: string;
-        inputIcon?: string;
-        largeGroup?: boolean;
-        groupClass?: string;
-        inputMode?: 'email' | 'text' | 'numeric' | 'decimal';
-        ariaLabel?: string;
-        controlData?: Record<`data-${string}`, string | number | boolean | undefined>;
-        state?: 'valid' | 'invalid';
-        describedBy?: string;
-    }>(),
+    defineProps<FormFieldProps>(),
     {type: 'text', requiredMarker: true, modelValue: '', pending: false},
 );
-const emit = defineEmits<{'update:modelValue': [value: string]; 'update:checked': [value: boolean]; focus: []; blur: []}>();
+const emit = defineEmits<FormFieldEmits>();
 const control = ref<HTMLInputElement | HTMLTextAreaElement | null>(null);
 const controlSlot: FrontendFormFieldControlSlot = {controlRef: receiveControl};
 const initialized = useClientInitialization();

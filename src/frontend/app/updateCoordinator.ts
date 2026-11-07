@@ -1,6 +1,6 @@
 import {ref} from 'vue';
 import type {components} from '../../types/api/v1';
-import type {FrontendUpdateCoordinator} from '../../types/FrontendUiTypes';
+import type {FrontendUpdateCoordinator, FrontendValueGetter, FrontendVoidCallback} from '../../types/FrontendUiTypes';
 
 /**
  * A folder replacement can retire a lazy chunk while this document is still open. Loaded compatible
@@ -8,11 +8,11 @@ import type {FrontendUpdateCoordinator} from '../../types/FrontendUiTypes';
  * Existing session refreshes call observe; this owner adds no polling or command replay.
  */
 export function createUpdateCoordinator(initial: components['schemas']['DeploymentView'], browser: boolean,
-    mayReloadAutomatically: () => boolean,
-    reload: () => void = () => globalThis.location.reload()): FrontendUpdateCoordinator {
+    mayReloadAutomatically: FrontendValueGetter<boolean>,
+    reload: FrontendVoidCallback = () => globalThis.location.reload()): FrontendUpdateCoordinator {
     const available = ref(false);
     const incompatible = ref(false);
-    const guards = new Set<() => boolean>();
+    const guards = new Set<FrontendValueGetter<boolean>>();
     let commands = 0;
     let reloading = false;
     let disposed = false;
@@ -71,7 +71,7 @@ export function createUpdateCoordinator(initial: components['schemas']['Deployme
 
     /** Register one mounted owner's departure decision and return its cleanup.
      * Removing that owner never implies consent from any remaining draft guard. */
-    function registerGuard(guard: () => boolean): () => void {
+    function registerGuard(guard: FrontendValueGetter<boolean>): FrontendVoidCallback {
         // Retain the live decision, not a captured clean/dirty result, until its
         // owner retires. Set removal makes repeated cleanup harmless.
         guards.add(guard);
@@ -82,7 +82,7 @@ export function createUpdateCoordinator(initial: components['schemas']['Deployme
 
     /** Hold automatic release reloads for one admitted command until its owner
      * finishes delivery. The returned completion releases this lease only once. */
-    function commandStarted(): () => void {
+    function commandStarted(): FrontendVoidCallback {
         // Count the operation before dispatch so a detected release cannot replace
         // the document while the command or its confirmed-result delivery is pending.
         commands++;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type {CommandFeedbackEmits} from '../../types/FrontendFeedbackTypes';
 import type {CommandFeedbackProps} from '../../types/FrontendFeedbackTypes';
 import {useFrontend} from '../app/context';
 import StatusNotice from './StatusNotice.vue';
@@ -9,7 +10,7 @@ import ActionButton from './ActionButton.vue';
 withDefaults(defineProps<CommandFeedbackProps>(), {
     part: 'all', unknownMessage: 'state.unknownOutcome', disabled: false,
 });
-const emit = defineEmits<{action: [source: MouseEvent]; reviewCreation: [source: MouseEvent]}>();
+const emit = defineEmits<CommandFeedbackEmits>();
 const {messages} = useFrontend();
 </script>
 

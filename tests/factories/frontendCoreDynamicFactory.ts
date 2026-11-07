@@ -1,51 +1,10 @@
-import type { DriversItem } from '../../src/backend/modules/database/entities/drivers/DriversItem';
-import type { PackingItem } from '../../src/backend/modules/database/entities/packing/PackingItem';
-import type { SurveyCombination } from '../../src/backend/modules/database/entities/surveys/SurveyCombination';
-import type { ActivitySlot } from '../../src/backend/modules/database/entities/activity/ActivitySlot';
-import type {
-    PermBundle,
-    PermType,
-    PermView,
-} from '../../src/types/PermissionTypes';
-
-export interface PasswordCase {
-    description: string;
-    password: string;
-    repeat: string;
-    valid: boolean;
-    repeatValid: boolean;
-}
-
-export interface PermissionCase {
-    description: string;
-    allowed: PermType[];
-    itemAllowed?: PermType[];
-    check: PermType;
-    action: string;
-    itemId?: string;
-    parentFallback?: PermType;
-    shouldThrow: boolean;
-}
-
-export interface ItemCase<TItem> {
-    description: string;
-    rows: Partial<TItem>[];
-    expected: Partial<TItem>[];
-}
-
-export interface SurveyCase {
-    description: string;
-    combinations: Partial<SurveyCombination>[];
-    expected: Partial<SurveyCombination>[];
-}
-
-export interface ActivityCase {
-    description: string;
-    slots: Partial<ActivitySlot>[];
-    startDate: Date;
-    endDate: Date;
-    expectedDates: string[];
-}
+import type {PasswordCase} from '../../src/types/TestIdentityTypes';
+import type {PermissionCase} from '../../src/types/TestPermissionTypes';
+import type {ItemCase, SurveyCase, ActivityCase} from '../../src/types/TestDomainTypes';
+import type {DriversItem} from '../../src/backend/modules/database/entities/drivers/DriversItem';
+import type {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
+import type {SurveyCombination} from '../../src/backend/modules/database/entities/surveys/SurveyCombination';
+import type {PermBundle, PermType, PermView} from '../../src/types/PermissionTypes';
 
 export function createPasswordCases(): PasswordCase[] {
     return [

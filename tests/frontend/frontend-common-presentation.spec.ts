@@ -1,9 +1,15 @@
 // @vitest-environment happy-dom
+import type {TestVoidCallback, TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestFrontendCommonPresentationKind} from '../../src/types/TestFrontendTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {Component} from 'vue';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendCommonPage, FrontendBootstrap} from '../../src/types/FrontendTypes';
+import type {FrontendContext} from '../../src/types/FrontendUiTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {computed, createSSRApp, defineComponent, markRaw, ref} from 'vue';
-import type {Component} from 'vue';
 import {renderToString} from 'vue/server-renderer';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
@@ -25,12 +31,9 @@ import {createFrontendContext, observeInitialDocument, frontendContextKey, useAc
 import {frontendRoutes} from '../../src/frontend/routes';
 import {render} from '../../src/frontend/app/entry-server';
 import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendCommonPage, FrontendBootstrap} from '../../src/types/FrontendTypes';
-import type {FrontendContext} from '../../src/types/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'anonymous', context: 'common-presentation-context-1234567890', csrfToken: 'common-presentation-csrf-1234567890',
     deployment: {buildId: 'fixture', apiCompatibility}, locale: 'en',
     activeProfile: null, profiles: [], loginUrl: '/users/login', logoutUrl: null,
@@ -38,7 +41,7 @@ const session: components['schemas']['SessionView'] & {context: string; csrfToke
         localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'},
 };
 const routePlaceholder = defineComponent({template: '<p>Independent route</p>'});
-const cleanups: Array<() => void> = [];
+const cleanups: Array<TestVoidCallback> = [];
 
 afterEach(() => {
     for (const cleanup of cleanups.splice(0)) cleanup();
@@ -78,7 +81,7 @@ function rejectUnexpectedRequest(): Promise<Response> {
 
 /** Use actual route declarations and page components for warm admission. A held
  * Login import isolates delivery lifetime without replacing its source admission. */
-async function dashboardJourney(login?: () => Promise<Component>, requestFetch: typeof fetch = rejectUnexpectedRequest) {
+async function dashboardJourney(login?: TestValueFactory<Promise<Component>>, requestFetch: typeof fetch = rejectUnexpectedRequest) {
     const request = vi.fn(requestFetch);
     const anonymous: components['schemas']['SessionView'] = {...session, kind: 'anonymous', context: null, csrfToken: null,
         activeProfile: null, profiles: [], logoutUrl: null};
@@ -174,7 +177,7 @@ function normalizedText(element: Element): string {
     return element.textContent!.replace(/\s+/gu, ' ').trim();
 }
 
-function accountSession(kind: 'account' | 'guest'): components['schemas']['SessionView'] {
+function accountSession(kind: TestFrontendCommonPresentationKind): components['schemas']['SessionView'] {
     const profile = {id: '11111111-1111-4111-8111-111111111111', name: '<Fixture profile>'};
     return {...session, kind, activeProfile: profile, profiles: kind === 'account' ? [profile] : [], logoutUrl: '/users/logout'};
 }
@@ -239,7 +242,7 @@ describe('common frontend presentation', () => {
         });
 
     it('retires a held anonymous Login redirect when a later Home visit commits', async () => {
-        let release!: (component: Component) => void;
+        let release!: TestValueConsumer<Component>;
         const destination = new Promise<Component>(resolve => { release = resolve; });
         const {wrapper, context, router, request} = await dashboardJourney(() => destination);
         try {
@@ -259,7 +262,7 @@ describe('common frontend presentation', () => {
     });
 
     it('retires a held anonymous Login redirect when authoritative identity admission changes', async () => {
-        let release!: (component: Component) => void;
+        let release!: TestValueConsumer<Component>;
         const destination = new Promise<Component>(resolve => { release = resolve; });
         const account = accountSession('account');
         const {context, router} = await dashboardJourney(() => destination, admitAccount);
@@ -283,7 +286,7 @@ describe('common frontend presentation', () => {
     });
 
     it('leaves a deliberate Login visit available after an older admission redirect loses its actor', async () => {
-        let release!: (component: Component) => void;
+        let release!: TestValueConsumer<Component>;
         const destination = new Promise<Component>(resolve => { release = resolve; });
         const account = accountSession('account');
         const {context, router} = await dashboardJourney(() => destination, admitAccount);
@@ -320,7 +323,7 @@ describe('common frontend presentation', () => {
     });
 
     it.each([false, true])('retains locale selector focus after its actual preference command unless the user moves elsewhere (%s)', async cancelled => {
-        let finish!: (response: Response) => void;
+        let finish!: TestValueConsumer<Response>;
         const held = new Promise<Response>(function holdLocaleResponse(resolve) { finish = resolve; });
         const {wrapper, context, request} = await mounted(AppHeader, {}, {}, '/',
             function changePreference() { return held; });

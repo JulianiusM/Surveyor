@@ -1,3 +1,4 @@
+import type {TestFrontendLocalizationRich, TestFrontendLocalizationCall} from '../../src/types/TestFrontendTypes';
 import {describe, expect, it} from 'vitest';
 import {assertRichMessageNodes, catalogVersion, createTranslator, isPlainMessageKey, localeManifest, resolveLocale} from '../../src/common/localization/translator';
 
@@ -9,7 +10,7 @@ describe('shared request-bound localization', () => {
         expect(() => assertRichMessageNodes('activity.recommendations.scheduleHint', [])).toThrow('nodes differ');
         expect(() => assertRichMessageNodes('activity.recommendations.scheduleHint', ['add', 'other'])).toThrow('nodes differ');
         expect(() => assertRichMessageNodes('activity.progressIncomplete', ['assigned', 'assigned'])).toThrow('nodes differ');
-        const rich = createTranslator('en').rich as (key: string, parameters: Record<string, unknown>) => unknown;
+        const rich = createTranslator('en').rich as TestFrontendLocalizationRich;
         expect(() => rich('common.save', {})).toThrow('no authored nodes');
         expect(() => rich('activity.progressComplete', {assigned: '{done}', required: 2})).toThrow('Invalid translation parameter');
     });
@@ -53,7 +54,7 @@ describe('shared request-bound localization', () => {
 
     it('rejects malformed JavaScript callers and prevents translation option injection', () => {
         const {t} = createTranslator('de');
-        const call = t as (key: string, parameters?: Record<string, unknown>) => string;
+        const call = t as TestFrontendLocalizationCall;
         expect(() => call('missing.key')).toThrow('Unknown translation key');
         expect(() => call('app.activeProfile')).toThrow('Missing translation parameter');
         expect(() => call('packing.placeCount', {count: '1'})).toThrow('Invalid translation parameter');

@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type {InvoicePoolStateAction} from '../../../types/InvoicePoolTypes';
+import type {DatabaseManagerAction} from '../../../types/UtilTypes';
 import {invoiceText, invoiceRejectionCause} from './wording';
 import type {EntityManager} from 'typeorm';
 import type {EventInvoicePool} from '../database/entities/event/EventInvoicePool';
@@ -73,7 +75,7 @@ async function requireInvoiceManagement(manager: EntityManager, context: Invoice
  * decisions. DBAL acquires Event before pool on one transaction; participant
  * operations and trusted internal callers retain their original pool-only path. */
 export async function withInvoicePoolOperation<Result>(poolId: string,
-    operation: (manager: EntityManager, pool: EventInvoicePool | null) => Promise<Result>,
+    operation: InvoicePoolStateAction<Result>,
     management?: InvoiceManagementContext): Promise<Result> {
     /** Apply fresh management scope only after the DBAL has retained its locks. */
     async function operateLocked(manager: EntityManager, pool: EventInvoicePool | null, event?: Event | null): Promise<Result> {
@@ -91,9 +93,9 @@ export async function withInvoicePoolOperation<Result>(poolId: string,
  * external delivery follows this transaction rather than extending its lock. */
 export function withInvoiceManagementEvent(management: InvoiceManagementContext): Promise<void>;
 export function withInvoiceManagementEvent<Result>(management: InvoiceManagementContext,
-    operation: (manager: EntityManager) => Promise<Result>): Promise<Result>;
+    operation: DatabaseManagerAction<Result>): Promise<Result>;
 export async function withInvoiceManagementEvent<Result>(management: InvoiceManagementContext,
-    operation?: (manager: EntityManager) => Promise<Result>): Promise<Result | void> {
+    operation?: DatabaseManagerAction<Result>): Promise<Result | void> {
     /** Event lookup and uncached authority remain on this transaction connection. */
     async function operateLocked(manager: EntityManager, event: Event | null): Promise<Result | void> {
         await requireInvoiceManagement(manager, management, event);

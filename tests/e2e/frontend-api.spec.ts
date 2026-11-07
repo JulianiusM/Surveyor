@@ -1,7 +1,9 @@
-import {expect, test, type APIRequestContext, type APIResponse} from '@playwright/test';
-import {randomUUID} from 'node:crypto';
+import type {FrontendApiStateHelp, FrontendApiCasesValueStatus} from '../../src/types/TestFrontendTypes';
+import type {TestIdentifierRow} from '../../src/types/TestTypes';
 import type {components} from '../../src/types/api/v1';
 import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+import {expect, test, type APIRequestContext, type APIResponse} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
 import {createE2EEvent, createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
 import {addEntityAdministratorForE2E, commandHeadersForE2E, createProfileForE2E, createResourceViaForm,
     entitySettingsHeadersForE2E, loginForE2E, registerGuestForE2E, selectProfileForE2E, updateEntityAdministratorForE2E,
@@ -531,7 +533,7 @@ test('keeps saved Help path aliases authoritative alongside canonical query link
         const html = await response.text();
         const serialized = html.match(/<script id="surveyor-frontend-state" type="application\/json">([^<]+)<\/script>/u)?.[1];
         expect(serialized).toBeTruthy();
-        const state = JSON.parse(serialized!) as {help: components['schemas']['HelpPageData']};
+        const state = JSON.parse(serialized!) as FrontendApiStateHelp;
         expect(state.help.currentDoc).toBe(currentDoc);
         expect(state.help.searchQuery).toBe(searchQuery);
         expect(html).toContain(searchQuery === undefined ? 'card-body help-content' : 'card-body help-search-results');
@@ -1142,7 +1144,7 @@ test('preserves native signed capacity edits and SQL rounding through the versio
     // envelopes, safe SQL failures and unchanged persisted values after a rejection.
     // Blank/overflow rejection uses the supported strict-SQL environment; changing
     // server SQL mode changes native persistence too, not the frontend's wire policy.
-    const cases: {value: number | string | null; status: number; saved?: number | null}[] = [
+    const cases: FrontendApiCasesValueStatus[] = [
         {value: '0', status: 200, saved: 0},
         {value: '-1.5', status: 200, saved: -2},
         {value: null, status: 200, saved: null},
@@ -1263,12 +1265,12 @@ test('uses typed multipart, item/settings drafts and scoped binary transport for
     const overviewQuery = {collection: 'owner', region: 'main', q: creation.title};
     const overview = await request.get('/api/v1/overview', {headers, params: overviewQuery});
     expect(overview.status()).toBe(200);
-    expect((await overview.json()).items.map((card: {id: string}) => card.id)).toEqual([id]);
+    expect((await overview.json()).items.map((card: TestIdentifierRow) => card.id)).toEqual([id]);
     await expectProblem(await request.get('/api/v1/overview', {headers, params: {...overviewQuery, profileId: session.activeProfile!.id}}), 400, 'VALIDATION_FAILED');
     const visibilityPath = `/api/v1/overview/packing/${id}/visibility`;
     expect((await request.put(visibilityPath, {headers, data: {visibility: 'hidden'}})).status()).toBe(200);
     const hidden = await request.get('/api/v1/overview', {headers, params: {...overviewQuery, region: 'hidden'}});
-    expect((await hidden.json()).items.map((card: {id: string}) => card.id)).toEqual([id]);
+    expect((await hidden.json()).items.map((card: TestIdentifierRow) => card.id)).toEqual([id]);
     expect((await view()).archived).toBe(false);
     expect((await request.delete(root, {headers})).status()).toBe(200);
     await expectProblem(await request.get(root, {headers}), 404, 'NOT_FOUND');

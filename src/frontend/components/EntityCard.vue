@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import type {EntityCardProps, EntityCardEmits} from '../../types/FrontendComponentTypes';
+import type {FrontendRequestScope} from '../../types/FrontendUiTypes';
 import {computed, watch} from 'vue';
 import {RouterLink} from 'vue-router';
-import type {components} from '../../types/api/v1';
-import type {FrontendActionState, FrontendEntityCardInteraction, FrontendRequestScope} from '../../types/FrontendUiTypes';
 import {useFrontend} from '../app/context';
 import {useAuthorizedImage} from '../composables/authorizedImage';
 import {ObsoleteRequestError} from '../app/transport';
@@ -12,25 +12,8 @@ import AppNavigationDropdown from './AppNavigationDropdown.vue';
 
 // Personal Overview and Event children share this presentation. Their owning
 // feature supplies navigation, lifecycle and binary-read operations explicitly.
-const props = withDefaults(defineProps<{
-    card: components['schemas']['EntityCard'];
-    interaction: FrontendEntityCardInteraction;
-    disabled?: boolean;
-    navigationState?: FrontendActionState;
-    expansion?: boolean;
-    expansionHref?: string;
-    filtered?: boolean;
-    readRevision?: number;
-    active?: boolean;
-    personalVisibility?: boolean;
-}>(), {personalVisibility: true});
-const emit = defineEmits<{
-    visibility: [value: components['schemas']['EntityCard']['visibility']];
-    expand: [];
-    archive: [restore: boolean];
-    automate: [paused: boolean];
-    remove: [];
-}>();
+const props = withDefaults(defineProps<EntityCardProps>(), {personalVisibility: true});
+const emit = defineEmits<EntityCardEmits>();
 const context = useFrontend();
 const {messages} = context;
 // A collection may require fresh data for writes while keeping retained cards

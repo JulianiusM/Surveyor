@@ -1,16 +1,19 @@
+import type {TestUncheckedApiDispatch, FrontendContractsOnRequestRequest, FrontendContractsSchemaRequired} from '../../src/types/TestFrontendTypes';
+import type {TestValueConsumer} from '../../src/types/TestTypes';
+import type {components} from '../../src/types/api/v1';
+import type {Request, RequestHandler, Response} from 'express';
 import {normalizeListMetadataPatch as normalizePackingMetadataPatch} from '../../src/backend/controller/entityAdminController';
 import {apiCompatibility, operationInputs} from '../../.generated/api/v1/policy.mjs';
 import * as inputPolicy from '../../.generated/api/v1/policy.mjs';
-import {describe, expect, it, vi} from 'vitest';
+import {beforeAll, describe, expect, it, vi} from 'vitest';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as server from '../../.generated/api/v1/server.cjs';
 import * as browser from '../../.generated/api/v1/browser.mjs';
-import type {components} from '../../src/types/api/v1';
 import {isNewPasswordValid} from '../../src/common/lib/frontendIdentity';
 import {fieldDiagnostic} from '../../src/common/localization/inputValidation';
-import type {Request, RequestHandler, Response} from 'express';
 import {MulterError} from 'multer';
 import {FrontendApi} from '../../src/frontend/app/api';
 import {createMultipartForm, InvalidInputError, ObsoleteRequestError} from '../../src/frontend/app/transport';
@@ -19,6 +22,18 @@ import {SurveysApi} from '../../src/frontend/features/surveys/api';
 
 import {decodeApiMultipartData, decodeApiMultipartImage, receiveApiUpload, sendStoredApiBinary, validateOperationRequest} from '../../src/backend/modules/api/transport';
 import {apiContract, operationContract} from '../../src/backend/modules/api/contracts';
+
+beforeAll(() => prepareFrontendInputContracts([
+    'loginIdentity',
+    'setLocale',
+    'getHelpPage',
+    'updatePackingMetadata',
+    'changePackingEvent',
+    'uploadPackingHeader',
+    'submitEventInvoice',
+    'updateDriversMetadata',
+    'updateSurveyMetadata',
+]));
 
 const listId = 'd506d78a-e2d7-4be9-bc95-04d83bbd22ec';
 const itemId = 'f092070d-07e3-461e-94bb-84b1d828dc38';
@@ -55,7 +70,7 @@ describe('generated v1 contract boundaries', () => {
         const transport = new FrontendApi(() => true, () => {}, async () => { requests++; throw new Error('Dispatched'); });
         // Runtime callers can bypass TypeScript. Every operation still has a
         // generated body/parameter admission contract before external I/O.
-        const dispatch = transport.client.request as (method: string, path: string, options: unknown) => Promise<unknown>;
+        const dispatch = transport.client.request as TestUncheckedApiDispatch;
         const input = operationInputs.find(input => input.method === method)!;
         await expect(dispatch(method.toLowerCase(), input.path, {params: {query: {unrequested: 'value'}}}))
             .rejects.toBeInstanceOf(InvalidInputError);
@@ -117,7 +132,7 @@ describe('generated v1 contract boundaries', () => {
         try {
             loader.mockRejectedValueOnce(new TypeError('Retired validator chunk'));
             await expect(transport.client.GET('/help')).rejects.toMatchObject({messageKey: 'state.loadFailed'});
-            let reject!: (error: Error) => void;
+            let reject!: TestValueConsumer<Error>;
             loader.mockImplementationOnce(() => new Promise((_resolve, failed) => { reject = failed; }));
             const read = transport.client.GET('/help', {params: {header: transport.headers(scope)}});
             current = false;
@@ -134,7 +149,7 @@ describe('generated v1 contract boundaries', () => {
         await expect(transport.client.GET('/help', {baseUrl: 'https://unrelated.invalid/api/v1'})).rejects.toBeInstanceOf(InvalidInputError);
         // A later middleware cannot replace a validated JSON body, or force the
         // guard to clone/read multipart proof streams to inspect a replacement.
-        const replacement = {onRequest({request}: {request: globalThis.Request}) {
+        const replacement = {onRequest({request}: FrontendContractsOnRequestRequest) {
                 return new globalThis.Request(request, {body: JSON.stringify({locale: 'de', unexpected: true})});
             }};
         transport.client.use(replacement);
@@ -149,7 +164,7 @@ describe('generated v1 contract boundaries', () => {
     it('validates authored policy-header bounds while preserving optional relationship-change headers', async () => {
         let requests = 0;
         const transport = new FrontendApi(() => true, () => {}, async () => { requests++; throw new Error('Dispatched'); });
-        const dispatch = transport.client.request as (method: string, path: string, options: unknown) => Promise<unknown>;
+        const dispatch = transport.client.request as TestUncheckedApiDispatch;
         for (const token of [undefined, '', 'x'.repeat(4097)]) {
             await expect(dispatch('patch', '/packing-lists/{listId}/metadata', {body: {title: 'Valid title'},
                 params: {path: {listId}, header: token === undefined ? {} : {'If-Match': token}}})).rejects.toBeInstanceOf(InvalidInputError);
@@ -550,7 +565,7 @@ describe('generated v1 contract boundaries', () => {
         // current required parameters are item UUIDs; derive their field names
         // from the same manifest instead of copying an inventory of error codes.
         for (const contract of apiContract.problems) {
-            const schema = contract.paramsSchema as {required?: string[]};
+            const schema = contract.paramsSchema as FrontendContractsSchemaRequired;
             const params = Object.fromEntries((schema.required ?? []).map(name => [name, itemId]));
             const problem = {type: 'about:blank', title: 'Rejected', detail: 'Synthetic rejection', requestId: 'all-problems',
                 code: contract.code, status: contract.status, messageKey: contract.messageKey, params};

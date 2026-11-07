@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import {ref} from 'vue';
+import type {PackingRow as Row} from '../../../types/FrontendCreationTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendListCreationSource} from '../../../types/FrontendListTypes';
+import {ref} from 'vue';
 import {useFrontend} from '../../app/context';
 import {packingKeys} from '../../app/queryKeys';
 import {usePackingApi} from './api';
@@ -14,8 +15,6 @@ import FormField from '../../components/FormField.vue';
 const context = useFrontend();
 const {messages} = context;
 const api = usePackingApi(context);
-type Row = Omit<components['schemas']['PackingDuplicateItem'], 'maxAssignees' | 'description'>
-    & {key: number; maxAssignees: string; description: string};
 const nextKey = ref(0);
 const rows = ref<Row[]>([]);
 

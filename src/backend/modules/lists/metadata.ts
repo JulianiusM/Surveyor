@@ -5,19 +5,20 @@ import type {BasicEntityPropertyField, BasicEntityPropertyPatch, BasicEntityProp
 import type {LockedArchiveContext} from '../../../types/ArchiveTypes';
 import type {PermEngineCaches, PermView, SessionLike} from '../../../types/PermissionTypes';
 import type {components} from '../../../types/api/v1';
-import type {DirectListMetadataContext, VersionedListMetadataContext, DescriptionListMetadataContext,
-    ListMetadataContext, ListMetadataPatches, ListMetadataResult, ListMetadataViews} from '../../../types/ListMetadataTypes';
+import type {
+    DirectListMetadataContext, VersionedListMetadataContext, DescriptionListMetadataContext, ListMetadataContext,
+    ListMetadataPatches, ListMetadataResult, ListMetadataViews, ListRoot
+} from '../../../types/ListMetadataTypes';
 import {comparisonActor, comparisonToken, requireFieldComparison} from '../api/transport';
 import {ApiProblem} from '../api/problem';
 import {sameUuid, uuidKey} from '../lib/util';
 import {entityPropertyPermission, evaluateSubject} from '../permissionEngine';
 import {assertEntityPropertyContext} from '../event/linkage';
 import {withListRootLock} from '../database/services/ListService';
-import {assertAssociatedRootIdentity, withLockedArchiveTarget} from '../database/services/EntityLifecycleService';
+import {withLockedArchiveTarget} from '../database/services/EntityLifecycleService';
 import {getPackingSnapshotRoot, updatePackingListProperties} from '../database/services/PackingService';
 import {getDriversSnapshotRoot, updateDriversListProperties} from '../database/services/DriverService';
 
-type ListRoot = EntityBase & {archivedAt?: Date | null; event?: {archivedAt?: Date | null} | null};
 const readRoot = {packing: getPackingSnapshotRoot, drivers: getDriversSnapshotRoot};
 const writeProperties = {packing: updatePackingListProperties, drivers: updateDriversListProperties};
 
@@ -107,7 +108,6 @@ export async function saveListMetadata<Type extends ListPersistenceType>(type: T
                 }
                 // Mixed metadata compares and returns inherited archival state;
                 // description-only methods intentionally consume no parent facts.
-                await assertAssociatedRootIdentity('event', list.eventId, undefined, manager);
                 requireFieldComparison(context.ifMatch, listMetadataResult(type, list, permissions, context.session).etag, Object.keys(patch));
             }
         }

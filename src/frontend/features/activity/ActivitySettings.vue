@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import {computed} from 'vue';
+import type {ActivitySettingsProps, ActivityMetadataFieldsEmits} from '../../../types/FrontendActivityTypes';
 import type {EntityAutomationLabels} from '../../../types/FrontendEntityDialogTypes';
+import {computed} from 'vue';
 import {useFrontend} from '../../app/context';
 import {activityKeys} from '../../app/queryKeys';
 import {useActivityApi} from './api';
@@ -10,8 +11,8 @@ import EntitySettingsDialog from '../../components/EntitySettingsDialog.vue';
 // Activity supplies actual generated operations and its scoped query families.
 // Shared settings, metadata, access, image, event and lifecycle owners retain
 // their existing draft/command responsibilities without a second settings store.
-const props = defineProps<{planId: string; planTitle?: string; metadataAvailable?: boolean}>();
-const emit = defineEmits<{close: []; saved: []; accessLost: []}>();
+const props = defineProps<ActivitySettingsProps>();
+const emit = defineEmits<ActivityMetadataFieldsEmits>();
 const context = useFrontend();
 const api = useActivityApi(context);
 const key = computed(() => activityKeys.settings(context.session.value?.context, props.planId));

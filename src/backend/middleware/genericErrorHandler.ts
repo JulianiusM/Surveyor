@@ -2,6 +2,7 @@ import type {NextFunction, Request, Response} from 'express';
 import {createTranslator} from '../../common/localization/translator';
 import {APIError, ExpectedError, ValidationError} from '../modules/lib/errors';
 import {requestLocale} from '../modules/lib/http';
+import type {RetryAfterError} from '../../types/ErrorTypes';
 
 // Last-resort HTTP wording uses the existing shared catalog, independently of
 // any API version's problem schema, parameter validation or wire serialization.
@@ -52,7 +53,7 @@ export function handleGenericError(error: unknown, req: Request, res: Response, 
     const status = fallbackStatus(error);
     if (status >= 500) console.error('[frontend]', {method: req.method, status, category: 'DeliveryFailure'});
     if (status === 503 && error instanceof APIError && 'retryAfter' in error.data) {
-        res.set('Retry-After', String((error.data as {retryAfter: number}).retryAfter));
+        res.set('Retry-After', String((error.data as RetryAfterError).retryAfter));
     }
     // Plain text is intentionally independent of application assets and never
     // exposes stack traces, database details or submitted credentials.

@@ -1,7 +1,7 @@
 import {shallowRef, watch} from 'vue';
 import type {InjectionKey} from 'vue';
 import type {NavigationFailure, RouteLocationNormalized, Router} from 'vue-router';
-import type {FrontendPageNavigation, FrontendPageNavigationOptions, FrontendPageReadiness, FrontendPageReadinessSource} from '../../types/FrontendUiTypes';
+import type {FrontendPageNavigation, FrontendPageNavigationOptions, FrontendPageReadiness, FrontendPageReadinessSource, FrontendVoidCallback} from '../../types/FrontendUiTypes';
 import {frontendDocumentUrl} from '../../common/lib/frontendIdentity';
 
 export const pageReadinessKey: InjectionKey<FrontendPageReadiness> = Symbol('frontend.page-readiness');
@@ -11,12 +11,12 @@ export const pageReadinessKey: InjectionKey<FrontendPageReadiness> = Symbol('fro
  * subscriptions, never data, request status or another saved-position store. */
 export function createPageReadiness(router: Router): FrontendPageReadiness {
     const source = shallowRef<FrontendPageReadinessSource>();
-    const waiting = new Set<() => void>();
+    const waiting = new Set<FrontendVoidCallback>();
     let disposed = false;
 
     /** Replace the mounted presentation source, retaining its reactive getters.
      * A retiring page may release only its own registration, never its successor. */
-    function register(current: FrontendPageReadinessSource): () => void {
+    function register(current: FrontendPageReadinessSource): FrontendVoidCallback {
         if (disposed) return () => {};
         // Readiness stays with the page's existing computed values rather than
         // being copied into a second loading or authorization flag.

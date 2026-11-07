@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type {ListRootAction} from '../../../../types/ListPersistenceTypes';
+import type {EventStorageAction} from '../../../../types/EventTypes';
 import type {EntityManager} from 'typeorm';
 import type {ListPersistenceType, ListRootRows, ListItemRows, ListAssignmentRows} from '../../../../types/ListPersistenceTypes';
 import {AppDataSource} from '../dataSource';
@@ -24,9 +26,10 @@ import {DriversList} from '../entities/drivers/DriversList';
 import {DriversItem} from '../entities/drivers/DriversItem';
 import {DriversAssignment} from '../entities/drivers/DriversAssignment';
 import {Event} from '../entities/event/Event';
-import {lockResolvedRootIdentity, preparedRootReference, RootIdentityScopeError} from './EntityLifecycleService';
-import {prepareProfileReference, profileReference} from './UserService';
+import { preparedRootReference, RootIdentityScopeError } from './EntityLifecycleService';
+import { profileReference } from './UserService';
 import {sameUuid} from '../../lib/util';
+import type {ListItemRootReference} from '../../../../types/ListPersistenceTypes';
 
 const rootTargets = {packing: PackingList, drivers: DriversList};
 const itemTargets = {packing: PackingItem, drivers: DriversItem};
@@ -41,12 +44,11 @@ export function assertListAssignmentRoot(row: PackingAssignment | DriversAssignm
 
 /** Keep the original root-only lock and READ COMMITTED transaction around the caller's operation. */
 export async function withListRootLock<Type extends ListPersistenceType, Result>(type: Type, id: string,
-    operation: (manager: EntityManager, root: ListRootRows[Type] | null) => Promise<Result>): Promise<Result> {
+    operation: ListRootAction<Type, Result>): Promise<Result> {
     async function readLocked(manager: EntityManager): Promise<Result> {
         // This lock covers only the selected root; the caller decides absence and writes.
-        const physical = await lockResolvedRootIdentity(manager, {type, id});
-        const root = physical ? await manager.getRepository<PackingList | DriversList>(rootTargets[type])
-            .findOne({where: {id: physical}, lock: {mode: 'pessimistic_write'}}) : null;
+        const root = await manager.getRepository<PackingList | DriversList>(rootTargets[type])
+            .findOne({where: {id: preparedRootReference(id)}, lock: {mode: 'pessimistic_write'}});
         return operation(manager, root as ListRootRows[Type] | null);
     }
     return AppDataSource.transaction('READ COMMITTED', readLocked);
@@ -62,7 +64,7 @@ export async function getLockedListAssignment<Type extends ListPersistenceType>(
     // Capacity and idempotency use the selected item's actual stored parent.
     // Collation-expanded assignment FKs cannot consume capacity or authorize a retry.
     const scope = item ? {item: {id: item.id}, entity: preparedRootReference(item.entityId)} : null;
-    const existing = scope && profileId ? await repository.findOneBy({...scope, profile: profileReference(manager, profileId)}) : null;
+    const existing = scope && profileId ? await repository.findOneBy({...scope, profile: profileReference(profileId)}) : null;
     const count = scope ? await repository.countBy(scope) : 0;
     return {item: item as ListItemRows[Type] | null, existing: existing as ListAssignmentRows[Type] | null, count};
 }
@@ -77,15 +79,13 @@ export async function deleteListMemberships(type: ListPersistenceType, itemId: s
     const item = heldItem ?? await manager.getRepository<PackingItem | DriversItem>(itemTargets[type])
         .createQueryBuilder('membershipItem').select('membershipItem.id', 'id')
         .addSelect('membershipItem.entity_id', 'entityId').where({id: itemId})
-        .getRawOne<{id: string; entityId: string}>();
+        .getRawOne<ListItemRootReference>();
     if (!item) return 0;
     if (!sameUuid(item.id, itemId) || !item.entityId) throw new RootIdentityScopeError();
 
-    // Keep all final current predicates, including actor and Root. A Profile
-    // transfer between preparation and DELETE must not select a different actor.
-    // Ordinary case preparation promises no serialized UUID namespace, and no
-    // subquery in this DML may introduce implicit item/Profile source locks.
-    const profile = await prepareProfileReference(manager, profileId);
+    // The final DELETE compares the actor's UUID value and the item's parent.
+    // It needs no Profile lookup or source-locking subquery.
+    const profile = profileReference(profileId);
     const result = await manager.getRepository<PackingAssignment | DriversAssignment>(assignmentTargets[type]).delete({
         item: {id: item.id}, profile, entity: preparedRootReference(item.entityId),
     });
@@ -103,12 +103,11 @@ export async function insertListAssignment(type: ListPersistenceType, itemId: st
 
 /** Hold the selected parent through the existing creation/default/receipt operation; standalone remains nullable. */
 export async function withListCreationTransaction<Result>(eventId: string | null,
-    operation: (manager: EntityManager, event: Event | null) => Promise<Result>): Promise<Result> {
+    operation: EventStorageAction<Result>): Promise<Result> {
     async function createLocked(manager: EntityManager): Promise<Result> {
         // Take the same optional parent lock before invoking any caller-owned creation.
-        const physical = eventId ? await lockResolvedRootIdentity(manager, {type: 'event', id: eventId}) : null;
-        const event = physical ? await manager.getRepository(Event)
-            .findOne({where: {id: physical}, lock: {mode: 'pessimistic_write'}}) : null;
+        const event = eventId ? await manager.getRepository(Event)
+            .findOne({where: {id: preparedRootReference(eventId)}, lock: {mode: 'pessimistic_write'}}) : null;
         return operation(manager, event);
     }
     return AppDataSource.transaction('READ COMMITTED', createLocked);

@@ -1,10 +1,19 @@
-import {findOrCreateUserFromOidc} from '../../src/backend/modules/identity';
+import type {TestAuthenticationWorkflowsMethod, AuthenticationWorkflowsCode, AuthenticationWorkflowsDeactivationValueError, AuthenticationWorkflowsCreationValueError, AuthenticationWorkflowsOrdinaryIdentityKind as OrdinaryIdentityKind} from '../../src/types/TestIdentityTypes';
+import type {TestVoidCallback} from '../../src/types/TestTypes';
 import type {Request, Response} from 'express';
 import type {SessionData} from 'express-session';
 import type {QueryRunner} from 'typeorm';
+import type {Transporter} from 'nodemailer';
+import type {PreparedApiJsonResponse} from '../../src/types/ApiTransportTypes';
+import type {
+    AccountRegistrationTransactionOptions,
+    GuestRegistrationTransactionOptions,
+    IdentityCompletionOptions
+} from '../../src/types/IdentityTypes';
+import type {components} from '../../src/types/api/v1';
+import {findOrCreateUserFromOidc} from '../../src/backend/modules/identity';
 import {randomUUID} from 'node:crypto';
 import nodemailer from 'nodemailer';
-import type {Transporter} from 'nodemailer';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import * as userController from '../../src/backend/controller/userController';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
@@ -21,9 +30,6 @@ import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/fronte
 import {captureApiActor, prepareAccountRegistrationReplies, prepareGuestIdentityReplies, prepareIdentityReply, sessionView} from '../../src/backend/modules/api/session';
 import {prepareValidatedJson, sendPreparedJson} from '../../src/backend/modules/api/transport';
 import {ApiProblem} from '../../src/backend/modules/api/problem';
-import type {PreparedApiJsonResponse} from '../../src/types/ApiTransportTypes';
-import type {AccountRegistrationTransactionOptions, GuestRegistrationTransactionOptions, IdentityCompletionOptions} from '../../src/types/IdentityTypes';
-import type {components} from '../../src/types/api/v1';
 import {createPackingListWithItem, persistIntegrationProfile, registerLocalAccount,} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
 import * as identity from '../../src/backend/modules/identity';
@@ -145,7 +151,7 @@ describe('atomic current-profile editing', () => {
         const saved = (await userService.getProfileById(profile.id))!;
         // Exact serialized equality is reported as a boolean so a failure never
         // prints authentication, CSRF or private capability fields into test logs.
-        expect({code: (rejected as {code?: string} | undefined)?.code,
+        expect({code: (rejected as AuthenticationWorkflowsCode | undefined)?.code,
             name: saved.name, defaultForOwner: saved.defaultForOwner,
             laterSessionRetained: JSON.stringify(stored) === JSON.stringify(later),
             originalUnchanged: JSON.stringify(req.session) === original})
@@ -649,7 +655,7 @@ function accountRegistrationInput(username: string) {
 
 /** Replace only SMTP; the selected production recipient and template preparation still run. */
 function preparedMailDelivery(accepted: boolean,
-    method: 'prepareActivationEmail' | 'preparePasswordResetEmail' | 'prepareGuestLinkEmail' = 'prepareActivationEmail') {
+    method: TestAuthenticationWorkflowsMethod = 'prepareActivationEmail') {
     const render = emailOwner[method];
     const deliver = vi.fn().mockResolvedValue(accepted);
     const prepared = vi.spyOn(emailOwner, method).mockImplementation(function prepareMail(recipient, link) {
@@ -674,8 +680,6 @@ function profileEditOptions(req: Request): IdentityCompletionOptions<PreparedApi
     }
     return {context: req.apiActor!.context, prepareResult};
 }
-
-type OrdinaryIdentityKind = 'account' | 'guest' | 'profile';
 
 /** Model a preserved zero primary key on this fixture's connection, retaining
  * its registered credential and Profile before ordinary production login. */
@@ -1095,8 +1099,8 @@ describe('atomic versioned guest registration', () => {
         const req = await atomicGuestRequest();
         const username = `Locked identity ${randomUUID().slice(0, 8)}`;
         const options = atomicGuestOptions(req);
-        let enterPreparation!: () => void;
-        let releasePreparation!: () => void;
+        let enterPreparation!: TestVoidCallback;
+        let releasePreparation!: TestVoidCallback;
         const entered = new Promise<void>(function captureEntry(resolve) { enterPreparation = resolve; });
         const released = new Promise<void>(function captureRelease(resolve) { releasePreparation = resolve; });
         async function prepareUnderLock(staged: Request['session'], personalLink: string) {
@@ -2154,7 +2158,7 @@ function deletionDelivery(accepted = true) {
 function observeDeactivationCleanup(userId: number, profileId: string, barrier: QueryRunner) {
     let ownerLocks = 0;
     const reached = new Set<string>();
-    const listeners = new Set<() => void>();
+    const listeners = new Set<TestVoidCallback>();
     const original = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
     const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, runner) => {
         if (runner !== barrier && query.includes('FOR UPDATE')) {
@@ -2249,8 +2253,8 @@ describe('approved local identity deletion and provider outcome', () => {
         const lock = 'deactivation-profile-insert-' + userId;
         const observed = observeDeactivationCleanup(userId, profile.id, barrier);
         const smtp = vi.spyOn(email, 'sendDeletionEmail').mockResolvedValue(undefined);
-        let deactivation: Promise<{value?: string; error?: unknown}> | undefined;
-        let creation: Promise<{value?: Profile; error?: unknown}> | undefined;
+        let deactivation: Promise<AuthenticationWorkflowsDeactivationValueError> | undefined;
+        let creation: Promise<AuthenticationWorkflowsCreationValueError> | undefined;
         try {
             // Install scheduling before taking a table transaction: trigger DDL
             // must never wait for this fixture's own metadata lock.
@@ -2307,8 +2311,8 @@ describe('approved local identity deletion and provider outcome', () => {
             // Mail remains after the cleanup commit, never inside its rollback scope.
             expect(await userService.getUserById(userId)).toBeNull();
         });
-        let deactivation: Promise<{value?: string; error?: unknown}> | undefined;
-        let creation: Promise<{value?: Profile; error?: unknown}> | undefined;
+        let deactivation: Promise<AuthenticationWorkflowsDeactivationValueError> | undefined;
+        let creation: Promise<AuthenticationWorkflowsCreationValueError> | undefined;
         try {
             await barrier.query('SELECT GET_LOCK(?, 0)', [lock]);
             await AppDataSource.query(`CREATE TRIGGER hold_deactivation_account_delete BEFORE DELETE ON users FOR EACH ROW BEGIN IF OLD.id = ${userId} THEN SET @deactivation_delete_wait = GET_LOCK('${lock}', 10); SET @deactivation_delete_release = RELEASE_LOCK('${lock}'); END IF; END`);
@@ -2389,7 +2393,7 @@ describe('approved local identity deletion and provider outcome', () => {
         // Safe diagnostics compare entire serialized identity snapshots without
         // printing password hashes, CSRF values or private capabilities on failure.
         const current = await userService.getProfileById(profile.id);
-        expect.soft({code: (rejected as {code?: string} | undefined)?.code,
+        expect.soft({code: (rejected as AuthenticationWorkflowsCode | undefined)?.code,
             userId: current?.userId, guestId: current?.guestId})
             .toEqual({code: 'SESSION_CONTEXT_CHANGED', userId: recipientId, guestId: null});
         expect.soft(JSON.stringify(await userService.getUserById(recipientId)) === recipientBefore,
@@ -2474,7 +2478,7 @@ describe('approved local identity deletion and provider outcome', () => {
         const stored = JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID));
         const storeFailures: string[] = [];
         function observeStoreFailure(error: unknown): void {
-            storeFailures.push((error as {code?: string})?.code ?? 'unclassified');
+            storeFailures.push((error as AuthenticationWorkflowsCode)?.code ?? 'unclassified');
         }
         req.sessionStore.on('disconnect', observeStoreFailure);
         // The real store must fail after the approved short detach transaction

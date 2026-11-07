@@ -1,5 +1,7 @@
-import {randomUUID} from 'node:crypto';
+import type {EntityArchivalMigrationColumnsTableNameColumnType, EntityArchivalMigrationExplanationPossible_keys} from '../../src/types/TestMigrationTypes';
 import type {QueryRunner, Table} from 'typeorm';
+import type {ArchiveReference} from '../../src/types/ArchiveTypes';
+import {randomUUID} from 'node:crypto';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {AddEntityArchival1789862400000} from '../../src/backend/migrations/1789862400000-AddEntityArchival';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
@@ -11,7 +13,6 @@ import {PackingItem} from '../../src/backend/modules/database/entities/packing/P
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
 import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import type {ArchiveReference} from '../../src/types/ArchiveTypes';
 import {createPackingItemEntity} from '../factories/integrationEntityFactory';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
@@ -194,7 +195,7 @@ describe('entity archival migration rehearsal', () => {
     it('matches the profile UUID storage and collation and retains the preference uniqueness and cascade contract', async () => {
         // MariaDB requires compatible character storage for a string foreign key. Reading
         // information_schema catches collation mismatches that entity metadata alone can miss.
-        const columns: Array<{tableName: string; columnType: string; characterSet: string | null; collation: string | null}> = await runner.query(`
+        const columns: Array<EntityArchivalMigrationColumnsTableNameColumnType> = await runner.query(`
             SELECT TABLE_NAME AS tableName, COLUMN_TYPE AS columnType,
                    CHARACTER_SET_NAME AS characterSet, COLLATION_NAME AS collation
             FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
@@ -271,7 +272,7 @@ describe('entity archival migration rehearsal', () => {
         const [sql, params] = query.orderBy('root.end_date', 'ASC').addOrderBy('root.id', 'ASC').limit(200).getQueryAndParameters();
         // This tiny fixture may make a full scan cheaper than using the index. Assert that
         // MariaDB considers the intended index eligible, not that it must choose that plan.
-        const explanation: Array<{possible_keys: string | null}> = await runner.query(`EXPLAIN ${sql}`, params);
+        const explanation: Array<EntityArchivalMigrationExplanationPossible_keys> = await runner.query(`EXPLAIN ${sql}`, params);
         const indexName = type === 'event' ? 'idx_events_auto_archive' : 'idx_activity_plans_auto_archive';
         expect(explanation.some(row => row.possible_keys?.split(',').includes(indexName))).toBe(true);
     });

@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestVoidCallback} from '../../src/types/TestTypes';
+import type {FrontendEventPageDraftsControlValue} from '../../src/types/TestFrontendTypes';
+import type {components} from '../../src/types/api/v1';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DOMWrapper} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {QueryClient, QueryObserver} from '@tanstack/vue-query';
-import type {components} from '../../src/types/api/v1';
 import EventPage from '../../src/frontend/features/event/EventPage.vue';
 import EventSummary from '../../src/frontend/features/event/EventSummary.vue';
 import EventThingsToDo from '../../src/frontend/features/event/EventThingsToDo.vue';
@@ -13,7 +15,7 @@ import {ApiFailure, UnconfirmedResponseError} from '../../src/frontend/app/trans
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';
 import {frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
 
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.restoreAllMocks();
@@ -57,7 +59,7 @@ describe('Event page read dependencies', () => {
                 dietary: [], allergyNotes: '', dietComment: ''},
             capabilities: {...createFrontendEventView().capabilities, participants: true, items: true}});
         let refreshing = false;
-        let finishThings: (() => void) | undefined;
+        let finishThings: (TestVoidCallback) | undefined;
         const roster = {participants: [], totals: [], dateTotals: [], allergies: [], comments: [],
             generatedAt: '2026-10-16T00:00:00Z'};
         const mounted = await mountFrontendEvent(EventPage, async request => {
@@ -116,7 +118,7 @@ describe('Event page read dependencies', () => {
                     dietary: [], allergyNotes: '', dietComment: ''},
                 capabilities: {...createFrontendEventView().capabilities, participants: true, items: false}});
             let holdRoster = false;
-            let finishRoster: (() => void) | undefined;
+            let finishRoster: (TestVoidCallback) | undefined;
             const roster = {participants: [], totals: [], dateTotals: [], allergies: [], comments: [],
                 generatedAt: '2026-10-16T00:00:00Z'};
             const mounted = await mountFrontendEvent(EventPage, async request => {
@@ -212,7 +214,7 @@ describe('Event page read dependencies', () => {
             automation: {paused: false, canManage: false}};
         const reads: string[] = [];
         let holdDetail = false;
-        let finishDetail: (() => void) | undefined;
+        let finishDetail: (TestVoidCallback) | undefined;
         const mounted = await mountFrontendEvent(EventPage, async request => {
             const url = new URL(request.url);
             reads.push(url.pathname + url.search);
@@ -253,7 +255,7 @@ describe('Event page read dependencies', () => {
 
         // These are genuine independent inputs, introduced while the page read
         // is in flight. Dependent section GETs must never clear or submit them.
-        const drafts: Array<{control: Pick<DOMWrapper<HTMLInputElement>, 'element' | 'setValue'>; value: string}> = [];
+        const drafts: Array<FrontendEventPageDraftsControlValue> = [];
         if (draftKind === 'registration') {
             drafts.push({control: mounted.wrapper.get('[name="departureDate"]'), value: '2027-06-02'});
         } else if (draftKind === 'dates') {

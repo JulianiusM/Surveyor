@@ -2,16 +2,9 @@
 // Matching list pages supply admitted counts and their existing feature wording.
 // This owner renders the common panel only: it does not count memberships,
 // infer capacity/assignment policy or retain a second copy of the list data.
-defineProps<{
-    participants: number;
-    items: number;
-    open: number;
-    empty: number;
-    participantsLabel: string;
-    itemsLabel: string;
-    openLabel: string;
-    emptyLabel: string;
-}>();
+import type {EntityListCountersProps} from '../../types/FrontendListTypes';
+
+defineProps<EntityListCountersProps>();
 </script>
 
 <template>

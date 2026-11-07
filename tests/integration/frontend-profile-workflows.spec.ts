@@ -1,3 +1,9 @@
+import type {TestWorkflowHttpMethod} from '../../src/types/TestFrontendTypes';
+import type {TestRestCallback} from '../../src/types/TestTypes';
+import type {FrontendProfileWorkflowsDocumentResponse as DocumentResponse, FrontendProfileWorkflowsHttpSubmission as HttpSubmission, FrontendProfileWorkflowsPreview as Preview, FrontendProfileWorkflowsActor as Actor} from '../../src/types/TestIdentityTypes';
+import type {SessionData} from 'express-session';
+import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+import type {components} from '../../src/types/api/v1';
 import http from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
@@ -5,36 +11,16 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {User} from '../../src/backend/modules/database/entities/user/User';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
-import type {SessionData} from 'express-session';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import mailer from '../../src/backend/modules/email';
 import * as emailOwner from '../../src/backend/modules/email';
 import settings from '../../src/backend/modules/settings';
 import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
-import type {components, operations} from '../../src/types/api/v1';
 import {registerLocalAccount} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
 import {prepareFrontendSsrModules} from '../support/frontendRenderer';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {createTranslator} from '../../src/common/localization/translator';
-
-interface DocumentResponse {status: number; headers: Headers; text: string}
-interface HttpSubmission {
-    fields?: Record<string, string>;
-    origin?: string;
-    format?: 'form' | 'json';
-    headers?: Record<string, string>;
-}
-type Agent = ReturnType<typeof createHttpActor>;
-type Preview = operations['previewIdentityProfileMigration']['responses'][200]['content']['application/json'];
-interface Actor {
-    agent: Agent;
-    username: string;
-    profileId: string;
-    userId?: number;
-    guestId?: string;
-}
 
 let listener: http.Server | undefined;
 let origin = '';
@@ -43,7 +29,7 @@ let origin = '';
 function createHttpActor() {
     let cookie = '';
 
-    async function dispatch(method: 'GET' | 'POST' | 'PUT' | 'DELETE', target: string, submission?: HttpSubmission): Promise<DocumentResponse> {
+    async function dispatch(method: TestWorkflowHttpMethod, target: string, submission?: HttpSubmission): Promise<DocumentResponse> {
         const headers = new Headers({Connection: 'close', ...submission?.headers});
         if (cookie) headers.set('Cookie', cookie);
         if (method !== 'GET') {
@@ -100,7 +86,7 @@ async function prepareApplicationListener(rendererReady: Promise<void>): Promise
     for (const method of ['prepareMigrationEmail', 'prepareDeletionEmail'] as const) {
         const prepare = emailOwner[method];
         vi.spyOn(emailOwner, method).mockImplementation(((...args: Parameters<typeof prepare>) => {
-            (prepare as (...values: Parameters<typeof prepare>) => unknown)(...args);
+            (prepare as TestRestCallback<Parameters<typeof prepare>, unknown>)(...args);
             return {deliver: vi.fn().mockResolvedValue(true)};
         }) as typeof prepare);
     }

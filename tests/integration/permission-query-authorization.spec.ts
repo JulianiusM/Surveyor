@@ -1,5 +1,16 @@
+import type {TestPermissionCandidateRoots, TestPermissionDecodedWord, PermissionQueryAuthorizationGroupedTotal, PermissionQueryAuthorizationGroupedRepresentativeTotal} from '../../src/types/TestPermissionTypes';
+import type {TestIdentifierRow} from '../../src/types/TestTypes';
+import type {TestDatabaseModeRow} from '../../src/types/TestMigrationTypes';
+import type {
+    PermissionAudience,
+    PermissionCapabilityId,
+    PermissionExplicitValue,
+    PermissionPair,
+    PermissionRecipient,
+    PermissionResourceReference
+} from '../../src/types/PermissionPolicyTypes';
 import {randomUUID} from 'node:crypto';
-import {In} from 'typeorm';
+import {In, QueryFailedError} from 'typeorm';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
@@ -12,15 +23,14 @@ import {getRootRepository} from '../../src/backend/modules/database/services/Ent
 import * as admin from '../../src/backend/modules/database/services/EntityAdminService';
 import {replacePermissionAcceptedPairs} from '../../src/backend/modules/database/services/PermissionStorageService';
 import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migration-helper';
-import {evaluatePermissionBatch, evaluatePermissions} from '../../src/backend/modules/permissions/evaluator';
-import {withPermissionQuery} from '../../src/backend/modules/permissions/query';
+import {permissionPolicySqlWord} from '../../src/backend/modules/database/utils/permissionPolicyEncoding';
+import {evaluatePermissionBatch, evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
 import {getPermissionCapabilities, isPermissionCapabilityApplicable} from '../../src/backend/modules/permissions/catalogue';
 import {isMandatoryPermissionPair} from '../../src/backend/modules/permissions/resolution';
 import {compilePermissionPolicy, PERMISSION_COMPILED_PAIRS, permissionPairIndex} from '../../src/backend/modules/permissions/compilation';
 import * as policies from '../../src/backend/modules/permissions/policies';
 import {inlinePolicyData as policyData} from '../factories/permissionStorageFactory';
 import {PERMISSION_RESPONSIBILITIES} from '../../src/backend/modules/permissions/values';
-import type {PermissionAudience, PermissionCapabilityId, PermissionExplicitValue, PermissionPair, PermissionRecipient, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
 
@@ -58,7 +68,7 @@ async function group(ref: PermissionResourceReference, profileId: string, value:
 async function selected(resources: readonly PermissionResourceReference[], recipient: PermissionRecipient, pairs = [reading]) {
     const result = await withPermissionQuery({resourceType: resources[0]!.resourceType, recipient, context: 'ordinary', requiredPairs: pairs},
         scope => scope.where('authorizedRoot.id IN (:...fixtureIds)', {fixtureIds: resources.map(ref => ref.resourceId)}),
-        query => query.select('authorizedRoot.id', 'id').orderBy('authorizedRoot.id').getRawMany<{id: string}>());
+        query => query.select('authorizedRoot.id', 'id').orderBy('authorizedRoot.id').getRawMany<TestIdentifierRow>());
     expect(result.status, JSON.stringify(result)).toBe('complete');
     if (result.status !== 'complete') throw new Error('Expected complete SQL authorization');
     return result.value.map(row => row.id).sort();
@@ -94,7 +104,7 @@ describe('permission relational authorization', () => {
         const ids = [first.resourceId];
         const since = new Date('2000-01-01T00:00:00Z');
         const marker = Buffer.from('candidate');
-        const result = await withPermissionQuery(selection, scope => {
+        const pending = withPermissionQuery(selection, scope => {
             scope.where('authorizedRoot.id IN (:...ids)', {ids})
                 .andWhere('authorizedRoot.created_at >= :since', {since})
                 .andWhere(':marker = :expectedMarker', {marker, expectedMarker: Buffer.from('candidate')});
@@ -107,7 +117,15 @@ describe('permission relational authorization', () => {
                 selection.requiredPairs.splice(0, 1, description);
                 scope.where('authorizedRoot.id = :id', {id: second.resourceId});
             });
-        }, query => query.select('authorizedRoot.id', 'id').getRawMany<{id: string}>());
+        }, query => query.select('authorizedRoot.id', 'id').getRawMany<TestIdentifierRow>());
+        // Caller-owned resource constraints must already be captured while the
+        // read is waiting for admission/connection, not only after the scope runs.
+        ids.splice(0, 1, second.resourceId);
+        since.setUTCFullYear(2100);
+        marker.fill(0);
+        recipient.profileId = different.id;
+        selection.requiredPairs.splice(0, 1, description);
+        const result = await pending;
         expect(result).toEqual({status: 'complete', value: [{id: first.resourceId}]});
         const batchRecipient = {accountKind: 'fullAccount' as const, profileId: owner.id};
         const pairs = [reading];
@@ -251,7 +269,7 @@ describe('permission relational authorization', () => {
     it('keeps private candidate and authorization constraints through where/orWhere, parameter reuse and duplicate scope joins', async () => {
         const owner = await persistIntegrationProfile();
         const roots = await Promise.all(Array.from({length: 3}, () => resource('packing', owner.id)));
-        const [allowed, denied, outside] = roots as [PermissionResourceReference, PermissionResourceReference, PermissionResourceReference];
+        const [allowed, denied, outside] = roots as TestPermissionCandidateRoots;
         await audience(allowed, 'everyone', 'allow');
         await audience(outside, 'everyone', 'allow');
         await AppDataSource.getRepository(PermissionGroup).save([{...allowed, name: 'First candidate join', policyData: policyData('packing')},
@@ -269,8 +287,8 @@ describe('permission relational authorization', () => {
                     {ids: [denied.resourceId, outside.resourceId]}).getCount();
                 const all = query.clone().where('1 = 0').orWhere('1 = 1');
                 const count = await all.getCount();
-                const page = await all.clone().select('authorizedRoot.id', 'id').orderBy('authorizedRoot.id').limit(1).getRawMany<{id: string}>();
-                const grouped = await all.clone().select('COUNT(*)', 'total').groupBy('authorizedRoot.description').getRawMany<{total: string}>();
+                const page = await all.clone().select('authorizedRoot.id', 'id').orderBy('authorizedRoot.id').limit(1).getRawMany<TestIdentifierRow>();
+                const grouped = await all.clone().select('COUNT(*)', 'total').groupBy('authorizedRoot.description').getRawMany<PermissionQueryAuthorizationGroupedTotal>();
                 const matching = await query.clone().where('authorizedRoot.description LIKE :needle', {needle: '%needle%'}).getCount();
                 return {deniedOrOutside, count, page, grouped, matching};
             });
@@ -424,9 +442,9 @@ describe('permission relational authorization', () => {
             query.andWhere('authorizedRoot.id IN (:...ids)', {ids: roots.map(ref => ref.resourceId)})
                 .andWhere('authorizedRoot.description LIKE :description', {description: '%needle%'});
             const count = await query.getCount();
-            const page = await query.clone().select('authorizedRoot.id', 'id').orderBy('authorizedRoot.id').limit(1).getRawMany<{id: string}>();
+            const page = await query.clone().select('authorizedRoot.id', 'id').orderBy('authorizedRoot.id').limit(1).getRawMany<TestIdentifierRow>();
             const grouped = await query.clone().select('MIN(authorizedRoot.id)', 'representative')
-                .addSelect('COUNT(*)', 'total').groupBy('authorizedRoot.description').getRawMany<{representative: string; total: string}>();
+                .addSelect('COUNT(*)', 'total').groupBy('authorizedRoot.description').getRawMany<PermissionQueryAuthorizationGroupedRepresentativeTotal>();
             return {count, page, grouped};
         });
         expect(result).toEqual({status: 'complete', value: {count: 1, page: [{id: roots[2]!.resourceId}],
@@ -476,13 +494,49 @@ describe('permission relational authorization', () => {
         // recipient's completeness scope, but must be checked in a composed selection.
         const other = await persistIntegrationProfile();
         const otherPolicy = await AppDataSource.getRepository(PermissionPersonalPolicy).save({...child, profile: {id: other.id},
-            policyData: {...policyData('packing'), allow0: 1, deny0: 1}});
+            policyData: {...policyData('packing'), allow: Buffer.from([1]), deny: Buffer.from([1])}});
         try {
             expect((await withPermissionQuery(selection, () => {}, query => query.getCount())).status).toBe('complete');
             expect(await withPermissionQuery([selection, {...selection, recipient: {accountKind: 'fullAccount', profileId: other.id}}],
                 () => {}, query => query.getCount())).toEqual({status: 'failed', reason: 'unavailable'});
         } finally {
             await AppDataSource.getRepository(PermissionPersonalPolicy).remove(otherPolicy);
+        }
+    });
+
+    it('decodes unsigned partial, empty and omitted binary words identically in actual MariaDB expressions', async () => {
+        const owner = await persistIntegrationProfile();
+        const ref = await resource('survey', owner.id);
+        const repository = AppDataSource.getRepository(PermissionAudiencePolicy);
+        const policy = await repository.save({...ref, audience: 'everyone', policyData: policyData('survey')});
+        const cases = [
+            {bytes: Buffer.alloc(0), word: 0, expected: 0},
+            {bytes: Buffer.from([0x80]), word: 0, expected: 128},
+            {bytes: Buffer.from([0, 0, 0, 0x80]), word: 0, expected: 0x80000000},
+            {bytes: Buffer.from([0xff, 0xff, 0xff, 0xff]), word: 0, expected: 0xffffffff},
+            {bytes: Buffer.from([1, 2, 3, 4, 0x80]), word: 1, expected: 128},
+            {bytes: Buffer.from([0x80]), word: 8, expected: 0},
+        ];
+        try {
+            // An absent joined policy remains a nullable SQL projection even though
+            // every physically stored policy now has a complete non-null payload.
+            const absent = await repository.createQueryBuilder('source')
+                .leftJoin(PermissionAudiencePolicy, 'encoded', '1 = 0')
+                .select(permissionPolicySqlWord('encoded', 'allow', 0), 'word')
+                .where('source.id = :id', {id: policy.id}).getRawOne<TestPermissionDecodedWord>();
+            expect(absent?.word).not.toBeNull();
+            expect(Number(absent?.word)).toBe(0);
+            // This checks the physical expression independently of semantic frame validity:
+            // arbitrary uint32 bytes need not represent supported Survey permission bits.
+            for (const fixture of cases) {
+                await repository.update(policy.id, {policyData: {...policyData('survey'), allow: fixture.bytes}});
+                const decoded = await repository.createQueryBuilder('encoded')
+                    .select(permissionPolicySqlWord('encoded', 'allow', fixture.word), 'word')
+                    .where('encoded.id = :id', {id: policy.id}).getRawOne<TestPermissionDecodedWord>();
+                expect(Number(decoded?.word)).toBe(fixture.expected);
+            }
+        } finally {
+            await repository.remove(policy);
         }
     });
 
@@ -494,20 +548,24 @@ describe('permission relational authorization', () => {
         const valid = policyData(ref.resourceType);
         const unsupported = PERMISSION_COMPILED_PAIRS.find(pair => !isPermissionCapabilityApplicable(ref.resourceType, pair.capability))!;
         const index = permissionPairIndex(unsupported);
-        const word = index >>> 5;
-        const bit = (1 << (index & 31)) >>> 0;
+        const invalidBits = Buffer.alloc(Math.floor(index / 8) + 1);
+        invalidBits[Math.floor(index / 8)] = 1 << (index % 8);
         const corruptions = [
             {...valid, layout: 'other-layout'},
-            {...valid, layout: null},
-            {...valid, deny5: null},
-            {...valid, allow0: 1, deny0: 1},
-            {...valid, [`allow${word}`]: bit},
+            {...valid, allow: Buffer.from([1]), deny: Buffer.from([1])},
+            {...valid, allow: invalidBits},
         ];
         const repository = AppDataSource.getRepository(PermissionAudiencePolicy);
         const policy = await repository.save({...ref, audience: 'guest', policyData: valid});
         const selection = {resourceType: 'packing' as const, context: 'ordinary' as const, requiredPairs: [reading],
             recipient: {accountKind: 'fullAccount' as const, profileId: owner.id}};
         try {
+            const beforeNull = await repository.findOneByOrFail({id: policy.id});
+            for (const field of ['policy_layout', 'policy_deny']) {
+                await expect(AppDataSource.query(`UPDATE permission_audience_policies SET \`${field}\` = ? WHERE id = ?`, [null, policy.id]))
+                    .rejects.toBeInstanceOf(QueryFailedError);
+                expect(await repository.findOneByOrFail({id: policy.id})).toEqual(beforeNull);
+            }
             for (const corrupt of corruptions) {
                 await repository.update(policy.id, {policyData: corrupt});
                 let entered = false;
@@ -599,20 +657,23 @@ describe('permission relational authorization', () => {
         }
     }, 120_000);
 
-    it('keeps dense compiled collection masks equivalent before counts, ordering and pages', async () => {
+    it('keeps complete compiled collection masks equivalent before counts, ordering and pages', async () => {
         const owner = await persistIntegrationProfile();
         const viewer = await persistIntegrationProfile();
         const outsider = await persistIntegrationProfile();
-        const roots = await Promise.all(Array.from({length: 16}, () => resource('packing', owner.id)));
+        // Nine roots leave a complete five-row page after three allowed roots,
+        // including when one source is denied before pagination.
+        const roots = await Promise.all(Array.from({length: 9}, () => resource('packing', owner.id)));
         const pairs = getPermissionCapabilities('packing').flatMap(capability =>
             PERMISSION_RESPONSIBILITIES.map(responsibility => ({capability, responsibility})));
         const last = pairs.at(-1)!;
         await AppDataSource.getRepository(PermissionAudiencePolicy).insert(roots.map(ref => ({...ref, audience: 'everyone' as const,
             policyData: policyData('packing', pairs.map(pair => ({...pair, value: 'allow' as const})))})));
-        // One hot source has a thousand real direct Groups. Their same-origin Allow/Deny
-        // conflict must remain local to the actual member, including the last global word.
-        const groups = Array.from({length: 1000}, (_, index) => ({...roots[0]!, id: randomUUID(), name: `Dense query Group ${index}`,
-            policyData: policyData('packing', [{...last, value: index === 999 ? 'deny' as const : 'allow' as const}])}));
+        // Repeated same-origin Allows followed by a Deny exercise the aggregation
+        // boundary with real membership rows. The final catalogue word, rather
+        // than an arbitrary thousand-row density, is the independent mask boundary.
+        const groups = (['allow', 'allow', 'deny'] as const).map((value, index) => ({...roots[0]!, id: randomUUID(), name: `Collection query Group ${index}`,
+            policyData: policyData('packing', [{...last, value}])}));
         await AppDataSource.getRepository(PermissionGroup).insert(groups);
         await AppDataSource.getRepository(PermissionGroupMember).insert(groups.map(row => ({groupId: row.id, profileId: viewer.id})));
         const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: viewer.id};
@@ -624,7 +685,7 @@ describe('permission relational authorization', () => {
             if (batch.status !== 'complete') throw new Error('Expected coherent dense batch facts');
             const expected = batch.entries.filter(entry => entry.results.every(result => result.effectiveValue === 'allow'))
                 .map(entry => entry.resource.resourceId).sort();
-            expect(expected).toHaveLength(mask === masks[0] ? 16 : 15);
+            expect(expected).toHaveLength(mask === masks[0] ? roots.length : roots.length - 1);
             expect(await withPermissionQuery({resourceType: 'packing', context: 'ordinary', recipient, requiredPairs: mask},
                 scope => scope.where('authorizedRoot.id IN (:...ids)', {ids: roots.map(ref => ref.resourceId)}), async query => {
                     const [sql] = query.getQueryAndParameters();
@@ -634,14 +695,14 @@ describe('permission relational authorization', () => {
                     expect(sql).not.toMatch(/policy_json|permission_(?:personal|audience|group)_decisions/);
                     const count = await query.getCount();
                     const page = await query.clone().select('authorizedRoot.id', 'id').orderBy('CAST(authorizedRoot.id AS CHAR)').offset(3).limit(5)
-                        .getRawMany<{id: string}>();
+                        .getRawMany<TestIdentifierRow>();
                     return {count, ids: page.map(row => row.id)};
                 })).toEqual({status: 'complete', value: {count: expected.length, ids: expected.slice(3, 8)}});
         }
         // This protects fixed word/source work: adding the complete catalogue cannot recreate
         // one full resolver graph or decision-family scan for every requested pair.
         expect(sizes[2]!).toBeLessThan(sizes[0]! * 2);
-        expect(await selected(roots, {accountKind: 'fullAccount', profileId: outsider.id}, pairs)).toHaveLength(16);
+        expect(await selected(roots, {accountKind: 'fullAccount', profileId: outsider.id}, pairs)).toHaveLength(roots.length);
     }, 120_000);
 
     it('shares same-recipient source inspection across masks while enforcing each selection freshly', async () => {
@@ -697,7 +758,7 @@ describe('permission relational authorization', () => {
         expect(await withPermissionQuery({resourceType: 'packing', recipient, context: 'ordinary', requiredPairs: pairs},
             scope => scope.where('authorizedRoot.id = :strictId', {strictId: child.resourceId}), async (query, manager) => {
                 const runner = manager.queryRunner!;
-                const [before] = await runner.query('SELECT @@SESSION.sql_mode AS mode') as Array<{mode: string}>;
+                const [before] = await runner.query('SELECT @@SESSION.sql_mode AS mode') as Array<TestDatabaseModeRow>;
                 const strict = [...new Set([...before!.mode.split(',').filter(Boolean), 'ONLY_FULL_GROUP_BY'])].join(',');
                 try {
                     // The permission snapshot owns this connection. Exercise the full emitted

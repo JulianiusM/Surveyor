@@ -7,7 +7,8 @@ import * as admin from '../database/services/EntityAdminService';
 import * as storage from '../database/services/PermissionStorageService';
 import {PERMISSION_LOCAL_VALUES} from './values';
 import {assertPermissionPairs} from './resolution';
-import {compilePermissionPolicy, PermissionCompiledFrameError, readCanonicalPolicy, validateCompiledPermissionFrame} from './compilation';
+import {compilePermissionPolicy, PERMISSION_MAX_COMPILED_BYTES, PermissionCompiledFrameError, readCanonicalPolicy, validateCompiledPermissionFrame} from './compilation';
+import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
 
 /** Merge a sparse submission into the current canonical value, without retaining individual-cell history.
  * Authorization/comparison belongs to the admitted command; this helper never grants it from submitted data. */
@@ -16,11 +17,11 @@ export function mergePermissionPolicy(type: PermissionResourceType, current: Can
     const canonical = readCanonicalPolicy(type, current);
     assertPermissionPairs(type, changes);
     if (changes.some(cell => !PERMISSION_LOCAL_VALUES.includes(cell.value))) throw new TypeError('Invalid permission value');
-    const cells = new Map(canonical.cells.map(cell => [cell.capability + ':' + cell.responsibility, cell]));
+    const cells = new Map(canonical.cells.map(cell => [permissionPairKey(cell.capability, cell.responsibility), cell]));
     let changed = false;
     // Only submitted pairs change. Omitted settings, other responsibilities and empty policy identity survive.
     for (const cell of changes) {
-        const key = cell.capability + ':' + cell.responsibility;
+        const key = permissionPairKey(cell.capability, cell.responsibility);
         const previous = cells.get(key);
         if (cell.value === 'inherit') {
             if (cells.delete(key)) changed = true;
@@ -48,8 +49,8 @@ function projectionNeedsRebuild(type: PermissionResourceType, record: PreparedPo
 export async function ensurePermissionPolicy(manager: EntityManager, reference: PermissionResourceReference,
     target: PermissionHeaderTarget, createdBy?: number) {
     const ref = storage.normalizePermissionResource(reference);
-    const existing = await admin.readPermissionPolicyForWrite(manager, ref, target);
-    if (existing) return {kind: existing.parent.kind as 'personal' | 'audience', id: existing.parent.id as number};
+    const existing = await admin.readPermissionPolicyForWrite(manager, ref, target, PERMISSION_MAX_COMPILED_BYTES);
+    if (existing) return {kind: existing.parent.kind as PermissionHeaderTarget['kind'], id: existing.parent.id as number};
     const initial = compilePermissionPolicy(ref.resourceType, []);
     return admin.ensurePermissionPolicy(manager, ref, target, initial, createdBy);
 }
@@ -59,7 +60,7 @@ export async function ensurePermissionPolicy(manager: EntityManager, reference: 
 export async function writePermissionDecisions(manager: EntityManager, reference: PermissionResourceReference,
     target: PermissionHeaderTarget, changes: readonly PermissionCell[]): Promise<void> {
     const ref = storage.normalizePermissionResource(reference);
-    const existing = await admin.readPermissionPolicyForWrite(manager, ref, target);
+    const existing = await admin.readPermissionPolicyForWrite(manager, ref, target, PERMISSION_MAX_COMPILED_BYTES);
     const current: CanonicalPolicyDocument = existing?.canonical ?? {version: 1, cells: []};
     const merged = mergePermissionPolicy(ref.resourceType, current, changes);
     if (existing && merged === current && !projectionNeedsRebuild(ref.resourceType, existing)) return;
@@ -79,7 +80,7 @@ export async function createPermissionGroup(manager: EntityManager, reference: P
 export async function writePermissionGroupDecisions(manager: EntityManager, reference: PermissionResourceReference,
     groupId: string, changes: readonly PermissionCell[]): Promise<void> {
     const ref = storage.normalizePermissionResource(reference);
-    const existing = await storage.readPermissionGroupPolicyForWrite(manager, ref, groupId);
+    const existing = await storage.readPermissionGroupPolicyForWrite(manager, ref, groupId, PERMISSION_MAX_COMPILED_BYTES);
     const merged = mergePermissionPolicy(ref.resourceType, existing.canonical, changes);
     if (merged === existing.canonical && !projectionNeedsRebuild(ref.resourceType, existing)) return;
     const prepared = compilePermissionPolicy(ref.resourceType, merged.cells);

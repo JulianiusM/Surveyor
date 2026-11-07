@@ -4,14 +4,39 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-05
+last-verified: 2026-11-07
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: approved inline storage and writer compilation with bounded functional verification; cold performance and prior historical acceptance limits retained
-source-anchors: docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/PROFILE.md; docs/permission-rework/IMPLEMENTATION_PLAN.md; src/types/UtilTypes.d.ts; src/types/PermissionPolicyTypes.d.ts; src/backend/modules/lib/util.ts; src/backend/modules/permissions/catalogue.ts; src/backend/modules/database/services/PermissionStorageService.ts; src/backend/modules/database/entities/abstract/PermissionRecord.ts; src/backend/modules/database/entities/permissions/EntityPermissions.ts; src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts; src/backend/migrations/1793318400000-AddNormalizedPermissionStorage.ts; tests/unit/permission-policy-contracts.spec.ts; tests/integration/permission-storage.spec.ts; tests/integration/permission-storage-migration.spec.ts
+verification-scope: shared-owner cohesion repair independently/root reviewed; scoped both-engine evidence recorded at the central plan
+source-anchors: docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/PROFILE.md; docs/permission-rework/IMPLEMENTATION_PLAN.md; src/types/UtilTypes.d.ts; src/types/PermissionPolicyTypes.d.ts; src/backend/modules/lib/util.ts; src/backend/modules/permissions/catalogue.ts; src/backend/modules/database/services/PermissionStorageService.ts; src/backend/modules/database/entities/abstract/PermissionRecord.ts; src/backend/modules/database/entities/permissions/EntityPermissions.ts; src/backend/modules/database/entities/permissions/EntityAdminAssignment.ts; src/backend/migrations/1793923200000-AddPermissionStorage.ts; tests/unit/permission-policy-contracts.spec.ts; tests/integration/permission-storage.spec.ts; tests/integration/permission-storage-migration.spec.ts
 next-review: approved-foundation-verification
 -->
 
-## Current approved foundation — 2026-11-05
+## Current shared-owner correction — 2026-11-07
+
+The maintainer approves the six-part cohesion/migration/test-workload repair plan at its
+[exact authorization scope](AUTHORIZATION.md#operative-amendment-cohesion-migration-reuse-and-test-workload-repairs--2026-11-07).
+The new permission migration already represents one direct seven-table schema; no new split was found.
+The repair consolidates declaration owners and reusable migration mechanics, preserves required/composite keys
+and historical callers, and reduces repeated fixture work without removing distinct safety assertions. Earlier
+cohesion/DRY acceptance is withdrawn at those affected boundaries; earlier executed checks retain their original
+subjects. The [central plan](IMPLEMENTATION_PLAN.md) owns current implementation, fresh verification and independent
+review evidence. The scoped repair checks now pass, including both-engine workflow/migration coverage and the
+localized MySQL teardown correction; failed attempts remain recorded. No installed history, later activation or
+benchmark is authorized.
+
+## Earlier extensibility correction — 2026-11-05
+
+The maintainer rejected the six-word capacity and bulk-rebuild interpretation, which the retained D2 request did
+not explicitly approve. The replacement retains D1 with compact self-contained canonical string tuples and D2
+with variable binary vectors, permanent pair identities and a stored format independent of catalogue growth.
+Responsibility IDs are open text, not a four-value SQL enum. The two unpublished migrations and their intermediate
+conversion machinery are replaced by one direct seven-table migration. No installed history or live legacy source
+was rewritten. Abandoned canonical evaluation readers and their private DTOs are removed; canonical editor/current
+writer data paths remain separate from compiled evaluation. The [central plan](IMPLEMENTATION_PLAN.md) owns current
+verification, review answers and remaining performance acceptance. Earlier foundation evidence below does not
+accept this replacement or restore the withdrawn approval attribution.
+
+## Earlier approved foundation — 2026-11-05
 
 D1, D2 and G1 authorize canonical finite cells and writer-produced words directly on existing personal, audience
 and Group rows. Row IDs, attribution, relationships, empty-policy lifetime and automatic SQL-row timestamps remain;
@@ -224,11 +249,13 @@ not constant cost, a global performance bound or production-scale behavior. Mini
 
 ### Complete owned source readability scope
 
-The complete authored source scope is 33 files; the engineering receipt records 63 nontrivial operations. Human
+This is the then-reviewed source inventory; retired development artifacts are historical names.
+The complete authored source scope was 33 files; the engineering receipt records 63 nontrivial operations. Human
 review includes module reuse, comments/control flow, physical source queries, information hiding and real callers;
 the receipt is syntax evidence only. The exact file inventory is:
 
-- `src/backend/migrations/1793318400000-AddNormalizedPermissionStorage.ts`.
+- `AddNormalizedPermissionStorage1793318400000`, the retired unpublished migration. The current direct replacement
+  is [AddPermissionStorage1793923200000](../../src/backend/migrations/1793923200000-AddPermissionStorage.ts).
 - Under `src/backend/modules/database/entities/abstract/`: `PermissionRecord.ts`.
 - Under `src/backend/modules/database/entities/permissions/`: `PermissionAcceptance.ts`, `PermissionAudienceDecision.ts`,
   `PermissionAudiencePolicy.ts`, `PermissionGroup.ts`, `PermissionGroupDecision.ts`, `PermissionGroupMember.ts`,

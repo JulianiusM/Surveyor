@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import type {EventFieldsProps} from '../../../types/FrontendEventTypes';
 import {fieldAttributes as eventFields} from '../../../../.generated/api/v1/browser/validateEventMetadataPatch.mjs';
 import {useFrontend} from '../../app/context';
-import type {EntityMetadataValues} from '../../../types/FrontendEntityMetadataTypes';
 import TimezonePicker from '../../components/TimezonePicker.vue';
 import FormField from '../../components/FormField.vue';
 
@@ -9,7 +9,7 @@ import FormField from '../../components/FormField.vue';
 // the legacy creation wire contract remains independently permissive.
 // The same field owner serves creation and permission-filtered properties. The
 // caller retains values; absent fields never render a hidden writable mirror.
-defineProps<{values: EntityMetadataValues; fields?: readonly string[]; prefix: string; disabled?: boolean; pending?: boolean}>();
+defineProps<EventFieldsProps>();
 const {messages} = useFrontend();
 const flags = [
     {field: 'allowRegDateUpdatesAfterDeadline', label: 'event.dateUpdates', icon: 'bi-calendar-range'},

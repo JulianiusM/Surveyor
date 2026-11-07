@@ -21,6 +21,7 @@ import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
 import StatusNotice from '../../components/StatusNotice.vue';
 import EntityHeader from '../../components/EntityHeader.vue';
 import RefreshButton from '../../components/RefreshButton.vue';
+import type {EventPageRefreshMode} from '../../../types/FrontendEventTypes';
 
 const context = useFrontend();
 const {messages} = context;
@@ -96,7 +97,7 @@ function settingsAccessLost(): void {
 
 /** UI events leave failed-read presentation with its query. Causal command
  * follow-ups still call the rejecting refresh below to preserve saved/stale outcomes. */
-async function refreshPresentation(mode: 'dependencies' | 'page' = 'dependencies'): Promise<void> {
+async function refreshPresentation(mode: EventPageRefreshMode = 'dependencies'): Promise<void> {
     if (mode === 'page') {
         if (!pageReadAction.isAvailable()) return;
         refreshingPage.value = true;
@@ -115,7 +116,7 @@ async function refreshPresentation(mode: 'dependencies' | 'page' = 'dependencies
 /** The own Event GET is required authority before dependent reads. Explicit page
  * Refresh includes every admitted subsection; command callbacks retain only
  * their existing participant/Overview dependencies and rejection semantics. */
-async function refresh(mode: 'dependencies' | 'page' = 'dependencies'): Promise<void> {
+async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<void> {
     const scope = context.capture();
     const resource = eventId.value;
     const intent = admin.value;

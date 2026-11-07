@@ -15,34 +15,43 @@
  */
 
 // src/backend/modules/database/services/EntityAdminService.ts
-import {Brackets, In, type EntityManager, type ObjectLiteral, type Repository, type SelectQueryBuilder, type WhereExpressionBuilder} from 'typeorm';
+import type {PermissionCompiledSourceKind} from '../../../../types/PermissionStorageTypes';
+import type {DeferredDatabaseAction, DatabaseManagerAction} from '../../../../types/UtilTypes';
+import type {PermissionPolicySubjectKey, PermissionAccessReader} from '../../../../types/PermissionStorageTypes';
+import {Brackets, Equal, In, type EntityManager, type FindOptionsWhere, type ObjectLiteral, type Repository, type SelectQueryBuilder, type WhereExpressionBuilder} from 'typeorm';
 import type {Audience, EntityDescriptor, EntityPermissionInputs, EntityPermissionQueryScope, PermData} from '../../../../types/PermissionTypes';
+import type {LegacyPermissionDefaults, LegacyPermissionRow} from '../../../../types/PermissionTypes';
 import type {CombEntityType, EntityType} from '../../../../types/UtilTypes';
 import {AppDataSource} from '../dataSource';
+import settings from '../../settings';
 import {EntityAdminAssignment as ACL} from '../entities/permissions/EntityAdminAssignment';
 import {EntityPermissions} from '../entities/permissions/EntityPermissions';
 import {EventRegistration} from '../entities/event/EventRegistration';
-import {getEventParticipationQuery, getEventRegistrationSourceQuery, lockEvent, readEventMembershipInputs} from './EventService';
-import {sqlCoercibleText, sqlIdentityCandidate, sqlIdentityEqual, sqlIdentityKey, sqlTextBytes, sqlTextEqual, sqlUuidCandidate, sqlUuidEqual, sqlUuidLowerCandidate} from '../utils/textComparison';
+import {Event} from '../entities/event/Event';
+import {PackingList} from '../entities/packing/PackingList';
+import {getEventParticipationQuery, getEventRegistrationSourceQuery, lockEvent} from './EventService';
+import {sqlCoercibleText, sqlTextBytes, sqlUuidCandidate, sqlUuidEqual, sqlUuidKey} from '../utils/textComparison';
 import {composedSubquery} from './QueryCompositionService';
 import type {ExistingPolicyRecord, PermissionCompiledInputStorage, PermissionCompiledPolicySource, PermissionCompiledReadTemplate, PermissionCompiledSourceRead,
-    PermissionCompiledSourceRow, PermissionCompiledSourceTransportRow, PermissionCompiledWordColumn, PreparedPolicyRecord} from '../../../../types/PermissionCompiledTypes';
+    PermissionCompiledSourceRow, PermissionCompiledSourceTransportRow, PreparedPolicyRecord} from '../../../../types/PermissionCompiledTypes';
 import type {PermissionAudience, PermissionResourceReference} from '../../../../types/PermissionPolicyTypes';
-import type {PermissionAccessStorage, PermissionGroupSourceRow, PermissionHeaderTarget, PermissionInputStorage, PermissionPolicyDataSourceRow, PermissionPolicyHandle, PermissionPolicySourceRow, PermissionStoredPolicy, PermissionWriteAction, PermissionWriteOptions} from '../../../../types/PermissionStorageTypes';
+import type {PermissionAccessStorage, PermissionHeaderTarget, PermissionPolicyDataSourceRow,
+    PermissionPolicyHandle, PermissionPolicySourceRow, PermissionStoredPolicy, PermissionStoredPolicyRows,
+    PermissionStoredPair, PermissionWriteAction, PermissionWriteOptions} from '../../../../types/PermissionStorageTypes';
 import type {ProfileReferenceFact} from '../../../../types/UserTypes';
 import type {LockedArchiveContext} from '../../../../types/ArchiveTypes';
-import {groupByUuid, isUuidIdentity, sameUuid, uuidKey, UUID_IDENTITY_PATTERN} from '../../lib/util';
+import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../lib/util';
 import {PERMISSION_AUDIENCES} from '../../permissions/values';
 import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
 import {PermissionAudiencePolicy} from '../entities/permissions/PermissionAudiencePolicy';
-import {PermissionPolicyColumns} from '../entities/abstract/PermissionRecord';
 import {PermissionGroup} from '../entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../entities/permissions/PermissionGroupMember';
 import {PermissionAcceptance} from '../entities/permissions/PermissionAcceptance';
-import {assertPermissionResourceQueryScope, assertPermissionResourceScope, normalizePermissionResource, permissionCanonicalDocument, permissionCompiledFrame, permissionPreparedColumns, permissionResourceCandidates, permissionResourcePhysicalId, permissionResourceWhere, PermissionStorageScopeError, readPermissionResourceRows, requirePermissionResource, requirePermissionWriteResource, withPermissionWriteResource} from './PermissionStorageService';
-import {getRootEventColumn, getRootRepository, lockRootIdentity, resolveRootIdentityIds, rootIdentityWhere, RootIdentityScopeError, withLockedArchiveTarget} from './EntityLifecycleService';
-import {assertLoadedProfileReference, assertProfileReferenceScope, getProfileIdentityQuery, getProfileReferences, isSameProfileReference,
-    lockIdentitySession, profileReferencePredicate, ProfileReferenceScopeError, withProfileReferenceLocks} from './UserService';
+import {assertPermissionResourceQueryScope, assertPermissionResourceScope, normalizePermissionResource, permissionCanonicalDocument, permissionCompiledFrame, permissionPreparedColumns, permissionResourceCandidates, permissionResourceWhere, PermissionStorageScopeError, readPermissionResourceRows, requirePermissionResource, requirePermissionWriteResource, withPermissionWriteResource} from './PermissionStorageService';
+import {getRootEventColumn, getRootRepository, rootIdentityWhere, RootIdentityScopeError, withLockedArchiveTarget} from './EntityLifecycleService';
+import {assertProfileReferenceScope, getProfileIdentityQuery, getProfileReferences,
+    lockIdentitySession, ProfileReferenceScopeError, withProfileReferenceLocks} from './UserService';
+import {assertPermissionCompiledByteExtent, decodePermissionIdentifier, permissionPolicySqlBytes} from '../utils/permissionPolicyEncoding';
 
 /**
  * Own one complete normalized Save's reference/source coordination. Admission has already selected its scope;
@@ -57,7 +66,7 @@ export function withLockedPermissionWrite<T>(reference: PermissionResourceRefere
     }
     let profiles: readonly ProfileReferenceFact[] = [];
     /** Preserve existing actor/Session order, then retain every declared owner/Profile before any source lock. */
-    async function enter(manager: EntityManager, acquireRootLocks: () => Promise<T>): Promise<T> {
+    async function enter(manager: EntityManager, acquireRootLocks: DeferredDatabaseAction<T>): Promise<T> {
         if (options?.session) {
             const stored = await lockIdentitySession(manager, options.session.id);
             await options.session.validate(stored);
@@ -78,109 +87,6 @@ export function withLockedPermissionWrite<T>(reference: PermissionResourceRefere
     return withLockedArchiveTarget({type: ref.resourceType, id: ref.resourceId}, write, [...(options?.additionalEventIds ?? [])], enter);
 }
 
-/** Keep opaque/numeric item IDs exact while applying the shared UUID-case rule to UUID-shaped identities. */
-function legacyIdPredicate(column: string, parameter: string, id: string): string {
-    // This legacy field is CHAR(36). PAD_CHAR_TO_FULL_LENGTH exposes structural
-    // ASCII-space padding; compare its ordinary logical CHAR value, never trim input.
-    const stored = `RTRIM(${column})`;
-    return isUuidIdentity(id) ? sqlUuidEqual(stored, parameter) : sqlTextEqual(stored, parameter);
-}
-
-/** Decode only legacy CHAR(36) transport padding, independent of the connection's SQL mode. */
-function legacyCharId(value: string): string {
-    return value.replace(/ +$/, '');
-}
-
-/** Apply paired legacy tuple identities without broad database-collation aliases or empty-scope fallback. */
-function constrainLegacyTargets<T extends ObjectLiteral>(query: SelectQueryBuilder<T>,
-    targets: readonly {entityType: CombEntityType; entityId: string}[], inspectCollationAliases = false): SelectQueryBuilder<T> {
-    if (!targets.length) return query.andWhere('0');
-    query.andWhere(new Brackets(where => {
-        // Keep each kind/ID alternative complete and isolate its bound values;
-        // later query conditions must constrain every selected tuple.
-        for (const [index, target] of targets.entries()) {
-            const type = `legacyType${index}`;
-            const id = `legacyId${index}`;
-            const identity = inspectCollationAliases
-                ? isUuidIdentity(target.entityId) ? sqlUuidCandidate(`${query.alias}.entity_id`, `:${id}`) : `${query.alias}.entity_id = :${id}`
-                : legacyIdPredicate(`${query.alias}.entity_id`, `:${id}`, target.entityId);
-            const kind = inspectCollationAliases ? `${query.alias}.entity_type = :${type}`
-                : `(${query.alias}.entity_type = :${type} AND ${sqlTextEqual(`${query.alias}.entity_type`, `:${type}`)})`;
-            where.orWhere(`(${kind} AND ${identity})`,
-                {[type]: target.entityType, [id]: target.entityId});
-        }
-    }));
-    return query;
-}
-
-/** Build raw-FK grant evidence; optional roster hydration never determines whose grant is selected. */
-function legacyGrantQuery(manager: EntityManager, profileId?: string, roster = false): SelectQueryBuilder<ACL> {
-    const query = manager.getRepository(ACL).createQueryBuilder('legacyGrant');
-    if (profileId !== undefined) query.andWhere(profileReferencePredicate(manager, 'legacyGrant.profile_id', ':legacyProfileId', ':legacyProfileUuidPattern'),
-        {legacyProfileId: profileId, legacyProfileUuidPattern: UUID_IDENTITY_PATTERN});
-    if (roster) query.leftJoinAndSelect('legacyGrant.profile', 'legacyProfile')
-        .leftJoinAndSelect('legacyProfile.user', 'legacyUser').leftJoinAndSelect('legacyProfile.guest', 'legacyGuest');
-    return query;
-}
-
-/** Refuse ambiguous logical grants and malformed raw FK evidence before returning masks or contact projections. */
-async function readLegacyGrants(query: SelectQueryBuilder<ACL>, roster = false): Promise<ACL[]> {
-    const entities = await query.getMany();
-    const seen = new Set<string>();
-    // Numeric parent IDs remain separate records. Equivalent resource/Profile
-    // spellings cannot silently choose a survivor or recombine different masks.
-    for (const row of entities) {
-        row.entityId = legacyCharId(row.entityId);
-        // NumericProfileBase's RelationId is hydrated from the parent raw FK,
-        // independently of a possibly collation-expanded joined Profile key.
-        const profileId = row.profileId;
-        if (!isUuidIdentity(profileId) || roster && !row.profile) throw new PermissionStorageScopeError();
-        if (roster) assertLoadedProfileReference(profileId, row.profile, () => new PermissionStorageScopeError());
-        const key = JSON.stringify([row.entityType, uuidKey(row.entityId), uuidKey(profileId)]);
-        if (seen.has(key)) throw new PermissionStorageScopeError();
-        seen.add(key);
-    }
-    return entities;
-}
-
-/** Read actual default rows once, retaining explicit zero and rejecting duplicate logical audience owners. */
-async function readLegacyDefaults(query: SelectQueryBuilder<EntityPermissions>): Promise<EntityPermissions[]> {
-    const rows = await query.getMany();
-    const seen = new Set<string>();
-    for (const row of rows) {
-        row.entityId = legacyCharId(row.entityId);
-        const key = JSON.stringify([row.entityType, uuidKey(row.entityId), row.audience]);
-        if (seen.has(key)) throw new PermissionStorageScopeError();
-        seen.add(key);
-    }
-    return rows;
-}
-
-/** Inspect native unique-key collisions before any legacy write can target a retained alias. */
-async function legacyGrantForWrite(manager: EntityManager, entityType: CombEntityType, entityId: string, profileId: string): Promise<ACL | null> {
-    if (!isUuidIdentity(profileId)) throw new PermissionStorageScopeError();
-    const query = constrainLegacyTargets(legacyGrantQuery(manager), [{entityType, entityId}], true)
-        .andWhere(sqlUuidCandidate('legacyGrant.profile_id', ':writeProfileId'), {writeProfileId: profileId});
-    const rows = await readLegacyGrants(query);
-    for (const grant of rows) {
-        if (grant.entityType !== entityType || uuidKey(grant.entityId) !== uuidKey(entityId) || !sameUuid(grant.profileId, profileId)) {
-            throw new PermissionStorageScopeError();
-        }
-        // Broad inspection must retain a peer's evidence. Qualify any UUID-case
-        // fallback before a PK-targeted update/removal can select that record.
-        if (!await isSameProfileReference(manager, grant.profileId, profileId)) throw new PermissionStorageScopeError();
-    }
-    return rows[0] ?? null;
-}
-
-/** Resolve the admitted Profile's real FK spelling without introducing another identity or lock owner. */
-async function legacyProfileForWrite(manager: EntityManager, profileId: string): Promise<string> {
-    if (!isUuidIdentity(profileId)) throw new PermissionStorageScopeError();
-    const [profile] = await getProfileReferences(manager, [profileId]);
-    if (!profile) throw new PermissionStorageScopeError();
-    return profile.id;
-}
-
 /**
  * Share overview membership between full discovery and a single-target visibility write.
  * An assignment places a card in administration; it does not authorize lifecycle actions.
@@ -191,26 +97,19 @@ async function legacyProfileForWrite(manager: EntityManager, profileId: string):
  */
 export function createManagedEntityQuery<T extends ObjectLiteral>(repo: Repository<T>, entityType: EntityType, profileId: string) {
     const query = repo.createQueryBuilder('entity');
-    // The absence sentinel is never a retained empty Profile/owner identity.
-    if (!profileId) return query.where('0');
-    query.setParameter('overviewUuidPattern', UUID_IDENTITY_PATTERN);
     // Group owner OR assignment before callers append conditions; an ID restriction must
     // apply to both membership routes, not only to the final side of the OR expression.
     query.where(new Brackets(where => {
-        where.where(profileReferencePredicate(repo.manager, 'entity.owner_id', ':overviewProfileId', ':overviewUuidPattern'), {overviewProfileId: profileId});
+        where.where('entity.owner_id = :overviewProfileId', {overviewProfileId: profileId});
         // Surveys deliberately remain owner-only; their peer features' ACLs do not apply.
         if (entityType !== 'survey') {
             // EXISTS answers membership without multiplying root rows through an ACL join.
             // Include both type and ID because assignments address several entity tables.
             const assignments = repo.manager.getRepository(ACL).createQueryBuilder('overviewAdmin')
                 .select('1')
-                // Root rows supply the key grammar: only actual UUIDs have case
-                // equivalence. Decode structural legacy CHAR padding on storage.
-                .where(sqlIdentityEqual('RTRIM(overviewAdmin.entity_id)', 'entity.id', ':overviewUuidPattern'))
-                .setParameter('overviewUuidPattern', UUID_IDENTITY_PATTERN)
+                .where('overviewAdmin.entity_id = entity.id')
                 .andWhere('overviewAdmin.entity_type = :overviewEntityType', {overviewEntityType: entityType})
-                .andWhere(sqlTextEqual('overviewAdmin.entity_type', ':overviewEntityType'))
-                .andWhere(profileReferencePredicate(repo.manager, 'overviewAdmin.profile_id', ':overviewProfileId', ':overviewUuidPattern'), {overviewProfileId: profileId});
+                .andWhere('overviewAdmin.profile_id = :overviewProfileId', {overviewProfileId: profileId});
             where.orWhere(`EXISTS (${assignments.getQuery()})`, assignments.getParameters());
         }
     }));
@@ -227,42 +126,43 @@ export function createManagedEntityQuery<T extends ObjectLiteral>(repo: Reposito
  */
 export async function getEntityPermissionInputs(entities: EntityDescriptor[], profileId?: string | null, manager: EntityManager = AppDataSource.manager): Promise<EntityPermissionInputs> {
     if (!entities.length) {
-        // Empty requested scope must never become an unrestricted permission-table read.
+        // An empty TypeORM where-array must never become an unrestricted permission-table read.
         return {individual: [], defaults: [], registrations: [], ownedEvents: []};
     }
-    const individual: EntityPermissionInputs['individual'] = [];
-    const defaults: EntityPermissionInputs['defaults'] = [];
-    const registrations: EntityPermissionInputs['registrations'] = [];
-    const ownedEvents: EntityPermissionInputs['ownedEvents'] = [];
+    const targets: FindOptionsWhere<EntityPermissions>[] = [];
+    const profileTargets: FindOptionsWhere<ACL>[] = [];
     const eventIds = new Set<string>();
-    // Target reads keep each kind/ID pair together so one kind cannot select
-    // another kind's grants. A Set collapses repeated parent-Event membership inputs.
+    // TypeORM treats each where-array element as an alternative. Keep type and ID together
+    // in each element so an ID from one entity kind cannot select another kind's grants.
+    // A Set collapses the repeated event membership input from multiple attached roots.
     for (const entity of entities) {
+        const target = {entityType: entity.entityType, entityId: entity.entityId};
+        targets.push(target);
+        if (profileId) {
+            profileTargets.push({...target, profile: {id: profileId}});
+        }
         if (entity.eventId) {
             eventIds.add(entity.eventId);
         }
     }
 
-    // Bound tuple reads rather than issuing per-card queries. Raw grant FKs and
-    // duplicate checks are shared with single reads and admitted roster projections.
-    for (let offset = 0; offset < entities.length; offset += 100) {
-        const targets = entities.slice(offset, offset + 100);
-        const [grants, audiences] = await Promise.all([
-            profileId ? readLegacyGrants(constrainLegacyTargets(legacyGrantQuery(manager, profileId), targets)) : [],
-            readLegacyDefaults(constrainLegacyTargets(manager.getRepository(EntityPermissions).createQueryBuilder('legacyDefault'), targets)),
-        ]);
-        individual.push(...grants);
-        defaults.push(...audiences);
-    }
-    const ids = [...eventIds];
-    // The Event owner qualifies both actual sources against each requested
-    // spelling. Returned IDs are cache keys, never prepared physical write keys;
-    // only the engine decides how membership activates the subject's own mask.
-    if (profileId) {
-        const membership = await readEventMembershipInputs(profileId, ids, manager);
-        registrations.push(...membership.registrations);
-        ownedEvents.push(...membership.ownedEvents);
-    }
+    // The independent inputs can load together. Anonymous viewers still need audience
+    // defaults, but have no individual grants or event registrations to look up. Registration
+    // projection includes the event ID because that, not the registration ID, keys the cache.
+    // Event ownership is a separate raw input: the permission engine decides how ownership
+    // contributes to membership, including for children owned by another profile.
+    const [individual, defaults, registrations, ownedEvents] = await Promise.all([
+        profileId ? manager.getRepository(ACL).find({where: profileTargets}) : [],
+        manager.getRepository(EntityPermissions).find({where: targets}),
+        profileId && eventIds.size ? manager.getRepository(EventRegistration).find({
+            where: {profile: {id: profileId}, event: {id: In(Array.from(eventIds))}},
+            select: {id: true, event: {id: true}},
+            relations: {event: true},
+        }) : [],
+        profileId && eventIds.size ? manager.getRepository(Event).find({
+            where: {id: In(Array.from(eventIds)), owner: {id: profileId}}, select: {id: true},
+        }) : [],
+    ]);
     return {individual, defaults, registrations, ownedEvents};
 }
 
@@ -278,15 +178,15 @@ export function addEntityPermissionCandidates<T extends ObjectLiteral>(query: Se
     // One requested permission bit means a matching grant row is sufficient. Numeric masks
     // and active-profile identity come from the engine, while these clauses only read storage.
     const assignments = manager.getRepository(ACL).createQueryBuilder('permissionAssignment')
-        .select('1').where(sqlUuidCandidate('permissionAssignment.entity_id', `${alias}.id`))
+        .select('1').where(`permissionAssignment.entity_id = ${alias}.id`)
         .andWhere('permissionAssignment.entity_type = :permissionEntityType')
-        .andWhere(sqlUuidCandidate('permissionAssignment.profile_id', ':permissionProfileId'))
+        .andWhere('permissionAssignment.profile_id = :permissionProfileId')
         .andWhere('(permissionAssignment.perms & :permissionMask) <> 0');
     const registrations = manager.getRepository(EventRegistration).createQueryBuilder('permissionRegistration')
-        .select('1').where(sqlUuidCandidate('permissionRegistration.event_id', eventIdExpression))
-        .andWhere(sqlUuidCandidate('permissionRegistration.profile_id', ':permissionProfileId'));
+        .select('1').where(`permissionRegistration.event_id = ${eventIdExpression}`)
+        .andWhere('permissionRegistration.profile_id = :permissionProfileId');
     const defaults = manager.getRepository(EntityPermissions).createQueryBuilder('permissionDefault')
-        .select('1').where(sqlUuidCandidate('permissionDefault.entity_id', `${alias}.id`))
+        .select('1').where(`permissionDefault.entity_id = ${alias}.id`)
         .andWhere('permissionDefault.entity_type = :permissionEntityType')
         .andWhere('(permissionDefault.perms & :permissionMask) <> 0');
     const audiencePredicate = 'permissionDefault.audience IN (:...permissionAudiences)';
@@ -301,7 +201,7 @@ export function addEntityPermissionCandidates<T extends ObjectLiteral>(query: Se
         // stay inside these brackets so subsequent filters apply to every branch.
         where.where(`EXISTS (${defaults.getQuery()})`);
         if (scope.profileId) {
-            where.orWhere(sqlUuidCandidate(`${alias}.owner_id`, ':permissionProfileId'));
+            where.orWhere(`${alias}.owner_id = :permissionProfileId`);
             where.orWhere(`EXISTS (${assignments.getQuery()})`);
         }
     }
@@ -325,9 +225,28 @@ export async function addAdmin(
     /** Persist the unchanged grant only after its owning root coordination. */
     async function persistGrant(transaction: EntityManager): Promise<void> {
         const repo = transaction.getRepository(ACL);
-        if (await legacyGrantForWrite(transaction, entityType, entityId, profileId)) throw new PermissionStorageScopeError();
-        const actualProfileId = await legacyProfileForWrite(transaction, profileId);
-        await repo.save(repo.create({entityType, entityId: uuidKey(entityId), profile: {id: actualProfileId}, perms, createdBy: createdBy ?? null}));
+        await repo.save(repo.create({entityType, entityId, profile: {id: profileId}, perms, createdBy: createdBy ?? null}));
+    }
+    return withEntityAclWrite(entityType, entityId, manager, persistGrant);
+}
+
+/** Upsert one grant through the established entity/profile unique key.
+ * Packing and Event use shared root coordination; this DBAL does
+ * not interpret fields, decide authority or convert numeric masks. */
+export async function upsertAdmin(
+    entityType: CombEntityType,
+    entityId: string,
+    profileId: string,
+    perms: number,
+    manager: EntityManager = AppDataSource.manager
+): Promise<void> {
+    /** Preserve the existing unique-key upsert on the coordinated connection. */
+    async function persistGrant(transaction: EntityManager): Promise<void> {
+        const repo = transaction.getRepository(ACL);
+        await repo.upsert(
+            repo.create({entityType, entityId, profile: {id: profileId}, perms}),
+            ['entityType', 'entityId', 'profile']
+        );
     }
     return withEntityAclWrite(entityType, entityId, manager, persistGrant);
 }
@@ -338,8 +257,7 @@ export async function addAdmin(
 export async function removeAdmin(entityType: CombEntityType, entityId: string, profileId: string, manager: EntityManager = AppDataSource.manager): Promise<void> {
     /** Remove only this supplied grant after any owning root wait completes. */
     async function deleteGrant(transaction: EntityManager): Promise<void> {
-        const existing = await legacyGrantForWrite(transaction, entityType, entityId, profileId);
-        if (existing) await transaction.getRepository(ACL).delete(existing.id);
+        await transaction.getRepository(ACL).delete({entityType, entityId, profile: {id: profileId}});
     }
     return withEntityAclWrite(entityType, entityId, manager, deleteGrant);
 }
@@ -347,17 +265,23 @@ export async function removeAdmin(entityType: CombEntityType, entityId: string, 
 /** Load roster evidence through the caller's manager for an admitted setup
  * projection. The controller determines which profile fields may leave the server. */
 export async function listAdmins(entityType: CombEntityType, entityId: string, manager: EntityManager = AppDataSource.manager) {
+    const repo = manager.getRepository(ACL);
     // The admitted controller needs both account/guest associations for roster
     // presentation. Single-target mask reads avoid these joins via getAdminGrant.
-    return readLegacyGrants(constrainLegacyTargets(legacyGrantQuery(manager, undefined, true), [{entityType, entityId}]), true);
+    return await repo.find({
+        where: {entityType, entityId}, relations: {
+            profile: {
+                user: true,
+                guest: true,
+            }
+        }
+    });
 }
 
 /** Read one authored grant without loading the administrator roster or profile data.
  * Null distinguishes an absent assignment from an explicitly stored zero mask. */
 export async function getAdminGrant(entityType: CombEntityType, entityId: string, profileId: string, manager: EntityManager = AppDataSource.manager) {
-    if (!isUuidIdentity(profileId)) return null;
-    const rows = await readLegacyGrants(constrainLegacyTargets(legacyGrantQuery(manager, profileId), [{entityType, entityId}]));
-    return rows[0] ?? null;
+    return manager.getRepository(ACL).findOneBy({entityType, entityId, profile: {id: profileId}});
 }
 
 /** Store the reviewed grant mask, including zero, without changing other rows.
@@ -371,14 +295,14 @@ export async function updateAdminPerms(
 ): Promise<void> {
     /** Retain zero masks and the existing matching-row update after coordination. */
     async function updateGrant(transaction: EntityManager): Promise<void> {
-        const existing = await legacyGrantForWrite(transaction, entityType, entityId, profileId);
-        if (existing) await transaction.getRepository(ACL).update(existing.id, {perms});
+        await transaction.getRepository(ACL).update({entityType, entityId, profile: {id: profileId}}, {perms});
     }
     return withEntityAclWrite(entityType, entityId, manager, updateGrant);
 }
 
 export async function isAdmin(entityType: CombEntityType, entityId: string, profileId: string) {
-    return await getAdminGrant(entityType, entityId, profileId) !== null;
+    const repo = AppDataSource.getRepository(ACL);
+    return await repo.exists({where: {entityType, entityId, profile: {id: profileId}}});
 }
 
 /** The permission engine treats a missing individual grant as zero. Minimal
@@ -391,8 +315,7 @@ export async function getProfilePerms(entityType: CombEntityType, entityId: stri
 /** Read authored audience rows in the current manager. Missing audiences remain
  * absent evidence here; projection defaults and sparse-write choices belong upstream. */
 export async function getDefaultPerms(entityType: CombEntityType, entityId: string, manager: EntityManager = AppDataSource.manager): Promise<PermData> {
-    const rows = await readLegacyDefaults(constrainLegacyTargets(manager.getRepository(EntityPermissions).createQueryBuilder('legacyDefault'),
-        [{entityType, entityId}]));
+    const rows = await manager.getRepository(EntityPermissions).find({where: {entityType, entityId}});
     const out: Partial<Record<Audience, number>> = {};
     for (const r of rows) out[r.audience] = r.perms;
     return out; // keys: participant, guest, authenticated, public
@@ -404,24 +327,19 @@ export async function getDefaultPerms(entityType: CombEntityType, entityId: stri
  * - To clear an audience, pass mask 0 for that audience.
  * Reuse a supplied active transaction; Packing retains its existing root lock,
  * and every Event writer acquires the Finance fence before comparing or writing.
- * Native unchanged-value upserts retain no-op metadata without trusting an older read snapshot.
+ * Skip unchanged rows so a no-op does not rewrite metadata.
  */
 export async function updatePerms(
     entityType: CombEntityType,
     entityId: string,
-    opts: {
-        guest?: number;
-        participant?: number;
-        authenticated?: number;
-        public?: number;
-    },
+    opts: LegacyPermissionDefaults,
     manager: EntityManager = AppDataSource.manager,
 ): Promise<void> {
-    /** Inspect identities and upsert only supplied audiences under one root fence. */
+    /** Compare and upsert only supplied changed audiences under one root fence. */
     async function persistDefaults(transaction: EntityManager): Promise<void> {
         const repo = transaction.getRepository(EntityPermissions);
 
-        const rows: Array<{ entityType: CombEntityType; entityId: string; audience: Audience; perms: number }> = [];
+        const rows: LegacyPermissionRow[] = [];
 
         const push = (aud: Audience, mask: number | undefined) => {
             if (mask === undefined) return;                  // untouched if not provided
@@ -435,23 +353,13 @@ export async function updatePerms(
 
         if (!rows.length) return;
 
-        // Inspect persisted tuple evidence through the same manager before upserting.
-        // This snapshot determines physical keys, never whether to skip a submitted mask.
-        const current = await readLegacyDefaults(constrainLegacyTargets(repo.createQueryBuilder('legacyDefault'),
-            [{entityType, entityId}], true).andWhere('legacyDefault.audience IN (:...writeAudiences)', {writeAudiences: rows.map(row => row.audience)}));
-        if (current.some(row => row.entityType !== entityType || uuidKey(row.entityId) !== uuidKey(entityId))) throw new PermissionStorageScopeError();
-        const byAudience = new Map(current.map(row => [row.audience, row]));
-        const storedRows = rows.map(row => {
-            const existing = byAudience.get(row.audience);
-            return {...row, entityType: existing?.entityType ?? row.entityType, entityId: existing?.entityId ?? uuidKey(row.entityId)};
-        });
+        // Compare current persisted rows inside the same manager before upserting.
+        // This is persistence evidence, not a permission or body-validation decision.
+        const current = await getDefaultPerms(entityType, entityId, transaction);
+        const changedRows = rows.filter((row) => current[row.audience] !== row.perms);
+        if (!changedRows.length) return;
 
-        // No runtime writer deletes or rekeys these tuples. Preserve the original
-        // single bulk statement and its concurrent-insert/atomicity behavior; omit
-        // numeric IDs and tracking from payloads even when retaining source casing.
-        // Every supplied mask reaches the current native write. An older RR
-        // snapshot may agree with a request while a concurrent writer does not.
-        await repo.upsert(storedRows, {
+        await repo.upsert(changedRows, {
             // matches UNIQUE(entity_type, entity_id, audience)
             conflictPaths: ['entityType', 'entityId', 'audience'],
             skipUpdateIfNoValuesChanged: true,
@@ -464,13 +372,12 @@ export async function updatePerms(
 export async function getIds(entityType: CombEntityType, profileId: string, mask: number = 0): Promise<Array<string>> {
     // Keep the zero-mask query meaningful: it still selects only this profile's
     // stored grant rows, rather than discovering additional roots or default grants.
-    if (!isUuidIdentity(profileId)) return [];
-    const query = legacyGrantQuery(AppDataSource.manager, profileId)
-        .andWhere('legacyGrant.entity_type = :legacyEntityType', {legacyEntityType: entityType})
-        .andWhere(sqlTextEqual('legacyGrant.entity_type', ':legacyEntityType'));
-    // Duplicate identity is checked before filtering masks: a zero-mask alias
-    // cannot disappear and leave an arbitrary nonzero survivor in discovery.
-    return (await readLegacyGrants(query)).filter(row => ((row.perms & mask) >>> 0) === mask).map(row => row.entityId);
+    const repo = AppDataSource.getRepository(ACL);
+    const ids = await repo.createQueryBuilder("e")
+        .where('(e.perms & :mask) = :mask', {mask})
+        .andWhere({profile: {id: Equal(profileId)}, entityType: Equal(entityType)})
+        .select("e.entity_id").getRawMany();
+    return (ids ?? []).map(i => i.entity_id);
 }
 
 /**
@@ -480,35 +387,14 @@ export async function getIds(entityType: CombEntityType, profileId: string, mask
  * Other entity writers retain their previous transaction and persistence scope.
  */
 async function withEntityAclWrite<T>(type: CombEntityType, id: string, manager: EntityManager,
-    write: (manager: EntityManager) => Promise<T>): Promise<T> {
+    write: DatabaseManagerAction<T>): Promise<T> {
     const active = Boolean(manager.queryRunner?.isTransactionActive);
     if (type !== 'event' && (type !== 'packing' || active)) return write(manager);
 
-    let physicalId = id;
-    let preparedExisting = false;
-    let identityFailure: {error: unknown} | undefined;
-    if (!active) {
-        // Resolve only the physical key before the fresh default-RR transaction
-        // checks out its connection. This plain read cannot authorize the write.
-        try {
-            const [resolved] = await resolveRootIdentityIds(manager, type, [id]);
-            physicalId = resolved ?? uuidKey(id);
-            preparedExisting = resolved !== undefined;
-        } catch (error) {
-            identityFailure = {error};
-        }
-    }
-
     /** Retain the correct root until the same connection completes its ACL write. */
     async function persistAcl(transaction: EntityManager): Promise<T> {
-        // Discovery failures remain at this existing Root stage. An active caller
-        // already supplies its prepared key; no RR snapshot or pooled lookup is added.
-        if (identityFailure) throw identityFailure.error;
-        const lockedId = type === 'event' ? (await lockEvent(transaction, physicalId))?.id
-            : await lockRootIdentity(transaction, {type: 'packing', id: physicalId});
-        // A known physical root lost before its current lock cannot justify an
-        // orphan write or an unfenced replacement at another spelling.
-        if (preparedExisting && !lockedId) throw new RootIdentityScopeError();
+        if (type === 'event') await lockEvent(transaction, id);
+        else await transaction.getRepository(PackingList).findOne({where: {id}, lock: {mode: 'pessimistic_write'}});
 
         // A supplied active Event manager must acquire this fence too; a nested
         // transaction or a lock on another pooled connection would release it early.
@@ -533,17 +419,24 @@ async function findPermissionPolicy(manager: EntityManager, ref: PermissionResou
         const [profile] = assertProfileReferenceScope(manager, [target.profileId]);
         // Filtering the physical FK avoids a relation JOIN whose FOR UPDATE would
         // upgrade our shared Profile lock after taking the resource lock.
-        const headers = await manager.getRepository(PermissionPersonalPolicy).createQueryBuilder('policy')
+        const repository = manager.getRepository(PermissionPersonalPolicy);
+        const query = repository.createQueryBuilder('policy')
+            .select(repository.metadata.columns.filter(column => !column.propertyPath.startsWith('policyData.'))
+                .map(column => 'policy.' + column.propertyPath))
             .where(permissionResourceWhere(ref)).andWhere('policy.profile_id = :profileId', {profileId: profile!.id})
-            .setLock('pessimistic_write').limit(2).getMany();
+            .setLock('pessimistic_write').limit(2);
+        const headers = await query.getMany();
         assertUniquePolicyHeaders(headers, row => uuidKey(row.profileId));
         const header = headers[0] ?? null;
         if (headers.some(row => !sameUuid(row.profileId, profile!.id))) throw new PermissionStorageScopeError();
         return header;
     }
-    const headers = await manager.getRepository(PermissionAudiencePolicy).find({
-        where: {...permissionResourceWhere(ref), audience: target.audience}, lock: {mode: 'pessimistic_write'}, take: 2,
-    });
+    const repository = manager.getRepository(PermissionAudiencePolicy);
+    const query = repository.createQueryBuilder('policy')
+        .select(repository.metadata.columns.filter(column => !column.propertyPath.startsWith('policyData.'))
+            .map(column => 'policy.' + column.propertyPath))
+        .where({...permissionResourceWhere(ref), audience: target.audience}).setLock('pessimistic_write').limit(2);
+    const headers = await query.getMany();
     assertUniquePolicyHeaders(headers, row => row.audience);
     const header = headers[0] ?? null;
     if (headers.some(row => row.audience !== target.audience)) throw new PermissionStorageScopeError();
@@ -579,13 +472,21 @@ export async function ensurePermissionPolicy(manager: EntityManager, reference: 
 
 /** Read a current policy value on its admitted root transaction, before feature-owned merging and compilation. */
 export async function readPermissionPolicyForWrite(manager: EntityManager, reference: PermissionResourceReference,
-    selected: PermissionHeaderTarget): Promise<ExistingPolicyRecord | null> {
+    selected: PermissionHeaderTarget, maxCompiledBytes: number): Promise<ExistingPolicyRecord | null> {
+    assertPermissionCompiledByteExtent(maxCompiledBytes);
     const target = requirePermissionTarget(selected);
     const ref = await requirePermissionWriteResource(manager, reference);
     const row = await findPermissionPolicy(manager, ref, target);
     if (!row) return null;
-    return {parent: {kind: target.kind, id: row.id}, canonical: permissionCanonicalDocument(row.policyData?.canonical),
-        compiled: permissionCompiledFrame(row.policyData)};
+    // The exact selected parent is already locked above. Project bounded bytes before the driver materializes them.
+    const entity = target.kind === 'personal' ? PermissionPersonalPolicy : PermissionAudiencePolicy;
+    const query = manager.getRepository(entity).createQueryBuilder('stored').select([])
+        .where('stored.id = :policyId', {policyId: row.id}).setLock('pessimistic_write');
+    selectPolicyData(query, 'stored', maxCompiledBytes);
+    const data = await query.getRawOne<PermissionPolicyDataSourceRow>();
+    if (!data) throw new PermissionStorageScopeError();
+    return {parent: {kind: target.kind, id: row.id}, canonical: permissionCanonicalDocument(data.canonical),
+        compiled: sourceFrame(data, maxCompiledBytes)};
 }
 
 /** Explicit removal is scoped by the real root and selected subject, never by an ambiguous numeric ID. */
@@ -602,7 +503,7 @@ export async function removePermissionPolicy(manager: EntityManager, reference: 
 }
 
 /** Reject duplicate logical headers, including empty owners with different physical UUID spellings. */
-function assertUniquePolicyHeaders<Row extends PermissionResourceReference>(rows: readonly Row[], subject: (row: Row) => string): void {
+function assertUniquePolicyHeaders<Row extends PermissionResourceReference>(rows: readonly Row[], subject: PermissionPolicySubjectKey<Row>): void {
     const seen = new Set<string>();
     for (const row of rows) {
         // Physical uniqueness can be weaker than the application's conditional UUID identity.
@@ -612,52 +513,44 @@ function assertUniquePolicyHeaders<Row extends PermissionResourceReference>(rows
     }
 }
 
-/** Select inline words explicitly; ordinary reads never transfer the potentially large canonical document. */
-function selectPolicyData<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, alias: string, canonical: boolean): void {
+/** Select canonical editor/current data with bounded binary evidence before driver materialization. */
+function selectPolicyData<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, alias: string, maxCompiledBytes: number): void {
+    assertPermissionCompiledByteExtent(maxCompiledBytes);
     query.addSelect(alias + '.policy_layout', 'layout');
-    for (let word = 0; word < 6; word++) {
-        query.addSelect(alias + '.allow_' + word, 'allow' + word);
-        query.addSelect(alias + '.deny_' + word, 'deny' + word);
-    }
-    if (canonical) query.addSelect(alias + '.policy_json', 'canonical');
+    for (const kind of ['allow', 'deny'] as const) query.addSelect(permissionPolicySqlBytes(alias, kind, 'sourceMaxCompiledBytes'), kind);
+    query.setParameter('sourceMaxCompiledBytes', maxCompiledBytes);
+    query.addSelect(alias + '.policy_json', 'canonical');
 }
 
 /** Reconstitute physical columns only; catalogue and source precedence remain feature-owned. */
-function sourceFrame(row: PermissionPolicyDataSourceRow) {
-    return permissionCompiledFrame(Object.assign(new PermissionPolicyColumns(), row));
+function sourceFrame(row: PermissionPolicyDataSourceRow, maxCompiledBytes: number) {
+    return permissionCompiledFrame(row, maxCompiledBytes);
 }
 
 /** Read each actual numeric policy once, retaining empty rows, exact subjects and per-reference alias refusal. */
-async function readInlinePolicyRows(manager: EntityManager, kind: 'personal' | 'audience',
-    refs: readonly PermissionResourceReference[], profileId: string | null | undefined, current: boolean,
-    canonical: boolean): Promise<PermissionPolicySourceRow[]> {
+async function readInlinePolicyRows(manager: EntityManager, kind: PermissionHeaderTarget['kind'],
+    refs: readonly PermissionResourceReference[], current: boolean, maxCompiledBytes: number): Promise<PermissionPolicySourceRow[]> {
     const headers = new Map<number, PermissionPolicySourceRow>();
-    if (kind === 'personal' && profileId === null) return [];
     const entity = kind === 'personal' ? PermissionPersonalPolicy : PermissionAudiencePolicy;
-    for (let offset = 0; offset < refs.length; offset += 100) {
-        const batch = refs.slice(offset, offset + 100);
+    const batchSize = settings.value.permissionSourceBatchSize;
+    for (let offset = 0; offset < refs.length; offset += batchSize) {
+        const batch = refs.slice(offset, offset + batchSize);
         const query = manager.getRepository(entity).createQueryBuilder('stored')
             .select('stored.id', 'id').addSelect('stored.resource_type', 'resourceType')
             .addSelect('stored.resource_id', 'resourceId')
             .addSelect(kind === 'personal' ? 'stored.profile_id' : 'NULL', 'profileId')
             .addSelect(kind === 'audience' ? 'stored.audience' : 'NULL', 'audience')
             .where(permissionResourceCandidates(batch, current));
-        selectPolicyData(query, 'stored', canonical);
-        if (kind === 'personal' && profileId !== undefined) {
-            // Preserve the established locking predicate. Plain native UUID reads keep their indexed candidate.
-            const subject = !current && isUuidIdentity(profileId)
-                ? sqlUuidLowerCandidate('stored.profile_id', ':recipientProfileId') : 'LOWER(stored.profile_id) = :recipientProfileId';
-            query.andWhere(subject, {recipientProfileId: uuidKey(profileId!)});
-        }
+        selectPolicyData(query, 'stored', maxCompiledBytes);
         if (current) query.setLock('pessimistic_read');
         await assertPermissionResourceQueryScope(query, batch, current);
         const rows = await query.getRawMany<PermissionPolicySourceRow>();
         assertPermissionResourceScope(rows, batch);
         for (const row of rows) {
-            if (kind === 'personal' && (!row.profileId || profileId !== undefined && !sameUuid(row.profileId, profileId!))
+            if (kind === 'personal' && !row.profileId
                 || kind === 'audience' && row.audience === null) throw new PermissionStorageScopeError();
             // Empty policies require complete physical frames, never invented zero masks.
-            sourceFrame(row);
+            sourceFrame(row, maxCompiledBytes);
             headers.set(row.id, row);
         }
     }
@@ -667,18 +560,18 @@ async function readInlinePolicyRows(manager: EntityManager, kind: 'personal' | '
 }
 
 /** Preserve selected subjects without merging personal and audience numeric namespaces. */
-function inlinePolicyTarget(kind: 'personal' | 'audience', row: PermissionPolicySourceRow): PermissionHeaderTarget {
+function inlinePolicyTarget(kind: PermissionHeaderTarget['kind'], row: PermissionPolicySourceRow): PermissionHeaderTarget {
     return kind === 'personal' ? {kind, profileId: row.profileId!} : {kind, audience: row.audience!};
 }
 
 /** Canonical editor/current projections retain finite cells; DBAL does not compile their meaning. */
 async function readStoredPolicies(manager: EntityManager, refs: readonly PermissionResourceReference[],
-    profileId: string | null | undefined, current: boolean): Promise<{personal: PermissionStoredPolicy[][]; audiences: PermissionStoredPolicy[][]}> {
-    const personal = await readInlinePolicyRows(manager, 'personal', refs, profileId, current, true);
-    const audiences = await readInlinePolicyRows(manager, 'audience', refs, profileId, current, true);
+    current: boolean, maxCompiledBytes: number): Promise<PermissionStoredPolicyRows> {
+    const personal = await readInlinePolicyRows(manager, 'personal', refs, current, maxCompiledBytes);
+    const audiences = await readInlinePolicyRows(manager, 'audience', refs, current, maxCompiledBytes);
     const personalByResource = groupByUuid(personal, permissionResourceKey);
     const audienceByResource = groupByUuid(audiences, permissionResourceKey);
-    function project(kind: 'personal' | 'audience', row: PermissionPolicySourceRow): PermissionStoredPolicy {
+    function project(kind: PermissionHeaderTarget['kind'], row: PermissionPolicySourceRow): PermissionStoredPolicy {
         return {kind, id: row.id, target: inlinePolicyTarget(kind, row),
             decisions: permissionCanonicalDocument(row.canonical).cells};
     }
@@ -688,45 +581,10 @@ async function readStoredPolicies(manager: EntityManager, refs: readonly Permiss
     };
 }
 
-/** Read only the recipient's actual Group/member bindings and inline policies, never the Group roster. */
-async function readRecipientGroupRows(manager: EntityManager, refs: readonly PermissionResourceReference[],
-    recipient: string | null, current: boolean, canonical: boolean): Promise<PermissionGroupSourceRow[]> {
-    if (!recipient) return [];
-    const selected = new Map<string, PermissionGroupSourceRow>();
-    const physicalIds = new Map<string, string>();
-    const subject = !current && isUuidIdentity(recipient) ? sqlUuidLowerCandidate('member.profile_id', ':profileId')
-        : 'LOWER(member.profile_id) = :profileId';
-    for (let offset = 0; offset < refs.length; offset += 100) {
-        const batch = refs.slice(offset, offset + 100);
-        const query = manager.getRepository(PermissionGroup).createQueryBuilder('sourceGroup')
-            .innerJoin(PermissionGroupMember, 'member', 'member.group_id = sourceGroup.id AND ' + subject, {profileId: recipient})
-            .select('sourceGroup.id', 'groupId').addSelect('sourceGroup.resource_type', 'resourceType')
-            .addSelect('sourceGroup.resource_id', 'resourceId').addSelect('member.profile_id', 'memberProfileId')
-            .addSelect('member.group_id', 'memberGroupId').where(permissionResourceCandidates(batch, current));
-        selectPolicyData(query, 'sourceGroup', canonical);
-        if (current) query.setLock('pessimistic_read');
-        await assertPermissionResourceQueryScope(query, batch, current);
-        const rows = await query.getRawMany<PermissionGroupSourceRow>();
-        assertPermissionResourceScope(rows, batch);
-        for (const row of rows) {
-            retainPermissionGroupIdentity(physicalIds, row.groupId);
-            // Prove the raw FK against its actual returned parent, not a global selected-ID set.
-            if (uuidKey(row.memberProfileId) !== recipient || !sameUuid(row.memberGroupId, row.groupId)) {
-                throw new PermissionStorageScopeError();
-            }
-            sourceFrame(row);
-            // Every raw membership is proved above; equivalent memberships still name one actual policy.
-            selected.set(row.groupId, row);
-        }
-    }
-    return [...selected.values()];
-}
-
 /** Refuse competing physical owners only within the actual selected group scope. */
 function retainPermissionGroupIdentity(physicalIds: Map<string, string>, id: string): void {
-    // A selected empty owner is incomplete evidence even without decisions.
-    // Preserve nonempty opaque text, including spaces, without a new UUID gate.
-    if (typeof id !== 'string' || id.length === 0) throw new PermissionStorageScopeError();
+    // Every Group inherits the UUID identity contract, including an empty policy.
+    if (!isUuidIdentity(id)) throw new PermissionStorageScopeError();
     const key = uuidKey(id);
     const previous = physicalIds.get(key);
     // Repeated joined cells/members of one physical group are harmless; a
@@ -753,61 +611,19 @@ function permissionReferences(refs: readonly PermissionResourceReference[]): Per
     return [...new Map(refs.map(normalizePermissionResource).map(ref => [permissionResourceKey(ref), ref])).values()];
 }
 
-/** Read actual root facts through the shared identity proof for canonical and compiled projections. */
-async function readPermissionRootFacts(manager: EntityManager, refs: readonly PermissionResourceReference[],
-    sourceKeys: ReadonlyMap<string, string>, current: boolean): Promise<Map<string, {ownerProfileId: string | null; eventId: string | null}>> {
-    const roots = new Map<string, {ownerProfileId: string | null; eventId: string | null}>();
-    // Read each actual host in bounded batches; Survey has no fabricated Event column.
-    for (const references of groupByUuid(refs, ref => ref.resourceType).values()) {
-        const type = references[0]!.resourceType;
-        const repository = getRootRepository(manager, type);
-        const column = getRootEventColumn(manager, type);
-        for (let offset = 0; offset < references.length; offset += 100) {
-            const batch = references.slice(offset, offset + 100);
-            const ids: readonly string[] = batch.map(ref => current
-                ? permissionResourcePhysicalId(manager, {...ref, resourceId: sourceKeys.get(permissionResourceKey(ref)) ?? ref.resourceId}) : ref.resourceId);
-            const query = repository.createQueryBuilder('root').select('root.id', 'id').addSelect('root.owner_id', 'ownerProfileId')
-                .addSelect(column ? `root.${column}` : 'NULL', 'eventId')
-                .where(current ? 'root.id IN (:...ids)' : rootIdentityWhere(ids), current ? {ids} : undefined);
-            if (current) query.setLock('pessimistic_read');
-            else {
-                // The logical resolver and the subsequent physical IN read
-                // used to be separate statements. Keep both scopes visible:
-                // each exact root supplies facts, while its ordinary physical
-                // equality still exposes a malformed CI-expanded candidate.
-                query.leftJoin(repository.metadata.target, 'physicalCandidate', 'physicalCandidate.id = root.id')
-                    .addSelect('physicalCandidate.id', 'physicalCandidateId');
-            }
-            const rows = await query.getRawMany<{id: string; ownerProfileId: string | null; eventId: string | null; physicalCandidateId?: string}>();
-            const physicalIds = new Map<string, string>();
-            for (const row of rows) {
-                if (!batch.some(ref => sameUuid(row.id, ref.resourceId))
-                    || row.physicalCandidateId !== undefined && !batch.some(ref => sameUuid(row.physicalCandidateId, ref.resourceId))) {
-                    throw new PermissionStorageScopeError();
-                }
-                const key = permissionResourceKey({resourceType: type, resourceId: row.id});
-                const previous = physicalIds.get(key);
-                // Joined repetition is one physical root; two UUID-case
-                // spellings remain ambiguous before owner/relationship use.
-                if (!current && previous !== undefined && previous !== row.id) throw new RootIdentityScopeError();
-                physicalIds.set(key, row.id);
-                roots.set(key, row);
-            }
-        }
-    }
-    return roots;
-}
-
 /** Share the Access projection between an owned snapshot and the existing source's locked connection. */
-function permissionAccessReader(references: readonly PermissionResourceReference[], current: boolean): (manager: EntityManager) => Promise<PermissionAccessStorage[]> {
+function permissionAccessReader(references: readonly PermissionResourceReference[], current: boolean,
+    maxCompiledBytes: number): PermissionAccessReader {
+    assertPermissionCompiledByteExtent(maxCompiledBytes);
     const refs = permissionReferences(references);
     async function read(manager: EntityManager): Promise<PermissionAccessStorage[]> {
-        const policies = await readStoredPolicies(manager, refs, undefined, current);
-        const groups = await readPermissionResourceRows(manager, PermissionGroup, refs, undefined, current);
+        const policies = await readStoredPolicies(manager, refs, current, maxCompiledBytes);
+        const groups = await readPermissionResourceRows(manager, PermissionGroup, refs, undefined, current, maxCompiledBytes);
         assertPermissionGroupIdentityScope(groups.map(group => group.id));
         const members: PermissionGroupMember[] = [];
-        for (let offset = 0; offset < groups.length; offset += 100) {
-            const ids = groups.slice(offset, offset + 100).map(row => row.id);
+        const batchSize = settings.value.permissionSourceBatchSize;
+        for (let offset = 0; offset < groups.length; offset += batchSize) {
+            const ids = groups.slice(offset, offset + batchSize).map(row => row.id);
             const physicalParents = new Set(ids);
             // Current Access already holds these parents; retain the existing roster predicate and lock.
             const rows = await manager.getRepository(PermissionGroupMember).find({where: {groupId: In(ids)},
@@ -824,7 +640,7 @@ function permissionAccessReader(references: readonly PermissionResourceReference
         /** Project this selected Group's own policy and already-qualified direct roster only. */
         function storedGroup(group: PermissionGroup): PermissionAccessStorage['groups'][number] {
             // Missing physical words remain unavailable even when the canonical cell list is empty.
-            permissionCompiledFrame(group.policyData);
+            permissionCompiledFrame(group.policyData, maxCompiledBytes);
             return {id: group.id, name: group.name,
                 memberProfileIds: (membersByGroup.get(uuidKey(group.id)) ?? []).map(member => member.profileId),
                 decisions: permissionCanonicalDocument(group.policyData?.canonical).cells};
@@ -838,52 +654,19 @@ function permissionAccessReader(references: readonly PermissionResourceReference
     return read;
 }
 
-/** Share canonical facts with current editor/provenance callers without changing their snapshot owner. */
-function permissionInputReader(references: readonly PermissionResourceReference[], profileId: string | null | undefined,
-    current: boolean): (manager: EntityManager) => Promise<PermissionInputStorage[]> {
-    const refs = permissionReferences(references);
-    const sourceKeys = new Map(references.map(reference => [permissionResourceKey(normalizePermissionResource(reference)), reference.resourceId]));
-    if (profileId !== undefined && profileId !== null && (typeof profileId !== 'string' || !profileId.length)) throw new TypeError('Profile identity is invalid');
-    async function read(manager: EntityManager): Promise<PermissionInputStorage[]> {
-        const recipient = profileId ? uuidKey(profileId) : null;
-        const policies = await readStoredPolicies(manager, refs, recipient, current);
-        const groups = await readRecipientGroupRows(manager, refs, recipient, current, true);
-        const accepted = await readPermissionResourceRows(manager, PermissionAcceptance, refs, undefined, current);
-        const roots = await readPermissionRootFacts(manager, refs, sourceKeys, current);
-        const groupsByResource = groupByUuid(groups, permissionResourceKey);
-        const acceptedByResource = groupByUuid(accepted, permissionResourceKey);
-        /** Assemble one canonical input without requerying or mixing a different root's source inventory. */
-        function canonicalInput(ref: PermissionResourceReference, index: number): PermissionInputStorage {
-            // Empty rows and genuinely absent roots remain distinct during linear assembly.
-            const root = roots.get(permissionResourceKey(ref));
-            return {resource: ref, exists: !!root, ownerProfileId: root?.ownerProfileId ?? null, eventId: root?.eventId ?? null,
-                personal: policies.personal[index]![0] ?? null, audiences: policies.audiences[index]!,
-                groups: (groupsByResource.get(permissionResourceKey(ref)) ?? []).map(group => ({
-                    id: group.groupId, decisions: permissionCanonicalDocument(group.canonical).cells})),
-                acceptedPairs: (acceptedByResource.get(permissionResourceKey(ref)) ?? []).map(pair => ({capability: pair.capability, responsibility: pair.responsibility})),
-            };
-        }
-        return refs.map(canonicalInput);
-    }
-    return read;
-}
-
 const COMPILED_READ_SEED = 'compiledReadSeed';
 const COMPILED_REQUEST_KEYS = 'compiledRequestedKeys';
 const COMPILED_REQUEST_ROOTS = 'compiledRequestedRoots';
 const COMPILED_SOURCE_KEYS = 'compiledSourceKeys';
 const COMPILED_TEMPLATE_RESOURCE_UUID = '11111111-1111-4111-8111-111111111111';
-const COMPILED_TEMPLATE_RESOURCE_OPAQUE = 'Opaque:compiled-template-root';
 const COMPILED_TEMPLATE_PROFILE = 'aAaAaAaA-aAaA-4aAa-8aAa-aAaAaAaAaAaA';
-const COMPILED_TEMPLATE_LIMIT = 20;
 const compiledReadTemplates = new WeakMap<EntityManager['dataSource'], Map<string, PermissionCompiledReadTemplate>>();
 const COMPILED_SOURCE_COLUMNS: readonly (keyof PermissionCompiledSourceRow)[] = [
     'kind', 'scopeType', 'scopeId', 'resourceType', 'resourceId', 'policyId', 'groupId', 'profileId', 'memberGroupId',
-    'audience', 'capability', 'responsibility', 'ownerProfileId', 'eventId', 'physicalCandidateId', 'layout',
-    ...Array.from({length: 6}, (_, word) => ['allow' + word, 'deny' + word]).flat() as (keyof PermissionCompiledSourceRow)[],
+    'audience', 'capability', 'responsibility', 'ownerProfileId', 'eventId', 'physicalCandidateId', 'layout', 'allow', 'deny',
 ];
 
-/** Transport identities as text before UNION; native UUID/numeric coercion must never reinterpret opaque keys. */
+/** Transport UUID spellings and fixed labels as text before UNION can coerce their metadata. */
 function compiledReadText(column: string): string {
     return `CONVERT(${column} USING utf8mb4)`;
 }
@@ -894,7 +677,11 @@ function compiledReadProjection(query: SelectQueryBuilder<ObjectLiteral>, kind: 
     query.select([]).setParameter('compiledRowKind', kind);
     // Parentheses/functions keep these projections outside TypeORM's entity-column reordering.
     // All branches therefore retain exactly this order without selecting canonical JSON or hidden fields.
-    for (const column of COMPILED_SOURCE_COLUMNS) query.addSelect(column === 'kind' ? ':compiledRowKind' : fields[column] ?? 'NULL', column);
+    for (const column of COMPILED_SOURCE_COLUMNS) {
+        // Keep an integer placeholder; the raw boundary also normalizes driver decimal-text metadata.
+        const empty = column === 'policyId' ? 'NULLIF(0,0)' : 'NULL';
+        query.addSelect(column === 'kind' ? ':compiledRowKind' : fields[column] ?? empty, column);
+    }
     return query;
 }
 
@@ -905,9 +692,9 @@ function compiledRootQuery(manager: EntityManager, type: PermissionResourceRefer
     const query = repository.createQueryBuilder('compiledRoot') as SelectQueryBuilder<ObjectLiteral>;
     const key = compiledReadText('sourceKey.resourceKey');
     query.innerJoin(relation, 'sourceKey', 'sourceKey.resourceType = :compiledRootType AND '
-        + sqlIdentityEqual('compiledRoot.id', key, ':compiledRootUuidPattern'))
+        + sqlUuidEqual('compiledRoot.id', key))
         .leftJoin(repository.metadata.target, 'physicalCandidate', 'physicalCandidate.id = compiledRoot.id')
-        .setParameters({compiledRootType: type, compiledRootUuidPattern: UUID_IDENTITY_PATTERN});
+        .setParameter('compiledRootType', type);
     // Explicit requested IDs retain the existing native indexed root predicate. Associated
     // Event IDs come from the real relationship in the same statement, never another snapshot.
     if (ids) query.where(rootIdentityWhere(ids));
@@ -920,7 +707,7 @@ function compiledRootQuery(manager: EntityManager, type: PermissionResourceRefer
     });
 }
 
-/** Add local request keys and actual associated Event keys to one statement, preserving opaque bytes in DISTINCT. */
+/** Add canonical local UUID keys and actual associated Event keys to one statement. */
 function attachCompiledReadScope(query: SelectQueryBuilder<ObjectLiteral>, manager: EntityManager,
     references: readonly PermissionResourceReference[], includesAssociatedEvents: boolean): void {
     const first = references[0]!;
@@ -937,6 +724,7 @@ function attachCompiledReadScope(query: SelectQueryBuilder<ObjectLiteral>, manag
         rootRows.push(composedSubquery(query, compiledRootQuery(manager, group[0]!.resourceType, COMPILED_REQUEST_KEYS,
             group.map(reference => reference.resourceId)), 'requestedRoot'));
     }
+    // UNION ALL preserves every physical witness; there is no optimizer-specific recursive branch.
     query.addCommonTableExpression(rootRows.join(' UNION ALL '), COMPILED_REQUEST_ROOTS);
     const requested = manager.createQueryBuilder().select('requested.resourceType', 'resourceType')
         .addSelect('requested.resourceKey', 'resourceKey').from(COMPILED_REQUEST_KEYS, 'requested');
@@ -947,49 +735,45 @@ function attachCompiledReadScope(query: SelectQueryBuilder<ObjectLiteral>, manag
         return;
     }
     const associated = manager.createQueryBuilder().select(':compiledEventType', 'resourceType')
-        .addSelect(sqlIdentityKey('requested.eventId', ':compiledEventUuidPattern'), 'resourceKey')
+        .addSelect(sqlUuidKey('requested.eventId'), 'resourceKey')
         .from(COMPILED_REQUEST_ROOTS, 'requested').where('requested.eventId IS NOT NULL AND CHAR_LENGTH(requested.eventId) > 0')
-        .setParameters({compiledEventType: 'event', compiledEventUuidPattern: UUID_IDENTITY_PATTERN});
-    // The key itself is binary common text. UUID aliases deduplicate; case-distinct opaque
-    // references remain separate, including in retained accent/case-sensitive schemas.
+        .setParameter('compiledEventType', 'event');
+    // The canonical UUID key deduplicates value-equivalent references without changing stored row keys.
     query.addCommonTableExpression(composedSubquery(query, requested, 'localKey') + ' UNION '
         + composedSubquery(query, associated, 'associatedKey'), COMPILED_SOURCE_KEYS);
 }
 
 /** Select one physical policy/acceptance family against each actual logical source reference. */
-function compiledPolicyQuery(manager: EntityManager, kind: 'personal' | 'audience' | 'group' | 'accepted',
-    recipient: string | null): SelectQueryBuilder<ObjectLiteral> {
+function compiledPolicyQuery(manager: EntityManager, kind: PermissionCompiledSourceKind,
+    recipient: string | null, maxCompiledBytes: number): SelectQueryBuilder<ObjectLiteral> {
     const entity = kind === 'personal' ? PermissionPersonalPolicy : kind === 'audience' ? PermissionAudiencePolicy
         : kind === 'group' ? PermissionGroup : PermissionAcceptance;
     const query = manager.getRepository(entity).createQueryBuilder('compiledPolicy') as SelectQueryBuilder<ObjectLiteral>;
     const key = compiledReadText('sourceKey.resourceKey');
     query.innerJoin(COMPILED_SOURCE_KEYS, 'sourceKey', `compiledPolicy.resource_type = ${sqlCoercibleText('sourceKey.resourceType')} AND `
-        + sqlIdentityCandidate('compiledPolicy.resource_id', key,
-            sqlIdentityEqual('compiledPolicy.resource_id', key, ':compiledPolicyUuidPattern')))
-        .setParameter('compiledPolicyUuidPattern', UUID_IDENTITY_PATTERN);
-    if (kind === 'personal') query.andWhere(recipient && isUuidIdentity(recipient)
-        ? sqlUuidLowerCandidate('compiledPolicy.profile_id', ':compiledRecipient') : 'LOWER(compiledPolicy.profile_id) = :compiledRecipient', {compiledRecipient: recipient});
+        + sqlUuidCandidate('compiledPolicy.resource_id', key));
+    if (kind === 'personal') query.andWhere(sqlUuidCandidate('compiledPolicy.profile_id', ':compiledRecipient'), {compiledRecipient: recipient});
     if (kind === 'group') query.innerJoin(PermissionGroupMember, 'compiledMember', 'compiledMember.group_id = compiledPolicy.id')
-        .andWhere(recipient && isUuidIdentity(recipient)
-            ? sqlUuidLowerCandidate('compiledMember.profile_id', ':compiledRecipient') : 'LOWER(compiledMember.profile_id) = :compiledRecipient', {compiledRecipient: recipient});
+        .andWhere(sqlUuidCandidate('compiledMember.profile_id', ':compiledRecipient'), {compiledRecipient: recipient});
     const fields: Partial<Record<keyof PermissionCompiledSourceRow, string>> = {
         scopeType: 'sourceKey.resourceType', scopeId: key, resourceType: compiledReadText('compiledPolicy.resource_type'),
         resourceId: compiledReadText('compiledPolicy.resource_id'),
-        policyId: kind === 'personal' || kind === 'audience' ? '(compiledPolicy.id)' : 'NULL',
         groupId: kind === 'group' ? compiledReadText('compiledPolicy.id') : 'NULL',
         profileId: kind === 'personal' ? compiledReadText('compiledPolicy.profile_id')
             : kind === 'group' ? compiledReadText('compiledMember.profile_id') : 'NULL',
         memberGroupId: kind === 'group' ? compiledReadText('compiledMember.group_id') : 'NULL',
         audience: kind === 'audience' ? compiledReadText('compiledPolicy.audience') : 'NULL',
-        capability: kind === 'accepted' ? compiledReadText('compiledPolicy.capability') : 'NULL',
-        responsibility: kind === 'accepted' ? compiledReadText('compiledPolicy.responsibility') : 'NULL',
+        // Sparse symbolic keys stay binary through UNION metadata; strict UTF-8 decoding happens after transfer.
+        capability: kind === 'accepted' ? 'BINARY compiledPolicy.capability' : 'NULL',
+        responsibility: kind === 'accepted' ? 'BINARY compiledPolicy.responsibility' : 'NULL',
     };
+    if (kind === 'personal' || kind === 'audience') fields.policyId = '(compiledPolicy.id)';
     if (kind !== 'accepted') {
         fields.layout = compiledReadText('compiledPolicy.policy_layout');
-        for (let word = 0; word < 6; word++) {
-            fields[('allow' + word) as keyof PermissionCompiledSourceRow] = `(compiledPolicy.allow_${word})`;
-            fields[('deny' + word) as keyof PermissionCompiledSourceRow] = `(compiledPolicy.deny_${word})`;
-        }
+        // Binary projections never enter the identity transport's UTF-8 conversion.
+        // Explicit BINARY keeps UNION metadata byte-preserving, including partial words and empty buffers.
+        for (const decision of ['allow', 'deny'] as const) fields[decision] = permissionPolicySqlBytes('compiledPolicy', decision, 'compiledMaxBytes');
+        query.setParameter('compiledMaxBytes', maxCompiledBytes);
     }
     return compiledReadProjection(query, kind, fields);
 }
@@ -1006,21 +790,18 @@ function compiledIdentityQueries(manager: EntityManager, profileId: string, incl
     // Keep broad, canonical UUID lookup scope for raw evidence. Its final any-exact
     // validation is over all selected Event keys after every transport chunk is folded.
     registered.innerJoin(COMPILED_SOURCE_KEYS, 'sourceKey', "sourceKey.resourceType = 'event' AND "
-        + sqlIdentityCandidate('registration.event_id', key,
-            sqlIdentityEqual('registration.event_id', key, ':compiledRegistrationUuidPattern')))
-        .setParameter('compiledRegistrationUuidPattern', UUID_IDENTITY_PATTERN);
+        + sqlUuidCandidate('registration.event_id', key));
     compiledReadProjection(registered, 'registration', {profileId: compiledReadText('registration.profile_id'), resourceId: compiledReadText('registration.event_id')});
     const participation = getEventParticipationQuery(profileId, manager) as SelectQueryBuilder<ObjectLiteral>;
     participation.innerJoin(COMPILED_SOURCE_KEYS, 'sourceKey', "sourceKey.resourceType = 'event' AND "
-        + sqlIdentityEqual('event.id', key, ':compiledParticipationUuidPattern'))
-        .setParameter('compiledParticipationUuidPattern', UUID_IDENTITY_PATTERN);
+        + sqlUuidEqual('event.id', key));
     compiledReadProjection(participation, 'participant', {resourceId: compiledReadText('event.id')});
     return [profiles, registered, participation];
 }
 
 /** Construct the complete graph relation with native ORM builders; this function never executes it. */
 function compiledSourceQuery(manager: EntityManager, references: readonly PermissionResourceReference[],
-    profileId: string | null): SelectQueryBuilder<ObjectLiteral> {
+    profileId: string | null, maxCompiledBytes: number): SelectQueryBuilder<ObjectLiteral> {
     const query = manager.createQueryBuilder();
     const includesAssociatedEvents = references.some(reference => getRootEventColumn(manager, reference.resourceType) !== null);
     const includesEventSources = includesAssociatedEvents || references.some(reference => reference.resourceType === 'event');
@@ -1033,7 +814,7 @@ function compiledSourceQuery(manager: EntityManager, references: readonly Permis
     const recipient = profileId ? uuidKey(profileId) : null;
     for (const kind of ['personal', 'audience', 'group', 'accepted'] as const) {
         if (!recipient && (kind === 'personal' || kind === 'group')) continue;
-        branches.push(compiledPolicyQuery(manager, kind, recipient));
+        branches.push(compiledPolicyQuery(manager, kind, recipient, maxCompiledBytes));
     }
     if (profileId) branches.push(...compiledIdentityQueries(manager, profileId, includesEventSources));
     const union = branches.map(branch => composedSubquery(query, branch, 'compiledSource')).join(' UNION ALL ');
@@ -1043,12 +824,11 @@ function compiledSourceQuery(manager: EntityManager, references: readonly Permis
 /** Reuse only generated SQL syntax, never request data, a query runner, source facts or effective authority. */
 function compiledReadTemplate(manager: EntityManager, references: readonly PermissionResourceReference[],
     profileId: string | null): PermissionCompiledReadTemplate | null {
-    // Normal point reads have a finite host/actor/UUID-shape vocabulary. Large batches and
-    // unsupported structural actor inputs keep the ordinary builder path without retention.
-    if (references.length !== 1 || profileId !== null && !isUuidIdentity(profileId)) return null;
+    // Admitted point reads have a finite host/actor shape. Batches retain the ordinary builder path.
+    if (references.length !== 1) return null;
+    const maxEntries = settings.value.permissionSourceTemplateCacheMaxEntries;
     const reference = references[0]!;
-    const uuid = isUuidIdentity(reference.resourceId);
-    const key = JSON.stringify([reference.resourceType, profileId !== null, uuid]);
+    const key = JSON.stringify([reference.resourceType, profileId !== null]);
     const templates = compiledReadTemplates.get(manager.dataSource) ?? new Map<string, PermissionCompiledReadTemplate>();
     const existing = templates.get(key);
     if (existing) {
@@ -1056,16 +836,17 @@ function compiledReadTemplate(manager: EntityManager, references: readonly Permi
         templates.set(key, existing);
         return existing;
     }
-    const resourceId = uuid ? COMPILED_TEMPLATE_RESOURCE_UUID : COMPILED_TEMPLATE_RESOURCE_OPAQUE;
+    const resourceId = COMPILED_TEMPLATE_RESOURCE_UUID;
     const rawProfile = profileId === null ? null : COMPILED_TEMPLATE_PROFILE;
     // Construct from the datasource's unbound manager and known dummy values. The retained
     // object contains strings/scalars only; this caller's held snapshot is never captured.
-    const built = compiledSourceQuery(manager.dataSource.manager, [{resourceType: reference.resourceType, resourceId}], rawProfile);
+    const built = compiledSourceQuery(manager.dataSource.manager, [{resourceType: reference.resourceType, resourceId}], rawProfile, 0);
     const sql = built.getQuery();
     const constants: Record<string, string | number | boolean | null> = {};
-    const bindings: {parameter: string; input: 'resourceId' | 'profileId' | 'canonicalProfileId'}[] = [];
+    const bindings: PermissionCompiledReadTemplate['bindings'][number][] = [];
     for (const [parameter, value] of Object.entries(built.getParameters())) {
-        if (value === resourceId) bindings.push({parameter, input: 'resourceId'});
+        if (parameter.endsWith('_compiledMaxBytes')) bindings.push({parameter, input: 'maxCompiledBytes'});
+        else if (value === resourceId) bindings.push({parameter, input: 'resourceId'});
         else if (rawProfile !== null && value === rawProfile) bindings.push({parameter, input: 'profileId'});
         else if (rawProfile !== null && value === uuidKey(rawProfile)) bindings.push({parameter, input: 'canonicalProfileId'});
         else if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') constants[parameter] = value;
@@ -1077,7 +858,7 @@ function compiledReadTemplate(manager: EntityManager, references: readonly Permi
     if (dummies.some(dummy => sql.includes(dummy)) || Object.values(constants).some(value => typeof value === 'string'
         && dummies.some(dummy => value.includes(dummy)))) return null;
     const template = Object.freeze({sql, constants: Object.freeze(constants), bindings: Object.freeze(bindings.map(binding => Object.freeze(binding)))});
-    if (templates.size >= COMPILED_TEMPLATE_LIMIT) templates.delete(templates.keys().next().value!);
+    if (templates.size >= maxEntries) templates.delete(templates.keys().next().value!);
     templates.set(key, template);
     compiledReadTemplates.set(manager.dataSource, templates);
     return template;
@@ -1085,16 +866,17 @@ function compiledReadTemplate(manager: EntityManager, references: readonly Permi
 
 /** Bind every request slot afresh, preserving raw versus canonical Profile lookup scope. */
 function compiledReadParameters(template: PermissionCompiledReadTemplate, reference: PermissionResourceReference,
-    profileId: string | null): ObjectLiteral {
+    profileId: string | null, maxCompiledBytes: number): ObjectLiteral {
     const parameters: ObjectLiteral = {...template.constants};
     for (const binding of template.bindings) parameters[binding.parameter] = binding.input === 'resourceId' ? reference.resourceId
-        : binding.input === 'profileId' ? profileId : profileId === null ? null : uuidKey(profileId);
+        : binding.input === 'profileId' ? profileId : binding.input === 'maxCompiledBytes' ? maxCompiledBytes
+            : profileId === null ? null : uuidKey(profileId);
     return parameters;
 }
 
 /** Execute one bounded, coherent compiled graph statement on the caller's existing snapshot. */
 async function readCompiledSourceRows(manager: EntityManager, references: readonly PermissionResourceReference[],
-    profileId: string | null): Promise<PermissionCompiledSourceRow[]> {
+    profileId: string | null, maxCompiledBytes: number): Promise<PermissionCompiledSourceRow[]> {
     let template: PermissionCompiledReadTemplate | null;
     try {
         template = compiledReadTemplate(manager, references, profileId);
@@ -1104,35 +886,47 @@ async function readCompiledSourceRows(manager: EntityManager, references: readon
         template = null;
     }
     const query = template ? manager.createQueryBuilder().select('compiledSource.*').from(`(${template.sql})`, 'compiledSource')
-        .setParameters(compiledReadParameters(template, references[0]!, profileId)) : compiledSourceQuery(manager, references, profileId);
+        .setParameters(compiledReadParameters(template, references[0]!, profileId, maxCompiledBytes))
+        : compiledSourceQuery(manager, references, profileId, maxCompiledBytes);
     const rows = await query.getRawMany<PermissionCompiledSourceTransportRow>();
-    return rows.map(compiledNumericTransport);
+    return rows.map(row => ({...row, policyId: compiledPolicyId(row.policyId)}));
 }
 
-/** Decode exact numeric protocol text without rounding, clamping or inventing missing words. */
-function compiledNumericTransport(row: PermissionCompiledSourceTransportRow): PermissionCompiledSourceRow {
-    const words = {} as Record<PermissionCompiledWordColumn, number | null>;
-    for (let word = 0; word < 6; word++) {
-        for (const value of ['allow', 'deny'] as const) {
-            const column: PermissionCompiledWordColumn = `${value}${word}` as PermissionCompiledWordColumn;
-            const stored = row[column];
-            // UINT32 values fit exactly in Number. Unsupported decimal spellings remain NaN
-            // evidence for the existing complete frame guard; null/range checks stay unchanged.
-            words[column] = typeof stored === 'string' ? /^(0|[1-9][0-9]*)$/.test(stored) ? Number(stored) : Number.NaN : stored;
-        }
+/** Preserve one physical signed INT identity across driver UNION representations, without lossy coercion. */
+function compiledPolicyId(value: unknown): number | null {
+    if (value === null) return null;
+    let id: number;
+    if (typeof value === 'number') id = value;
+    else if (typeof value === 'string' && value.length <= 11 && /^-?(0|[1-9][0-9]*)$/.test(value)) {
+        id = Number(value);
+        if (String(id) !== value) throw new PermissionStorageScopeError();
+    } else throw new PermissionStorageScopeError();
+    if (!Number.isInteger(id) || id < -2_147_483_648 || id > 2_147_483_647) throw new PermissionStorageScopeError();
+    return id;
+}
+
+/** Decode physical acceptance keys once; invalid UTF-8 is incomplete source evidence, never replacement text. */
+function compiledAcceptedPair(row: PermissionCompiledSourceRow): PermissionStoredPair {
+    try {
+        return {capability: decodePermissionIdentifier(row.capability, 'capability'),
+            responsibility: decodePermissionIdentifier(row.responsibility, 'responsibility')};
+    } catch (error) {
+        if (error instanceof TypeError) throw new PermissionStorageScopeError();
+        throw error;
     }
-    return {...row, ...words};
 }
 
 /** Return one complete local/Event compiled source graph with one SELECT per bounded transport chunk.
  * No canonical JSON, full rosters, permission decisions, new locks or persistence are introduced here. */
 export async function readCompiledPermissionInputsOnManager(manager: EntityManager, references: readonly PermissionResourceReference[],
-    profileId?: string | null): Promise<PermissionCompiledSourceRead> {
+    profileId: string | null | undefined, maxCompiledBytes: number): Promise<PermissionCompiledSourceRead> {
+    assertPermissionCompiledByteExtent(maxCompiledBytes);
     const refs = permissionReferences(references);
-    if (profileId !== undefined && profileId !== null && (typeof profileId !== 'string' || !profileId.length)) throw new TypeError('Profile identity is invalid');
+    if (profileId !== undefined && profileId !== null && !isUuidIdentity(profileId)) throw new TypeError('Profile identity is invalid');
     const recipient = profileId ? uuidKey(profileId) : null;
     const rows: PermissionCompiledSourceRow[] = [];
-    for (let offset = 0; offset < refs.length; offset += 100) rows.push(...await readCompiledSourceRows(manager, refs.slice(offset, offset + 100), profileId ?? null));
+    const batchSize = settings.value.permissionSourceBatchSize;
+    for (let offset = 0; offset < refs.length; offset += batchSize) rows.push(...await readCompiledSourceRows(manager, refs.slice(offset, offset + batchSize), profileId ?? null, maxCompiledBytes));
     // Namespace ambiguity must fail before reconstituting any compiled policy, without adding
     // a missing-Profile requirement or exposing owner/contact information from that namespace.
     const profiles = new Set(rows.filter(row => row.kind === 'profile').map(row => row.profileId));
@@ -1146,6 +940,7 @@ export async function readCompiledPermissionInputsOnManager(manager: EntityManag
             || !sameUuid(row.resourceId, row.scopeId) || row.physicalCandidateId === null || !sameUuid(row.physicalCandidateId, row.scopeId)) {
             throw new RootIdentityScopeError();
         }
+        if (row.eventId !== null && !isUuidIdentity(row.eventId)) throw new RootIdentityScopeError();
         const ref = normalizePermissionResource({resourceType: row.scopeType as PermissionResourceReference['resourceType'], resourceId: row.scopeId});
         const key = permissionResourceKey(ref);
         const previous = physicalRoots.get(key);
@@ -1153,7 +948,7 @@ export async function readCompiledPermissionInputsOnManager(manager: EntityManag
         physicalRoots.set(key, row.resourceId);
         resources.set(key, ref);
         roots.set(key, row);
-        if (row.eventId !== null && row.eventId !== '') {
+        if (row.eventId !== null) {
             const event = normalizePermissionResource({resourceType: 'event', resourceId: row.eventId});
             resources.set(permissionResourceKey(event), event);
         }
@@ -1184,16 +979,15 @@ export async function readCompiledPermissionInputsOnManager(manager: EntityManag
             retainPermissionGroupIdentity(groupIdentities, row.groupId);
             groups.set(row.groupId, row);
         } else {
-            if (row.capability === null || row.responsibility === null) throw new PermissionStorageScopeError();
-            const identity = JSON.stringify([key, row.capability, row.responsibility, row.resourceId]);
+            const pair = compiledAcceptedPair(row);
+            const identity = JSON.stringify([key, pair.capability, pair.responsibility, row.resourceId]);
             // Repeated transport of one Event source is harmless. Two physical UUID-case
             // spellings of its acceptance are distinct raw rows and remain a duplicate failure.
             if (accepted.has(identity)) continue;
             accepted.add(identity);
             const pairs = acceptedByResource.get(key) ?? [];
-            if (pairs.some(pair => pair.capability === row.capability && pair.responsibility === row.responsibility)) throw new PermissionStorageScopeError();
-            pairs.push({capability: row.capability as PermissionCompiledInputStorage['acceptedPairs'][number]['capability'],
-                responsibility: row.responsibility as PermissionCompiledInputStorage['acceptedPairs'][number]['responsibility']});
+            if (pairs.some(previous => previous.capability === pair.capability && previous.responsibility === pair.responsibility)) throw new PermissionStorageScopeError();
+            pairs.push(pair);
             acceptedByResource.set(key, pairs);
         }
     }
@@ -1211,10 +1005,10 @@ export async function readCompiledPermissionInputsOnManager(manager: EntityManag
             if (headers.has(identity)) throw new PermissionStorageScopeError();
             headers.add(identity);
             append(row, {target: kind === 'personal' ? {kind, profileId: row.profileId!}
-                : {kind, audience: row.audience as PermissionAudience}, compiled: sourceFrame(row)});
+                : {kind, audience: row.audience as PermissionAudience}, compiled: sourceFrame(row, maxCompiledBytes)});
         }
     }
-    for (const row of groups.values()) append(row, {target: {kind: 'group', groupId: row.groupId!}, compiled: sourceFrame(row)});
+    for (const row of groups.values()) append(row, {target: {kind: 'group', groupId: row.groupId!}, compiled: sourceFrame(row, maxCompiledBytes)});
     const inputs = [...resources.values()].map(resource => {
         // Missing actual roots remain explicit facts, including a dangling associated Event.
         const key = permissionResourceKey(resource);
@@ -1227,39 +1021,17 @@ export async function readCompiledPermissionInputsOnManager(manager: EntityManag
 }
 
 /** Public snapshot reads own their isolation; any ambient transaction cannot silently weaken consistency. */
-export function readPermissionAccess(references: readonly PermissionResourceReference[]): Promise<PermissionAccessStorage[]> {
-    return AppDataSource.transaction('REPEATABLE READ', permissionAccessReader(references, false));
-}
-
-/** Minimum recipient sources omit all link secrets, other personal policies and unrelated membership rosters. */
-export function readPermissionInputs(references: readonly PermissionResourceReference[], profileId?: string | null): Promise<PermissionInputStorage[]> {
-    return AppDataSource.transaction('REPEATABLE READ', permissionInputReader(references, profileId, false));
-}
-
-/** Reuse the same minimal reader within a caller-owned snapshot spanning domain and policy facts. */
-export function readPermissionInputsOnManager(manager: EntityManager, references: readonly PermissionResourceReference[],
-    profileId?: string | null): Promise<PermissionInputStorage[]> {
-    // The source operation owns isolation; this adapter adds neither locks nor another connection.
-    return permissionInputReader(references, profileId, false)(manager);
+export function readPermissionAccess(references: readonly PermissionResourceReference[], maxCompiledBytes: number): Promise<PermissionAccessStorage[]> {
+    return AppDataSource.transaction('REPEATABLE READ', permissionAccessReader(references, false, maxCompiledBytes));
 }
 
 /** Reuse the source transaction and retain its prepared physical Root key before current reads.
  * Outside an admitted write binding, reference.resourceId must carry the source-selected spelling
  * on retained text storage. The RC/pre-BEGIN entry resolves logical IDs; this current primitive
  * neither discovers through an older RR snapshot nor borrows another connection. */
-export async function readCurrentPermissionAccess(manager: EntityManager, reference: PermissionResourceReference): Promise<PermissionAccessStorage> {
+export async function readCurrentPermissionAccess(manager: EntityManager, reference: PermissionResourceReference,
+    maxCompiledBytes: number): Promise<PermissionAccessStorage> {
     const ref = await requirePermissionResource(manager, reference);
-    const rows = await permissionAccessReader([ref], true)(manager);
-    return rows[0]!;
-}
-
-/** Read current facts using the source-prepared physical Root key or the admitted write binding.
- * The source entry resolves logical IDs at its RC/pre-BEGIN stage. Outside that binding, callers
- * retain the actual stored reference spelling; this primitive cannot discover an unknown spelling
- * through an already pinned RR view and never opens a second connection or lock plan. */
-export async function readCurrentPermissionInputs(manager: EntityManager, reference: PermissionResourceReference,
-    profileId?: string | null): Promise<PermissionInputStorage> {
-    await requirePermissionResource(manager, reference);
-    const rows = await permissionInputReader([reference], profileId, true)(manager);
+    const rows = await permissionAccessReader([ref], true, maxCompiledBytes)(manager);
     return rows[0]!;
 }

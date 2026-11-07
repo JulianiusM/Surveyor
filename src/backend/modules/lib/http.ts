@@ -2,6 +2,7 @@ import type {Request, RequestHandler, Response} from 'express';
 import logger from 'morgan';
 import type {Options as AccessLogOptions} from 'morgan';
 import {resolveLocale, resolvePreferredLocale} from '../../../common/localization/translator';
+import type {UrlSpan, MappedUrl} from '../../../types/UtilTypes';
 
 /** Resolve response language through the shared catalog policy: explicit header,
  * then cookie, then quality-ordered accepted languages. Negotiation never changes
@@ -15,9 +16,6 @@ export function requestLocale(req: Request): string {
     const languages = req.acceptsLanguages();
     return resolvePreferredLocale(languages || []);
 }
-
-type UrlSpan = {start: number; end: number};
-type MappedUrl = {value: string; source: UrlSpan[]; offset: number};
 
 /** Preserve the full existing access-log format while projecting only URL secrets. */
 export function createAccessLogger(options?: AccessLogOptions<Request, Response>): RequestHandler {

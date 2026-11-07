@@ -1,3 +1,4 @@
+import type {SectionConfig, ExportSymbol} from '../src/types/CodeGenerationTypes';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -10,20 +11,6 @@ import path from 'node:path';
  *   - For migrations, we parse the file to find the exported class name (TypeORM uses special names).
  *   - For entities/subscribers, we also parse for exported classes to be robust (decorators/interfaces).
  */
-
-type SectionConfig = {
-    key: "entities" | "migrations" | "subscribers" | (string & {});
-    dir: string;                 // directory to scan
-    filePattern?: RegExp;        // files to include
-    exclude?: string[];          // filenames to skip
-    // Heuristic for which classes to collect from a file:
-    //   - "decorator:Entity" => class with @Entity decorator
-    //   - "interface:MigrationInterface" => class implements MigrationInterface
-    //   - "decorator:EventSubscriber" or "interface:EntitySubscriberInterface"
-    matchStrategy: "decorator:Entity" | "interface:MigrationInterface" | "decorator:EventSubscriber" | "interface:EntitySubscriberInterface";
-    // Optional: keep a stable order (e.g. for migrations by filename)
-    sortBy?: "filenameAsc";
-};
 
 // ---- Central, extensible config (add more sections later if you want) ----
 const CONFIG: SectionConfig[] = [
@@ -52,12 +39,6 @@ const CONFIG: SectionConfig[] = [
 ];
 
 const OUTPUT_FILE = path.resolve("src/backend/modules/database/__index__.ts");
-
-type ExportSymbol = {
-    name: string;
-    isDefault: boolean;
-    importPath: string; // path WITHOUT extension, relative to OUTPUT_FILE dir
-};
 
 function readFileOrNull(p: string): string | null {
     try {
@@ -89,11 +70,8 @@ function collectFiles(dir: string, filePattern: RegExp, exclude: string[] = []):
  *   export default class Bar implements MigrationInterface { ... }
  *   export class User { @Column() ... } // and has @Entity
  */
-function extractExportsByStrategy(tsCode: string, strategy: SectionConfig["matchStrategy"]): {
-    name: string;
-    isDefault: boolean
-}[] {
-    const results: { name: string; isDefault: boolean }[] = [];
+function extractExportsByStrategy(tsCode: string, strategy: SectionConfig["matchStrategy"]): Pick<ExportSymbol, 'name' | 'isDefault'>[] {
+    const results: Pick<ExportSymbol, 'name' | 'isDefault'>[] = [];
 
     // Normalize spacing a bit
     const code = tsCode.replace(/\r\n/g, "\n");

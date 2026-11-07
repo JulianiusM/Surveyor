@@ -1,5 +1,10 @@
-import {describe, expect, it} from 'vitest';
+import type {TestOptionalValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestFrontendEntryAdmissionDone} from '../../src/types/TestFrontendTypes';
 import type {Request} from 'express';
+import type {EntityType} from '../../src/types/UtilTypes';
+import type {EntityBase} from '../../src/types/UserTypes';
+import type {GuestFlow} from '../../src/types/GuestFlowTypes';
+import {describe, expect, it} from 'vitest';
 import {getAccountPageEntry} from '../../src/backend/controller/userController';
 import {getEntityViewAdmission} from '../../src/backend/modules/event/linkage';
 import {requirePackingCreation} from '../../src/backend/controller/packingController';
@@ -18,9 +23,6 @@ import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {User} from '../../src/backend/modules/database/entities/user/User';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
-import type {EntityType} from '../../src/types/UtilTypes';
-import type {EntityBase} from '../../src/types/UserTypes';
-import type {GuestFlow} from '../../src/types/GuestFlowTypes';
 
 const resourceTypes: EntityType[] = ['packing', 'drivers', 'survey', 'activity', 'event'];
 const resourceId = '84305c09-5386-47bc-b62d-520b8a8edbb2';
@@ -169,9 +171,9 @@ describe('shared server-owned page admission', () => {
             const stored = {auth: {user: new User(), guest: new Guest()}, profile: new Profile(),
                 frontendContext: 'captured-context', frontendCsrfToken: 'captured-csrf',
                 tokens: {id_token: 'provider-logout-evidence'},
-                save(done: (error?: unknown) => void) { done(); }};
+                save(done: TestOptionalValueCallback<unknown, void>) { done(); }};
             return {session: stored, sessionID: 'fixture', sessionStore: {
-                    get(_id: string, done: (error: unknown, session: typeof stored) => void) { done(null, stored); },
+                    get(_id: string, done: TestFrontendEntryAdmissionDone<typeof stored>) { done(null, stored); },
                     createSession(req: Request) { req.session = stored as unknown as Request['session']; },
                 }} as unknown as Request;
         }
@@ -186,7 +188,7 @@ describe('shared server-owned page admission', () => {
     it('does not mistake an unavailable session store for an expired identity', async () => {
         const failure = new Error('fixture store unavailable');
         const req = {session: {frontendContext: 'known'}, sessionID: 'fixture',
-            sessionStore: {get(_id: string, done: (error: Error) => void) { done(failure); }}} as unknown as Request;
+            sessionStore: {get(_id: string, done: TestValueConsumer<Error>) { done(failure); }}} as unknown as Request;
         await expect(captureApiActor(req)).rejects.toBe(failure);
         expect(req.session.frontendContext).toBe('known');
     });

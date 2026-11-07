@@ -14,8 +14,73 @@
  * limitations under the License.
  */
 
-import {EventRegistrationDietary} from '../backend/modules/database/entities/event/EventRegistrationDietary';
+import type {SessionLike, PermView} from './PermissionTypes';
+import type {Event} from '../backend/modules/database/entities/event/Event';
+import type {EntityManager} from 'typeorm';
 import type {components} from './api/v1';
+import type {EventRegistrationDietary} from '../backend/modules/database/entities/event/EventRegistrationDietary';
+import type {EntityType} from './UtilTypes';
+
+export type EventSettingsContext = {
+    session: SessionLike;
+    resource?: Record<string, unknown>;
+};
+
+export type EventDietaryExportData = {
+    event: Event;
+    participants: ParticipantRow[];
+    totals: Record<string, number>;
+    dateTotals: Record<string, number>;
+    allergies: string[];
+    comments: string[];
+    generatedAt: string;
+};
+
+export type PdfTableNode = {
+    table?: {
+        body?: unknown[];
+    };
+};
+
+export type EventManagementAction<T> = (manager: EntityManager, event: Event, permissions: PermView) => Promise<T>;
+
+export type EventLinkageDateReference = {
+    startDate: string;
+    id: string;
+};
+
+export type EntityContextInvalidation = (id: string) => void;
+
+export type ReviewedEventContextValidation = (manager: EntityManager) => Promise<void>;
+
+export type RegistrationLinkUseResult = {
+    ok: boolean;
+    linkId?: string;
+};
+
+export type EventSettingsPatch = {
+    location?: string | null;
+    bindingDeadline?: string | null;
+    allowRegDateUpdateAfterDeadline?: boolean;
+    allowRegCancelAfterDeadline?: boolean;
+    requireDietaryInfo?: boolean;
+    allowDietComment?: boolean;
+    allowDietUpdateAfterDeadline?: boolean;
+    maxParticipants?: number;
+    timezone?: string | null;
+};
+
+export type EventDateReference = {
+    startDate: string;
+    id: string;
+};
+
+export type EventRegistrationLinkPatch = {
+    expiresAt?: Date | null;
+    maxUses?: number;
+};
+
+export type EventStorageAction<T> = (manager: EntityManager, event: Event | null) => Promise<T>;
 
 export type CreateEventDTO = {
     title: string;
@@ -105,3 +170,5 @@ type ParticipantRow = {
     departureDate: string | null;
     dietaryChoices: EventRegistrationDietary[];
 };
+
+export type EventChildType = Extract<EntityType, 'activity' | 'drivers' | 'packing'>;

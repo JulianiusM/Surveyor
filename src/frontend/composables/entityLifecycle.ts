@@ -2,7 +2,7 @@ import {onBeforeUnmount} from 'vue';
 import type {Ref} from 'vue';
 import {useRouter} from 'vue-router';
 import type {LocalizationContext} from '../../types/LocalizationTypes';
-import type {FrontendConfirmedNavigation, FrontendPlainMessageKey, FrontendRequestScope} from '../../types/FrontendUiTypes';
+import type {FrontendConfirmedNavigation, FrontendPlainMessageKey, FrontendRequestScope, FrontendVoidCallback} from '../../types/FrontendUiTypes';
 import type {useCommand} from './command';
 import type {EntityAutomationMessages, EntityLifecycleOperations, EntityRemovalRequest} from '../../types/FrontendEntitySettingsTypes';
 import {useActionState, useFrontend} from '../app/context';
@@ -86,7 +86,7 @@ export function useEntityRemoval(command: Pick<ReturnType<typeof useCommand>, 'r
     // command's admission. Sibling drafts and other writes stay independent.
     const action = useActionState({eligible: () => destination.available.value,
         blocked: () => command.action.disabled.value});
-    let releaseDeparture: (() => void) | undefined;
+    let releaseDeparture: FrontendVoidCallback | undefined;
     onBeforeUnmount(releaseUnconfirmedDeparture);
 
     /** Capture one feature intent only after every mounted draft permits leaving.

@@ -1,6 +1,7 @@
-import {expect, test, type Locator, type Page, type TestInfo} from '@playwright/test';
+import type {CalendarRangeFixture as CalendarRange, ActivityCalendarFixture as CalendarFixture, CalendarWording} from '../../src/types/TestDomainTypes';
 import type {components} from '../../src/types/api/v1';
 import type {Locale} from '../../src/types/LocalizationTypes';
+import {expect, test, type Locator, type Page, type TestInfo} from '@playwright/test';
 import {createTranslator} from '../../src/common/localization/translator';
 import {captureActivityPresentation} from '../keywords/frontendActivityE2EKeywords';
 import {updateEntityMetadataForE2E} from '../keywords/e2eCoreKeywords';
@@ -18,9 +19,6 @@ const calendarRanges = [
         weeks: [{start: '2030-03-25', days: ['2030-03-30', '2030-03-31']},
         {start: '2030-04-01', days: ['2030-04-01']}]},
 ] as const;
-type CalendarRange = typeof calendarRanges[number];
-type CalendarFixture = Awaited<ReturnType<typeof createAdvancedActivityForE2E>>;
-type CalendarWording = Awaited<ReturnType<typeof expectedCalendarWording>>;
 
 /** Format known wire values independently through the actual browser's Intl.
  * Civil dates have an explicit UTC representation; deadline/link instants keep

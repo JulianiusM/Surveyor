@@ -1,10 +1,33 @@
-import type {Request} from 'express';
-import type {EntityManager} from 'typeorm';
-import type {components} from './api/v1';
-import type {TokenEndpointResponse} from 'openid-client';
+import type {ApiProblemCode} from './ApiTypes';
 import type {OidcClaims} from './UserTypes';
+import type {TokenEndpointResponse} from 'openid-client';
+import type {components} from './api/v1';
 import type {PreparedIdentityEmail} from './EmailTypes';
 import type {IdentityCredentialAdmission} from './IdentityAdmissionTypes';
+import type {Request} from 'express';
+import type {EntityManager} from 'typeorm';
+
+export type IdentityTokenRow = {
+    token: string;
+};
+
+export type IdentityUsernameEvidence = {
+    username?: unknown;
+};
+
+export type IdentityNameEvidence = {
+    name?: unknown;
+};
+
+export type ActivationLinkBuilder = (token: string) => string;
+
+export type IdentityTokenPreparation<Result> = (result: IdentityTokenRow) => Result | Promise<Result>;
+
+export type ProfileCleanupPreparation<Result> = (cleanup: ProfileOwnerCleanup) => Result | Promise<Result>;
+
+export type InactiveAccountCause = Extract<ApiProblemCode, 'ACCOUNT_INACTIVE' | 'ACTIVATION_RESENT'>;
+
+export type NewPasswordTemplate = 'users/register' | 'users/reset-password';
 
 /** Verified provider evidence; local account selection and session completion remain controller-owned. */
 export interface OidcLoginEvidence {
@@ -17,10 +40,16 @@ export interface OidcLoginEvidence {
  * Each operation retains its own approved transaction and completion boundary. */
 export type ProfileOwnerCleanup = 'none' | 'account-deleted' | 'guest-deleted';
 
+/** Opt-in semantic completion for the existing profile deactivation overload. */
+export type ProfileDeactivationPresentation = 'facts';
+
+/** Opt-in provider outcome preserves the ordinary logout string contract. */
+export type ProviderLogoutPresentation = 'outcome';
+
 /** Provider preparation follows confirmed local sign-out; absence preserves ordinary successful handoff. */
 export interface ProviderLogoutOutcome {
     redirect: string;
-    providerLogout?: 'unconfirmed';
+    providerLogout?: components['schemas']['IdentityResult']['providerLogout'];
 }
 
 /** Private provider handoff evidence captured before committed local deletion.

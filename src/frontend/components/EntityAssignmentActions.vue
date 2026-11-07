@@ -1,12 +1,12 @@
 <script setup lang="ts">
+import type {EntityAssignmentActionsProps, EntityAssignmentActionsEmits} from '../../types/FrontendListTypes';
 import ActionButton from './ActionButton.vue';
 
 // Features supply their authoritative method availability, membership/capacity
 // projection and optional Everyone label. This shared owner withholds personal
 // commands without changing readable occupancy or retaining identity/tokens.
-defineProps<{available: boolean; assigned: boolean; full: boolean; disabled: boolean; pending?: boolean; everyone?: string;
-    assignLabel: string; removeLabel: string; fullLabel: string}>();
-const emit = defineEmits<{toggle: []}>();
+defineProps<EntityAssignmentActionsProps>();
+const emit = defineEmits<EntityAssignmentActionsEmits>();
 </script>
 
 <template>

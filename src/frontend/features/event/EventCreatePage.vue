@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import {computed, reactive, ref, watch} from 'vue';
-import {useRoute, RouterLink} from 'vue-router';
+import type {EventCreation as Creation} from '../../../types/FrontendCreationTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import type {EntityMetadataValues} from '../../../types/FrontendEntityMetadataTypes';
+import {computed, reactive, ref, watch} from 'vue';
+import {useRoute, RouterLink} from 'vue-router';
 import {useFrontend} from '../../app/context';
 import {eventKeys} from '../../app/queryKeys';
 import {useCreationCommand} from '../../composables/creation';
@@ -26,7 +27,6 @@ const api = useEventApi(context);
 const route = useRoute();
 const sourceId = computed(() => typeof route.params.eventId === 'string' ? route.params.eventId.toLowerCase() : null);
 const initial = context.initialDocumentFor(route.fullPath);
-type Creation = components['schemas']['EventCreateEntry'] & {values?: components['schemas']['EventCreateInput']; sourceId?: string | null};
 const fields = reactive<EntityMetadataValues>({});
 const defaults = ref<components['schemas']['PermissionDefaults']>({participant: 0, guest: 0, authenticated: 0, public: 0});
 const baseline = ref<string | null>(null);

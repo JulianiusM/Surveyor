@@ -4,9 +4,9 @@ documentation-metadata
 audience: developers; maintainers; AI agents
 owner: developer-experience maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-06
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: scoped Help-policy owner link relocated; prior shared receipt, cache, Sass and session ownership verification retained; no new deployment or exhaustive guide verification claim
+verification-scope: configured MySQL/MariaDB support distinguished from CI versions; declaration-placement guidance retained without exhaustive guide or deployment verification
 source-anchors: package.json; src/backend/app.ts; src/backend/server.ts; src/backend/modules/frontendAssets.ts; src/backend/modules/frontendRenderer.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/check-development-policy.mjs; scripts/watch-frontend-inputs.mjs; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
 next-review: development-workflow-or-help-tooling-change
 -->
@@ -15,14 +15,16 @@ This guide covers a source-checkout development workflow for Surveyor. Productio
 
 ## Prerequisites
 
-Match the automated workflows unless a change explicitly targets another supported version:
+Use the repository's Node.js/tooling baseline and a database supported by the configured TypeORM driver:
 
 - Node.js 24.15.0
 - npm from that Node.js installation
-- MariaDB 10.11
+- MySQL or MariaDB, selected through `DB_TYPE`
 - Git
 
 The project has no containerized application-development stack. `docker-compose.mariadb.test.yml` is a test-database convenience file, not a complete Surveyor environment.
+The CI MariaDB version is a verification environment, not a new application support floor or a requirement to
+replace MySQL. See the [database guide](DATABASE.md#repository-verification-environment) for that distinction.
 
 ## Clean-clone setup
 
@@ -295,6 +297,11 @@ catalog, with an explicit fallback. User-entered content and immutable historica
 Shared type-only contracts belong in `.d.ts` files under `src/types/`, following the existing declaration-file pattern.
 Executable constants and functions belong in `.ts` modules. Keep private implementation types and repository details
 inside the module that owns them instead of exporting them merely to connect newly introduced layers.
+
+The maintainer's [declaration placement clarification](policies/DEVELOPMENT_POLICY.md#declaration-placement-clarification-2026-11-05)
+extends placement to all declaration-only contracts, including pre-existing application, test and tooling code.
+Keep each declaration's actual semantic owner and import it directly; private contracts do not become a shared
+runtime API. Component contracts retain their feature/browser owner rather than entering common bootstrap types.
 
 ### Routes
 
@@ -2409,7 +2416,7 @@ Use the cheapest layer that protects the behavior, then add broader coverage whe
 npm run test:unit          # isolated server-side logic
 npm run test:frontend      # browser helper and DOM-adjacent logic
 npm run test:quick         # configured database-free project, including scoped server integration
-npm run test:integration   # production services/workflows against disposable MariaDB
+npm run test:integration   # production services/workflows against disposable MySQL or MariaDB
 npm test                   # all Vitest layers
 npm run build
 npm run e2e                # focused Playwright flows; managed built server
@@ -2417,7 +2424,7 @@ npm run test:frontend:browser # isolated built-browser client behavior
 npm run test:all           # Vitest + build + client browser + system E2E
 ```
 
-The database-backed integration project rebuilds its selected MariaDB schema; the separately selected database-free
+The database-backed integration project rebuilds its selected MySQL or MariaDB schema; the separately selected database-free
 server-component fixtures use the other existing project without a schema reset. The E2E initializer drops
 and recreates its selected schema. Read [Testing Guide](TESTING_GUIDE.md) before database-backed suites and never
 reuse development or production database names.
@@ -2489,7 +2496,7 @@ The manual release workflow invokes full CI, updates the requested semantic vers
 
 ### Startup fails before the server listens
 
-Startup requires settings, MariaDB, invoice-retention and entity-archival initialization, and application construction. Read the first error printed by `src/backend/server.ts`; common causes are an unreachable database, a missing generated TypeORM index, invalid database credentials or archival configuration, or a schema that has not been initialized/migrated.
+Startup requires settings, the configured MySQL or MariaDB connection, invoice-retention and entity-archival initialization, and application construction. Read the first error printed by `src/backend/server.ts`; common causes are an unreachable database, a missing generated TypeORM index, invalid database credentials or archival configuration, or a schema that has not been initialized/migrated.
 
 ### A standalone TypeORM command cannot load entities
 

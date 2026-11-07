@@ -1,5 +1,20 @@
+import type {MemoryStore, RateLimitRequestHandler} from 'express-rate-limit';
 import type {Request, Response} from 'express';
 import type {Settings} from './SettingsTypes';
+
+export type AdmissionRule = {
+    store: MemoryStore;
+    handler: RateLimitRequestHandler;
+    keys: WeakMap<Request, string>;
+};
+
+export type FailureReservation = {
+    release(): Promise<void>;
+};
+
+export type IdentitySessionSaveCallback = (error?: unknown) => void;
+
+export type FrontendSessionDerivationLabel = 'context' | 'csrf';
 
 /** A single credential check owns tentative failure reservations until verification. */
 export interface IdentityCredentialAdmission {

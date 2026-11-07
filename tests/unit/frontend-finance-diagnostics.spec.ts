@@ -1,6 +1,7 @@
-import {describe, expect, it} from 'vitest';
+import type {TestValueFactory} from '../../src/types/TestTypes';
 import type {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
 import type {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
+import {describe, expect, it} from 'vitest';
 import {preparePoolCalculation} from '../../src/backend/modules/invoice/calculation';
 import {prepareTakeoverRequest, prepareSurchargeRequest, prepareOrganizerInvoice, prepareSubmittedInvoice,
     prepareInvoiceAcceptance, preparePoolAssignments} from '../../src/backend/modules/invoice/requests';
@@ -11,7 +12,7 @@ import {classifyApiError, validatedProblemBody} from '../../src/backend/modules/
 
 /** Exercise actual domain rejections and their transport projection together.
  * Pure calculation/request inputs need no persistence or replacement services. */
-function rejection(operation: () => unknown): APIError {
+function rejection(operation: TestValueFactory<unknown>): APIError {
     try { operation(); } catch (error) {
         expect(error).toBeInstanceOf(APIError);
         return error as APIError;

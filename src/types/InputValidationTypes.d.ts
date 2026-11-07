@@ -22,3 +22,5 @@ export interface InputDiagnostic {
 
 /** Scalar transport syntax is shared by browser admission and server decoding. */
 export type ScalarParameterResult = {valid: true; value: string | number | boolean} | {valid: false};
+
+export type InputDiagnosticTranslator = (key: MessageKey) => string;

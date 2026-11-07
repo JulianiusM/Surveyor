@@ -3,7 +3,9 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import type {ActivityRoleDeletionRule} from '../../types/MigrationTypes';
 import type {MigrationInterface, QueryRunner} from 'typeorm';
+import type {ActivityRoleConstraintName} from '../../types/MigrationTypes';
 
 // Every row here belongs to its referenced role. RESTRICT can reject an entire
 // plan/event cascade before MariaDB reaches the row's other cascading parent.
@@ -45,8 +47,8 @@ export class CascadeActivityRoleDependents1792886400000 implements MigrationInte
     /** Preflight all four relationships, then replace each foreign key in one
      * ALTER statement. MariaDB commits DDL independently, so reruns skip completed
      * tables and never leave a drop/create gap without a foreign key. */
-    private async setDeletionRule(queryRunner: QueryRunner, onDelete: 'CASCADE' | 'RESTRICT'): Promise<void> {
-        const constraints: {name: string}[] = await queryRunner.query(
+    private async setDeletionRule(queryRunner: QueryRunner, onDelete: ActivityRoleDeletionRule): Promise<void> {
+        const constraints: ActivityRoleConstraintName[] = await queryRunner.query(
             'SELECT CONSTRAINT_NAME AS name FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE()',
         );
         const existingNames = new Set(constraints.map(constraint => constraint.name.toLowerCase()));

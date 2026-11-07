@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, ref, watch} from 'vue';
-import {useQuery} from '@tanstack/vue-query';
+import type {
+    EntityMetadataEditorEmits,
+    EntityMetadataEditorProps,
+    EntityMetadataSnapshot,
+    EntityMetadataValues
+} from '../../types/FrontendEntityMetadataTypes';
 import type {components} from '../../types/api/v1';
 import type {FrontendRead, FrontendRequestScope} from '../../types/FrontendUiTypes';
-import type {EntityMetadataEditorProps, EntityMetadataSnapshot, EntityMetadataValues} from '../../types/FrontendEntityMetadataTypes';
+import {computed, onBeforeUnmount, ref, watch} from 'vue';
+import {useQuery} from '@tanstack/vue-query';
 import {useActionState, useFrontend, refreshInterval} from '../app/context';
 import {isReadDenial} from '../app/transport';
 import {MetadataDraft} from '../composables/metadataDraft';
@@ -18,12 +23,10 @@ import LoadingSkeleton from './LoadingSkeleton.vue';
 // Mutation admission and pending interaction are distinct. An uncertain parent
 // blocks another write while its retained editor must still offer read/review.
 const props = withDefaults(defineProps<EntityMetadataEditorProps>(), {active: true});
-const emit = defineEmits<{close: []; saved: []; accessLost: []}>();
+const emit = defineEmits<EntityMetadataEditorEmits>();
 const context = useFrontend();
 const {messages} = context;
-type Metadata = EntityMetadataSnapshot;
-type Values = EntityMetadataValues;
-const draft = ref<MetadataDraft<Values, Metadata> | null>(null);
+const draft = ref<MetadataDraft<EntityMetadataValues, EntityMetadataSnapshot> | null>(null);
 const form = ref<HTMLFormElement | null>(null);
 
 let active = true;
@@ -68,7 +71,7 @@ const metadata = useQuery({
             props.resourceId,
             context.capture(),
             signal,
-            context.queryClient.getQueryData<FrontendRead<Metadata>>(queryKey),
+            context.queryClient.getQueryData<FrontendRead<EntityMetadataSnapshot>>(queryKey),
         ),
     refetchInterval: (query) =>
         props.active !== false && context.mayRead() && context.visible.value
@@ -84,7 +87,7 @@ watch(
         // Initial readable data may already be cached. Later confirmed authority
         // is adopted by an actual read success, rather than observer idle alone.
         if (!result?.etag || fetching || failure) return;
-        if (!draft.value) draft.value = new MetadataDraft<Values, Metadata>(result.data, result.etag, props.fieldPolicy);
+        if (!draft.value) draft.value = new MetadataDraft<EntityMetadataValues, EntityMetadataSnapshot>(result.data, result.etag, props.fieldPolicy);
         // Reads may start before PATCH commits and finish afterward. During a command
         // they may narrow visible grants, but cannot advance its value/token baseline.
         // The command's own post-confirmation read adopts authority explicitly below.
@@ -98,13 +101,13 @@ watch(
     },
     {immediate: true},
 );
-const stopMetadataReads = observeQueryReads<FrontendRead<Metadata>>(context.queryClient, () => key.value, receiveMetadataRead);
+const stopMetadataReads = observeQueryReads<FrontendRead<EntityMetadataSnapshot>>(context.queryClient, () => key.value, receiveMetadataRead);
 onBeforeUnmount(stopMetadataReads);
 
 /** Healthy background convergence can restore a confirmed editor as well. Cache
  * aliases/cancellation do not call this path, and in-flight commands still own
  * their separate causal post-confirmation read before any baseline is adopted. */
-function receiveMetadataRead(result: FrontendRead<Metadata>): void {
+function receiveMetadataRead(result: FrontendRead<EntityMetadataSnapshot>): void {
     if (!active || !result.etag) return;
     clearRecoveredError('state.loadFailed');
     if (pending.value || refreshing.value || !draft.value) return;
@@ -182,7 +185,7 @@ async function refresh(discard = false): Promise<void> {
 /** Every successful adoption shares the same feature-owned feedback policy, whether
  * reached by this editor, the dialog's Refresh, or healthy background convergence.
  * Only the warning about this confirmed write's failed read is cleared. */
-function acceptReadAuthority(result: FrontendRead<Metadata>): void {
+function acceptReadAuthority(result: FrontendRead<EntityMetadataSnapshot>): void {
     if (!draft.value || !result.etag) return;
     draft.value.accept(result.data, result.etag);
     discardAfterSettings = false;
@@ -196,7 +199,7 @@ async function readMetadata(): Promise<void> {
     if (!active || lostAuthority.value) return;
     const scope = context.capture();
     const resource = props.resourceId;
-    const result = await refetchFreshQuery<FrontendRead<Metadata>>(context.queryClient, key.value, refetchMetadata, mayRead);
+    const result = await refetchFreshQuery<FrontendRead<EntityMetadataSnapshot>>(context.queryClient, key.value, refetchMetadata, mayRead);
     if (!mayPresentResult(scope, resource) || !result.etag || !draft.value) return;
     clearRecoveredError('state.loadFailed');
     if (discardAfterSettings || draft.value.awaitingAuthority) {
@@ -239,7 +242,7 @@ function review(): void {
 
 /** Present each comparison snapshot without changing its draft or wire value.
  * False and zero are meaningful settings; only absent/empty scalars use the placeholder. */
-function comparisonValue(value: Values[string]): string {
+function comparisonValue(value: EntityMetadataValues[string]): string {
     // Keep empty presentation separate from feature-owned normalization: the
     // review must still distinguish a disabled setting from an absent value.
     if (value === null || value === undefined || value === '') return '—';
@@ -280,7 +283,7 @@ async function save(): Promise<void> {
     /** The response acknowledges submitted values, regardless of an older GET or
      * locale change. It never writes old grants/token into the query cache. A denial
      * or partial revocation still prevents that old response publishing controls. */
-    async function saveSubmittedMetadata(scope: FrontendRequestScope): Promise<FrontendRead<Metadata>> {
+    async function saveSubmittedMetadata(scope: FrontendRequestScope): Promise<FrontendRead<EntityMetadataSnapshot>> {
         const result = await props.save(resource, patch, token, scope);
         publishConfirmation = mayPublishSavedResult(scope, resource);
         if (mayPresentResult(scope, resource)) submittedDraft.confirm(result.data);

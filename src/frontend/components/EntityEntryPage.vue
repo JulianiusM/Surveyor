@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import type {EntityEntryPageRetireDeniedProjectionsEntryStatus, EntityEntryPageProps} from '../../types/FrontendEntityEntryTypes';
+import type {FrontendRequestScope} from '../../types/FrontendUiTypes';
 import {computed} from 'vue';
 import {useRoute} from 'vue-router';
-import type {EntityEntryPageProps} from '../../types/FrontendEntityEntryTypes';
-import type {FrontendRequestScope} from '../../types/FrontendUiTypes';
 import {useFrontend} from '../app/context';
 import {evictQueryFamilies} from '../app/queryCache';
 import {usePageEntry} from '../composables/pageEntry';
@@ -28,7 +28,7 @@ usePageTitle(() => admissionError.value ? context.messages.value.t('common.error
 /** Admission and feature data have separate observers. Retire the feature-selected
  * projections before exposing denial, even when the detail subtree has unmounted.
  * Inactive creation copies retire separately so a live draft retains its values. */
-async function retireDeniedProjections(entry: {readonly status: number}, scope: FrontendRequestScope): Promise<void> {
+async function retireDeniedProjections(entry: EntityEntryPageRetireDeniedProjectionsEntryStatus, scope: FrontendRequestScope): Promise<void> {
     const producingFamily = [...props.queryKey];
     const selection = props.deniedQueries(entry, scope);
     const retirements = [evictQueryFamilies(context.queryClient, selection.families)];

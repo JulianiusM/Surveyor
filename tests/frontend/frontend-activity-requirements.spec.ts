@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
@@ -7,7 +10,6 @@ import {defineComponent, type Component} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
-import type {components} from '../../src/types/api/v1';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import {activityKeys} from '../../src/frontend/app/queryKeys';
 import {ApiFailure} from '../../src/frontend/app/transport';
@@ -19,7 +21,7 @@ import * as requirementDraft from '../../src/frontend/features/activity/requirem
 const planId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
 const outsideId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', context: 'activity-requirement-context-123456', csrfToken: 'activity-requirement-csrf-123456', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility}, activeProfile: {id: profileId, name: 'Alex'},
     profiles: [{id: profileId, name: 'Alex'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
@@ -68,7 +70,7 @@ function linkedPlan(config: components['schemas']['ActivityRequirements']): comp
             duplicate: true, remove: true, roleCreationAdmission: true, rulesWorkspace: true},
     };
 }
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.useRealTimers();
@@ -82,7 +84,7 @@ function json(value: unknown, status = 200): Response {
 
 /** Exercise production query, draft, generated transport and command owners with
  * substituted HTTP delivery. Persistence belongs to integration and built E2E. */
-async function mounted(handler: (request: Request) => Promise<Response>, component: Component = ActivityRequirements,
+async function mounted(handler: TestValueCallback<Request, Promise<Response>>, component: Component = ActivityRequirements,
     readySelector = '#requirementForm') {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
     const context = createFrontendContext({session}, true, request);
@@ -142,7 +144,7 @@ describe('Activity requirements production frontend', () => {
 
     it('retires a pending page placeholder on eviction and accepts only its fresh replacement', async () => {
         const saved = configuration();
-        let complete!: (response: Response) => void;
+        let complete!: TestValueConsumer<Response>;
         const nextPage = new Promise<Response>(resolve => { complete = resolve; });
         const fresh = {...saved, stayRequirements: [{stayDays: 101, requiredShifts: 3}],
             paging: {readOnly: true, section: 'stays', page: 2, pages: 2, total: 105, pageSize: 100, maxDurationDays: 366}};

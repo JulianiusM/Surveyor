@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import type {TestSessionProof, FrontendAdminDraftMountSettingsProfileIdMask} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
@@ -10,12 +12,11 @@ import I18NextVue from 'i18next-vue';
 import PackingSettings from '../../src/frontend/features/packing/PackingSettings.vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import {packingKeys} from '../../src/frontend/app/queryKeys';
-import type {components} from '../../src/types/api/v1';
 
 const listId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
 const adminId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', deployment: {buildId: 'fixture', apiCompatibility},
     context: 'component-context-1234567890', csrfToken: 'component-csrf-1234567890', locale: 'en',
     activeProfile: {id: profileId, name: 'Owner'}, profiles: [{id: profileId, name: 'Owner'}],
@@ -42,7 +43,7 @@ async function mountSettings() {
         const captured = input as Request;
         if (captured.method === 'POST') {
             writes.push(captured.clone());
-            const body = await captured.json() as {profileId: string; mask: number};
+            const body = await captured.json() as FrontendAdminDraftMountSettingsProfileIdMask;
             settings = {...settings, access: {...settings.access!, admins: [{profileId: body.profileId,
                         name: 'Alex', isGuest: false, mask: body.mask, editToken: '"edit-adminRegranted"'}]}};
         }

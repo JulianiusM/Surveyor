@@ -1,19 +1,10 @@
 <script setup lang="ts">
+import type {AppNavigationDropdownProps} from '../../types/FrontendComponentTypes';
 import {nextTick, onBeforeUnmount, onMounted, ref} from 'vue';
 import {useDropdownPlacement} from '../composables/dropdownPlacement';
 import {useClientInitialization} from '../app/context';
 
-withDefaults(defineProps<{
-    label: string;
-    icon?: string;
-    alignEnd?: boolean;
-    navigation?: boolean;
-    // Menu markup follows the caller's presentation independently of whether
-    // this disclosure belongs to navigation, a card, or an ordinary filter form.
-    menuTag?: 'ul' | 'div';
-    triggerClass?: string;
-    triggerLabel?: string;
-}>(), {navigation: true});
+withDefaults(defineProps<AppNavigationDropdownProps>(), {navigation: true});
 const element = ref<HTMLDetailsElement | null>(null);
 const open = ref(false);
 const initialized = useClientInitialization();

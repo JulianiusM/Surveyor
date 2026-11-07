@@ -1,8 +1,8 @@
-import {describe, expect, it} from 'vitest';
+import type {TestHttpResponseDefinition} from '../../src/types/TestFrontendTypes';
 import type {NextFunction, Request, Response} from 'express';
+import {describe, expect, it} from 'vitest';
 // The imported native middleware uses the application's installed Request.flash
 // declaration; this erased import keeps its standalone test compilation complete.
-import type {} from 'express-flash';
 import {searchLimiter} from '../../src/backend/middleware/adminApiFactory';
 import {classifyApiError, handleApiProblem} from '../../src/backend/modules/api/problem';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
@@ -23,7 +23,7 @@ function request(ip: string, originalUrl: string): Request {
 /** Capture generated Problem output through the response object.
  * The limiter, its store, classifier, translator and validator remain production code. */
 function response() {
-    const result: {status?: number; type?: string; body?: unknown; headers: Record<string, string>} = {headers: {}};
+    const result: TestHttpResponseDefinition = {headers: {}};
     const res = {
         headersSent: false,
         status(code: number) { result.status = code; return this; },

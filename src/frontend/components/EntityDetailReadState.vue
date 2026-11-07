@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type {FrontendLoadingSkeleton} from '../../types/FrontendUiTypes';
+import type {EntityDetailReadStateProps} from '../../types/FrontendComponentTypes';
 import {useFrontend} from '../app/context';
 import LoadingSkeleton from './LoadingSkeleton.vue';
 import StatusNotice from './StatusNotice.vue';
@@ -7,16 +7,7 @@ import StatusNotice from './StatusNotice.vue';
 // Detail owners supply their admitted/read state and successful timestamp. This
 // composition presents the same denial, stale/cold warning and missing-data shape
 // without another query, receipt, retry timer, data store or authority decision.
-defineProps<{
-    denied: boolean;
-    error: Error | null;
-    hasData: boolean;
-    pending: boolean;
-    refreshing?: boolean;
-    lastUpdatedAt?: number;
-    retryAt?: number;
-    skeleton?: FrontendLoadingSkeleton;
-}>();
+defineProps<EntityDetailReadStateProps>();
 const {messages} = useFrontend();
 </script>
 

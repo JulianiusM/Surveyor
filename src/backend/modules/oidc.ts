@@ -16,7 +16,7 @@
 
 import type {Request} from 'express';
 import * as oidc from 'openid-client';
-import type {OidcLoginEvidence, ProviderLogoutEvidence, ProviderLogoutOutcome} from '../../types/IdentityTypes';
+import type {OidcLoginEvidence, ProviderLogoutEvidence, ProviderLogoutOutcome, ProviderLogoutPresentation} from '../../types/IdentityTypes';
 import {ExpectedError} from './lib/errors';
 import {persistSession} from './lib/session';
 import {rotateFrontendSessionContext} from './lib/frontendSession';
@@ -133,9 +133,9 @@ export async function logoutLocal(session: Request['session']): Promise<void> {
 }
 
 export function logout(session: Request['session']): Promise<string>;
-export function logout(session: Request['session'], presentation: 'outcome'): Promise<ProviderLogoutOutcome>;
+export function logout(session: Request['session'], presentation: ProviderLogoutPresentation): Promise<ProviderLogoutOutcome>;
 /** Persist local-first logout before provider discovery; only explicit outcome callers distinguish remote failure. */
-export async function logout(session: Request['session'], presentation?: 'outcome'): Promise<string | ProviderLogoutOutcome> {
+export async function logout(session: Request['session'], presentation?: ProviderLogoutPresentation): Promise<string | ProviderLogoutOutcome> {
     const id_token_hint = session.tokens?.id_token;
     const isOidc = !!session.tokens;
     // A local save failure is never converted into confirmed sign-out.

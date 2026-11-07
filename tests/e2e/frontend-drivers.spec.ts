@@ -1,7 +1,9 @@
+import type {TestValueFactory} from '../../src/types/TestTypes';
+import type {DriversTestView as DriversView} from '../../src/types/TestDomainTypes';
+import type {components} from '../../src/types/api/v1';
 import {expect, test, type APIRequestContext, type Locator, type Page, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import type {components} from '../../src/types/api/v1';
 import {createE2EDriversList, createE2ELogin} from '../factories/e2eCoreFactory';
 import {createResourceViaForm, loginForE2E, projectCreationPermissionDisclosure, readVisiblePresentation,
     withProfileWorkflowFixtureForE2E, dismissFrontendSuccessNotifications, expectUsableFrontendLayout} from '../keywords/e2eCoreKeywords';
@@ -12,8 +14,6 @@ import {captureDriversSettingsPresentation, createDriversSettingsFixture, exerci
     selectDriversSettingsSurface} from '../keywords/frontendDriversE2EKeywords';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {createTranslator} from '../../src/common/localization/translator';
-
-type DriversView = components['schemas']['DriversListView'];
 
 /** Create real records through the built versioned commands used by the application. */
 async function driversFixture(request: APIRequestContext) {
@@ -40,7 +40,7 @@ async function readDrivers(request: APIRequestContext, id: string): Promise<Driv
 /** Observe the generated command through the actual integrated application;
  * a visible update alone could hide a document submission or wrong endpoint. */
 async function command(page: Page, id: string, suffix: string, method: string,
-    act: () => Promise<unknown>, status = 200): Promise<void> {
+    act: TestValueFactory<Promise<unknown>>, status = 200): Promise<void> {
     const response = page.waitForResponse(result => result.request().method() === method
         && new URL(result.url()).pathname === `/api/v1/drivers-lists/${id}${suffix}`);
     await act();

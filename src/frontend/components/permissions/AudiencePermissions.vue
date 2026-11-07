@@ -1,18 +1,11 @@
 <script setup lang="ts">
+import type {AudiencePermissionsProps, AudiencePermissionsEmits} from '../../../types/FrontendEntityAccessTypes';
 import {ref} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useFrontend} from '../../app/context';
 import PermissionFields from './PermissionFields.vue';
-const props = defineProps<{
-    modelValue: components['schemas']['PermissionDefaults'];
-    permissions: components['schemas']['PermissionDefinition'][];
-    presets: components['schemas']['PermissionPreset'][];
-    prefix: string;
-    disabled?: boolean;
-    /** Only a local SSR draft owner may synchronize pre-hydration mask edits. */
-    hydrationDraft?: boolean;
-}>();
-const emit = defineEmits<{'update:modelValue': [value: components['schemas']['PermissionDefaults']]}>();
+
+const props = defineProps<AudiencePermissionsProps>();
+const emit = defineEmits<AudiencePermissionsEmits>();
 const {messages} = useFrontend();
 const audiences = ['participant', 'guest', 'authenticated', 'public'] as const;
 const audience = ref<(typeof audiences)[number]>('participant');

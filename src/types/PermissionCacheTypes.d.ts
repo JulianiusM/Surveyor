@@ -1,19 +1,18 @@
 import type {Settings} from './SettingsTypes';
+import type {PermissionPreparedRequest, PermissionPreparedResult} from './PermissionCompiledTypes';
+import type {PermissionReadBatchAdmission} from './PermissionSourceTypes';
+
+/** RAM-owned successful value and its fixed return-time lease. */
+export interface PermissionPolicyCacheEntry<Value> {
+    value: Value;
+    loadedAt: number;
+    bytes: number;
+}
 
 /** The settings owner supplies one immutable configuration snapshot per cache instance. */
 export type PermissionPolicyCacheSettings = Readonly<Pick<Settings, 'permissionPolicyCacheTtlMs'
-    | 'permissionPolicyCacheCleanupIntervalMs' | 'permissionPolicyCacheMaxEntries'
-    | 'permissionPolicyCacheMaxBytes' | 'permissionPolicyCacheMaxPendingLoads'>>;
-
-export interface PermissionPolicyCacheTimer {
-    unref?(): unknown;
-}
-
-/** A replaceable process timer keeps expiry tests deterministic without changing lookup semantics. */
-export interface PermissionPolicyCacheScheduler {
-    setInterval(callback: () => void, milliseconds: number): PermissionPolicyCacheTimer;
-    clearInterval(timer: PermissionPolicyCacheTimer): void;
-}
+    | 'permissionPolicyCacheMaxEntries' | 'permissionPolicyCacheMaxBytes'
+    | 'permissionPolicyCacheMaxPendingLoads' | 'permissionPolicyCacheEntryOverheadBytes'>>;
 
 /** The caller captures immutable inputs and complete values; the cache owns no permission parsing. */
 export interface PermissionPolicyCacheOptions<Input, Value> {
@@ -23,7 +22,6 @@ export interface PermissionPolicyCacheOptions<Input, Value> {
     readonly sizeOf: (value: Value) => number;
     readonly settings: PermissionPolicyCacheSettings;
     readonly now?: () => number;
-    readonly scheduler?: PermissionPolicyCacheScheduler;
 }
 
 export interface PermissionPolicyCacheStats {
@@ -35,7 +33,7 @@ export interface PermissionPolicyCacheStats {
     readonly evicted: number;
     readonly oversized: number;
     readonly failures: number;
-    readonly bypassed: number;
+    readonly refused: number;
     readonly accountingErrors: number;
     readonly uncacheable: number;
     readonly entries: number;
@@ -51,4 +49,45 @@ export interface PermissionPolicyCache<Input, Value> {
     purgeExpired(): number;
     stats(): PermissionPolicyCacheStats;
     close(): void;
+}
+
+/** Every permission read crosses this boundary; only an eligible ordinary result may enter RAM reuse. */
+export type PermissionCacheRead<Input, Value> = {
+    readonly mode: 'ordinary';
+    readonly cache: () => PermissionPolicyCache<Input, Value>;
+    readonly key: string;
+    readonly input: Input;
+} | {
+    readonly mode: 'fresh';
+    readonly load: () => Promise<Value>;
+};
+
+export type PermissionCacheLoadResolution<Value> = (value: Value | PromiseLike<Value>) => void;
+
+export type PermissionCacheLoadRejection = (reason: unknown) => void;
+
+/** Internal evaluator dispatch, independent of canonical storage and the result shapes of fresh consumers. */
+export interface PermissionPreparedRead {
+    readonly kind: 'prepared';
+    readonly request: PermissionPreparedRequest;
+    readonly inspection: boolean;
+}
+
+/** The evaluator owns a fresh loader's capture/snapshot; the cache boundary never interprets its result. */
+export interface PermissionFreshRead<Value> {
+    readonly kind: 'detailed' | 'query';
+    readonly load: () => Promise<Value>;
+}
+
+/** One captured ordinary miss; its cache promise is resolved only after the shared snapshot finishes. */
+export interface PermissionPreparedBatchEntry {
+    readonly request: PermissionPreparedRequest;
+    readonly resolve: (result: PermissionPreparedResult) => void;
+}
+
+/** The evaluator owns grouping; persistence owns capacity, deadlines and transaction lifetime. */
+export interface PermissionPreparedBatch {
+    readonly entries: PermissionPreparedBatchEntry[];
+    readonly admission: PermissionReadBatchAdmission;
+    closed: boolean;
 }

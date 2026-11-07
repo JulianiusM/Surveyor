@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
-import {afterEach, describe, expect, it, vi} from 'vitest';
-import {DOMWrapper} from '@vue/test-utils';
+import type {TestValueFactory, TestValueCallback, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
+import type {TestFrontendFinanceMode, TestFrontendFinanceLocaleDelivery, FrontendFinanceReadSnapshotSignal} from '../../src/types/TestInvoiceTypes';
 import type {components} from '../../src/types/api/v1';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
+import {DOMWrapper} from '@vue/test-utils';
 import FinanceSection from '../../src/frontend/features/finance/FinanceSection.vue';
 import FinanceSubmission from '../../src/frontend/features/finance/FinanceSubmission.vue';
 import FinanceCoverage from '../../src/frontend/features/finance/FinanceCoverage.vue';
@@ -13,6 +16,11 @@ import {ApiFailure} from '../../src/frontend/app/transport';
 import {eventKeys} from '../../src/frontend/app/queryKeys';
 import {createFrontendEventSession, frontendEventId as eventId} from '../factories/frontendEventFactory';
 import {flushFrontendPromises as flushPromises, frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
+
+beforeAll(() => prepareFrontendInputContracts([
+    'getEventFinance',
+    'retractEventInvoice',
+]));
 
 const poolId = '22222222-2222-4222-8222-222222222222';
 const pool: components['schemas']['FinancePool'] = {id: poolId, name: '<Saved pool>', description: 'Saved costs', status: 'OPEN',
@@ -29,7 +37,7 @@ const snapshot: components['schemas']['FinanceView'] = {audience: 'participant',
 const breakdown: components['schemas']['FinanceBreakdown'] = {components: [{key: 'shareAmount', label: 'Calculated balance', amount: '-4.00'}],
     calculation: {title: 'Your saved calculation', sections: [{key: 'own', title: '<Saved participant>', metrics: [{label: 'Attendance', value: '2'}]}]},
     notes: ['<Saved note>'], statusLabel: 'Refund due', needsRecalculation: true, settledShareNotice: null};
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.useRealTimers();
@@ -40,7 +48,7 @@ afterEach(async () => {
 
 /** Mount the real admitted Vue read/command owners. Only server delivery is
  * supplied; generated response decoding remains production behavior. */
-async function mountFinance(handler: (request: Request) => Promise<Response>, admin = false) {
+async function mountFinance(handler: TestValueCallback<Request, Promise<Response>>, admin = false) {
     const mounted = await mountFrontendEvent(FinanceSection, handler, {eventId, admin, enabled: true});
     cleanups.push(mounted.dispose);
     await vi.waitFor(() => expect(mounted.context.queryClient.isFetching()).toBe(0));
@@ -67,11 +75,11 @@ async function fillInvoice(wrapper: Awaited<ReturnType<typeof mountFrontendEvent
  * this test's delivery promise is held, without replacing Query or context logic. */
 function holdLocaleRead(context: Awaited<ReturnType<typeof mountFinance>>['context'], queryKey: readonly unknown[], value: unknown) {
     const received = {signal: null as AbortSignal | null};
-    let complete: ((result: unknown) => void) | undefined;
+    let complete: (TestValueConsumer<unknown>) | undefined;
     context.queryClient.setQueryData(queryKey, value);
 
     /** Consume Query's real signal while retaining the original cached value. */
-    function readSnapshot({signal}: {signal: AbortSignal}): Promise<unknown> {
+    function readSnapshot({signal}: FrontendFinanceReadSnapshotSignal): Promise<unknown> {
         received.signal = signal;
         // The caller releases delivery after checking which reads were aborted.
         return new Promise(function holdSnapshot(resolve) { complete = resolve; });
@@ -88,7 +96,7 @@ function holdLocaleRead(context: Awaited<ReturnType<typeof mountFinance>>['conte
 describe('P7 finance saved reads and participant invoices', () => {
     it('keeps the participant disclosure and exact invoice draft through one independent heading Refresh', async () => {
         let held = false;
-        let finish: (() => void) | undefined;
+        let finish: (TestVoidCallback) | undefined;
         const mounted = await mountFinance(async () => {
             if (!held) return json(snapshot);
             return new Promise<Response>(resolve => {finish = () => resolve(json(snapshot));});
@@ -370,8 +378,8 @@ describe('P7 finance saved reads and participant invoices', () => {
     });
 
     it('retains the live invoice draft after new-language delivery and releases it on a validated finance denial', async () => {
-        let mode: 'held' | 'saved' | 'denied' = 'held';
-        const delayed: Array<() => void> = [];
+        let mode: TestFrontendFinanceMode = 'held';
+        const delayed: Array<TestVoidCallback> = [];
         const localized = {...snapshot, pools: [{...pool, description: 'Localized saved costs'}]};
         const mounted = await mountFinance(async req => {
             if (new URL(req.url).pathname === '/api/v1/locale') return json({...createFrontendEventSession(), locale: 'de'});
@@ -408,8 +416,8 @@ describe('P7 finance saved reads and participant invoices', () => {
     });
 
     it('keeps the exact invoice File and lexical draft through delayed and failed locale reads, prolonged outage and explicit cache retirement', async () => {
-        let localeDelivery: 'held' | 'unavailable' = 'held';
-        const delayed: Array<() => void> = [];
+        let localeDelivery: TestFrontendFinanceLocaleDelivery = 'held';
+        const delayed: Array<TestVoidCallback> = [];
         const unavailable = () => new Response(JSON.stringify({type: 'about:blank', title: 'Unavailable', status: 503,
             detail: 'Temporarily unavailable', requestId: 'locale-read-failure'}), {status: 503,
             headers: {'Content-Type': 'application/problem+json', 'Retry-After': '600', 'X-Surveyor-Context': createFrontendEventSession().context}});
@@ -615,7 +623,7 @@ describe('P7 finance saved reads and participant invoices', () => {
 
     it.each(['section', 'ledger'] as const)('keeps only %s Refresh pending through its selected breakdown read and rejects overlap', async source => {
         let holdBreakdown = false;
-        let finishBreakdown: (() => void) | undefined;
+        let finishBreakdown: (TestVoidCallback) | undefined;
         let sectionReads = 0;
         const {wrapper} = await mountFinance(async request => {
             if (new URL(request.url).pathname.includes('/shares/')) {
@@ -868,7 +876,7 @@ describe('P7 finance saved reads and participant invoices', () => {
         const mounted = await mountFrontendEvent(FinanceSubmission, async () => json(snapshot), {eventId, pools: [pool], active: true, refresh});
         cleanups.push(mounted.dispose);
         const upload = vi.spyOn(mounted.context.api, 'uploadJson');
-        let reject: ((reason: unknown) => void) | undefined;
+        let reject: (TestValueConsumer<unknown>) | undefined;
         upload.mockImplementation(async (_operation, _path, _form, _validate, _scope, progress) => {
             progress(5, 10);
             return new Promise((_resolve, rejectPromise) => {reject = rejectPromise;});
@@ -890,7 +898,7 @@ describe('P7 finance saved reads and participant invoices', () => {
 
     it('locks unknown submission until history inspection and explicit review, without replay', async () => {
         let holdRefresh = false;
-        let finishRefresh: (() => void) | undefined;
+        let finishRefresh: (TestVoidCallback) | undefined;
         const refresh = vi.fn(async () => {
             if (holdRefresh) await new Promise<void>(resolve => {finishRefresh = resolve;});
         });

@@ -1,3 +1,4 @@
+import type {TestOptionalValueCallback} from '../../src/types/TestTypes';
 import {Request} from 'express';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import * as activityController from '../../src/backend/controller/activityController';
@@ -100,7 +101,7 @@ describe('remaining high-value controller workflows', () => {
 
     it('logs a guest into a persisted controller session', async () => {
         const guest = await userService.createGuest('Controller Guest', 'controller-guest@example.com');
-        const session = {save: (done: (error?: Error) => void) => done()} as Request['session'];
+        const session = {save: (done: TestOptionalValueCallback<Error, void>) => done()} as Request['session'];
 
         await userController.loginGuest(guest.id, guest.token, session);
 

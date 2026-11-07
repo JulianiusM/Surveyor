@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, reactive, ref, shallowRef, watch} from 'vue';
+import type {
+    ActivityRecommendationEditorProps,
+    ActivityRecommendationEditorEmits,
+    ActivityManualRecommendation
+} from '../../../types/FrontendActivityRecommendationTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendPlainMessageKey} from '../../../types/FrontendUiTypes';
-import type {ActivityManualRecommendation, ActivityRecommendationDraftRow, ActivityRecommendationRow} from '../../../types/FrontendActivityRecommendationTypes';
+import {computed, onBeforeUnmount, reactive, ref, shallowRef, watch} from 'vue';
 import {useFrontend} from '../../app/context';
 import {useDraftProtection} from '../../composables/command';
 import ActionButton from '../../components/ActionButton.vue';
@@ -14,10 +18,8 @@ import {manualRecommendationRows, RecommendationDraftError, rolelessRecommendati
 
 // A manual dialog retains its own selections. Preview never persists either leg;
 // the containing review receives both rows together only after explicit staging.
-const props = defineProps<{slotId: string; workspace: components['schemas']['ActivityRecommendations'];
-    view: components['schemas']['ActivityView']; rows: ActivityRecommendationDraftRow[]; disabled: boolean;
-    preview(rows: ActivityRecommendationRow[]): Promise<components['schemas']['ActivityWarning'][]>}>();
-const emit = defineEmits<{close: []; stage: [rows: ActivityRecommendationRow[]]}>();
+const props = defineProps<ActivityRecommendationEditorProps>();
+const emit = defineEmits<ActivityRecommendationEditorEmits>();
 const context = useFrontend();
 const {messages} = context;
 const form = reactive<ActivityManualRecommendation>({targetSlotId: props.slotId, operation: 'ASSIGN', profileId: '', sourceItemId: '', swapProfileId: ''});

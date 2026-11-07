@@ -1,3 +1,4 @@
+import type {ActivityNativeCalendarCalendarComparisonsZoneStartDate} from '../../src/types/TestDomainTypes';
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {describe, expect, it} from 'vitest';
@@ -37,9 +38,7 @@ function calendarComparisons() {
     });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(result.stderr || 'Calendar comparison process failed.');
-    return JSON.parse(result.stdout) as Array<{zone: string; startDate: string; endDate: string; offset: number;
-        projection: Array<{start: string; days: string[]}>;
-        creation: string[][]; activityDate: string; activityDay: string; eventFull: string; eventDate: string; timestamp: string}>;
+    return JSON.parse(result.stdout) as Array<ActivityNativeCalendarCalendarComparisonsZoneStartDate>;
 }
 
 describe('civil calendar and timestamp presentation', () => {

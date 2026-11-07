@@ -1,13 +1,12 @@
 import {createHmac, randomBytes} from 'node:crypto';
 import rateLimit, {ipKeyGenerator, MemoryStore} from 'express-rate-limit';
 import type {Request, Response} from 'express';
-import type {AugmentedRequest, RateLimitRequestHandler} from 'express-rate-limit';
+import type {AugmentedRequest} from 'express-rate-limit';
 import type {IdentityAdmission, IdentityAdmissionLimits, IdentityLoginAdmission} from '../../types/IdentityAdmissionTypes';
 import {ApiProblem} from '../modules/api/problem';
 import settings from '../modules/settings';
+import type {AdmissionRule, FailureReservation} from '../../types/IdentityAdmissionTypes';
 
-type AdmissionRule = {store: MemoryStore; handler: RateLimitRequestHandler; keys: WeakMap<Request, string>};
-type FailureReservation = {release(): Promise<void>};
 let sharedAdmission: IdentityAdmission | undefined;
 
 /** Settings are initialized before the first request, rather than captured by router imports. */

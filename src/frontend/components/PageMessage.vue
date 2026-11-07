@@ -1,29 +1,13 @@
 <script setup lang="ts">
+import type {PageMessageProps, PageMessageEmits} from '../../types/FrontendFeedbackTypes';
 import {computed, ref, watch} from 'vue';
 import {RouterLink, useRoute} from 'vue-router';
 import {useFrontend} from '../app/context';
 import {frontendDocumentUrl} from '../../common/lib/frontendIdentity';
-import type {FrontendNoticeAction} from '../../types/FrontendFeedbackTypes';
 import StatusNotice from './StatusNotice.vue';
 
-const props = withDefaults(defineProps<{
-    kind: 'info' | 'success' | 'warning' | 'error';
-    message: string;
-    // Some message severities supply a heading without an alert body.
-    // The admitted presenter selects that shape without changing notice lifetimes.
-    displayMessage?: boolean;
-    transient?: boolean;
-    renewal?: unknown;
-    // Recoverable admission reads can keep this Error/Home layout while
-    // the same notice owns their safe diagnostic and server retry deadline.
-    retryAt?: number;
-    readError?: Error | null;
-    action?: FrontendNoticeAction;
-    // Common document messages return Home to the landing page. Existing feature
-    // outcomes retain their established Overview destination unless explicitly supplied.
-    homeUrl?: string;
-}>(), {transient: true, displayMessage: true, homeUrl: '/'});
-const emit = defineEmits<{action: [source: MouseEvent]}>();
+const props = withDefaults(defineProps<PageMessageProps>(), {transient: true, displayMessage: true, homeUrl: '/'});
+const emit = defineEmits<PageMessageEmits>();
 const {messages} = useFrontend();
 const route = useRoute();
 const documentUrl = computed(() => frontendDocumentUrl(route.fullPath));

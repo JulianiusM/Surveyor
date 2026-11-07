@@ -1,5 +1,6 @@
-import type {Ref} from 'vue';
-import type {FrontendActionState, FrontendPlainMessageKey} from './FrontendUiTypes';
+import type {FrontendPlainMessageKey, FrontendActionState} from './FrontendUiTypes';
+import type {Ref, VNode} from 'vue';
+import type {RichMessageKey, MessageParameters, MessageKey, MessageNodes} from './LocalizationTypes';
 
 /** Feature-owned field identity for safe generated-input feedback. Draft values
  * and parser text are deliberately absent; collection positions identify controls. */
@@ -80,3 +81,109 @@ export interface CommandFeedbackProps {
     action?: FrontendNoticeAction;
     creationReview?: FrontendCreationReviewPresentation;
 }
+
+export type FrontendNoticeLifetime = {element: HTMLElement; renewal: unknown; timer?: ReturnType<typeof setTimeout>};
+
+/** Callers project safe fields and read receipts; feedback owns only their presentation contract. */
+
+export type FrontendInputFieldProjector = (path: string, error: import('ajv').ErrorObject) => FrontendInputField | FrontendPlainMessageKey | undefined;
+
+export type FrontendReadErrorGetter = () => Error | null;
+
+export type FrontendFeedbackKind = FrontendCommandPresentation['feedbackKind']['value'];
+
+export type FrontendFeedbackLifetime = 'transient' | 'durable';
+
+export type FrontendReadNoticeKey = Extract<FrontendPlainMessageKey, 'state.stale' | 'state.savedRefreshFailed'>;
+
+export type FrontendNoticeTimeKey = Extract<import('./LocalizationTypes').MessageKey, 'state.lastSuccessfulRefresh' | 'state.retryAvailableAt'>;
+
+export interface FrontendCommandNotice {
+    key: FrontendPlainMessageKey;
+    kind: 'success' | 'warning';
+    transient: boolean;
+    readError?: Error;
+}
+
+export type CommandFeedbackEmits = {
+    action: [
+        source: MouseEvent
+    ];
+    reviewCreation: [
+        source: MouseEvent
+    ];
+};
+
+export type PageMessageProps = {
+    kind: 'info' | 'success' | 'warning' | 'error';
+    message: string;
+    // Some message severities supply a heading without an alert body.
+    // The admitted presenter selects that shape without changing notice lifetimes.
+    displayMessage?: boolean;
+    transient?: boolean;
+    renewal?: unknown;
+    // Recoverable admission reads can keep this Error/Home layout while
+    // the same notice owns their safe diagnostic and server retry deadline.
+    retryAt?: number;
+    readError?: Error | null;
+    action?: FrontendNoticeAction;
+    // Common document messages return Home to the landing page. Existing feature
+    // outcomes retain their established Overview destination unless explicitly supplied.
+    homeUrl?: string;
+};
+
+export type PageMessageEmits = {
+    action: [
+        source: MouseEvent
+    ];
+};
+
+export type RichMessageProps<TKey extends RichMessageKey> = {
+    message: TKey;
+    parameters: MessageParameters[TKey];
+};
+
+export type StatusNoticeProps = {
+    kind?: 'info' | 'warning' | 'danger' | 'success' | 'secondary';
+    noMargin?: boolean;
+    marginBottom?: 0 | 3 | 4;
+    transient?: boolean;
+    // The shell's own initial receipts already occupy its shared host on SSR.
+    // Descendant commands use notification to reach their nearest injected host.
+    placement?: 'content' | 'notification' | 'hosted';
+    disabled?: boolean;
+    renewal?: unknown;
+    notice?: MessageKey | null;
+    // Only a retained, readable projection supplies this successful-read receipt.
+    // Pending/failed reads and command confirmation never manufacture freshness.
+    lastUpdatedAt?: number;
+    // The read owner passes its existing server deadline only while retry is closed.
+    // This notice presents that decision without starting another timer or request.
+    retryAt?: number;
+    // A current read can add its validated issue to the generic stale/cold warning.
+    // The transport remains the trust boundary; arbitrary exception text is hidden.
+    readError?: Error | null;
+    // Existing plain notices may deliberately omit a live-region role. Undefined
+    // keeps the shared feedback default; null preserves that caller's semantics.
+    role?: 'alert' | 'status' | null;
+    // The caller retains dispatch, admission and cooldown. Only the repeated
+    // in-notice action layout belongs here, before the read diagnostics below.
+    action?: FrontendNoticeAction;
+};
+
+export type StatusNoticeEmits = {
+    dismiss: [
+    ];
+    action: [
+        source: MouseEvent
+    ];
+};
+
+export type StatusNoticeReadTimeDatetimeLabel = {
+    datetime: string;
+    label: string;
+};
+
+export type RichMessageSlots<TKey extends RichMessageKey> = {
+    [TNode in MessageNodes[TKey]]: () => VNode[];
+};

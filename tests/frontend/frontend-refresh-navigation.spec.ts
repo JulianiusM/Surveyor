@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/TestTypes';
+import type {TestFrontendRefreshNavigationRepresentation, TestFrontendRefreshNavigationPhase, TestFrontendRefreshNavigationKind, TestFrontendRefreshNavigationStage, FrontendRefreshNavigationWritesPathMethod, FrontendRefreshNavigationAuthorityItemsSelected, FrontendRefreshNavigationOptions as Options} from '../../src/types/TestFrontendTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendEventPickerSource} from '../../src/types/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {computed, defineComponent, nextTick, reactive, type Component} from 'vue';
@@ -22,13 +28,27 @@ import OverviewCard from '../../src/frontend/components/EntityCard.vue';
 import AppNavigationDropdown from '../../src/frontend/components/AppNavigationDropdown.vue';
 import ActionButton from '../../src/frontend/components/ActionButton.vue';
 import App from '../../src/frontend/app/App.vue';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendEventPickerSource} from '../../src/types/FrontendUiTypes';
+
+beforeAll(() => prepareFrontendInputContracts([
+    'getOverview',
+    'setActivityAutomaticArchival',
+    'restoreActivityPlan',
+    'getEventHeader',
+    'getPackingHeader',
+    'getDriversHeader',
+    'getSurveyHeader',
+    'getActivityHeader',
+    'archiveDriversList',
+    'restoreDriversList',
+    'archiveSurvey',
+    'restoreSurvey',
+    'setOverviewVisibility',
+]));
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const eventId = '22222222-2222-4222-8222-222222222222';
 const otherId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', context: 'refresh-context-1234567890', csrfToken: 'refresh-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility},
     activeProfile: {id: profileId, name: 'Owner'}, profiles: [{id: profileId, name: 'Owner'}],
@@ -51,7 +71,7 @@ const packing: components['schemas']['PackingListView'] = {
         reorder: false, manageSettings: false},
     counters: {participants: 0, open: 0, empty: 0}, items: [],
 };
-const cleanups: Array<() => void | Promise<void>> = [];
+const cleanups: Array<TestValueFactory<void | Promise<void>>> = [];
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.useRealTimers();
@@ -66,7 +86,7 @@ function json(value: unknown, status = 200): Response {
 }
 
 function deferred<T>() {
-    let resolve!: (value: T) => void;
+    let resolve!: TestValueConsumer<T>;
     const promise = new Promise<T>(finish => { resolve = finish; });
     return {promise, resolve};
 }
@@ -88,7 +108,7 @@ function region(request: Request): components['schemas']['OverviewRegion'] {
 
 /** Exercise the real transport envelope boundary rather than manufacturing a query
  * error. A safe future response can establish denial without granting a known code. */
-function readFailure(status: number, representation: 'html' | 'malformed' | 'mismatched' | 'future'): Response {
+function readFailure(status: number, representation: TestFrontendRefreshNavigationRepresentation): Response {
     const headers = {'Content-Type': representation === 'html' ? 'text/html' : 'application/json',
         'X-Surveyor-Context': session.context};
     if (representation === 'html') return new Response('<html><body>Temporary proxy failure</body></html>', {status, headers});
@@ -118,8 +138,8 @@ function filterChoices(element: ParentNode) {
 /** Replace the external HTTP/discovery boundary only. Router, query cancellation, command
  * lifecycle and rendered controls remain their production implementations. */
 async function mounted(component: Component, props: Record<string, unknown>,
-    handler: (request: Request) => Promise<Response> = async request => json(region(request)),
-    path = '/users/dashboard', previous = '/before', shell?: Component, prepare?: (context: ReturnType<typeof createFrontendContext>) => void) {
+    handler: TestValueCallback<Request, Promise<Response>> = async request => json(region(request)),
+    path = '/users/dashboard', previous = '/before', shell?: Component, prepare?: TestValueConsumer<ReturnType<typeof createFrontendContext>>) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
     const context = createFrontendContext({session}, true, request);
     context.hydrated.value = true;
@@ -139,12 +159,12 @@ async function mounted(component: Component, props: Record<string, unknown>,
             provide: {[frontendContextKey as symbol]: context},
             stubs: {AppDialog: defineComponent({template: '<section><slot /><slot name="footer" /></section>'})},
         }});
-    await flushPromises();
     cleanups.push(async () => {
         root.unmount();
         await context.queryClient.cancelQueries();
         context.start()();
     });
+    await flushPromises();
     async function update(values: Record<string, unknown>): Promise<void> {
         Object.assign(componentProps, values);
         await nextTick();
@@ -315,7 +335,7 @@ describe('Overview independent schedule controls', () => {
             automation: {paused: true, canManage: true},
             capabilities: {...card.capabilities, restore: true}};
         const root = candidate.type === 'event' ? 'events' : 'activity-plans';
-        const writes: {path: string; method: string; body: unknown}[] = [];
+        const writes: FrontendRefreshNavigationWritesPathMethod[] = [];
 
         /** Only HTTP supplies saved state. The generated feature API, shared
          * command and actual region refresh must publish the next visible action. */
@@ -729,7 +749,7 @@ describe('visible resource recovery', () => {
         expect(retry.attributes('disabled')).toBeUndefined();
         // Retain the real parent handler supplied to the reusable control. DOM
         // removal alone cannot establish that this delayed callback is retired.
-        const delayed = retry.vm.$attrs.onClick as () => Promise<void>;
+        const delayed = retry.vm.$attrs.onClick as TestValueFactory<Promise<void>>;
         const reads = request.mock.calls.length;
         root.unmount();
         await delayed();
@@ -1244,9 +1264,8 @@ describe('visible resource recovery', () => {
     });
 
     it.each(['next', 'previous', 'retry'] as const)('marks only the initiating picker %s action pending on a retained middle page', async action => {
-        type Options = Awaited<ReturnType<FrontendEventPickerSource['search']>>;
         const held = deferred<Options>();
-        let phase: 'ready' | 'reject' | 'held' = 'ready';
+        let phase: TestFrontendRefreshNavigationPhase = 'ready';
         let heldCursor: string | undefined;
         function pageOptions(cursor?: string): Options {
             const page = Number(cursor?.replace('page-', '') ?? 1);
@@ -1259,7 +1278,7 @@ describe('visible resource recovery', () => {
         });
         const {wrapper, context} = await mounted(EventPicker,
             {prefix: 'pending-picker', inline: true, modelValue: null, source: pickerSource(search)});
-        function pagingButton(kind: 'next' | 'previous' | 'retry') {
+        function pagingButton(kind: TestFrontendRefreshNavigationKind) {
             const label = context.messages.value.t(kind === 'retry' ? 'common.retry'
                 : kind === 'next' ? 'eventPicker.nextPage' : 'eventPicker.previousPage');
             return wrapper.findAll('button').find(button => button.text() === label)!;
@@ -1372,7 +1391,7 @@ describe('visible resource recovery', () => {
     });
 
     it('renders event filters before discovery finishes and replaces only its loading rows', async () => {
-        const authority = deferred<{items: typeof event[]; selected: typeof event; nextCursor: null}>();
+        const authority = deferred<FrontendRefreshNavigationAuthorityItemsSelected>();
         const search = vi.fn(() => authority.promise);
         const {wrapper} = await mounted(EventPicker,
             {prefix: 'loading-events', inline: true, modelValue: eventId, source: pickerSource(search)});
@@ -1549,7 +1568,7 @@ describe('native overview search and history', () => {
 
     it.each([401, 403, 404])('retires protected cards after a validated safe future denial and presents the next recovery deadline (%s)', async status => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
-        let stage: 'healthy' | 'denied' | 'limited' | 'recovering' = 'healthy';
+        let stage: TestFrontendRefreshNavigationStage = 'healthy';
         const recovery = deferred<Response>();
         let recoveryRequest!: Request;
         const limitedStatus = status === 401 ? 429 : 503;
@@ -2618,7 +2637,7 @@ describe('mixed-family Overview integration', () => {
         vi.stubGlobal('confirm', vi.fn(() => true));
         const cards = mixedCards().map(item => ({...item, headerUrl: null, headerVersion: null}));
         const selected = cards.find(item => item.type === family.type)!;
-        const writes: {path: string; method: string; body: unknown}[] = [];
+        const writes: FrontendRefreshNavigationWritesPathMethod[] = [];
 
         /** Saved fixture state changes only after a matching HTTP command. The
          * following production refresh decides which controls/cards remain. */

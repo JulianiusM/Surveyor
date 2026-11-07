@@ -1,7 +1,8 @@
-import {expect, test} from '@playwright/test';
+import type {TestHeaderResourceType, FrontendEntityHeaderCompareHeaderResourcePathTitle} from '../../src/types/TestFrontendTypes';
 import type {APIRequestContext, Locator, Page, Request, TestInfo} from '@playwright/test';
-import {readFileSync} from 'node:fs';
 import type {components} from '../../src/types/api/v1';
+import {expect, test} from '@playwright/test';
+import {readFileSync} from 'node:fs';
 import {createE2EPackingList} from '../factories/e2eCoreFactory';
 import {createResourceViaForm, expectEmbeddedFrontendRefresh, expectUsableFrontendLayout} from '../keywords/e2eCoreKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
@@ -41,8 +42,8 @@ async function measureHeader(surface: Locator) {
 /** Inspect each canonical header with its persisted title, exact parent target,
  * built image and shared controls. Recorded native originals remain separate
  * visual-review evidence after the live comparator is retired. */
-async function compareHeader(page: Page, info: TestInfo, resource: {path: string; title: string}, name: string,
-    parent?: {path: string; title: string}): Promise<void> {
+async function compareHeader(page: Page, info: TestInfo, resource: FrontendEntityHeaderCompareHeaderResourcePathTitle, name: string,
+    parent?: FrontendEntityHeaderCompareHeaderResourcePathTitle): Promise<void> {
     await page.goto(resource.path + '?locale=en', {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     const surface = page.locator('.card-header').filter({has: page.locator('h1')}).first();
@@ -78,7 +79,7 @@ async function compareHeader(page: Page, info: TestInfo, resource: {path: string
 }
 
 /** Existing upload admission/token owners prepare a real image for both readers. */
-async function uploadHeader(request: APIRequestContext, type: 'event' | 'packing', id: string): Promise<void> {
+async function uploadHeader(request: APIRequestContext, type: TestHeaderResourceType, id: string): Promise<void> {
     const root = `/api/v1/${type === 'event' ? 'events' : 'packing-lists'}/${id}`;
     const proof = await frontendEventHeaders(request);
     const settings = await request.get(root + '/settings', {headers: proof});
@@ -110,7 +111,7 @@ async function expectReachable(control: Locator, page: Page): Promise<void> {
 /** Exercise the common header/settings keyboard owner through each real feature.
  * German labels have no English wording comparator; both locales must retain
  * the same visible capabilities and usable responsive interaction contracts. */
-async function inspectGermanSettings(page: Page, info: TestInfo, path: string, kind: 'event' | 'packing'): Promise<void> {
+async function inspectGermanSettings(page: Page, info: TestInfo, path: string, kind: TestHeaderResourceType): Promise<void> {
     await page.goto(`${path}?locale=de`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     await expect(page.locator('html')).toHaveAttribute('lang', 'de');

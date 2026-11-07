@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import type {AppAccordionButtonProps, AppAccordionButtonEmits} from '../../types/FrontendComponentTypes';
 import {useActionState} from '../app/context';
 
 // Features own disclosure state, panel DOM and readable contents. This button
 // shares only accordion presentation and initialized activation admission.
-const props = withDefaults(defineProps<{expanded: boolean; controls?: string; disabled?: boolean}>(), {disabled: false});
-const emit = defineEmits<{click: [source: MouseEvent]}>();
+const props = withDefaults(defineProps<AppAccordionButtonProps>(), {disabled: false});
+const emit = defineEmits<AppAccordionButtonEmits>();
 const action = useActionState({blocked: () => props.disabled});
 
 /** Guard deliberate and programmatic activation without changing feature state.

@@ -3,10 +3,10 @@ import {fieldAttributes as guestFields} from '../../../../.generated/api/v1/brow
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute, useRouter, RouterLink} from 'vue-router';
 import type {components} from '../../../types/api/v1';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import type {FrontendRequestScope, FrontendValueGetter} from '../../../types/FrontendUiTypes';
+import type {FrontendGuestEntryProps} from '../../../types/FrontendGuestEntryTypes';
 import {useQuery} from '@tanstack/vue-query';
 import {useActionState, useFrontend} from '../../app/context';
-import type {FrontendGuestEntryProps} from '../../../types/FrontendGuestEntryTypes';
 import {useCommand} from '../../composables/command';
 import {useReadRetry, useReadRetryAt} from '../../composables/feedback';
 import {useQueryAdmission} from '../../app/queryCache';
@@ -107,7 +107,7 @@ async function retryGuestTitle(): Promise<void> {
 
 /** The shared recovery owner protects the full read. Its actor/document/mount predicate
  * prevents a retired guest form from restarting a query after a held bootstrap completes. */
-async function readGuestAuthority(_scope: FrontendRequestScope, isCurrent: () => boolean): Promise<void> {
+async function readGuestAuthority(_scope: FrontendRequestScope, isCurrent: FrontendValueGetter<boolean>): Promise<void> {
     await context.refreshSession();
     if (isCurrent()) await entry.refetch({throwOnError: true});
     // An unchanged session and title cannot identify the lost registration's outcome.

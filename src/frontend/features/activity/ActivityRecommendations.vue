@@ -1,10 +1,22 @@
 <script setup lang="ts">
+import type {
+    ActivityRecommendationsProps,
+    ActivityRecommendationsEmits,
+    ActivityRecommendationsJobIntervalQueryState,
+    ActivityRecommendationWorkspace as Workspace,
+    ActivityRecommendationPreview as Preview,
+    ActivityRecommendationJob as Job,
+    ActivityRecommendationDraftRow,
+    ActivityRecommendationPairChoice,
+    ActivityRecommendationReviewAction,
+    ActivityRecommendationRow,
+    ActivityRecommendationPendingAction,
+    ActivityRecommendationStatus
+} from '../../../types/FrontendActivityRecommendationTypes';
+import type {components} from '../../../types/api/v1';
+import type {FrontendQueryRefreshInterval, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {useQuery, type QueryFunctionContext} from '@tanstack/vue-query';
-import type {components} from '../../../types/api/v1';
-import type {ActivityRecommendationDraftRow, ActivityRecommendationPairChoice, ActivityRecommendationReviewAction,
-    ActivityRecommendationRow} from '../../../types/FrontendActivityRecommendationTypes';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {useActionState, useFrontend} from '../../app/context';
 import {activityKeys} from '../../app/queryKeys';
 import {refetchFreshQuery, useQueryAdmission} from '../../app/queryCache';
@@ -24,17 +36,12 @@ import {pairRecommendationRows, reconcileRecommendationRows, recommendationIdent
 import {activityParticipantName} from './presentation';
 import {useActivityApi} from './api';
 
-type Workspace = components['schemas']['ActivityRecommendations'];
-type Preview = components['schemas']['ActivityRecommendationPreview'];
-type Job = components['schemas']['ActivityRecommendationJob'];
-
 // Server snapshots live in Query; the local review owns independent values and
 // its saved baseline. Maintenance is a single-attempt entry command, never a
 // query function or background refetch. Explicit generation completion retains
 // its entry trigger; automatic job completion reads only a pure snapshot.
-const props = defineProps<{planId: string; view: components['schemas']['ActivityView'];
-    assignmentMode?: components['schemas']['ActivityView']['assignmentMode']; disabled?: boolean}>();
-const emit = defineEmits<{changed: []; denied: []}>();
+const props = defineProps<ActivityRecommendationsProps>();
+const emit = defineEmits<ActivityRecommendationsEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useActivityApi(context);
@@ -48,7 +55,7 @@ const previewFailed = ref(false);
 const previewing = ref(false);
 // Only the deliberate initiating action owns transient button focus. Its handler
 // spans preview/command handoffs; background entry/job maintenance has no claim.
-const pendingControl = ref<'reload' | 'generate' | 'save' | null>(null);
+const pendingControl = ref<ActivityRecommendationPendingAction | null>(null);
 const frozen = shallowRef<components['schemas']['ActivityRecommendationApplication'] | null>(null);
 const confirmation = ref(false);
 const manualSlot = ref<string | null>(null);
@@ -252,7 +259,7 @@ function observeJob(value: Job, restart = false): void {
 }
 function isRunning(value: Job): boolean { return value.status === 'QUEUED' || value.status === 'RUNNING'; }
 /** Observe a live job at the cadence within its finite observation window. */
-function jobInterval(query: {state: {data?: Job; error: Error | null}}): number | false {
+function jobInterval(query: ActivityRecommendationsJobIntervalQueryState): FrontendQueryRefreshInterval {
     // Use bounded ten-minute observation while honoring admission,
     // background visibility and any server read cooldown in shared transport.
     if (!jobId.value || !active || !context.mayRead() || !context.visible.value || query.state.error || jobTimedOut.value) return false;
@@ -342,7 +349,7 @@ async function updateWarnings(): Promise<void> {
 }
 /** A swap's paired status changes together; ambiguous saved rows first need
  * explicit counterpart selection without changing either local review value. */
-function changeStatus(row: ActivityRecommendationDraftRow, status: 'PENDING' | 'APPROVED' | 'REJECTED'): void {
+function changeStatus(row: ActivityRecommendationDraftRow, status: ActivityRecommendationStatus): void {
     requestReviewAction(row, {kind: 'status', status});
 }
 /** Removing a manual intent cancels its reciprocal leg without a server write. */

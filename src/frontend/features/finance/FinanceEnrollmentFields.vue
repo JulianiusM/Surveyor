@@ -2,26 +2,10 @@
 // Matching creation and assignment forms share these three checkboxes.
 // Parents retain drafts, normalization and save authority; this presentation
 // owner emits one changed value and keeps the supplied IDs, names and wording.
-defineProps<{
-    assignAll: boolean;
-    isDefault: boolean;
-    subtractPersonalInvoices: boolean;
-    allId: string;
-    defaultId: string;
-    subtractId: string;
-    allName: string;
-    defaultName: string;
-    subtractName: string;
-    allLabel: string;
-    defaultLabel: string;
-    subtractLabel: string;
-    subtractClass?: string;
-}>();
-const emit = defineEmits<{
-    'update:assignAll': [value: boolean];
-    'update:isDefault': [value: boolean];
-    'update:subtractPersonalInvoices': [value: boolean];
-}>();
+import type {FinanceEnrollmentFieldsProps, FinanceEnrollmentFieldsEmits} from '../../../types/FrontendFinanceReviewTypes';
+
+defineProps<FinanceEnrollmentFieldsProps>();
+const emit = defineEmits<FinanceEnrollmentFieldsEmits>();
 
 function checked(event: Event): boolean { return (event.target as HTMLInputElement).checked; }
 </script>

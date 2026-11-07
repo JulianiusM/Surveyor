@@ -2,14 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import type {Response} from 'express';
-import type {FrontendBootstrap, FrontendRenderResult, FrontendPreparedDocument} from '../../types/FrontendTypes';
+import type {FrontendBootstrap, FrontendPreparedDocument} from '../../types/FrontendTypes';
 import {createTranslator, localeManifest} from '../../common/localization/translator';
 import {frontendDevelopmentAssets, frontendDevelopmentServer} from './frontendDevelopment';
 import settings from './settings';
 import {escapeHtml} from './lib/util';
-
-interface AssetChunk {file: string; name?: string; isDynamicEntry?: boolean; css?: string[]; imports?: string[]}
-interface FrontendRenderer {render(url: string, bootstrap: FrontendBootstrap): Promise<FrontendRenderResult>}
+import type {FrontendManifestEntry, FrontendRenderer, FrontendDocumentAssets} from '../../types/FrontendServerTypes';
 
 const distribution = fs.existsSync(path.join(__dirname, '../../frontend-server/entry-server.mjs'))
     ? path.resolve(__dirname, '../..') : path.resolve(__dirname, '../../../dist');
@@ -94,8 +92,8 @@ function javascriptInitializationMonitor(): string {
 }
 
 /** Resolve only build-authored manifest paths, without importing Vite into production startup. */
-function clientAssets(routeComponentNames: readonly string[] = []): {script: string; styles: string[]; modules: string[]} {
-    const manifest = JSON.parse(fs.readFileSync(path.join(distribution, 'public/app/.vite/manifest.json'), 'utf8')) as Record<string, AssetChunk>;
+function clientAssets(routeComponentNames: readonly string[] = []): FrontendDocumentAssets {
+    const manifest = JSON.parse(fs.readFileSync(path.join(distribution, 'public/app/.vite/manifest.json'), 'utf8')) as Record<string, FrontendManifestEntry>;
     const entry = manifest['src/frontend/app/entry-client.ts'];
     if (!entry) throw new Error('Frontend client entry is missing from its build manifest');
     const styles = new Set<string>();
@@ -104,7 +102,7 @@ function clientAssets(routeComponentNames: readonly string[] = []): {script: str
 
     /** Traverse each build-authored dependency once and retain stylesheet order.
      * Shared imports and cycles must neither duplicate links nor recurse forever. */
-    function collectAssets(chunk: AssetChunk, includeStyles = true): void {
+    function collectAssets(chunk: FrontendManifestEntry, includeStyles = true): void {
         // Head preloads let the browser fetch the shared runtime alongside the
         // entry rather than discovering it only after downloading/parsing entry JS.
         modules.add(`/app/${chunk.file}`);

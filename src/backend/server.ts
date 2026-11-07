@@ -19,6 +19,7 @@ import {initDataSource} from './modules/database/dataSource';
 import {startInvoiceRetentionJob} from './modules/invoice/retention';
 import {startEntityArchivalJob} from './modules/entityArchival';
 import {startPermissionCleanupJob} from './modules/permissions/cleanup';
+import {startPermissionPolicyCacheCleanupJob} from './modules/permissions/evaluator';
 import settings from './modules/settings';
 import {initializeFrontendDevelopment} from './modules/frontendDevelopment';
 import {initializeFrontendRenderer} from './modules/frontendRenderer';
@@ -40,6 +41,8 @@ async function bootstrap() {
         // The permission worker owns a separate full-pass/hourly schedule. It removes
         // only metadata whose real resource is permanently gone, including FK cascades.
         await startPermissionCleanupJob();
+        // The same job owner reclaims only expired process RAM at the cache's configured cadence.
+        await startPermissionPolicyCacheCleanupJob();
 
         const {default: app} = await require('./app');
         const server = http.createServer(app);

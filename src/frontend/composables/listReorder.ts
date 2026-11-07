@@ -1,13 +1,14 @@
-import {onScopeDispose, ref, watchEffect} from 'vue';
+import type {ListReorderUseListReorderIdToken, ListReorderUseListReorderIdAfter} from '../../types/FrontendListTypes';
 import type {FrontendListReorderSource} from '../../types/FrontendListTypes';
+import {onScopeDispose, ref, watchEffect} from 'vue';
 
 /** Packing, Drivers and Activity share gesture lifetime and insertion feedback,
  * while each supplies its current capability, row order and generated command.
  * Polling never advances a gesture's
  * reviewed token or membership; one drop consumes it before starting a write. */
 export function useListReorder(source: FrontendListReorderSource) {
-    const dragged = ref<{id: string; token: string; ids: string[]} | null>(null);
-    const target = ref<{id: string; after: boolean} | null>(null);
+    const dragged = ref<ListReorderUseListReorderIdToken | null>(null);
+    const target = ref<ListReorderUseListReorderIdAfter | null>(null);
 
     /** Capture this row's admitted order before the browser starts moving it. */
     function begin(id: string, event: DragEvent): void {

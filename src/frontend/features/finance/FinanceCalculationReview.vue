@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, ref, shallowRef, useId, watch} from 'vue';
+import type {FinanceCalculationReviewProps, FinanceCalculationReviewEmits} from '../../../types/FrontendFinanceReviewTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendPlainMessageKey} from '../../../types/FrontendUiTypes';
+import {computed, onBeforeUnmount, ref, shallowRef, useId, watch} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
 import {ApiFailure} from '../../app/transport';
 import {useCommand, useCommandReview} from '../../composables/command';
@@ -17,10 +18,8 @@ import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
 
 // One dialog owns one reviewed saved-input revision. Background finance reads
 // update the underlying pool but never replace this human-reviewed snapshot.
-const props = defineProps<{eventId: string; pool: components['schemas']['FinancePool']; open: boolean;
-    savedShares: components['schemas']['FinanceShare'][];
-    active: boolean; hasPendingEdits: () => boolean; refresh: () => Promise<void>}>();
-const emit = defineEmits<{close: []; saved: [notice: FrontendPlainMessageKey]}>();
+const props = defineProps<FinanceCalculationReviewProps>();
+const emit = defineEmits<FinanceCalculationReviewEmits>();
 const context = useFrontend();
 const {messages, locale} = context;
 const api = useFinanceApi(context);

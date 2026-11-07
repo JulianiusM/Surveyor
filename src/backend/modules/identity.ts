@@ -1,3 +1,5 @@
+import type {InactiveAccountCause, NewPasswordTemplate} from '../../types/IdentityTypes';
+import type {ActivationLinkBuilder, IdentityTokenPreparation, ProfileCleanupPreparation} from '../../types/IdentityTypes';
 import type {Request} from 'express';
 import type {EntityManager} from 'typeorm';
 import type {SessionLike} from '../../types/PermissionTypes';
@@ -17,6 +19,7 @@ import {createTranslator} from '../../common/localization/translator';
 import {contractValidator} from './api/contracts';
 import settings from './settings';
 import {identityNamePolicy} from '../../common/generated/passwordPolicy';
+import type {IdentityTokenRow, IdentityUsernameEvidence, IdentityNameEvidence} from '../../types/IdentityTypes';
 
 /** Preserve registration's username diagnostic on the caller's existing transaction. */
 export async function requireAvailableUsername(username: string, email: string, manager?: EntityManager): Promise<void> {
@@ -40,7 +43,7 @@ export async function resolveNamedAccount(username: string, manager?: EntityMana
  * established workflow outside an identity transaction that would roll it back.
  * The controller supplies link presentation without giving this owner request state.
  */
-export async function resolveLoginUser(body: any, activationLink: (token: string) => string, options?: IdentityLinkOptions) {
+export async function resolveLoginUser(body: any, activationLink: ActivationLinkBuilder, options?: IdentityLinkOptions) {
     // Keep credentials inside this check; rejected forms redisplay only
     // the submitted username and retain their common invalid-login diagnostic.
     const {username, password} = body;
@@ -68,7 +71,7 @@ export async function resolveLoginUser(body: any, activationLink: (token: string
     // mail first, then reject with the same inactive/resend cause.
     if (!user.isActive) {
         let errorMsg = 'User not activated.';
-        let cause: 'ACCOUNT_INACTIVE' | 'ACTIVATION_RESENT' = 'ACCOUNT_INACTIVE';
+        let cause: InactiveAccountCause = 'ACCOUNT_INACTIVE';
         if ((user.activationTokenExpiration ?? new Date(0)) < new Date()) {
             await options?.beforeIdentityMail?.(user.email);
             const token = await userService.generateActivationToken(user.id);
@@ -190,7 +193,7 @@ export function projectProviderDisplayName(name: string): string {
 }
 
 /** Enforce the same authored new-credential rule before registration or reset can write anything. */
-export function requireNewPassword(password: unknown, template: 'users/register' | 'users/reset-password'): asserts password is string {
+export function requireNewPassword(password: unknown, template: NewPasswordTemplate): asserts password is string {
     // No submitted secret, form body, trimming or normalized replacement enters
     // the diagnostic. Hashing receives exactly the validated input string.
     if (!isNewPasswordValid(password)) {
@@ -240,7 +243,7 @@ export async function updateProfile(body: any, actor: SessionLike, manager: Enti
 
 /** Issue exactly once after the owning transaction has rechecked the captured principal. */
 export async function issueMigrationToken<Result>(actor: SessionLike,
-    prepareResult: (result: {token: string}) => Result | Promise<Result>): Promise<Result> {
+    prepareResult: IdentityTokenPreparation<Result>): Promise<Result> {
     /** The same lock serializes token replacement with consumption and ownership changes. */
     async function issueLocked(manager: EntityManager, profile: Profile | null) {
         requireCurrentProfileOwner(profile, actor);
@@ -267,7 +270,7 @@ export async function getProfileToMigrate(token: string): Promise<Profile> {
 }
 
 /** Preserve account/guest deletion confirmation before any destructive write. */
-export function requireAccountDeletion(body: {username?: unknown}, session: SessionLike): void {
+export function requireAccountDeletion(body: IdentityUsernameEvidence, session: SessionLike): void {
     const {username} = body;
     if (!username || (username !== session.auth?.guest?.username && username !== session.auth?.user?.username)) {
         throw new ValidationError('users/delete-account', 'Invalid account deletion verification', {username},
@@ -347,7 +350,7 @@ export function isDeactivationOwnershipRejection(error: unknown): boolean {
 }
 
 /** Detach the selected profile, preserving its domain rows and deactivation's existing partial failures. */
-export async function deactivateProfile(body: {name?: unknown}, session: Request['session']): Promise<ProfileOwnerCleanup> {
+export async function deactivateProfile(body: IdentityNameEvidence, session: Request['session']): Promise<ProfileOwnerCleanup> {
     const {name} = body;
     if (!name || name !== session.profile?.name) {
         throw new ValidationError('users/profile/delete', 'Invalid profile deactivation verification', {name},
@@ -393,7 +396,7 @@ export async function deliverPreparedIdentityEmails(emails: PreparedIdentityEmai
 
 /** Consume a current capability, clean up its former owner and prepare completion before one commit. */
 export async function migrateProfile<Result>(userId: number, token: string,
-    prepareResult: (cleanup: ProfileOwnerCleanup) => Result | Promise<Result>): Promise<Result> {
+    prepareResult: ProfileCleanupPreparation<Result>): Promise<Result> {
     const candidate = await getProfileToMigrate(token);
 
     /** The DBAL owns locks/transaction; this feature owns capability, cleanup and notification policy. */
@@ -424,7 +427,7 @@ export async function migrateProfile<Result>(userId: number, token: string,
 /** Delete the captured principal on the identity completion's existing
  * transaction; notification preparation precedes deletion and Session completion
  * stays with its owner, independently of a later external provider handoff. */
-export async function prepareAccountDeletion(body: {username?: unknown}, session: Request['session'],
+export async function prepareAccountDeletion(body: IdentityUsernameEvidence, session: Request['session'],
     manager: EntityManager): Promise<PreparedIdentityEmail[]> {
     // The caller supplies fresh locked Session evidence. Provider tokens neither
     // weaken deletion confirmation nor create a second persistence boundary.

@@ -8,3 +8,7 @@ export interface ListMembershipSnapshot<Type extends ListPersistenceType> {
     existing: ListAssignmentRows[Type] | null;
     count: number;
 }
+
+export type ListMembershipReference = {itemId: string; profileId: string};
+
+export type ListMembershipTransport = 'direct' | 'versioned';

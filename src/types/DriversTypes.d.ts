@@ -14,7 +14,42 @@
  * limitations under the License.
  */
 
-import {DriversItem} from '../backend/modules/database/entities/drivers/DriversItem';
+import type {EntityManager} from 'typeorm';
+import type {DriversItem} from '../backend/modules/database/entities/drivers/DriversItem';
+import type {DriversList} from '../backend/modules/database/entities/drivers/DriversList';
+import type {PermView} from './PermissionTypes';
+import type {DriversAssignment} from '../backend/modules/database/entities/drivers/DriversAssignment';
+
+export type DriversItemPosition = {
+    itemId: string;
+    position: number;
+};
+
+export type DirectDriversAssignment = {
+    kind: 'direct';
+    body: any;
+};
+
+export type VersionedDriversAssignment = {
+    kind: 'versioned';
+    manager: EntityManager;
+    item: DriversItem;
+};
+
+export type DriversManagementAction<T> = (manager: EntityManager, list: DriversList, permissions: PermView) => Promise<T>;
+
+export type DriversAssignedCount = {
+    assignedCount: number | null;
+};
+
+export type DriversItemCountRow = {
+    itemId: string;
+    cnt: string;
+};
+
+export type DriversAssignmentAction<T> = (manager: EntityManager, item: DriversItem | null, existing: DriversAssignment | null, count: number) => Promise<T>;
+
+export type DriversSnapshotReader<T> = (manager: EntityManager, list: DriversList | null) => Promise<T>;
 
 export type EnrichedDriversItem = DriversItem & {
     assignedCount: number;
@@ -26,6 +61,7 @@ export type DriversItemAssignee = {
     profileId: string,
     name: string,
 }
+
 /** Controller operations and versioned commands share the Drivers controller's method
  * policy. Page admission remains independent of each command's authority. */
 export type DriversMethod = 'selfAssignment' | 'addItem' | 'reorderItems' | 'editDescription'

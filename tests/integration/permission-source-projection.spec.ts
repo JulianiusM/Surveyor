@@ -1,6 +1,10 @@
-import {randomUUID} from 'node:crypto';
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import type {TestValueFactory, TestValueCallback} from '../../src/types/TestTypes';
+import type {TestPermissionSourceProjectionCollation, TestPermissionResourceColumnMetadata} from '../../src/types/TestPermissionTypes';
 import type {QueryRunner} from 'typeorm';
+import type {PermissionPair, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
+import type {PermissionQueryScope} from '../../src/types/PermissionQueryTypes';
+import {randomUUID} from 'node:crypto';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
@@ -9,19 +13,17 @@ import {PermissionGroup} from '../../src/backend/modules/database/entities/permi
 import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {readCurrentPermissionAccess, readCurrentPermissionInputs, readPermissionAccess, readPermissionInputs, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
-import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionSourceService';
-import {evaluatePermissionBatch, evaluatePermissions} from '../../src/backend/modules/permissions/evaluator';
-import {withPermissionQuery} from '../../src/backend/modules/permissions/query';
+import {readCurrentPermissionAccess, readPermissionAccess, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {readCompiledPermissionSources, withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionSourceService';
+import {evaluatePermissionBatch, evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
 import {evaluatePermissionFacts} from '../../src/backend/modules/permissions/evaluation';
-import {loadPermissionSources} from '../../src/backend/modules/permissions/sources';
+import {loadFullPermissionSourcesForTest} from '../keywords/permissionSourceKeywords';
 import {writePermissionGroupDecisions} from '../../src/backend/modules/permissions/policies';
-import {permissionPairIndex} from '../../src/backend/modules/permissions/compilation';
+import {permissionPairIndex, PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/compilation';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
-import type {PermissionPair, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionQueryScope} from '../../src/types/PermissionQueryTypes';
+import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture} from '../support/database';
 
 const read: PermissionPair = {capability: 'resource.read', responsibility: 'use'};
 const description: PermissionPair = {capability: 'description.read', responsibility: 'use'};
@@ -33,9 +35,19 @@ const resourceIdentityStorage = [
     {charset: 'ucs2', collation: 'ucs2_bin', aliases: false},
 ] as const;
 
+/** Read semantic column attributes without depending on SHOW CREATE presentation choices. */
+async function readColumnStorage(runner: QueryRunner, table: string, column: string): Promise<TestPermissionResourceColumnMetadata> {
+    const rows: TestPermissionResourceColumnMetadata[] = await runner.query(`SELECT COLUMN_TYPE AS type,
+        CHARACTER_SET_NAME AS charset, COLLATION_NAME AS collation, IS_NULLABLE AS nullable,
+        COLUMN_DEFAULT AS defaultValue, EXTRA AS extra, COLUMN_COMMENT AS comment FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`, [table, column]);
+    expect(rows).toHaveLength(1);
+    return rows[0]!;
+}
+
 /** Change only this real fixture's resource text encoding, restoring its exact physical column and rows. */
 async function withAudienceResourceStorage(encoding: (typeof resourceIdentityStorage)[number],
-    action: () => Promise<void>): Promise<void> {
+    action: TestValueFactory<Promise<void>>): Promise<void> {
     const runner = AppDataSource.createQueryRunner();
     try {
         await runner.connect();
@@ -44,6 +56,7 @@ async function withAudienceResourceStorage(encoding: (typeof resourceIdentitySto
         const [before] = await runner.query(`SHOW CREATE TABLE ${table}`) as Array<Record<string, string>>;
         const definition = before!['Create Table']!.split('\n').map(line => line.trim())
             .find(line => line.startsWith(`${column} `))!.replace(/,$/, '');
+        const originalStorage = await readColumnStorage(runner, AppDataSource.getMetadata(PermissionAudiencePolicy).tableName, 'resource_id');
         const retained = await runner.query(`SELECT * FROM ${table}`) as Array<Record<string, unknown>>;
         try {
             // MODIFY preserves preexisting policy identities and inline data. The
@@ -54,18 +67,17 @@ async function withAudienceResourceStorage(encoding: (typeof resourceIdentitySto
             await runner.query(`ALTER TABLE ${table} MODIFY ${definition}`);
             const after = await runner.query(`SELECT * FROM ${table}`) as Array<Record<string, unknown>>;
             expect(after.map(row => JSON.stringify(row)).sort()).toEqual(retained.map(row => JSON.stringify(row)).sort());
-            const [restored] = await runner.query(`SHOW CREATE TABLE ${table}`) as Array<Record<string, string>>;
-            expect(restored!['Create Table']!.split('\n').map(line => line.trim()).find(line => line.startsWith(`${column} `))!.replace(/,$/, ''))
-                .toBe(definition);
+            const restoredStorage = await readColumnStorage(runner, AppDataSource.getMetadata(PermissionAudiencePolicy).tableName, 'resource_id');
+            expect(restoredStorage).toEqual(originalStorage);
         }
     } finally {
         await runner.release();
     }
 }
 
-/** Model a real retained text group namespace, restoring every original physical column and FK afterward. */
-async function withGroupTextIds(action: (runner: QueryRunner) => Promise<void>,
-    collation: 'utf8mb4_bin' | 'utf8mb4_general_ci' | 'utf8mb4_uca1400_ai_cs' | 'uca1400_ai_cs' = 'utf8mb4_bin'): Promise<void> {
+/** Expose malformed or competing text UUID evidence, restoring physical columns and FKs afterward. */
+async function withGroupTextIds(action: TestValueCallback<QueryRunner, Promise<void>>,
+    collation: TestPermissionSourceProjectionCollation = 'utf8mb4_bin'): Promise<void> {
     const runner = AppDataSource.createQueryRunner();
     try {
         await runner.connect();
@@ -76,22 +88,33 @@ async function withGroupTextIds(action: (runner: QueryRunner) => Promise<void>,
 }
 
 /** Preserve existing Group data and exact storage while temporarily exposing case-distinct physical owners. */
-async function runGroupTextFixture(runner: QueryRunner, action: (runner: QueryRunner) => Promise<void>,
-    collation: 'utf8mb4_bin' | 'utf8mb4_general_ci' | 'utf8mb4_uca1400_ai_cs' | 'uca1400_ai_cs'): Promise<void> {
-    const groupTable = AppDataSource.getMetadata(PermissionGroup).tablePath;
+async function runGroupTextFixture(runner: QueryRunner, action: TestValueCallback<QueryRunner, Promise<void>>,
+    collation: TestPermissionSourceProjectionCollation): Promise<void> {
+    const groupMetadata = AppDataSource.getMetadata(PermissionGroup);
+    const memberMetadata = AppDataSource.getMetadata(PermissionGroupMember);
     // Decisions live on the Group row now. Membership is the only surviving
     // child FK whose physical identity layout must follow this fixture.
-    const ownerTables = [AppDataSource.getMetadata(PermissionGroupMember).tablePath];
-    const tables = await runner.getTables([groupTable, ...ownerTables]);
-    const groups = tables.find(table => table.name === 'permission_groups')!;
-    const references = tables.flatMap(table => table.foreignKeys.filter(key => key.referencedTableName === groups.name)
-        .map(key => ({table, key: key.clone()})));
-    const originals = [{table: groups, column: groups.findColumnByName('id')!.clone()},
-        ...references.map(({table, key}) => ({table, column: table.findColumnByName(key.columnNames[0]!)!.clone()}))];
+    const tables = await runner.getTables([groupMetadata.tablePath, memberMetadata.tablePath]);
+    const groups = tables.find(table => table.name === groupMetadata.tableName);
+    const members = tables.find(table => table.name === memberMetadata.tableName);
+    const groupId = groups?.findColumnByName('id');
+    const memberGroupId = members?.findColumnByName('group_id');
+    if (!groups || !members || !groupId || !memberGroupId) throw new Error('Group fixture requires its actual parent and member columns');
+    const memberReferences = members.foreignKeys.filter(key => key.referencedTableName === groups.name);
+    // A previous operation must not leave us observing a temporarily dropped FK:
+    // otherwise changing only the parent would manufacture invalid test storage.
+    expect(memberReferences).toHaveLength(1);
+    expect(memberReferences[0]).toMatchObject({columnNames: ['group_id'], referencedColumnNames: ['id'],
+        onDelete: 'CASCADE', onUpdate: 'CASCADE'});
+    const references = [{table: members, key: memberReferences[0]!.clone()}];
+    const originals = [{table: groups, column: groupId.clone()}, {table: members, column: memberGroupId.clone()}];
     const changed: typeof originals = [];
     const dropped: typeof references = [];
     const definitions = new Map<string, string>();
     const retained = new Map<string, string[]>();
+    const originalStorage = new Map<(typeof originals)[number], TestPermissionResourceColumnMetadata>();
+    const originalForeignKeys = new Map(tables.map(table => [table.name,
+        table.foreignKeys.map(key => key.clone()).sort((left, right) => (left.name ?? '').localeCompare(right.name ?? ''))]));
     // SHOW CREATE retains exact native/text attributes, including charset,
     // defaults and comments that normalized ORM metadata may omit.
     for (const table of tables) {
@@ -101,6 +124,8 @@ async function runGroupTextFixture(runner: QueryRunner, action: (runner: QueryRu
         const rows = await runner.query(`SELECT * FROM ${identifier}`) as Array<Record<string, unknown>>;
         retained.set(table.name, rows.map(row => JSON.stringify(row)).sort());
     }
+    for (const original of originals) originalStorage.set(original,
+        await readColumnStorage(runner, original.table.name, original.column.name));
     try {
         // Use actual metadata and matching FK storage. No ORM type mock or
         // disabled integrity check stands in for the retained physical layout.
@@ -117,46 +142,52 @@ async function runGroupTextFixture(runner: QueryRunner, action: (runner: QueryRu
             changed.push(original);
         }
         for (const {table, key} of references) await runner.createForeignKey(table.name, key);
+        for (const original of originals) {
+            expect(await readColumnStorage(runner, original.table.name, original.column.name))
+                .toMatchObject({type: 'varchar(36)', charset: 'utf8mb4', collation, nullable: 'NO'});
+        }
         await action(runner);
     } finally {
-        if (dropped.length) {
-            // Restoring the original native/text layout requires removing the
-            // temporary matching FKs before changing either side of each key.
-            for (const {table, key} of dropped) {
-                const current = await runner.getTable(table.name);
-                const existing = current?.foreignKeys.find(candidate => candidate.name === key.name);
-                if (existing) await runner.dropForeignKey(table.name, existing);
-            }
-            for (const original of changed.reverse()) {
-                const table = runner.dataSource.driver.escape(original.table.name);
-                const column = runner.dataSource.driver.escape(original.column.name);
-                const definition = definitions.get(original.table.name)!.split('\n')
-                    .map(line => line.trim()).find(line => line.startsWith(`${column} `))!.replace(/,$/, '');
-                await runner.query(`ALTER TABLE ${table} MODIFY ${definition}`);
-            }
-            for (const {table, key} of dropped) await runner.createForeignKey(table.name, key);
-            for (const table of tables) {
-                const identifier = runner.dataSource.driver.escape(table.name);
-                const rows = await runner.query(`SELECT * FROM ${identifier}`) as Array<Record<string, unknown>>;
-                expect(rows.map(row => JSON.stringify(row)).sort()).toEqual(retained.get(table.name));
-            }
+        // Restoring either physical column is independent of how many FK drops
+        // completed. Remove temporary constraints before restoring every change.
+        for (const {table, key} of dropped) {
+            const current = await runner.getTable(table.name);
+            const existing = current?.foreignKeys.find(candidate => candidate.name === key.name);
+            if (existing) await runner.dropForeignKey(table.name, existing);
+        }
+        for (const original of changed.reverse()) {
+            const table = runner.dataSource.driver.escape(original.table.name);
+            const column = runner.dataSource.driver.escape(original.column.name);
+            const definition = definitions.get(original.table.name)!.split('\n')
+                .map(line => line.trim()).find(line => line.startsWith(`${column} `))!.replace(/,$/, '');
+            await runner.query(`ALTER TABLE ${table} MODIFY ${definition}`);
+        }
+        for (const {table, key} of dropped) await runner.createForeignKey(table.name, key);
+        for (const original of originals) {
+            expect(await readColumnStorage(runner, original.table.name, original.column.name)).toEqual(originalStorage.get(original));
+        }
+        for (const table of tables) {
+            const current = await runner.getTable(table.name);
+            const foreignKeys = current!.foreignKeys.map(key => key.clone())
+                .sort((left, right) => (left.name ?? '').localeCompare(right.name ?? ''));
+            expect(foreignKeys).toEqual(originalForeignKeys.get(table.name));
+            const identifier = runner.dataSource.driver.escape(table.name);
+            const rows = await runner.query(`SELECT * FROM ${identifier}`) as Array<Record<string, unknown>>;
+            expect(rows.map(row => JSON.stringify(row)).sort()).toEqual(retained.get(table.name));
         }
     }
 }
 
-/** Select an actually supported ai_cs layout for physical-FK identity regressions. */
-async function findGroupAiCsCollation() {
-    const available = await AppDataSource.query(`SELECT COLLATION_NAME AS name FROM information_schema.COLLATIONS
-        WHERE COLLATION_NAME IN ('utf8mb4_uca1400_ai_cs', 'uca1400_ai_cs')`) as Array<{name: string}>;
-    return (['utf8mb4_uca1400_ai_cs', 'uca1400_ai_cs'] as const).find(name => available.some(row => row.name === name));
-}
-
-
 describe('complete inline permission-source projections', () => {
     beforeAll(initializeIntegrationDatabase, 300_000);
-    afterAll(closeIntegrationDatabase);
+    beforeEach(drainIntegrationDatabaseFixtures);
+    afterEach(drainIntegrationDatabaseFixtures);
+    afterAll(async () => {
+        await drainIntegrationDatabaseFixtures();
+        await closeIntegrationDatabase();
+    });
 
-    it('retains empty sources, separate numeric namespaces and every selected group cell without joining a roster', async () => {
+    it('retains empty sources, separate numeric namespaces and every selected group cell without joining a roster', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const outsider = await persistIntegrationProfile();
@@ -179,26 +210,37 @@ describe('complete inline permission-source projections', () => {
             {groupId: activeGroup.id, profileId: outsider.id}, {groupId: otherGroup.id, profileId: outsider.id},
         ]);
 
-        const [input] = await readPermissionInputs([resource], actor.id);
-        // Joined rows must not multiply one policy/group per cell or reveal another Profile's source.
-        expect(input!.personal).toMatchObject({id: personal.id, decisions: expect.arrayContaining([
+        const [editor] = await readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4);
+        const ownPolicy = editor!.personal.find(policy => policy.target.kind === 'personal' && policy.target.profileId === actor.id)!;
+        // Canonical editor rows retain actual numeric identities and empty lifetimes.
+        expect(ownPolicy).toMatchObject({id: personal.id, decisions: expect.arrayContaining([
             {...description, value: 'allow'}, {...read, responsibility: 'share', value: 'deny'},
         ])});
-        expect(input!.personal!.decisions).toHaveLength(2);
-        expect(input!.audiences).toHaveLength(2);
-        expect(input!.audiences).toContainEqual({kind: 'audience', id: emptyAudience.id,
+        expect(ownPolicy.decisions).toHaveLength(2);
+        expect(editor!.audiences).toHaveLength(2);
+        expect(editor!.audiences).toContainEqual({kind: 'audience', id: emptyAudience.id,
             target: {kind: 'audience', audience: 'participant'}, decisions: []});
-        expect(input!.groups).toHaveLength(2);
-        expect(input!.groups).toContainEqual({id: emptyGroup.id, decisions: []});
-        expect(input!.groups.find(group => group.id === activeGroup.id)!.decisions).toHaveLength(2);
+        const [loaded] = await withPermissionReadSnapshot(manager => loadFullPermissionSourcesForTest([resource],
+            {accountKind: 'fullAccount', profileId: actor.id}, manager));
+        expect(loaded!.status).toBe('complete');
+        if (loaded!.status !== 'complete') throw new Error('Expected complete compiled source');
+        // The actual compiled reader selects only this recipient and never a roster.
+        expect(loaded!.facts.personalHeaderExists).toBe(true);
+        expect(loaded!.facts.directGroupIds).toHaveLength(2);
+        expect(loaded!.facts.directGroupIds).toEqual(expect.arrayContaining([activeGroup.id, emptyGroup.id]));
+        expect(loaded!.facts.localPolicies).toContainEqual({policy: {kind: 'group', groupId: emptyGroup.id}, decisions: []});
+        expect(loaded!.facts.decisions.filter(cell => cell.source.policy.kind === 'group' && cell.source.policy.groupId === activeGroup.id)).toHaveLength(2);
+        expect(loaded!.facts.decisions.filter(cell => cell.source.policy.kind === 'personal')).toHaveLength(2);
+        expect(JSON.stringify(loaded!.facts)).not.toContain(outsider.id);
+        expect(JSON.stringify(loaded!.facts)).not.toContain(otherGroup.id);
         const result = await evaluatePermissions({resource, recipient: {accountKind: 'fullAccount', profileId: actor.id},
             context: 'ordinary', pairs: [read, description]});
         expect(result).toMatchObject({status: 'complete', results: [
             {effectiveValue: 'unavailable', winningValue: 'deny'}, {effectiveValue: 'allow', winningValue: 'allow'},
         ]});
-    });
+    }));
 
-    it('retains empty groups and the unique winning Deny across bounded policy transfers', async () => {
+    it('retains empty groups and the unique winning Deny across bounded policy transfers', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
@@ -209,10 +251,13 @@ describe('complete inline permission-source projections', () => {
             await AppDataSource.getRepository(PermissionGroup).insert(ids.map((id, index) => ({...resource, id, name: 'Selected source',
                 policyData: inlinePolicyData('survey', index === 101 ? [] : [{...read, value: index === 100 ? 'deny' : 'allow'}])})));
             await AppDataSource.getRepository(PermissionGroupMember).insert(ids.map(groupId => ({groupId, profileId: actor.id})));
-            const [input] = await readPermissionInputs([resource], actor.id);
-            expect(input!.groups).toHaveLength(102);
-            expect(input!.groups.reduce((total, group) => total + group.decisions.length, 0)).toBe(101);
-            expect(input!.groups.find(group => group.id === ids[101])).toEqual({id: ids[101], decisions: []});
+            const [loaded] = await withPermissionReadSnapshot(manager => loadFullPermissionSourcesForTest([resource],
+                {accountKind: 'fullAccount', profileId: actor.id}, manager));
+            expect(loaded!.status).toBe('complete');
+            if (loaded!.status !== 'complete') throw new Error('Expected complete compiled groups');
+            expect(loaded!.facts.directGroupIds).toHaveLength(102);
+            expect(loaded!.facts.decisions).toHaveLength(101);
+            expect(loaded!.facts.localPolicies).toContainEqual({policy: {kind: 'group', groupId: ids[101]}, decisions: []});
             expect(await evaluatePermissions({resource, recipient: {accountKind: 'fullAccount', profileId: actor.id},
                 context: 'ordinary', pairs: [read]})).toMatchObject({status: 'complete', results: [{winningValue: 'deny',
                     effectiveValue: 'unavailable', winners: [{policy: {kind: 'group', groupId: ids[100]}}]}]});
@@ -220,28 +265,50 @@ describe('complete inline permission-source projections', () => {
             await AppDataSource.getRepository(PermissionGroup).delete(ids);
             await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
         }
-    });
+    }));
 
-    it('rejects an unrequested malformed compiled word before granting protected ownership', async () => {
+    it('rebinds the current byte extent when reusing a cached compiled-source statement', withIntegrationDatabaseFixture(async () => {
+        const owner = await persistIntegrationProfile();
+        const actor = await persistIntegrationProfile();
+        const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
+        await getRootRepository(AppDataSource.manager, 'survey').insert({id: resource.resourceId,
+            title: 'Per-catalogue physical extent', owner: {id: owner.id}});
+        await AppDataSource.getRepository(PermissionAudiencePolicy).save({...resource, audience: 'everyone',
+            policyData: inlinePolicyData('survey', [{...read, value: 'allow'}])});
+
+        // The SQL template shape is reused. Only this caller's finite byte bound
+        // changes; it must never become an old constant retained in cached SQL.
+        await expect(withPermissionReadSnapshot(manager => readCompiledPermissionSources(manager, [resource], actor.id, 0)))
+            .rejects.toMatchObject({name: 'PermissionCompiledStorageError'});
+        const [current] = await withPermissionReadSnapshot(manager => readCompiledPermissionSources(manager,
+            [resource], actor.id, PERMISSION_WORD_COUNT * 4));
+        expect(current!.input.policies).toContainEqual(expect.objectContaining({
+            target: {kind: 'audience', audience: 'everyone'}, compiled: expect.objectContaining({allow: [1]}),
+        }));
+        await expect(withPermissionReadSnapshot(manager => readCompiledPermissionSources(manager, [resource], actor.id, 0)))
+            .rejects.toMatchObject({name: 'PermissionCompiledStorageError'});
+    }));
+
+    it('rejects an unrequested malformed compiled word before granting protected ownership', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
         await getRootRepository(AppDataSource.manager, 'survey').insert({id: resource.resourceId,
             title: 'Malformed selected source', owner: {id: owner.id}});
         const data = inlinePolicyData('survey');
         const index = permissionPairIndex({...read, responsibility: 'pass'});
-        const word = index >>> 5;
-        const bit = (1 << (index & 31)) >>> 0;
+        const bits = Buffer.alloc(Math.floor(index / 8) + 1);
+        bits[Math.floor(index / 8)] = 1 << (index % 8);
         const group = await AppDataSource.getRepository(PermissionGroup).save({...resource, name: 'Malformed complete evidence',
-            policyData: {...data, [`allow${word}`]: bit, [`deny${word}`]: bit}});
+            policyData: {...data, allow: bits, deny: bits}});
         await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: group.id, profileId: owner.id});
         // The physical columns permit conflicting bits. The reader must validate
         // every stored word, even when this pair is not requested, before owner Allow.
         const result = await evaluatePermissions({resource, recipient: {accountKind: 'fullAccount', profileId: owner.id},
             context: 'ordinary', pairs: [read]});
         expect(result).toEqual({status: 'failed', reason: 'unavailable'});
-    });
+    }));
 
-    it('resolves an equivalent UUID spelling to its actual owner without borrowing a neighboring root', async () => {
+    it('resolves an equivalent UUID spelling to its actual owner without borrowing a neighboring root', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: `abcdef${randomUUID().slice(6)}`};
@@ -253,17 +320,18 @@ describe('complete inline permission-source projections', () => {
         // The joined physical-candidate guard must not change case equivalence,
         // mix owner facts between roots or fabricate authority for an absent key.
         const requests = [resource, {...resource, resourceId: resource.resourceId.toUpperCase()}, neighbor];
-        const inputs = await readPermissionInputs(requests, actor.id);
-        expect(inputs.map(input => input.ownerProfileId)).toEqual([owner.id, actor.id]);
+        const inputs = await withPermissionReadSnapshot(manager => readCompiledPermissionSources(manager,
+            requests, actor.id, PERMISSION_WORD_COUNT * 4));
+        expect(inputs.map(source => source.input.ownerProfileId)).toEqual([owner.id, actor.id]);
         const denied = await evaluatePermissions({resource: requests[1]!, recipient: {accountKind: 'fullAccount', profileId: actor.id},
             context: 'ordinary', pairs: [read]});
         expect(denied).toMatchObject({status: 'complete', results: [{protectedOwner: false, effectiveValue: 'unavailable'}]});
         const allowed = await evaluatePermissions({resource: requests[1]!, recipient: {accountKind: 'fullAccount', profileId: owner.id},
             context: 'ordinary', pairs: [read]});
         expect(allowed).toMatchObject({status: 'complete', results: [{protectedOwner: true, effectiveValue: 'allow'}]});
-    });
+    }));
 
-    it('shares one immutable Event source across children while keeping optional inspection outside ordinary reads', async () => {
+    it('shares one immutable Event source across children while keeping optional inspection outside ordinary reads', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const recipient = {accountKind: 'fullAccount' as const, profileId: actor.id};
@@ -279,8 +347,8 @@ describe('complete inline permission-source projections', () => {
         await AppDataSource.getRepository(PermissionAcceptance).insert(children.map(child => ({...child, ...read})));
 
         await withPermissionReadSnapshot(async manager => {
-            const ordinary = await loadPermissionSources(children, recipient, manager, false);
-            const inspected = await loadPermissionSources(children, recipient, manager);
+            const ordinary = await loadFullPermissionSourcesForTest(children, recipient, manager, false);
+            const inspected = await loadFullPermissionSourcesForTest(children, recipient, manager);
             expect(ordinary.every(load => load.status === 'complete')).toBe(true);
             expect(inspected.every(load => load.status === 'complete')).toBe(true);
             if (ordinary[0]!.status !== 'complete' || ordinary[1]!.status !== 'complete' || inspected[0]!.status !== 'complete') {
@@ -296,7 +364,7 @@ describe('complete inline permission-source projections', () => {
             expect(Object.isFrozen(shared.decisions[0]!.source.policy)).toBe(true);
             expect(ordinary[0]!.facts.localPolicies).toBeUndefined();
             expect(inspected[0]!.facts.localPolicies).toBeDefined();
-            const withEvent = await loadPermissionSources([{resourceType: 'event', resourceId: eventId}, ...children], recipient, manager);
+            const withEvent = await loadFullPermissionSourcesForTest([{resourceType: 'event', resourceId: eventId}, ...children], recipient, manager);
             if (withEvent[0]!.status !== 'complete' || withEvent[1]!.status !== 'complete') {
                 throw new Error('Expected complete directly requested Event evidence');
             }
@@ -308,9 +376,9 @@ describe('complete inline permission-source projections', () => {
             expect(evaluatePermissionFacts(request, ordinary[0]!)).toMatchObject({status: 'complete',
                 results: [{effectiveValue: 'allow', localSetting: {value: 'inherit'}}]});
         });
-    });
+    }));
 
-    it.each(resourceIdentityStorage)('keeps complete case-aware source selection under $collation', async encoding => {
+    it.each(resourceIdentityStorage)('keeps complete case-aware source selection under $collation', withIntegrationDatabaseFixture(async encoding => {
         await withAudienceResourceStorage(encoding, async () => {
             const owner = await persistIntegrationProfile();
             const actor = await persistIntegrationProfile();
@@ -353,9 +421,9 @@ describe('complete inline permission-source projections', () => {
                 await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
             }
         });
-    });
+    }));
 
-    it.each(['without cells', 'with an Allow cell'] as const)('refuses an empty physical Group ID %s before owner authority', async scope => {
+    it.each(['without cells', 'with an Allow cell'] as const)('refuses an empty physical Group ID %s before owner authority', withIntegrationDatabaseFixture(async scope => {
         await withGroupTextIds(async () => {
             const owner = await persistIntegrationProfile();
             const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
@@ -378,100 +446,102 @@ describe('complete inline permission-source projections', () => {
                 await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
             }
         });
-    });
+    }));
 
-    it.each(['opaque:retained-group', ' '])('retains nonempty opaque Group identity %j', async groupId => {
+    it.each(['opaque:retained-group', ' '])('refuses a non-UUID Group identity %j without changing its evidence', withIntegrationDatabaseFixture(async groupId => {
         await withGroupTextIds(async () => {
             const owner = await persistIntegrationProfile();
             const actor = await persistIntegrationProfile();
             const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
             const recipient = {accountKind: 'fullAccount' as const, profileId: actor.id};
             await getRootRepository(AppDataSource.manager, 'survey').insert({id: resource.resourceId,
-                title: 'Nonempty retained group identity', owner: {id: owner.id}});
+                title: 'Malformed selected group identity', owner: {id: owner.id}});
             try {
-                // The correction rejects emptiness only. It must not trim or
-                // invent a new UUID grammar for previously supported opaque IDs.
+                // Physical text can store this corrupt state. Selecting it does
+                // not make an opaque value part of the Group UUID contract.
                 await AppDataSource.getRepository(PermissionGroup).insert({...resource, id: groupId, name: 'Retained opaque identity',
                     policyData: inlinePolicyData('survey', [{...read, value: 'allow'}])});
                 await AppDataSource.getRepository(PermissionGroupMember).insert({groupId, profileId: actor.id});
+                await expect(withPermissionReadSnapshot(manager => readCompiledPermissionSources(manager,
+                    [resource], actor.id, PERMISSION_WORD_COUNT * 4))).rejects.toMatchObject({name: 'PermissionStorageScopeError'});
                 expect(await evaluatePermissions({resource, recipient, context: 'ordinary', pairs: [read]}))
-                    .toMatchObject({status: 'complete', results: [{effectiveValue: 'allow', protectedOwner: false,
-                        winners: [{policy: {kind: 'group', groupId}}]}]});
+                    .toEqual({status: 'failed', reason: 'incomplete'});
                 expect(await withPermissionQuery({resourceType: 'survey', recipient, context: 'ordinary', requiredPairs: [read]},
                     query => query.where(`${query.alias}.id = :selectedId`, {selectedId: resource.resourceId}), query => query.getCount()))
-                    .toEqual({status: 'complete', value: 1});
+                    .toEqual({status: 'failed', reason: 'incomplete'});
+                expect(await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({id: groupId}))
+                    .toMatchObject({id: groupId, name: 'Retained opaque identity'});
             } finally {
                 await AppDataSource.getRepository(PermissionGroup).delete({id: groupId});
                 await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
             }
         });
-    });
+    }));
 
-    it('keeps opaque Group case companions distinct through membership, local settings and effective Deny ties', async () => {
+    it('keeps distinct UUID Groups independent through membership, local settings and effective Deny ties', withIntegrationDatabaseFixture(async () => {
         await withGroupTextIds(async () => {
             const owner = await persistIntegrationProfile();
             const actor = await persistIntegrationProfile();
             const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
             const recipient = {accountKind: 'fullAccount' as const, profileId: actor.id};
-            const upper = 'opaque:Case';
-            const lower = 'opaque:case';
+            const firstGroupId = randomUUID();
+            const secondGroupId = randomUUID();
             await getRootRepository(AppDataSource.manager, 'survey').insert({id: resource.resourceId,
-                title: 'Distinct opaque group subjects', owner: {id: owner.id}});
+                title: 'Distinct UUID group subjects', owner: {id: owner.id}});
             try {
                 await AppDataSource.getRepository(PermissionGroup).insert([
-                    {...resource, id: upper, name: 'Upper opaque source', policyData: inlinePolicyData('survey', [{...read, value: 'allow'}])},
-                    {...resource, id: lower, name: 'Lower opaque source', policyData: inlinePolicyData('survey', [{...read, value: 'allow'}])},
+                    {...resource, id: firstGroupId, name: 'First UUID source', policyData: inlinePolicyData('survey', [{...read, value: 'allow'}])},
+                    {...resource, id: secondGroupId, name: 'Second UUID source', policyData: inlinePolicyData('survey', [{...read, value: 'allow'}])},
                 ]);
                 await AppDataSource.getRepository(PermissionGroupMember).insert([
-                    {groupId: upper, profileId: actor.id}, {groupId: lower, profileId: actor.id},
+                    {groupId: firstGroupId, profileId: actor.id}, {groupId: secondGroupId, profileId: actor.id},
                 ]);
                 const request = {resource, recipient, context: 'access' as const, pairs: [read],
-                    localPolicy: {kind: 'group' as const, groupId: upper}};
+                    localPolicy: {kind: 'group' as const, groupId: firstGroupId}};
                 const selection = {resourceType: 'survey' as const, recipient, context: 'ordinary' as const, requiredPairs: [read]};
                 const scope: PermissionQueryScope = query => query.where(`${query.alias}.id = :selectedId`, {selectedId: resource.resourceId});
                 expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow',
-                    localSetting: {policy: {groupId: upper}, value: 'allow'}, winners: expect.arrayContaining([
-                        expect.objectContaining({policy: {kind: 'group', groupId: upper}}),
-                        expect.objectContaining({policy: {kind: 'group', groupId: lower}}),
+                    localSetting: {policy: {groupId: firstGroupId}, value: 'allow'}, winners: expect.arrayContaining([
+                        expect.objectContaining({policy: {kind: 'group', groupId: firstGroupId}}),
+                        expect.objectContaining({policy: {kind: 'group', groupId: secondGroupId}}),
                     ])}]});
                 expect(await withPermissionQuery(selection, scope, query => query.getCount())).toEqual({status: 'complete', value: 1});
 
-                // Only UUID-shaped identities have case equivalence. One opaque
-                // subject's Deny remains independent of the other's local Allow.
+                // One Group's Deny remains independent of the other's local Allow.
                 await withLockedPermissionWrite(resource, [], manager => writePermissionGroupDecisions(manager, resource,
-                    lower, [{...read, value: 'deny'}]));
+                    secondGroupId, [{...read, value: 'deny'}]));
                 expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'unavailable',
-                    localSetting: {policy: {groupId: upper}, value: 'allow'}, winners: [{policy: {kind: 'group', groupId: lower}}]}]});
-                expect(await evaluatePermissions({...request, localPolicy: {kind: 'group', groupId: lower}}))
-                    .toMatchObject({status: 'complete', results: [{localSetting: {policy: {groupId: lower}, value: 'deny'}}]});
+                    localSetting: {policy: {groupId: firstGroupId}, value: 'allow'}, winners: [{policy: {kind: 'group', groupId: secondGroupId}}]}]});
+                expect(await evaluatePermissions({...request, localPolicy: {kind: 'group', groupId: secondGroupId}}))
+                    .toMatchObject({status: 'complete', results: [{localSetting: {policy: {groupId: secondGroupId}, value: 'deny'}}]});
                 expect(await withPermissionQuery(selection, scope, query => query.getCount())).toEqual({status: 'complete', value: 0});
             } finally {
-                await AppDataSource.getRepository(PermissionGroup).delete([upper, lower]);
+                await AppDataSource.getRepository(PermissionGroup).delete([firstGroupId, secondGroupId]);
                 await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
             }
         });
-    });
+    }));
 
-    it('refuses a CI-expanded opaque Group membership FK without changing case identity', async () => {
+    it('refuses an accent-expanded Group membership FK before accepting the actual UUID parent', withIntegrationDatabaseFixture(async () => {
         await withGroupTextIds(async () => {
             const owner = await persistIntegrationProfile();
             const actor = await persistIntegrationProfile();
             const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
             const recipient = {accountKind: 'fullAccount' as const, profileId: actor.id};
-            const parentId = 'opaque:Case';
-            const aliasId = 'opaque:case';
+            const parentId = `abcdef${randomUUID().slice(6)}`;
+            const aliasId = `á${parentId.slice(1)}`;
             await getRootRepository(AppDataSource.manager, 'survey').insert({id: resource.resourceId,
-                title: 'Exact opaque Group reference', owner: {id: owner.id}});
+                title: 'Exact UUID Group reference', owner: {id: owner.id}});
             try {
-                await AppDataSource.getRepository(PermissionGroup).insert({...resource, id: parentId, name: 'Real opaque owner',
+                await AppDataSource.getRepository(PermissionGroup).insert({...resource, id: parentId, name: 'Real UUID owner',
                     policyData: inlinePolicyData('survey', [{...read, value: 'allow'}])});
                 await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: aliasId,
                     profileId: actor.id});
                 const request = {resource, recipient, context: 'ordinary' as const, pairs: [read]};
                 const selection = {resourceType: 'survey' as const, recipient, context: 'ordinary' as const, requiredPairs: [read]};
                 const scope: PermissionQueryScope = query => query.where(`${query.alias}.id = :selectedId`, {selectedId: resource.resourceId});
-                // The physical CI FK accepts this reference. Logical opaque
-                // identity must remain exact instead of borrowing its case peer.
+                // The physical CI FK accepts the accent alias. UUID value
+                // identity must still reject that malformed raw reference.
                 expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
                 expect(await withPermissionQuery(selection, scope, query => query.getCount())).toEqual({status: 'failed', reason: 'incomplete'});
                 await AppDataSource.getRepository(PermissionGroupMember)
@@ -484,84 +554,32 @@ describe('complete inline permission-source projections', () => {
                 await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
             }
         }, 'utf8mb4_general_ci');
-    });
+    }));
 
-    it('checks each ai_cs membership FK against its actual parent even when another selected UUID matches its raw text', async context => {
-        const collation = await findGroupAiCsCollation();
-        if (!collation) context.skip('This server has no supported accent-insensitive, case-sensitive fixture collation');
-        await withGroupTextIds(async runner => {
-            const owner = await persistIntegrationProfile();
-            const actor = await persistIntegrationProfile();
-            const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
-            const recipient = {accountKind: 'fullAccount' as const, profileId: actor.id};
-            const canonical = `abcdef${randomUUID().slice(6)}`;
-            const uuidParent = canonical.toUpperCase();
-            const opaqueParent = `á${canonical.slice(1)}`;
-            const selection = {resourceType: 'survey' as const, recipient, context: 'ordinary' as const, requiredPairs: [read]};
-            const scope: PermissionQueryScope = query => query.where(`${query.alias}.id = :selectedId`, {selectedId: resource.resourceId});
-            await getRootRepository(AppDataSource.manager, 'survey').insert({id: resource.resourceId,
-                title: 'Actual physical Group child witness', owner: {id: owner.id}});
-            try {
-                await AppDataSource.getRepository(PermissionGroup).insert([
-                    {...resource, id: uuidParent, name: 'Selected UUID parent', policyData: inlinePolicyData('survey', [{...read, value: 'allow'}])},
-                    {...resource, id: opaqueParent, name: 'Selected opaque parent', policyData: inlinePolicyData('survey', [{...read, value: 'deny'}])},
-                ]);
-                await AppDataSource.getRepository(PermissionGroupMember).insert([
-                    {groupId: uuidParent, profileId: actor.id}, {groupId: canonical, profileId: actor.id},
-                ]);
-                // The raw lowercase UUID passes a global selected-ID set, but its
-                // real ai_cs FK points to the opaque accent parent, not the UUID owner.
-                // The retired decision-child equivalent is retained in migration preflight.
-                expect(await runner.query(`SELECT member.group_id AS childId, parent.id AS parentId
-                    FROM permission_group_members member JOIN permission_groups parent ON parent.id = member.group_id
-                    WHERE BINARY member.group_id = BINARY ? AND member.profile_id = ?`, [canonical, actor.id]))
-                    .toEqual([{childId: canonical, parentId: opaqueParent}]);
-                await expect(readPermissionInputs([resource], actor.id)).rejects.toMatchObject({name: 'PermissionStorageScopeError'});
-                await expect.soft(readPermissionAccess([resource])).rejects.toMatchObject({name: 'PermissionStorageScopeError'});
-                await expect.soft(AppDataSource.transaction(manager => readCurrentPermissionAccess(manager, resource)))
-                    .rejects.toMatchObject({name: 'PermissionStorageScopeError'});
-                await expect.soft(AppDataSource.transaction(manager => readCurrentPermissionInputs(manager, resource, actor.id)))
-                    .rejects.toMatchObject({name: 'PermissionStorageScopeError'});
-                expect(await evaluatePermissions({resource, recipient, context: 'ordinary', pairs: [read]}))
-                    .toEqual({status: 'failed', reason: 'incomplete'});
-                expect(await withPermissionQuery(selection, scope, query => query.getCount())).toEqual({status: 'failed', reason: 'incomplete'});
-                await AppDataSource.getRepository(PermissionGroupMember).update({groupId: canonical, profileId: actor.id}, {groupId: opaqueParent});
-                expect(await evaluatePermissions({resource, recipient, context: 'ordinary', pairs: [read]}))
-                    .toMatchObject({status: 'complete', results: [{winningValue: 'deny'}]});
-                expect(await withPermissionQuery(selection, scope, query => query.getCount())).toEqual({status: 'complete', value: 0});
-            } finally {
-                await AppDataSource.getRepository(PermissionGroup).delete([uuidParent, opaqueParent]);
-                await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
-            }
-        }, collation);
-    }, 30_000);
-
-    it('checks full ai_cs Group rosters against their actual parent without inspecting unrelated recipient sources', async context => {
-        const collation = await findGroupAiCsCollation();
-        if (!collation) context.skip('This server has no supported accent-insensitive, case-sensitive fixture collation');
+    it('checks full Group rosters against UUID parents without inspecting unrelated recipient sources', withIntegrationDatabaseFixture(async () => {
         await withGroupTextIds(async runner => {
             const owner = await persistIntegrationProfile();
             const actor = await persistIntegrationProfile();
             const outsider = await persistIntegrationProfile();
             const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
             const recipient = {accountKind: 'fullAccount' as const, profileId: actor.id};
-            const canonical = `abcdef${randomUUID().slice(6)}`;
-            const uuidParent = canonical.toUpperCase();
-            const opaqueParent = `á${canonical.slice(1)}`;
+            const firstParent = randomUUID();
+            const secondParent = `abcdef${randomUUID().slice(6)}`;
+            const malformedReference = `á${secondParent.slice(1)}`;
             await getRootRepository(AppDataSource.manager, 'survey').insert({id: resource.resourceId,
                 title: 'Actual full-roster Group parent witness', owner: {id: owner.id}});
             try {
                 await AppDataSource.getRepository(PermissionGroup).insert([
-                    {...resource, id: uuidParent, name: 'Selected UUID parent', policyData: inlinePolicyData('survey', [{...read, value: 'allow'}])},
-                    {...resource, id: opaqueParent, name: 'Selected opaque parent', policyData: inlinePolicyData('survey')},
+                    {...resource, id: firstParent, name: 'First UUID parent', policyData: inlinePolicyData('survey', [{...read, value: 'allow'}])},
+                    {...resource, id: secondParent, name: 'Second UUID parent', policyData: inlinePolicyData('survey')},
                 ]);
                 await AppDataSource.getRepository(PermissionGroupMember).insert([
-                    {groupId: uuidParent, profileId: actor.id}, {groupId: opaqueParent, profileId: actor.id},
-                    {groupId: canonical, profileId: outsider.id},
+                    {groupId: firstParent, profileId: actor.id}, {groupId: secondParent, profileId: actor.id},
+                    {groupId: malformedReference, profileId: outsider.id},
                 ]);
                 expect(await runner.query(`SELECT member.group_id AS childId, parent.id AS parentId
                     FROM permission_group_members member JOIN permission_groups parent ON parent.id = member.group_id
-                    WHERE member.profile_id = ?`, [outsider.id])).toEqual([{childId: canonical, parentId: opaqueParent}]);
+                    WHERE member.profile_id = ?`, [outsider.id])).toEqual([{childId: malformedReference, parentId: secondParent}]);
                 // Ordinary recipient reads must not inspect another member's
                 // malformed binding. The explicit full roster must inspect it.
                 expect(await evaluatePermissions({resource, recipient, context: 'ordinary', pairs: [read]}))
@@ -569,25 +587,25 @@ describe('complete inline permission-source projections', () => {
                 expect(await withPermissionQuery({resourceType: 'survey', recipient, context: 'ordinary', requiredPairs: [read]},
                     query => query.where(`${query.alias}.id = :selectedId`, {selectedId: resource.resourceId}), query => query.getCount()))
                     .toEqual({status: 'complete', value: 1});
-                await expect.soft(readPermissionAccess([resource])).rejects.toMatchObject({name: 'PermissionStorageScopeError'});
-                await expect.soft(AppDataSource.transaction(manager => readCurrentPermissionAccess(manager, resource)))
+                await expect.soft(readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4)).rejects.toMatchObject({name: 'PermissionStorageScopeError'});
+                await expect.soft(AppDataSource.transaction(manager => readCurrentPermissionAccess(manager, resource, PERMISSION_WORD_COUNT * 4)))
                     .rejects.toMatchObject({name: 'PermissionStorageScopeError'});
                 expect(await evaluatePermissions({resource, recipient: {...recipient, profileId: outsider.id}, context: 'ordinary', pairs: [read]}))
                     .toEqual({status: 'failed', reason: 'incomplete'});
-                await AppDataSource.getRepository(PermissionGroupMember).update({groupId: canonical, profileId: outsider.id}, {groupId: opaqueParent});
-                for (const access of [(await readPermissionAccess([resource]))[0]!,
-                    await AppDataSource.transaction(manager => readCurrentPermissionAccess(manager, resource))]) {
-                    expect(access.groups.find(group => group.id === opaqueParent)!.memberProfileIds).toContain(outsider.id);
-                    expect(access.groups.find(group => group.id === uuidParent)!.memberProfileIds).not.toContain(outsider.id);
+                await AppDataSource.getRepository(PermissionGroupMember).update({groupId: malformedReference, profileId: outsider.id}, {groupId: secondParent});
+                for (const access of [(await readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4))[0]!,
+                    await AppDataSource.transaction(manager => readCurrentPermissionAccess(manager, resource, PERMISSION_WORD_COUNT * 4))]) {
+                    expect(access.groups.find(group => group.id === secondParent)!.memberProfileIds).toContain(outsider.id);
+                    expect(access.groups.find(group => group.id === firstParent)!.memberProfileIds).not.toContain(outsider.id);
                 }
             } finally {
-                await AppDataSource.getRepository(PermissionGroup).delete([uuidParent, opaqueParent]);
+                await AppDataSource.getRepository(PermissionGroup).delete([firstParent, secondParent]);
                 await getRootRepository(AppDataSource.manager, 'survey').delete(resource.resourceId);
             }
-        }, collation);
-    }, 30_000);
+        }, 'utf8mb4_general_ci');
+    }), 30_000);
 
-    it.each(['same resource', 'different selected resources', 'empty groups', 'child and Event'] as const)('refuses competing binary group spellings at %s', async scope => {
+    it.each(['same resource', 'different selected resources', 'empty groups', 'child and Event'] as const)('refuses competing binary group spellings at %s', withIntegrationDatabaseFixture(async scope => {
         await withGroupTextIds(async () => {
             const owner = await persistIntegrationProfile();
             const actor = await persistIntegrationProfile();
@@ -625,9 +643,9 @@ describe('complete inline permission-source projections', () => {
                     query => query.getCount());
                 expect.soft(batch).toMatchObject({status: 'failed', reason: 'incomplete'});
                 expect.soft(relational).toEqual({status: 'failed', reason: 'incomplete'});
-                await expect(readPermissionAccess(storedResources)).rejects.toMatchObject({name: 'PermissionStorageScopeError'});
+                await expect(readPermissionAccess(storedResources, PERMISSION_WORD_COUNT * 4)).rejects.toMatchObject({name: 'PermissionStorageScopeError'});
                 if (!linked && resources.length === 1) {
-                    await expect(AppDataSource.transaction(manager => readCurrentPermissionAccess(manager, first)))
+                    await expect(AppDataSource.transaction(manager => readCurrentPermissionAccess(manager, first, PERMISSION_WORD_COUNT * 4)))
                         .rejects.toMatchObject({name: 'PermissionStorageScopeError'});
                 } else if (!linked) {
                     // A companion outside this actual resource selection cannot
@@ -654,5 +672,5 @@ describe('complete inline permission-source projections', () => {
                 for (const resource of storedResources) await getRootRepository(AppDataSource.manager, resource.resourceType).delete(resource.resourceId);
             }
         });
-    }, 30_000);
+    }), 30_000);
 });

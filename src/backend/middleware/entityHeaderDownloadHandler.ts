@@ -1,4 +1,5 @@
 // Controller-admitted header delivery is reusable HTTP middleware, not a route registry.
+import type {EntityHeaderPathReader} from '../../types/EntityHeaderTypes';
 import type {RequestHandler} from 'express';
 import fs from 'node:fs/promises';
 import {captureApiActor} from '../modules/api/session';
@@ -11,7 +12,7 @@ import {resolveStoredFile} from '../modules/lib/fileCommons';
 /** Serve a domain-authorized header file with its stored MIME and private cache
  * policy. The calling domain supplies its controller read; this adapter owns
  * only application-relative file confinement and HTTP delivery. */
-export function createHeaderHandler(read: (id: string, session: SessionLike) => Promise<string>): RequestHandler {
+export function createHeaderHandler(read: EntityHeaderPathReader): RequestHandler {
     return asyncHandler(/** Read only the actor-admitted header path, constrain it
      * to configured storage, and retain distinct absent/unreadable diagnostics
      * before private file delivery. */

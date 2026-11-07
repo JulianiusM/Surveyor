@@ -4,10 +4,10 @@ documentation-metadata
 audience: developers; maintainers; AI agents
 owner: test maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-06
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: connection-only permission-source fixture and unchanged database serialization reviewed; prior release-publication, system-fixture budgets, installed SSR, fork worker, browser and guarded database boundaries retained; no deployment or exhaustive verification claim
-source-anchors: package.json; src/backend/app.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; scripts/release-publication.mjs; scripts/tests/release-publication.test.mjs; .github/workflows/ci.yml; .github/workflows/release.yml; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
+verification-scope: approved test setups, runner budgets and whole-fixture cleanup lifetimes documented; ordinary authenticated-workflow boundary preserved; no fresh system execution or deployment claim
+source-anchors: package.json; src/backend/app.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; scripts/release-publication.mjs; scripts/tests/release-publication.test.mjs; .github/workflows/ci.yml; .github/workflows/release.yml; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; playwright.authentication-disabled.config.ts; tests/e2e/frontend-authentication-disabled.spec.ts; tests/support/database.ts; tests/support/frontendContracts.ts; tests/integration/frontend-development-runtime.spec.ts; tests/integration/permission-source-projection.spec.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md; docs/permission-rework/AUTHORIZATION.md
 next-review: test-layout-command-or-help-validation-change
 -->
 
@@ -15,13 +15,15 @@ Surveyor uses two runners with four test layers:
 
 - **Vitest unit tests** for isolated server-side production logic.
 - **Client tests** under Vitest for deterministic browser helpers/DOM behavior, or Playwright for isolated browser behavior using built assets.
-- **Vitest integration tests** for production services/controllers against real disposable MariaDB, or genuine integration of production server components when persistence is outside the tested boundary.
+- **Vitest integration tests** for production services/controllers against a real disposable MySQL or MariaDB database, or genuine integration of production server components when persistence is outside the tested boundary.
 - **Playwright E2E tests** for critical system workflows against the built application and its fully prepared real database.
 
 The explicit 2026-10-13 decision retains this E2E boundary. Isolated built-browser fixtures belong to the client
 layer even when another runner happens to start a server/database. Source-server browser workflows with real
 persistence belong to integration coverage; they are not built-application E2E. Exact runner selection comes from
 configuration and package scripts; the frontend and compiler contracts below cover their distinct scopes.
+The [approved disabled-login configuration fixture](#approved-disabled-login-configuration-exception) is a narrow
+exception to the critical-workflow classification, with the real built-application setup retained.
 
 Genuine integration of production server components can be database-free when application database persistence lies
 outside the exercised boundary. The Express/Vite fixture combines development middleware, shared SSR and HTTP asset
@@ -66,6 +68,12 @@ E2E_DB_NAME contains "e2e"
 
 Those name checks reduce risk but do not prove that a database is disposable. Use dedicated local schemas and credentials with no privileges outside those schemas. Never point test settings at development, staging, or production data.
 
+Adversarial migration/storage fixtures also create real triggers and conflicting schema objects. An owned,
+disposable database container may use its DDL administrator for those files on either engine; verify that exact
+container and test schema first and retire them afterward. This fixture role is separate from the application's
+database credentials. Do not change server logging/security variables or grant production privileges merely to
+make a fixture's trigger creation succeed. Ordinary source and domain checks use the schema-scoped test account.
+
 ## Prerequisites
 
 Match CI for reproducibility:
@@ -74,6 +82,9 @@ Match CI for reproducibility:
 - MariaDB 10.11
 - Dependencies installed with `npm ci`
 - Chromium installed through Playwright for E2E
+
+These are the current CI fixtures, not database support restrictions. MySQL remains supported. For a local
+MySQL integration fixture set `DB_TYPE=mysql` as well as the dedicated `TEST_DB_*` connection values below.
 
 ## Vitest setup
 
@@ -119,7 +130,7 @@ npm run test:integration
 npm test
 ```
 
-`npm test` runs every Vitest layer, including MariaDB integration tests. It is not a database-free shortcut.
+`npm test` runs every Vitest layer, including integration tests against the configured database. It is not a database-free shortcut.
 `npm run test:quick` selects the configured database-free project: unit/client checks and scoped server-component
 integration. The runner configuration owns this selection once.
 
@@ -164,7 +175,26 @@ review that contract on Vitest upgrades. Larger IPC messages trade serialization
 work. Linux retains its existing thread pool.
 
 The database-backed `integration` project serializes its files because schema-rebuilding and connection-only
-fixtures share the same disposable database.
+fixtures share the same disposable database. Ordinary cases retain Vitest's five-second default and hooks retain
+the shared thirty-second default. Investigated schema preparation may declare a longer allowance at its actual
+fixture hook; an explicitly long behavior case declares its own budget. These local allowances are not application
+performance targets and do not change database settings. The runner configuration owns shared defaults.
+
+A runner timeout does not cancel an asynchronous SQL operation or its cleanup. Adversarial fixtures that temporarily
+change shared schema register their complete case through the existing database-test support owner, then drain those
+operations before and after each case and before releasing connections. The original test still receives its result
+or failure. Draining waits for the actual `finally` work; it neither retries SQL nor converts a timeout into a pass.
+Canonical UUID workflows prepare their schema once and clear case-owned fixture rows in real foreign-key order,
+without disabling constraints. Historical identity fixtures establish canonical schema before applying their actual
+column/FK changes. Scenarios sharing one fixed physical encoding may retain that schema, clear rows between cases
+and verify canonical restoration afterward; independent schema mutations still receive independent preparation.
+The cleanup owner verifies the disposable target and complete known table set, admits the child-before-parent delete
+order before touching data, and refuses unknown tables or dependency cycles. After draining prior work, setup checks
+its runner abort signal before registering another reset. This prevents an expired hook from starting late DDL;
+it does not extend the case's behavior budget.
+Temporary Group storage also verifies its real parent/member FK and matching columns before running assertions,
+then checks restoration of column attributes, FKs and retained rows.
+
 A full local Vitest run orders those projects so database resets do not overlap independent files. Keep database-backed
 fixture resets serialized; their requirement does not prohibit isolated database-free parallelism. Exact discovery,
 worker limits and project order belong to `vitest.config.mts`.
@@ -219,6 +249,12 @@ production helper. Isolated real-browser tests live in `tests/frontend/browser/`
 Playwright runner; Vitest excludes that directory. They exercise built modules, controls, templates or hydration
 without claiming the integrated server/session/database boundary. Their normal package command prepares its build;
 direct runner invocations require current artifacts. They do not initialize a database or start an app server.
+
+The cross-application navigation fixture collects actual entry SFCs as inputs, then uses real production lazy
+route factories and RouterLinks to verify destinations and component identities. It observes the original
+navigation promises and router errors. Compilation belongs to fixture collection; the four behavior cases retain
+their own deadlines. This checks client route bindings rather than cold-loading latency or a destination's
+authenticated server/database workflow.
 
 Good subjects include:
 
@@ -354,6 +390,17 @@ Playwright starts and stops its managed built server through `playwright.config.
 preparation. `reuseExistingServer: false` applies locally and in CI. Stop any existing process on the selected port
 before E2E so the runner owns the compiled application and prepared database.
 
+Ordinary E2E coverage exercises complete application workflows with the real authentication, session and permission
+path. The separately approved disabled-login exception below covers configuration refusals; it does not establish
+an authenticated business journey or justify other configuration-only fixtures being classified as E2E.
+
+Permission storage and source fixtures exercise both MySQL and MariaDB without requiring a MariaDB-only collation.
+The two case-distinct migration-collision fixtures specifically require `lower_case_table_names=0` so their distinct
+physical table names can exist; they diagnose an unsuitable test fixture rather than skipping the assertions.
+They change no server setting and impose no such requirement on deployment. Use an appropriate disposable fixture;
+these checks do not certify another engine/version. The source-browser configuration selects its source-server
+boundary explicitly. See the [database guide](DATABASE.md#repository-verification-environment).
+
 The managed system server receives explicit larger identity-admission limits because its independent actors share
 one loopback address and seeded account. The runner configuration owns those fixture budgets; focused admission
 checks exercise exhaustion, expiry, shared identifiers and retry feedback using small limits.
@@ -369,8 +416,45 @@ Useful alternatives:
 ```bash
 npm run e2e:prepare   # reset/recreate/seed only
 npm run e2e:init      # prepare, then start the compiled application
-npm run test:all      # Vitest, build, isolated client browser and system E2E
+npm run test:all      # Vitest, build, client browser, ordinary E2E and the approved disabled-login fixture
 ```
+
+### Approved disabled-login configuration exception
+
+The maintainer approved retaining `tests/e2e/frontend-authentication-disabled.spec.ts` as a specific E2E exception
+on 2026-11-06; the [permission authorization record](permission-rework/AUTHORIZATION.md) owns that scoped decision.
+Its objective is to verify the public application when both local login and OIDC are disabled, including the
+session's published feature flags, login/register redirects, rendered recovery/activation refusals and the login
+API's structured disabled response. It provides no authenticated business-grant coverage.
+
+The test sends HTTP requests to the real built server. Routes, session storage, authentication middleware, command
+context/CSRF admission and permission checks remain installed; only the two login features are switched off through
+normal settings. No authentication bypass, intercepted application response or replacement server is used. It parses
+the actual returned HTML with scripts disabled and closes that parser afterward; it does not launch or hydrate a
+browser page or contact an enabled OIDC provider.
+
+`playwright.authentication-disabled.config.ts` inherits the ordinary built-server setup and selects only this fixture
+with one worker. A separate server lifetime is required because these settings are captured at application startup;
+the ordinary suite needs local login enabled. The runner supplies `E2E_LOCAL_LOGIN_ENABLED=false` and
+`E2E_OIDC_ENABLED=false`, invokes the same guarded initializer, resets and seeds the dedicated E2E schema, starts
+`dist/backend/server.js` and waits for its health endpoint. Existing-server reuse remains disabled. Do not run the two
+configurations concurrently against the same schema or port.
+
+Use the dependency installation, dedicated credentials, seeded-account variables and build described above, then run:
+
+```bash
+npm run e2e:authentication-disabled
+```
+
+This command requires an existing build; it does not build the application. Playwright stops its managed server
+when the run finishes. The initializer closes its own connection after seeding; the disposable schema remains for
+inspection and is reset on the next initialization. Local output uses `test-results/authentication-disabled` and a
+separate HTML report, unless an explicit report destination is configured.
+
+`npm run test:all` runs this configuration after the ordinary E2E runner has finished successfully. The CI browser
+stage also runs it sequentially after ordinary E2E, with separate HTML/JUnit reports; a preceding assertion failure
+does not suppress this independent configuration when build/browser preparation succeeded. Package scripts and the
+workflow own that sequence and reporting; this exception does not change other test-layer boundaries.
 
 ## Factories, keywords, fixtures, and support
 
@@ -424,6 +508,18 @@ actual lazy route modules in a named `beforeAll` under the existing hook budget.
 rendering inside each unchanged assertion deadline. This follows the existing route-fixture pattern without
 pre-rendering output, priming private state or replacing real components. Cold-compilation attribution still needs
 evidence; a timeout alone does not establish an application rendering defect.
+
+Behavior fixtures that dispatch generated input contracts prepare their selected real input modules through
+[`tests/support/frontendContracts.ts`](../tests/support/frontendContracts.ts). Generated operation metadata owns
+the parameter, body and header module names. Setup loads code without invoking validators, making requests or
+creating actor/query state; each case still uses the actual transport loader and validators. Explicit held/rejected
+loader tests retain their own promises and failures. Setup and behavior keep their existing hook/case budgets;
+these checks establish behavior after module preparation, not cold chunk-delivery latency.
+
+The source/static HTTP fixture binds its actual server to a random dynamic/private port because Fetch can reject
+some OS-assigned service ports before dispatch. Only an unbound address collision retries; actual HTTP failures
+remain visible. An inert missing-route probe consumes its response before the tested requests. Vite still
+initializes before listening, and successful listeners retain their complete lifetime through teardown.
 For an HTTP integration suite with an existing owned listener, prepare its actual built lazy modules alongside that
 server infrastructure. The profile suites use [`tests/support/frontendRenderer.ts`](../tests/support/frontendRenderer.ts)
 to prepare the installed renderer and only their own declared built graphs, rejecting missing or ambiguous modules.
@@ -759,6 +855,7 @@ before either rehearsal. Documentation reports remain advisory and are not subst
 | `npm run test:ci` | Disposable MariaDB | No | Stubbed globals only | Vitest coverage and JUnit output for CI. |
 | `npm run e2e:prepare` | Destructive E2E schema reset | Existing `dist/` not used | No | Initialize and seed only. |
 | `npm run e2e` | Destructive E2E schema reset through managed server | Requires existing `dist/` | Chromium | Focused built-application flows. |
+| `npm run e2e:authentication-disabled` | Separate destructive E2E reset through managed server | Requires existing `dist/` | HTTP requests; no page | Approved disabled-login configuration exception. |
 | `npm run test:all` | Both disposable schemas | Yes | Chromium | Full local sequence. |
 
 ## CI contract
@@ -771,6 +868,8 @@ The two Vitest stages generate inputs, then select their respective project with
 reports. The database-free stage also runs the Vue-aware test compiler; integration files remain serialized.
 The browser stage builds the application, installs or restores Chromium and runs the isolated client and integrated
 system Playwright suites with separate reports. A client assertion failure does not suppress the independent E2E run.
+The approved disabled-login configuration then owns a separate built-server/reset lifetime and report pair, including
+when ordinary E2E assertions failed. These runners never reset the same schema concurrently.
 Runner/workflow files own exact worker limits, timeouts and preparation order.
 
 Reports are uploaded even after failures. A separate collection job replays the Vitest reports and merges coverage

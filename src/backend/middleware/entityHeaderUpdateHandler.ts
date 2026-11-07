@@ -3,6 +3,7 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import type {EntityHeaderCommitCallback} from '../../types/EntityHeaderTypes';
 import type {Request, Response, Router} from 'express';
 import type {EntityHeaderCommand, EntityHeaderCommandInput, EntityHeaderDeleteOperation,
     EntityHeaderMutationResult, EntityHeaderUpdateConfig, EntityHeaderUploadOperation} from '../../types/EntityHeaderTypes';
@@ -19,7 +20,7 @@ import settings from '../modules/settings';
  * this helper performs no new authorization, read, write or session operation. */
 async function executeHeaderCommand(req: Request, res: Response,
     operation: EntityHeaderUploadOperation | EntityHeaderDeleteOperation,
-    input: EntityHeaderCommandInput, command: EntityHeaderCommand, committed?: () => void): Promise<void> {
+    input: EntityHeaderCommandInput, command: EntityHeaderCommand, committed?: EntityHeaderCommitCallback): Promise<void> {
     // Packing and Event retain their actual-result validation after the original
     // operation completes. A serialization failure must not discard saved bytes.
     if (command.receipt === 'after-write') {

@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import {computed, ref, shallowRef, watch} from 'vue';
+import type {
+    ActivityRequirementsProps,
+    ActivityRequirementsEmits,
+    ActivityRequirementsCalculationBaselineDifference
+} from '../../../types/FrontendActivityTypes';
 import type {ActivityRequirementConfiguration, ActivityRequirementDraft} from '../../../types/FrontendActivityRequirementTypes';
+import {computed, ref, shallowRef, watch} from 'vue';
 import {calculateBaselineRequirementForPlan, hasValidRequirementValues} from '../../../common/activity/requirements';
 import {useFrontend} from '../../app/context';
 import {activityKeys} from '../../app/queryKeys';
@@ -15,24 +20,25 @@ import FormField from '../../components/FormField.vue';
 import CommandFeedback from '../../components/CommandFeedback.vue';
 import EntityDetailReadState from '../../components/EntityDetailReadState.vue';
 import StatusNotice from '../../components/StatusNotice.vue';
+import type {RequirementPageSection} from '../../../types/ActivityRequirementTypes';
 
 // Requirements own this independent unsaved form. Background reads may refresh
 // clean controls, but never replace a dirty draft or its calculation context.
-const props = defineProps<{planId: string; disabled?: boolean}>();
-const emit = defineEmits<{changed: []; denied: []; mode: [mode: ActivityRequirementDraft['assignmentMode'] | null]}>();
+const props = defineProps<ActivityRequirementsProps>();
+const emit = defineEmits<ActivityRequirementsEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useActivityApi(context);
 const planId = computed(() => props.planId);
 const page = ref(1);
-const section = ref<'stays' | 'roles' | 'overrides'>('stays');
+const section = ref<RequirementPageSection>('stays');
 const key = computed(() => page.value === 1 && section.value === 'stays'
     ? activityKeys.requirements(context.session.value?.context, props.planId)
     : [...activityKeys.requirements(context.session.value?.context, props.planId), {page: page.value, section: section.value}]);
 const draft = ref<ActivityRequirementDraft | null>(null);
 const configuration = shallowRef<ActivityRequirementConfiguration | null>(null);
 const dirty = ref(false);
-const calculation = ref<{baseline: number; difference: number; reason?: string} | null>(null);
+const calculation = ref<ActivityRequirementsCalculationBaselineDifference | null>(null);
 let nextOverride = 0;
 const {list, data, denied, refresh: readFresh, isActive} = useListDetail({resourceId: planId, queryKey: key,
     resourceFamily: () => activityKeys.resource(context.session.value?.context, props.planId),

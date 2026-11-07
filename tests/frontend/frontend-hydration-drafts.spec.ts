@@ -1,4 +1,10 @@
 // @vitest-environment happy-dom
+import type {OverviewCollection} from '../../src/types/UserTypes';
+import type {TestVoidCallback} from '../../src/types/TestTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {FrontendHydrationDraftsCapturedUploadValue} from '../../src/types/TestFrontendTypes';
+import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
@@ -8,19 +14,17 @@ import {render} from '../../src/frontend/app/entry-server';
 import {createFrontendApp} from '../../src/frontend/app/createApp';
 import {hasHydrationDrafts, mountPreservingDrafts} from '../../src/frontend/app/mountPreservingDrafts';
 import FormField from '../../src/frontend/components/FormField.vue';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
-import type {components} from '../../src/types/api/v1';
 
 const profileId = '11111111-1111-4111-8111-111111111111';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {kind: 'anonymous', context: 'hydration-context',
+const session: components['schemas']['SessionView'] & TestSessionProof = {kind: 'anonymous', context: 'hydration-context',
     csrfToken: 'hydration-csrf', locale: 'en', activeProfile: null, profiles: [], loginUrl: '/users/login',
     logoutUrl: null, deployment: {buildId: 'fixture', apiCompatibility},
     shell: {version: 'fixture', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy',
         localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'}};
 const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Synthetic help',
     content: '<h2 id="task">A synthetic task</h2>', currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
-const cleanups: (() => void)[] = [];
-const account: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {...session, kind: 'account',
+const cleanups: (TestVoidCallback)[] = [];
+const account: components['schemas']['SessionView'] & TestSessionProof = {...session, kind: 'account',
     activeProfile: {id: profileId, name: 'Fixture'}, profiles: [{id: profileId, name: 'Fixture'}], logoutUrl: '/users/logout'};
 const creation: components['schemas']['EntityCreationContext'] = {
     defaults: {participant: 0, guest: 0, authenticated: 0, public: 0},
@@ -157,7 +161,7 @@ describe('drafts entered before hydration', () => {
             const url = new URL((input as Request).url);
             if (url.pathname !== '/api/v1/overview') throw new Error('Unexpected hydration request');
             const view: components['schemas']['OverviewRegion'] = {
-                collection: url.searchParams.get('collection') as 'owner' | 'participant', region: 'main',
+                collection: url.searchParams.get('collection') as OverviewCollection, region: 'main',
                 q: url.searchParams.get('q') ?? '', type: 'all', availableTypes: [], page: 1, childPage: 1,
                 eventId: null, pageSize: 24, totalEntities: 1, hiddenEntities: 0, regionEntities: 1,
                 matchingEntities: 0, totalCards: 0, totalChildren: 0, hasPrevious: false, hasNext: false,
@@ -235,7 +239,7 @@ describe('drafts entered before hydration', () => {
             // The HTTP callback records its actual multipart value. Keep that
             // asynchronous observation in a holder rather than casting an initial
             // null variable into the expected uploaded File after submission.
-            const capturedUpload: {value: FormDataEntryValue | null} = {value: null};
+            const capturedUpload: FrontendHydrationDraftsCapturedUploadValue = {value: null};
             let posts = 0;
             const request = vi.fn(async (input: RequestInfo | URL) => {
                 const captured = input as Request;

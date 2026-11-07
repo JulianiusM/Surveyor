@@ -1,10 +1,11 @@
 <script setup lang="ts" generic="TCopy extends FrontendListCreationCopy">
+import type {EntityListCreationProps} from '../../types/FrontendEntityDialogTypes';
+import type {components} from '../../types/api/v1';
+import type {FrontendPlainMessageKey, FrontendRequestScope} from '../../types/FrontendUiTypes';
+import type {FrontendListCreationCopy} from '../../types/FrontendListTypes';
 import {computed, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useQuery} from '@tanstack/vue-query';
-import type {components} from '../../types/api/v1';
-import type {FrontendPlainMessageKey, FrontendRequestScope} from '../../types/FrontendUiTypes';
-import type {FrontendListCreationCopy, FrontendListCreationSource} from '../../types/FrontendListTypes';
 import {useActionState, useFrontend} from '../app/context';
 import {isReadDenial} from '../app/transport';
 import {isPlainMessageKey} from '../../common/localization/translator';
@@ -25,11 +26,7 @@ import FileField from './FileField.vue';
 
 // One matching root form owns admission, root drafts and confirmed destination.
 // Feature collections are supplied through explicit slots and collector callbacks.
-const props = defineProps<{icon: string; heading: FrontendPlainMessageKey; documentTitle?: FrontendPlainMessageKey; headerLabel: FrontendPlainMessageKey; notFound: FrontendPlainMessageKey;
-    created: FrontendPlainMessageKey; leaveUnknown: FrontendPlainMessageKey; creationUnknown: FrontendPlainMessageKey;
-    submitLabel?: FrontendPlainMessageKey; fullWidthSubmit?: boolean; resourceParam?: string;
-    descriptionName?: string; headerName?: string;
-    source: FrontendListCreationSource<TCopy>}>();
+const props = defineProps<EntityListCreationProps<TCopy>>();
 const context = useFrontend();
 const {messages} = context;
 const route = useRoute();

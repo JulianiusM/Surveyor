@@ -1,24 +1,13 @@
 <script setup lang="ts">
+import type {OverviewItemsProps, OverviewItemsEmits} from '../../../types/FrontendOverviewTypes';
 import {computed} from 'vue';
-import type {components} from '../../../types/api/v1';
-import type {FrontendActionState, FrontendEntityCardInteraction} from '../../../types/FrontendUiTypes';
 import {useFrontend} from '../../app/context';
 import {isOrdinaryNavigation} from '../../composables/pageEntry';
 import StatusNotice from '../../components/StatusNotice.vue';
 import EntityCard from '../../components/EntityCard.vue';
 
-type Card = components['schemas']['EntityCard'];
-const props = defineProps<{view: components['schemas']['OverviewRegion']; disabled: boolean; navigationState?: FrontendActionState; readRevision?: number; active?: boolean;
-    pageHref: (page: number) => string; expandHref: (card: Card) => string;
-    cardInteraction: (card: Card) => FrontendEntityCardInteraction}>();
-const emit = defineEmits<{
-    visibility: [card: Card, value: components['schemas']['OverviewVisibilityInput']['visibility']];
-    archive: [card: Card, restore: boolean];
-    automate: [card: Card, paused: boolean];
-    remove: [card: Card];
-    expand: [card: Card];
-    page: [page: number];
-}>();
+const props = defineProps<OverviewItemsProps>();
+const emit = defineEmits<OverviewItemsEmits>();
 const {messages} = useFrontend();
 const filtered = computed(() => Boolean(props.view.q) || props.view.type !== 'all');
 // Empty membership, privately hidden content and an actual no-match filter are distinct

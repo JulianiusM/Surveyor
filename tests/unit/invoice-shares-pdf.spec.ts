@@ -1,8 +1,10 @@
-import {describe, expect, it} from 'vitest';
+import type {InvoiceSharesPdfVisiblePdfTextTextStack, InvoiceSharesPdfFormulaRowsStackColumns, InvoiceSharesPdfIsInlineMetricText, InvoiceSharesPdfLayoutPaddingLeftPaddingRight} from '../../src/types/TestInvoiceTypes';
+import type {TestIdentifierRow} from '../../src/types/TestTypes';
 import type {ContentTable, Node, NodeQueries, TableCell, TDocumentDefinitions} from 'pdfmake/interfaces';
+import type {InvoiceSharesPdfData} from '../../src/types/InvoicePoolTypes';
+import {describe, expect, it} from 'vitest';
 import {buildInvoiceSharesPdfDefinition} from '../../src/backend/modules/invoice/exports';
 import {invoiceText} from '../../src/backend/modules/invoice/wording';
-import type {InvoiceSharesPdfData} from '../../src/types/InvoicePoolTypes';
 
 function fixture(): InvoiceSharesPdfData {
     return {
@@ -94,7 +96,7 @@ function visiblePdfText(content: unknown): string {
     if (typeof content === 'string') return content;
     if (Array.isArray(content)) return content.map(visiblePdfText).join(' ');
     if (!content || typeof content !== 'object') return '';
-    const node = content as {text?: unknown; stack?: unknown; columns?: unknown; table?: {body?: unknown}};
+    const node = content as InvoiceSharesPdfVisiblePdfTextTextStack;
     // Ignore styling and pagination metadata; the assertions protect what a reader actually sees.
     return [node.text, node.stack, node.columns, node.table?.body].map(visiblePdfText).filter(Boolean).join(' ');
 }
@@ -103,7 +105,7 @@ function visiblePdfText(content: unknown): string {
 function standaloneTextBlocks(content: unknown): string[] {
     if (Array.isArray(content)) return content.flatMap(standaloneTextBlocks);
     if (!content || typeof content !== 'object') return [];
-    const node = content as {text?: unknown; stack?: unknown; columns?: unknown; table?: {body?: unknown}};
+    const node = content as InvoiceSharesPdfVisiblePdfTextTextStack;
     // Inline labels and values are composite text. Separate paragraph nodes would expose explanation
     // outside the optional example, so the factual displays may contain only their standalone heading.
     const ownText = typeof node.text === 'string' ? [node.text] : [];
@@ -115,7 +117,7 @@ function standaloneTextBlocks(content: unknown): string[] {
 function formulaRows(content: unknown): unknown[] {
     if (Array.isArray(content)) return content.flatMap(formulaRows);
     if (!content || typeof content !== 'object') return [];
-    const node = content as {stack?: unknown; columns?: unknown[]; table?: {body?: unknown}};
+    const node = content as InvoiceSharesPdfFormulaRowsStackColumns;
     const rows = node.columns && visiblePdfText(node.columns).includes('=') ? [node.columns] : [];
     return [...rows, ...formulaRows(node.stack), ...formulaRows(node.columns), ...formulaRows(node.table?.body)];
 }
@@ -124,7 +126,7 @@ function formulaRows(content: unknown): unknown[] {
 function metricRows(content: unknown): unknown[][] {
     if (Array.isArray(content)) return content.flatMap(metricRows);
     if (!content || typeof content !== 'object') return [];
-    const node = content as {stack?: unknown; columns?: unknown[]; table?: {body?: unknown}};
+    const node = content as InvoiceSharesPdfFormulaRowsStackColumns;
     // Inline metrics have a colon-prefixed value; formula terms place their value and label in a stack.
     const metrics = node.columns?.every(isInlineMetric) ? [node.columns] : [];
     return [...metrics, ...metricRows(node.stack), ...metricRows(node.columns), ...metricRows(node.table?.body)];
@@ -133,7 +135,7 @@ function metricRows(content: unknown): unknown[][] {
 /** Identify a displayed fact from its renderer-neutral label/value text instead of styling metadata. */
 function isInlineMetric(content: unknown): boolean {
     if (!content || typeof content !== 'object') return false;
-    const text = (content as {text?: unknown}).text;
+    const text = (content as InvoiceSharesPdfIsInlineMetricText).text;
     if (!Array.isArray(text) || text.length !== 2) return false;
     return typeof text[1] === 'object' && text[1] !== null && 'text' in text[1]
         && String(text[1].text).startsWith(': ');
@@ -162,7 +164,7 @@ describe('saved invoice shares PDF', () => {
             expect(content.table.widths).toHaveLength(7);
             expect(content.table.widths![0]).toBe('*');
             const fixedWidths = (content.table.widths!.slice(1) as number[]).reduce((sum, width) => sum + width, 0);
-            const layout = content.layout as {paddingLeft: () => number; paddingRight: () => number; vLineWidth: () => number};
+            const layout = content.layout as InvoiceSharesPdfLayoutPaddingLeftPaddingRight;
             const columnCount = content.table.widths!.length;
             const nameWidth = 595.28 - 56 - fixedWidths - columnCount * (layout.paddingLeft() + layout.paddingRight())
                 - (columnCount + 1) * layout.vLineWidth();
@@ -243,11 +245,11 @@ describe('saved invoice shares PDF', () => {
         // Pagination moves the complete financial row with an ordinary split note.
         {
             const rows = table(definition).table.body;
-            const noteCell = rows[2][0] as {id: string};
+            const noteCell = rows[2][0] as TestIdentifierRow;
             const note = pdfNode(noteCell.id, [1, 2]);
             const queries: NodeQueries = {getFollowingNodesOnPage: () => [note], getNodesOnNextPage: () => [], getPreviousNodesOnPage: () => []};
             for (const cell of rows[1]) {
-                const financial = pdfNode((cell as {id: string}).id, [1]);
+                const financial = pdfNode((cell as TestIdentifierRow).id, [1]);
                 expect(financial.id).toBeTruthy();
                 expect(definition.pageBreakBefore!(financial, queries)).toBe(true);
                 note.pageNumbers = [1];

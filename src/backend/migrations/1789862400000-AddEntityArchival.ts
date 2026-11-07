@@ -8,7 +8,7 @@
 import {MigrationInterface, QueryRunner} from 'typeorm';
 import {
     addColumnIfNotExists, columnExists, createIndexIfNotExists, dropColumnIfExists, dropIndexIfExists,
-    dropMigrationTable, migrationColumnDefinition, recordMigrationGeneratedColumn, tableExists,
+    dropMigrationTable, migrationColumnDefinition, migrationReferenceColumn, recordMigrationGeneratedColumn, tableExists,
 } from '../modules/database/utils/migration-helper';
 
 // Match the root entities that inherit BaseEntity.archivedAt. Nested records keep
@@ -56,16 +56,10 @@ export class AddEntityArchival1789862400000 implements MigrationInterface {
             }
             // Existing installations may use different UUID storage/collations. Match
             // the actual parent column so MariaDB can create a compatible foreign key.
-            const profileColumn = profileId.clone();
             // Reuse only the parent's physical UUID definition. This is a relation
             // column, so it must not inherit the parent's identity/default constraints.
-            profileColumn.name = 'profile_id';
-            profileColumn.isPrimary = false;
-            profileColumn.isUnique = false;
-            profileColumn.isGenerated = false;
-            profileColumn.generationStrategy = undefined;
-            profileColumn.default = undefined;
-            profileColumn.isNullable = true; // Matches NumericProfileBase's existing profile relation.
+            // Its nullable lifetime still matches NumericProfileBase's existing relation.
+            const profileColumn = migrationReferenceColumn(profileId, 'profile_id', true);
             // Polymorphic targets have no root FK. The profile FK and unique
             // target choice retain the original cascade and index definitions.
             await queryRunner.query(`CREATE TABLE \`${PREFERENCES}\` (

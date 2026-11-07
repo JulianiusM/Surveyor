@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type {IdentitySessionSaveCallback} from '../../../types/IdentityAdmissionTypes';
 import type {Request} from 'express';
 import type {SessionData, Store} from 'express-session';
 import type {TypeormStore} from 'connect-typeorm';
@@ -61,7 +62,7 @@ export function stageIdentitySession(req: Request, stored: Pick<SessionData, 'co
     const staged = detachedRequest.session;
 
     /** Defer inner persistence before commit; acknowledge the owner's write after adopted completion. */
-    function deferOwnedSave(callback?: (error?: unknown) => void): Request['session'] {
+    function deferOwnedSave(callback?: IdentitySessionSaveCallback): Request['session'] {
         callback?.();
         return staged;
     }

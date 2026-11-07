@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import {RouterLink} from 'vue-router';
+import type {EntityLifecycleActionsEmits} from '../../types/FrontendEntityDialogTypes';
 import type {EntityLifecycleActionsProps} from '../../types/FrontendEntitySettingsTypes';
+import {RouterLink} from 'vue-router';
 import {useFrontend} from '../app/context';
 import ActionButton from './ActionButton.vue';
 
 // The controller/feature supplies capabilities and destinations. This shared view
 // keeps archival, duplicate navigation and permanent deletion as distinct actions.
 defineProps<EntityLifecycleActionsProps>();
-const emit = defineEmits<{archive: [restore: boolean, source: Event]; remove: [source: Event]; automate: [paused: boolean, source: Event]}>();
+const emit = defineEmits<EntityLifecycleActionsEmits>();
 const {messages} = useFrontend();
 </script>
 

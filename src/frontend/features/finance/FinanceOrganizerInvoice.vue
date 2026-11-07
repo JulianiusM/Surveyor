@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import type {FinanceOrganizerInvoiceProps, FinanceOrganizerInvoiceEmits} from '../../../types/FrontendFinanceReviewTypes';
 import {fieldAttributes as invoiceFields} from '../../../../.generated/api/v1/browser/validateFinanceOrganizerInvoiceInput.mjs';
 import {proofFileAccept} from '../../../common/lib/fileMedia';
 import {computed, reactive, ref, useId, watch} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand, useCommandReview} from '../../composables/command';
 import {useFinanceApi} from './api';
@@ -16,16 +16,8 @@ import FormField from '../../components/FormField.vue';
 
 // This expense has one draft and exact optional File. Paid-by attribution never
 // substitutes the authenticated recorder; the shared controller records both.
-const props = defineProps<{
-    eventId: string;
-    pool: components['schemas']['FinancePool'];
-    participants: NonNullable<components['schemas']['FinanceView']['participants']>;
-    invoices?: components['schemas']['FinanceInvoice'][];
-    open: boolean;
-    active: boolean;
-    refresh: () => Promise<void>;
-}>();
-const emit = defineEmits<{close: []; history: []}>();
+const props = defineProps<FinanceOrganizerInvoiceProps>();
+const emit = defineEmits<FinanceOrganizerInvoiceEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useFinanceApi(context);

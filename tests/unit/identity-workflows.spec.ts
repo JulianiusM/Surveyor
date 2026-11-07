@@ -1,3 +1,4 @@
+import type {TestLocalRegistrationNames} from '../../src/types/TestIdentityTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {requireCurrentMigrationToken, requireCurrentProfileOwner, requireIdentityName,
@@ -10,7 +11,7 @@ describe('local registration name admission', () => {
         expect(() => requireLocalRegistrationNames('u'.repeat(50), '😀'.repeat(50))).not.toThrow();
         expect(() => requireLocalRegistrationNames('😀'.repeat(50), ' Name with spaces ')).not.toThrow();
         for (const names of [['u'.repeat(51), 'Display name'], ['username', '😀'.repeat(51)]]) {
-            expect(() => requireLocalRegistrationNames(...names as [string, string]))
+            expect(() => requireLocalRegistrationNames(...names as TestLocalRegistrationNames))
                 .toThrowError(expect.objectContaining({name: 'ValidationError', cause: 'VALIDATION_FAILED', data: {}}));
         }
     });

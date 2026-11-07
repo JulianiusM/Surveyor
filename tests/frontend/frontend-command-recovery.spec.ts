@@ -1,4 +1,8 @@
 // @vitest-environment happy-dom
+import type {TestVoidCallback, TestValueConsumer, TestValueFactory, TestIdentifierRow} from '../../src/types/TestTypes';
+import type {FrontendCommandRecoveryResolveWriteValueChanged} from '../../src/types/TestFrontendTypes';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendRequestScope} from '../../src/types/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import * as inputPolicy from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
@@ -13,8 +17,6 @@ import {useCommand} from '../../src/frontend/composables/command';
 import {presentAction} from '../../src/frontend/composables/listActions';
 import {useSettingsAccessRetirement} from '../../src/frontend/composables/listDetail';
 import CommandFeedback from '../../src/frontend/components/CommandFeedback.vue';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendRequestScope} from '../../src/types/FrontendUiTypes';
 
 const session: components['schemas']['SessionView'] = {
     kind: 'account', context: 'command-context-1234567890', csrfToken: 'command-csrf-1234567890', locale: 'en',
@@ -23,15 +25,15 @@ const session: components['schemas']['SessionView'] = {
     loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'test', imprintUrl: '/imprint',
         privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
-const cleanups: (() => void)[] = [];
+const cleanups: (TestVoidCallback)[] = [];
 afterEach(() => { cleanups.splice(0).forEach(cleanup => cleanup()); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('initiating action presentation', () => {
     it.each(['normal', 'shallow'] as const)(
         'keeps a newer selection when an older %s-ref operation completes', async kind => {
-            const selection = kind === 'normal' ? ref<{id: string} | null>(null) : shallowRef<{id: string} | null>(null);
-            let finishFirst!: (result: string) => void;
-            let finishSecond!: (result: string) => void;
+            const selection = kind === 'normal' ? ref<TestIdentifierRow | null>(null) : shallowRef<TestIdentifierRow | null>(null);
+            let finishFirst!: TestValueConsumer<string>;
+            let finishSecond!: TestValueConsumer<string>;
             const first = presentAction(selection, {id: 'first'},
                 () => new Promise<string>(resolve => { finishFirst = resolve; }));
             const second = presentAction(selection, {id: 'second'},
@@ -47,7 +49,7 @@ describe('initiating action presentation', () => {
     );
 
     it('releases its presentation and preserves the operation failure', async () => {
-        const selection = ref<{id: string} | null>(null);
+        const selection = ref<TestIdentifierRow | null>(null);
         const failure = new Error('Operation failed');
         await expect(presentAction(selection, {id: 'selected'}, async () => { throw failure; })).rejects.toBe(failure);
         expect(selection.value).toBeNull();
@@ -79,7 +81,7 @@ async function mountedCommand(review = false, request?: typeof fetch) {
 
 /** Remove the actual command-root component while its HTTP operation is outstanding.
  * The router/context remain mounted, as they do when a denied read closes an editor. */
-async function mountedRetirableCommand(refresh: () => Promise<unknown> = async () => undefined) {
+async function mountedRetirableCommand(refresh: TestValueFactory<Promise<unknown>> = async () => undefined) {
     const context = createFrontendContext({session}, false);
     context.hydrated.value = true;
     const visible = ref(true);
@@ -126,7 +128,7 @@ describe('reconcile-only commands', () => {
         const newer = new Error('Independent later failed GET');
         if (kind === 'notice') command.setReadNotice('state.savedRefreshFailed', previous);
         else command.setReadError('state.loadFailed', previous);
-        let finish!: () => void;
+        let finish!: TestVoidCallback;
         refresh.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
         const recovering = command.feedback.reconcileRead();
         expect(command.recovering.value).toBe(true);
@@ -369,8 +371,8 @@ describe('reconcile-only commands', () => {
 
     it('retains operation-specific success through async confirmation and renews repeated outcomes independently', async () => {
         const {command} = await mountedCommand();
-        let resolveWrite!: (value: {changed: boolean}) => void;
-        const write = new Promise<{changed: boolean}>(function captureWrite(resolve) { resolveWrite = resolve; });
+        let resolveWrite!: TestValueConsumer<FrontendCommandRecoveryResolveWriteValueChanged>;
+        const write = new Promise<FrontendCommandRecoveryResolveWriteValueChanged>(function captureWrite(resolve) { resolveWrite = resolve; });
         const submitted = command.run(function submitWrite() { return write; }, true, false, {success: 'permissions.updated'});
         expect(command.notice.value).toBeNull();
         resolveWrite({changed: true});
@@ -387,7 +389,7 @@ describe('reconcile-only commands', () => {
     });
 
     it.each(['recover', 'reconcile'] as const)('retains %s protection after editor retirement until the read settles, without acknowledging creation', async recovery => {
-        let finishRead!: () => void;
+        let finishRead!: TestVoidCallback;
         const read = new Promise<void>(resolve => { finishRead = resolve; });
         const {context, command, router, visible} = await mountedRetirableCommand(() => read);
         const write = vi.fn(async () => { throw new TypeError('Creation response lost'); });
@@ -417,8 +419,8 @@ describe('reconcile-only commands', () => {
     });
 
     it.each([false, true])('does not let an earlier ordinary refresh affect a later unknown command (failure=%s)', async failed => {
-        let finishRead!: () => void;
-        let failRead!: (reason: Error) => void;
+        let finishRead!: TestVoidCallback;
+        let failRead!: TestValueConsumer<Error>;
         const read = new Promise<void>((resolve, reject) => { finishRead = resolve; failRead = reject; });
         const {command, refresh} = await mountedCommand();
         refresh.mockImplementationOnce(() => read);
@@ -504,8 +506,8 @@ describe('reconcile-only commands', () => {
 
     it.each(['success', 'failure', 'actor-change'] as const)(
         'waits for an overlapping session read before confirmed-command refresh (%s)', async mode => {
-            let finishSession!: (response: Response) => void;
-            let failSession!: (error: Error) => void;
+            let finishSession!: TestValueConsumer<Response>;
+            let failSession!: TestValueConsumer<Error>;
             const request = vi.fn(() => new Promise<Response>((resolve, reject) => {
                 finishSession = resolve;
                 failSession = reject;
@@ -591,10 +593,10 @@ describe('reconcile-only commands', () => {
     });
 
     it('lets an admitted deferred operation dispatch after retirement and protects it until settlement', async function admittedDeferredOperation() {
-        let releasePrerequisite!: () => void;
-        let finishRequest!: (result: {changed: boolean}) => void;
+        let releasePrerequisite!: TestVoidCallback;
+        let finishRequest!: TestValueConsumer<FrontendCommandRecoveryResolveWriteValueChanged>;
         const prerequisite = new Promise<void>(function holdPrerequisite(resolve) { releasePrerequisite = resolve; });
-        const response = new Promise<{changed: boolean}>(function holdExternalResult(resolve) { finishRequest = resolve; });
+        const response = new Promise<FrontendCommandRecoveryResolveWriteValueChanged>(function holdExternalResult(resolve) { finishRequest = resolve; });
         const {context, command, router, visible} = await mountedRetirableCommand();
         const request = vi.fn(function submitAdmittedRequest(_scope: FrontendRequestScope) { return response; });
         const confirm = vi.fn(() => true);
@@ -644,9 +646,9 @@ describe('reconcile-only commands', () => {
     });
 
     it('keeps a retired command root protected through its write and following read, then releases it', async () => {
-        let finishWrite!: (value: {changed: boolean}) => void;
-        let finishRead!: () => void;
-        const write = new Promise<{changed: boolean}>(resolve => { finishWrite = resolve; });
+        let finishWrite!: TestValueConsumer<FrontendCommandRecoveryResolveWriteValueChanged>;
+        let finishRead!: TestVoidCallback;
+        const write = new Promise<FrontendCommandRecoveryResolveWriteValueChanged>(resolve => { finishWrite = resolve; });
         const read = new Promise<void>(resolve => { finishRead = resolve; });
         const {context, command, router, visible} = await mountedRetirableCommand(() => read);
         const confirmation = vi.fn(() => true);
@@ -679,7 +681,7 @@ describe('reconcile-only commands', () => {
     });
 
     it('retains a retired unknown command until an accepted departure, without replaying it', async () => {
-        let rejectWrite!: (reason: Error) => void;
+        let rejectWrite!: TestValueConsumer<Error>;
         const write = new Promise<void>((_resolve, reject) => { rejectWrite = reject; });
         const {context, command, router, visible} = await mountedRetirableCommand();
         const operation = vi.fn(() => write);
@@ -708,8 +710,8 @@ describe('reconcile-only commands', () => {
     });
 
     it('retires old command guards immediately when a new authoritative actor supersedes their scope', async () => {
-        let finishWrite!: (value: {changed: boolean}) => void;
-        const write = new Promise<{changed: boolean}>(resolve => { finishWrite = resolve; });
+        let finishWrite!: TestValueConsumer<FrontendCommandRecoveryResolveWriteValueChanged>;
+        const write = new Promise<FrontendCommandRecoveryResolveWriteValueChanged>(resolve => { finishWrite = resolve; });
         const {context, command, router, visible} = await mountedRetirableCommand();
         const running = command.run(() => write, false);
         visible.value = false;
@@ -726,7 +728,7 @@ describe('reconcile-only commands', () => {
     });
 
     it('protects a later actor command from a persistent owner whose original draft scope retired', async () => {
-        let finishWrite!: () => void;
+        let finishWrite!: TestVoidCallback;
         const write = new Promise<void>(resolve => { finishWrite = resolve; });
         const {context, command, router} = await mountedRetirableCommand();
         await command.run(async () => { throw new TypeError('Old actor response lost'); }, false);
@@ -798,7 +800,7 @@ describe('reconcile-only commands', () => {
         expect(childCommand.uncertain.value).toBe(true);
         childCommand.acknowledge();
 
-        let finish!: () => void;
+        let finish!: TestVoidCallback;
         const pending = childCommand.run(() => new Promise<void>(resolve => { finish = resolve; }), false);
         confirm.mockClear();
         expect(parentCommand.mayLeave()).toBe(false);

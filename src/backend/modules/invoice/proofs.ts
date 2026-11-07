@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type {InvoiceProofOwnershipMode} from '../../../types/InvoiceProofTypes';
+import type {DeferredDatabaseAction} from '../../../types/UtilTypes';
 import {invoiceText, invoiceRejectionCause} from './wording';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,8 +26,10 @@ import settings from '../settings';
 import type {EventInvoice} from '../database/entities/event/EventInvoice';
 import type {InvoiceProofFile} from '../database/entities/event/InvoiceProofFile';
 import type {InvoiceProof} from '../../../types/InvoicePoolTypes';
-import type {InvoiceProofReconciliationAction, InvoiceProofReconciliationEntry,
-    InvoiceProofReconciliationManifest, InvoiceProofReconciliationResult} from '../../../types/InvoiceProofTypes';
+import type {
+    InvoiceProofReconciliationAction, InvoiceProofReconciliationEntry, InvoiceProofReconciliationManifest,
+    InvoiceProofReconciliationResult, InvoiceProofPath, InvoiceProofIdentity
+} from '../../../types/InvoiceProofTypes';
 import {APIError} from '../lib/errors';
 import {resolveStoredFile} from '../lib/fileCommons';
 import * as invoiceService from '../database/services/EventInvoiceService';
@@ -137,8 +141,8 @@ export async function attachInvoiceProof(proof: InvoiceProof, manager: EntityMan
 
 /** Give direct controller callers the same lifecycle as multipart adapters.
  * This also admits production-shaped filesystem fixtures without repository mocks. */
-export async function withInvoiceProofUpload<Result>(file: {path: string} | null | undefined,
-    operation: () => Promise<Result>, storedReference?: string): Promise<Result> {
+export async function withInvoiceProofUpload<Result>(file: InvoiceProofPath | null | undefined,
+    operation: DeferredDatabaseAction<Result>, storedReference?: string): Promise<Result> {
     if (!file) return operation();
     const reference = storedReference ?? portableProofPath(file.path);
     const id = proofKey(reference);
@@ -225,7 +229,7 @@ async function hasLiveProofReference(reference: string, manager?: EntityManager)
         throw error;
     }
     let afterId = 0;
-    let references: {id: number; path: string}[];
+    let references: InvoiceProofIdentity[];
     do {
         // Fresh bounded pages retain legacy alias protection without hydrating
         // every invoice or caching authority across another attachment/commit.
@@ -245,7 +249,7 @@ async function hasLiveProofReference(reference: string, manager?: EntityManager)
 
 /** Protect recovery/preservation records and active alias uploads during automatic
  * deletion. Reconciliation additionally respects every other durable ledger owner. */
-async function hasOtherProofOwnership(reference: string, exceptId: string, mode: 'automatic' | 'reconciliation',
+async function hasOtherProofOwnership(reference: string, exceptId: string, mode: InvoiceProofOwnershipMode,
     manager?: EntityManager): Promise<boolean> {
     const key = filesystemKey(reference);
     const actual = await fs.promises.realpath(path.resolve(reference)).catch(function absent(error: NodeJS.ErrnoException) {

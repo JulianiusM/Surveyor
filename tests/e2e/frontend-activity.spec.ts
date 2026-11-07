@@ -1,10 +1,11 @@
+import type {TestHttpRequestAddress} from '../../src/types/TestFrontendTypes';
+import type {Locale} from '../../src/types/LocalizationTypes';
 import {patchActivitySlotForE2E, createActivityRoleForE2E} from '../keywords/frontendActivityE2EKeywords';
 import {commandHeadersForE2E} from '../keywords/e2eCoreKeywords';
 import {expect, test, type Page, type Route} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {createTranslator} from '../../src/common/localization/translator';
-import type {Locale} from '../../src/types/LocalizationTypes';
 import {createE2ELogin} from '../factories/e2eCoreFactory';
 import {loginForE2E} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
@@ -468,7 +469,7 @@ test('restores Schedule after a refreshed participant roster disappears without 
     await waitForFrontendHydration(page);
     await page.evaluate(() => {document.documentElement.dataset.frontendDocument = 'activity-participant-recovery';});
     const navigation: string[] = [];
-    const mutations: {method: string; path: string}[] = [];
+    const mutations: TestHttpRequestAddress[] = [];
     page.on('request', request => {
         if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigation.push(request.url());
         const path = new URL(request.url()).pathname;

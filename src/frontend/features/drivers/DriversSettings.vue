@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import {computed} from 'vue';
+import type {DriversSettingsProps, DriversSettingsEmits} from '../../../types/FrontendListTypes';
 import type {components} from '../../../types/api/v1';
 import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../../types/FrontendEntityMetadataTypes';
 import type {FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import {computed} from 'vue';
 import {useFrontend} from '../../app/context';
 import {driversKeys} from '../../app/queryKeys';
 import {useDriversApi} from './api';
@@ -12,8 +13,8 @@ import EntitySettingsDialog from '../../components/EntitySettingsDialog.vue';
 // Drivers supplies actual generated operations and its scoped query families.
 // Shared settings, metadata, access, image, event and lifecycle owners retain
 // their existing draft/command responsibilities without a second settings store.
-const props = defineProps<{listId: string; listTitle?: string; metadataAvailable?: boolean}>();
-const emit = defineEmits<{close: []; saved: []; accessLost: []}>();
+const props = defineProps<DriversSettingsProps>();
+const emit = defineEmits<DriversSettingsEmits>();
 const context = useFrontend();
 const api = useDriversApi(context);
 const key = computed(() => driversKeys.settings(context.session.value?.context, props.listId));

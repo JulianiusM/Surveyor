@@ -1,11 +1,14 @@
+import type {
+    ActivityRecommendationWorkspace as Workspace,
+    ActivityRecommendationDraftInput as Input,
+    ActivityManualRecommendation,
+    ActivityRecommendationDraftRow,
+    ActivityRecommendationRelationship,
+    ActivityRecommendationRow,
+    ActivityRecommendationKeyFactory
+} from '../../../types/FrontendActivityRecommendationTypes';
 import type {components} from '../../../types/api/v1';
-import type {ActivityManualRecommendation, ActivityRecommendationDraftRow, ActivityRecommendationRelationship,
-    ActivityRecommendationRow} from '../../../types/FrontendActivityRecommendationTypes';
 import type {FrontendPlainMessageKey} from '../../../types/FrontendUiTypes';
-
-type Workspace = components['schemas']['ActivityRecommendations'];
-type Row = ActivityRecommendationRow;
-type Input = components['schemas']['ActivityRecommendationReview']['recommendations'][number];
 
 /** Expected local selection failures retain catalog-owned feedback. */
 export class RecommendationDraftError extends Error {
@@ -30,13 +33,13 @@ export function recommendationReview(rows: ActivityRecommendationDraftRow[]): co
 
 /** Stable machine identity protects a pending choice through harmless label and
  * locale refreshes. Status remains separate because it is the review's editable value. */
-export function recommendationIdentity(row: Row): string {
+export function recommendationIdentity(row: ActivityRecommendationRow): string {
     return JSON.stringify([row.id ?? null, row.item.id, row.profile.id, row.operation, row.sourceItem?.id ?? null, row.manual, row.swapGroup]);
 }
 
 /** Match one saved or newly persisted operation without depending on its label,
  * array position or the local DOM key assigned by a prior render. */
-function sameRecommendationOperation(left: Row, right: Row): boolean {
+function sameRecommendationOperation(left: ActivityRecommendationRow, right: ActivityRecommendationRow): boolean {
     return (!left.id || !right.id || left.id === right.id) && left.item.id === right.item.id
         && left.profile.id === right.profile.id && left.operation === right.operation
         && (left.sourceItem?.id ?? null) === (right.sourceItem?.id ?? null) && left.manual === right.manual;
@@ -99,7 +102,7 @@ export function pairRecommendationRows(row: ActivityRecommendationDraftRow, part
 /** Reconcile fresh snapshots while retaining known local relationships and DOM
  * identity. Names/status alone do not change an operation; removed/replaced legs
  * become explicit singles rather than silently borrowing another reciprocal move. */
-export function reconcileRecommendationRows(values: Row[], previous: ActivityRecommendationDraftRow[], nextKey: () => string): ActivityRecommendationDraftRow[] {
+export function reconcileRecommendationRows(values: ActivityRecommendationRow[], previous: ActivityRecommendationDraftRow[], nextKey: ActivityRecommendationKeyFactory): ActivityRecommendationDraftRow[] {
     const rows: ActivityRecommendationDraftRow[] = [];
     for (const value of values) {
         const known = previous.find(row => sameRecommendationOperation(row.value, value));
@@ -121,7 +124,7 @@ export function reconcileRecommendationRows(values: Row[], previous: ActivityRec
 
 /** Fresh authority can retire a saved leg even while dirty values are retained.
  * Break its local group without replacing the user's statuses or draft rows. */
-export function revalidateRecommendationGroups(rows: ActivityRecommendationDraftRow[], values: Row[]): void {
+export function revalidateRecommendationGroups(rows: ActivityRecommendationDraftRow[], values: ActivityRecommendationRow[]): void {
     const retired = new Set<string>();
     // Match the actual saved operation, not merely an ID whose endpoints changed.
     for (const row of rows) {
@@ -143,13 +146,13 @@ export function rolelessRecommendationAssignments(workspace: Workspace, profileI
 
 /** Build one manual operation, or both reciprocal swap legs, from the admitted
  * workspace. The server still rechecks eligibility and warnings before persistence. */
-export function manualRecommendationRows(workspace: Workspace, rows: ActivityRecommendationDraftRow[], input: ActivityManualRecommendation): Row[] {
+export function manualRecommendationRows(workspace: Workspace, rows: ActivityRecommendationDraftRow[], input: ActivityManualRecommendation): ActivityRecommendationRow[] {
     const target = workspace.slots.find(slot => slot.id === input.targetSlotId);
     const participant = workspace.participantOptions.find(person => person.profileId === input.profileId);
     if (!target || !participant) throw new RecommendationDraftError('activity.recommendations.selectParticipant');
     // Match the duplicate guard before constructing any new draft row.
     if (hasPlacement(target.id, input.profileId)) throw new RecommendationDraftError('activity.recommendations.duplicate');
-    const result: Row[] = [makeRow(target, input.profileId, participant.label, participant.nameIsFallback)];
+    const result: ActivityRecommendationRow[] = [makeRow(target, input.profileId, participant.label, participant.nameIsFallback)];
     if (input.operation === 'ASSIGN') return result;
 
     const source = rolelessRecommendationAssignments(workspace, input.profileId).find(assignment => assignment.item.id === input.sourceItemId
@@ -181,7 +184,7 @@ export function manualRecommendationRows(workspace: Workspace, rows: ActivityRec
             || workspace.existingAssignments.some(assignment => assignment.item.id === itemId && assignment.profile.id === profileId);
     }
 
-    function makeRow(item: Row['item'], id: string, name: string, nameIsFallback?: boolean): Row {
+    function makeRow(item: ActivityRecommendationRow['item'], id: string, name: string, nameIsFallback?: boolean): ActivityRecommendationRow {
         return {item, profile: {id, name, ...(nameIsFallback === undefined ? {} : {nameIsFallback})},
             sourceItem: null, status: 'APPROVED', operation: 'ASSIGN', manual: true, swapGroup: null};
     }
@@ -189,7 +192,7 @@ export function manualRecommendationRows(workspace: Workspace, rows: ActivityRec
 
 /** Attach warnings only to the identical operation, including its move source.
  * A rejected row does not carry actionable warnings in the review. */
-export function recommendationWarnings(row: Row, warnings: Workspace['warnings']) {
+export function recommendationWarnings(row: ActivityRecommendationRow, warnings: Workspace['warnings']) {
     if (row.status === 'REJECTED') return [];
     return warnings.find(entry => entry.recommendation.itemId === row.item.id && entry.recommendation.profileId === row.profile?.id
         && (entry.recommendation.operation ?? 'ASSIGN') === row.operation

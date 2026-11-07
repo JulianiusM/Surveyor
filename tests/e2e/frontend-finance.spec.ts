@@ -1,10 +1,13 @@
+import type {TestPausedNetworkRequest} from '../../src/types/TestFrontendTypes';
+import type {TestNamedIdentifierRow} from '../../src/types/TestTypes';
+import type {FrontendFinanceStateFinancePrivateTextAppeared} from '../../src/types/TestInvoiceTypes';
+import type {components} from '../../src/types/api/v1';
 import {submitFinanceInvoiceFixture, financeFixtureRequest, createFinancePoolFixture, registerFinanceParticipantFixture} from '../keywords/frontendFinanceE2EKeywords';
 import {expect, test, type APIRequestContext, type BrowserContext, type Locator, type Page} from '@playwright/test';
 import {createE2ELogin} from '../factories/e2eCoreFactory';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {expectUsableFrontendLayout, readSecondaryInstructionColors} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
-import type {components} from '../../src/types/api/v1';
 
 test.use({actionTimeout: 10_000});
 
@@ -343,7 +346,7 @@ test('distinguishes transferred bytes, confirmed repeated uploads, rejection and
             const localeInterception = await participant.newCDPSession(participantPage);
             let heldLocaleResponse: string | undefined;
             try {
-                const paused = new Promise<{requestId: string; responseStatusCode?: number}>(resolve => {
+                const paused = new Promise<TestPausedNetworkRequest>(resolve => {
                     localeInterception.once('Fetch.requestPaused', resolve);
                 });
                 await localeInterception.send('Fetch.enable', {patterns: [{
@@ -395,7 +398,7 @@ test('distinguishes transferred bytes, confirmed repeated uploads, rejection and
         try {
             // Intercept only response delivery after the original browser POST
             // committed. Neither Playwright transport nor a stub resends it.
-            const paused = new Promise<{requestId: string; responseStatusCode?: number}>(resolve => {
+            const paused = new Promise<TestPausedNetworkRequest>(resolve => {
                 interception.once('Fetch.requestPaused', resolve);
             });
             await interception.send('Fetch.enable', {patterns: [{urlPattern: new URL(endpoint, participantPage.url()).href, requestStage: 'Response'}]});
@@ -664,7 +667,7 @@ test('keeps applied and pending coverage separate, opens personal coverage in pl
         const participant = actors[0]!;
         const participantsResponse = await financeFixtureRequest(page.request, 'GET', `/api/v1/events/${event.id}/participants`);
         expect(participantsResponse.status()).toBe(200);
-        const participants = (await participantsResponse.json()).participants as {id: string; name: string}[];
+        const participants = (await participantsResponse.json()).participants as TestNamedIdentifierRow[];
         const participantId = (name: string) => participants.find(person => person.name === name)!.id;
         const payerId = participantId('Coverage payer');
         const savedPool = await createFinancePool(page.request, event.id, 'Saved coverage pool');
@@ -767,7 +770,7 @@ test('keeps applied and pending coverage separate, opens personal coverage in pl
         await denied;
         await expect(personalPage.locator('[data-finance-history]')).toHaveCount(0);
         await personalPage.evaluate(function observeRetiredPrivateText() {
-            const state = window as unknown as {financePrivateTextAppeared: boolean};
+            const state = window as unknown as FrontendFinanceStateFinancePrivateTextAppeared;
             state.financePrivateTextAppeared = false;
             function inspectPrivateText(): void {
                 if (window.document.body.textContent?.includes('Private coverage receipt')) state.financePrivateTextAppeared = true;
@@ -780,7 +783,7 @@ test('keeps applied and pending coverage separate, opens personal coverage in pl
         await expect(personalPage.locator('html')).toHaveAttribute('lang', 'de');
         await translatedDenial;
         await expect(personalPage.locator('[data-finance-history]')).toHaveCount(0);
-        expect(await personalPage.evaluate(() => (window as unknown as {financePrivateTextAppeared: boolean}).financePrivateTextAppeared)).toBe(false);
+        expect(await personalPage.evaluate(() => (window as unknown as FrontendFinanceStateFinancePrivateTextAppeared).financePrivateTextAppeared)).toBe(false);
     } finally {
         for (const actor of actors) await actor.close();
     }

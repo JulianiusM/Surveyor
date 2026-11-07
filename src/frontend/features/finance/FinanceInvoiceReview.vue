@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import type {
+    FinanceInvoiceReviewProps,
+    FinanceCalculationReviewEmits,
+    FinanceInvoiceReviewInput
+} from '../../../types/FrontendFinanceReviewTypes';
 import {fieldAttributes as acceptanceFields} from '../../../../.generated/api/v1/browser/validateFinanceAcceptanceInput.mjs';
 import {fieldAttributes as declineFields} from '../../../../.generated/api/v1/browser/validateFinanceDeclineInput.mjs';
 import {fieldAttributes as revisionFields} from '../../../../.generated/api/v1/browser/validateFinanceRevisionInput.mjs';
 import {fieldAttributes as rejectionFields} from '../../../../.generated/api/v1/browser/validateFinanceAcceptedRejectionInput.mjs';
-import type {FinanceInvoiceReviewInput, FinanceInvoiceReviewOwner} from '../../../types/FrontendFinanceReviewTypes';
-import type {FrontendPlainMessageKey} from '../../../types/FrontendUiTypes';
 import {useFrontend} from '../../app/context';
 import {financeMoney} from './presentation';
 import {protectFinanceNumberFromScroll} from './numbers';
@@ -17,8 +20,8 @@ import FormField from '../../components/FormField.vue';
 
 // An inline row supplies its existing feature owner. Standalone retroactive
 // dialogs create that same owner once for their captured selection instead.
-const props = defineProps<FinanceInvoiceReviewInput & {owner?: FinanceInvoiceReviewOwner}>();
-const emit = defineEmits<{close: []; saved: [notice: FrontendPlainMessageKey]}>();
+const props = defineProps<FinanceInvoiceReviewInput & FinanceInvoiceReviewProps>();
+const emit = defineEmits<FinanceCalculationReviewEmits>();
 const {messages, locale} = useFrontend();
 const owner = props.owner ?? useFinanceInvoiceReview(props, {
     close: () => emit('close'), saved: notice => emit('saved', notice),

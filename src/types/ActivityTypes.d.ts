@@ -14,14 +14,184 @@
  * limitations under the License.
  */
 
+import type {ActivitySlot} from '../backend/modules/database/entities/activity/ActivitySlot';
+import type {ParticipantAttendance, ActivityAssignmentMode, RoleRequirementInput, StayRequirementInput, RequirementOverrideInput} from './ActivityRequirementTypes';
+import type {components} from './api/v1';
 import type {ActivityPlan} from '../backend/modules/database/entities/activity/ActivityPlan';
 import type {ActivityPlanRequirement} from '../backend/modules/database/entities/activity/ActivityPlanRequirement';
 import type {ActivityPlanRequirementOverride} from '../backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
 import type {ActivityPlanStayRequirement} from '../backend/modules/database/entities/activity/ActivityPlanStayRequirement';
-import type {ActivitySlot} from '../backend/modules/database/entities/activity/ActivitySlot';
-import type {ParticipantAttendance, RequirementOverrideInput, RoleRequirementInput, StayRequirementInput} from './ActivityRequirementTypes';
-import type {components} from './api/v1';
+import type {ActivityRole} from '../backend/modules/database/entities/activity/ActivityRole';
 
+/** Private persistence projection; the shared requirement calculations remain independent of ORM entities. */
+export interface ActivityRequirementSource {
+    entityId: string;
+    role?: ActivityRole | null;
+}
+
+/** Assignment preparation reads only the slot fields used by the shared candidate contract. */
+export type AutoAssignmentSlotRow = Pick<AssignmentCandidate, 'id' | 'day' | 'startTime' | 'endTime' | 'pos'>;
+
+export type AutoAssignmentMember = Pick<ActivityRoleAssignmentReference, 'itemId' | 'profileId'>;
+
+export type RecommendationIdentityMode = 'saved' | 'memory';
+
+export interface ParticipantStatusAccumulator {
+    participantKey: string;
+    profileId?: string;
+    name: string;
+    nameIsFallback: boolean;
+    arrivalDate?: string | null;
+    departureDate?: string | null;
+    assignedShifts: number;
+    roleIds: Set<number>;
+    roles: Set<string>;
+}
+
+export type ActivitySlotCreationInput = {
+    slots: Partial<ActivitySlot>[];
+};
+
+export type ActivitySlotPosition = {
+    slotId: string;
+    pos: number;
+};
+
+export type ActivityMutationExecution = () => Promise<void>;
+
+export interface ParticipantState {
+    key: string;
+    participant: ParticipantAttendance;
+    required: number;
+    actualCount: number;
+    alternativeCount: number;
+}
+
+export interface PendingAssignment {
+    slotId: string;
+    participantKey: string;
+    retained: boolean;
+    sourceSlotId?: string;
+}
+
+export type FairAssignmentChoice = {
+    state: ParticipantState;
+    slot: FairAssignmentSlot;
+};
+
+export type FairAssignmentTargetScore = [
+    number,
+    number,
+    number,
+    number,
+    number
+];
+
+export type FairAssignmentMetric = [
+    number,
+    number
+];
+
+export interface RecommendationJobRecord extends RecommendationJobView {
+    createdAtMs: number;
+    updatedAtMs: number;
+}
+
+export interface CachedRecommendationResult {
+    recommendations: RecommendationInput[];
+    expiresAt: number;
+}
+
+export type RecommendationWorkerPending = {
+    resolve: (recommendations: RecommendationInput[]) => void;
+    reject: (error: Error) => void;
+};
+
+export type RecommendationWorkerReply = {
+    requestId: number;
+    recommendations?: RecommendationInput[];
+    error?: string;
+};
+
+export type RecommendationJobReceipt = {
+    job: RecommendationJobView;
+    coalesced: boolean;
+};
+
+export type RecommendationCancellation = {
+    reason?: string;
+};
+
+export type RecommendationJobEntry = [
+    string,
+    RecommendationJobRecord
+];
+
+/** Batch submission requires the actor and operation that a preview may leave unspecified. */
+export interface RecommendationBatchEntry extends Pick<RecommendationInput,
+    'id' | 'itemId' | 'profileId' | 'status' | 'operation' | 'sourceItemId' | 'manual'> {
+    profileId: string;
+    operation: RecommendationOperation;
+}
+
+export interface RecommendationBatchInput {
+    recommendations: RecommendationBatchEntry[];
+}
+
+export type RecommendationCandidateInput = Pick<RecommendationInput, 'itemId' | 'profileId' | 'status' | 'operation' | 'sourceItemId'>;
+
+export type RecommendationProfileReference = Pick<RecommendationInput, 'profileId'>;
+
+export type RecommendationReferenceMode = 'preserve' | 'canonical';
+
+export interface RecommendationWorkerRequest {
+    requestId: number;
+    context: FairAssignmentContext;
+}
+
+export type ActivityRoleInput = {
+    name: string;
+    maxQty: number;
+};
+
+export type ActivitySelfAssignmentOperation = 'assign' | 'unassign';
+
+export type ActivityRoleAssignmentReference = {
+    itemId: string;
+    profileId: string;
+    roleId: number;
+};
+
+export type ActivityAssignmentRoleReference = {
+    assignmentId: number;
+    roleId: number;
+};
+
+export type ActivityAssignedCount = {
+    assignedCount: number;
+};
+
+export type ActivityCountString = {
+    count: string;
+};
+
+export type ActivityParticipantRoleIds = {
+    participantKey: string;
+    roleIds: number[];
+};
+
+export type ActivityAssignedQuantityRow = {
+    slotId: string;
+    roleId: string;
+    assignedQty: string;
+};
+
+export type ActivityRoleCapacityRow = {
+    id: number;
+    name: string;
+    maxQty: number;
+    assignedQty: number;
+};
 
 export type SlotAssignmentRow = {
     assignmentId: number;
@@ -92,7 +262,6 @@ export interface ActivityRecommendationOperationInput {
     sourceItemId?: string | null;
 }
 
-
 export interface RecommendationInput {
     id?: string;
     itemId: string;
@@ -119,7 +288,7 @@ export interface AssignmentCandidate {
     planId?: string;
     planTitle?: string;
     title?: string;
-    assignmentMode?: 'FREE' | 'REQUIRED';
+    assignmentMode?: ActivityAssignmentMode;
     recommendationId?: string;
     recommendationStatus?: RecommendationInput['status'];
     operation?: RecommendationInput['operation'];
@@ -128,7 +297,7 @@ export interface AssignmentCandidate {
 
 /** All saved sibling commitments, including active proposals, in the requested plan's event. */
 export interface ActivityLinkedPlanContext {
-    plans: Array<{id: string; assignmentMode: 'FREE' | 'REQUIRED'; startDate: string; endDate: string}>;
+    plans: Array<{id: string; assignmentMode: ActivityAssignmentMode; startDate: string; endDate: string}>;
     commitments: Record<string, AssignmentCandidate[]>;
 }
 
@@ -194,7 +363,6 @@ export interface RecommendationModalRequest {
     swapProfileId?: string;
 }
 
-
 interface AutoAssignmentPlan
     extends Pick<
         ActivityPlan,
@@ -256,7 +424,7 @@ export interface FairAssignmentSlot {
 
 export interface FairAssignmentContext {
     plan: {
-        assignmentMode: "FREE" | "REQUIRED";
+        assignmentMode: ActivityAssignmentMode;
         generalRequiredShifts?: number | null;
         roundingMode?: "CEIL" | "ROUND" | "FLOOR" | null;
         startDate: string;

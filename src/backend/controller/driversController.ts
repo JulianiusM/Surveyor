@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type {SaveOpts} from '../../types/PermissionTypes';
+import type {DriversManagementAction} from '../../types/DriversTypes';
 import {
     projectEntityEventOption, readAuthorizedEventUrl, authorizeEventLink, readEventLinkSelection,
     changeEntityEvent, getEntityViewAdmission,
@@ -42,7 +44,7 @@ import type {PermissionCleanupAdmission} from '../../types/PermissionStorageType
 import {comparisonToken, comparisonActor, requireFieldComparison, entityTag} from '../modules/api/transport';
 import {classifyArchiveCommandError, archiveEntity, restoreEntity} from '../modules/entityArchival';
 import {
-    entityMethodPermission, saveDefaultPermsFromBody, evaluateSubject, isOwner, isCurrentOwner,
+    entityMethodPermission, saveDefaultPermsFromBody, evaluateSubject, isOwner,
 } from '../modules/permissionEngine';
 
 import type {components} from '../../types/api/v1';
@@ -65,6 +67,7 @@ import {APIError, ValidationError} from '../modules/lib/errors';
 import {performImageSwap, checkNewImage, removeImage} from '../modules/lib/fileCommons';
 import {ENTITIES, generateUniqueId, sameUuid, uuidKey, groupByUuid, countListItems} from '../modules/lib/util';
 import type {DriversCommandPreparation, DriversMethod} from '../../types/DriversTypes';
+import type {DriversItemPosition, DirectDriversAssignment, VersionedDriversAssignment} from '../../types/DriversTypes';
 
 // Template constant for create errors
 const CREATE_TEMPLATE = 'drivers/drivers-create';
@@ -147,7 +150,7 @@ export async function deleteEntity(list: DriversList, session: SessionLike, mana
             return stored.headerImg ?? undefined;
         }, manager,
         async function admitCurrentList(transaction, current) {
-            if (!await isCurrentOwner(session, current.ownerId, transaction)) throw new ApiProblem('FORBIDDEN');
+            if (!isOwner(session, current.ownerId)) throw new ApiProblem('FORBIDDEN');
             await validateScope?.(transaction, current);
         });
 }
@@ -160,7 +163,7 @@ export async function updateDescription(id: string, body: any, expectedEventId?:
 }
 
 
-export async function reorderItems(id: string, order: Array<{ itemId: string; position: number }>, manager?: EntityManager) {
+export async function reorderItems(id: string, order: Array<DriversItemPosition>, manager?: EntityManager) {
     await driverService.reorderDriversItems(id, order, manager);
     return 'Order saved';
 }
@@ -206,7 +209,7 @@ async function deleteAssignment(assignId: string | number, manager?: EntityManag
     return 'Assignment removed';
 }
 
-async function updateSettings(id: string, body: any, manager?: EntityManager, inputFormat?: 'permissionKeys' | 'masks') {
+async function updateSettings(id: string, body: any, manager?: EntityManager, inputFormat?: NonNullable<SaveOpts['inputFormat']>) {
     await saveDefaultPermsFromBody(ENTITIES.DRIVERS, id, body, {manager, inputFormat});
     return 'Settings saved';
 }
@@ -312,11 +315,10 @@ export async function readDriversList(id: string, session: SessionLike) {
         // authorization evaluation after acquiring locks, never reusing a page's permission view.
         const caches: PermEngineCaches = {participant: new Map(), defaults: new Map(), userPerms: new Map()};
         const permissions = await authorizeListRead('drivers', manager, list, session, caches);
-        const owner = await isCurrentOwner(session, list.ownerId, manager, 'unmatched');
+        const owner = isOwner(session, list.ownerId);
 
         // Child admission never implies permission to open its parent. Reuse the authorized Event URL
         // policy, but evaluate the captured parent inside this projection's existing snapshot.
-        await lifecycleService.assertAssociatedRootIdentity('event', list.eventId, list.event?.id, manager);
         const currentEventUrl = await readAuthorizedEventUrl(list.event, session, manager);
 
         // Group persisted assignments once before building rows and shared counters.
@@ -324,7 +326,7 @@ export async function readDriversList(id: string, session: SessionLike) {
         const assignmentsByItem = groupByUuid(assignments, assignment => assignment.itemId);
 
         const profileId = requireApiProfileId(session);
-        const selfAssignedItems = await listSelfAssignedItemIds(manager, assignments, profileId);
+        const selfAssignedItems = listSelfAssignedItemIds(assignments, profileId);
         const itemRows: components['schemas']['DriversItemView'][] = [];
         for (const item of items) {
             const itemPermissions = await listItemPermissions('drivers', manager, list, item, session, caches);
@@ -367,7 +369,7 @@ export async function readDriversList(id: string, session: SessionLike) {
                 selfAssign: mayPerformDriversMethod(permissions, 'selfAssignment'),
                 addItem: mayPerformDriversMethod(permissions, 'addItem'),
                 reorder: mayPerformDriversMethod(permissions, 'reorderItems'),
-                manageSettings: mayOpenListSettings('drivers', permissions, session, owner)
+                manageSettings: mayOpenListSettings('drivers', list, permissions, session)
             },
             orderToken: orderEditToken(list, items, session),
             counters: countListItems(itemRows, assignmentsByItem),
@@ -470,7 +472,7 @@ export async function setDriversSelfAssignment(listId: string, itemId: string, a
  * preserves its original vanished-row diagnostic.
  */
 async function applyDriversItemPatch(itemId: string, fields: components['schemas']['DriversItemPatch'],
-    context: {kind: 'direct'; body: any} | {kind: 'versioned'; manager: EntityManager; item: DriversItem}): Promise<boolean> {
+    context: DirectDriversAssignment | VersionedDriversAssignment): Promise<boolean> {
     // Direct edits always issue their original sparse write. Versioned edits skip
     // an unchanged value while retaining every existing passenger assignment.
     const changed = context.kind === 'direct'
@@ -543,7 +545,7 @@ function orderEditToken(list: DriversList, items: DriversItem[], session: Sessio
 
 /** Parent/root locks serialize management with relinking. DBAL owns locks; this controller owns every decision. */
 async function withDriversManagement<T>(id: string, session: SessionLike,
-    operation: (manager: EntityManager, list: DriversList, permissions: PermView) => Promise<T>,
+    operation: DriversManagementAction<T>,
     prepare?: DriversCommandPreparation<T>): Promise<T> {
     /** A root/parent wait may change both the relationship and effective grants.
      * Every selected command receives current evidence from this same manager. */

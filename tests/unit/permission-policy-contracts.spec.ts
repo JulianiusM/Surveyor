@@ -1,16 +1,40 @@
+
+import type {PermissionPolicyContractsPolicyValue, PermissionPolicyContractsStatus, PermissionPolicyContractsAccountKind, TestExpectedPermissionEffectiveValue, TestExpectedPermissionWinningValue, TestHistoricalPermissionReadCapabilityId, TestRejectedPermissionReadCapabilityId} from '../../src/types/TestPermissionTypes';
+import type {
+    PermissionCapabilityId,
+    PermissionCapabilityDefinition,
+    PermissionEffectiveValue,
+    PermissionEvaluationRequest,
+    PermissionEvaluationResult,
+    PermissionOperationAvailability,
+    PermissionPair,
+    PermissionPairResult,
+    PermissionPolicyTarget,
+    PermissionResourceType,
+    PermissionRecipient,
+    PermissionReadCapabilityId,
+    PermissionSourceLoad
+} from '../../src/types/PermissionPolicyTypes';
+import type {
+    PermissionCell,
+    PermissionListPlanResourceType,
+    PermissionPolicyDraft,
+    PermissionTaskPresetId
+} from '../../src/types/PermissionDraftTypes';
+import type {EntityType} from '../../src/types/UtilTypes';
+import type {PermissionCatalogueDefinition} from '../../src/types/PermissionPolicyTypes';
 import {describe, expect, expectTypeOf, it} from 'vitest';
-import {getPermissionCapabilities, getPermissionCapability, getPermissionOperation, isPermissionCapabilityApplicable,
+import {createPermissionCatalogue, getPermissionCapabilities, getPermissionCapability, getPermissionOperation, getPermissionPairs,
+    isPermissionCapabilityApplicable, isPermissionPairApplicable, PERMISSION_CAPABILITIES, PERMISSION_CATALOGUE, PERMISSION_PAIR_IDS,
     getPermissionManagementResponsibility} from '../../src/backend/modules/permissions/catalogue';
-import {PERMISSION_AUDIENCES, PERMISSION_LOCAL_VALUES, PERMISSION_RESPONSIBILITIES} from '../../src/backend/modules/permissions/values';
+import {PERMISSION_AUDIENCES, PERMISSION_LOCAL_VALUES, PERMISSION_RESPONSIBILITIES,
+    PERMISSION_RESPONSIBILITY_DEFINITIONS} from '../../src/backend/modules/permissions/values';
 import {createPermissionCreationDefaults, createPermissionInheritanceDefaults} from '../../src/backend/modules/permissions/defaults';
 import {applyPermissionPolicyPatch, getPermissionTaskPreset, preparePermissionBulkChange,
     preparePermissionTaskPreset} from '../../src/backend/modules/permissions/presets';
 import {ENTITIES} from '../../src/backend/modules/lib/util';
-import type {PermissionCapabilityId, PermissionEffectiveValue, PermissionEvaluationRequest, PermissionEvaluationResult, PermissionLocalValue,
-    PermissionOperationAvailability, PermissionPair, PermissionPairResult, PermissionPolicyTarget, PermissionResourceType,
-    PermissionRecipient, PermissionSourceLoad} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionCell, PermissionListPlanResourceType, PermissionPolicyDraft, PermissionTaskPresetId} from '../../src/types/PermissionDraftTypes';
-import type {EntityType} from '../../src/types/UtilTypes';
+import historicalPairIdentities from '../fixtures/permissions/permanent-pair-identities-2026-11-05.json';
+import {isPermissionIdentifier, PERMISSION_IDENTIFIER_LIMITS, permissionPairKey} from '../../src/common/lib/permissionIdentifiers';
 import {createPermissionPolicyFixture, expectedCommonPermissionCapabilities, expectedPermissionPresets,
     expectedProfileCreationAllows, expectedUnselectedCreationUses,
     settledPermissionResourceTypes} from '../factories/permissionPolicyFactory';
@@ -28,9 +52,207 @@ function explicitCell(draft: PermissionPolicyDraft, capability: PermissionCapabi
     return draft.cells.find(cell => cell.capability === capability && cell.responsibility === responsibility);
 }
 
+/** Extend only test-owned static metadata; no extra production capability or responsibility is activated. */
+function futureCatalogueDefinition(): PermissionCatalogueDefinition<string, string, string> {
+    // Retain the real published pair identities while adding one independent host and two declared roles.
+    return {hosts: [...Object.values(ENTITIES), 'future'],
+        capabilities: [...Object.entries(PERMISSION_CAPABILITIES).map(([id, definition]) => ({id, owner: definition.owner})),
+            {id: 'future.resource.read', owner: 'future'}],
+        responsibilities: [...PERMISSION_RESPONSIBILITIES.map(id => ({id, ...PERMISSION_RESPONSIBILITY_DEFINITIONS[id]})),
+            {id: 'review', meaning: 'Review the separately declared capability cell.', management: 'certify'},
+            {id: 'certify', meaning: 'Certify the separately declared capability cell.', management: 'certify'}],
+        pairs: [...PERMISSION_CATALOGUE.pairs,
+            {id: 184, capability: 'future.resource.read', responsibility: 'use'},
+            {id: 185, capability: 'future.resource.read', responsibility: 'share'},
+            {id: 186, capability: 'future.resource.read', responsibility: 'appoint'},
+            {id: 187, capability: 'future.resource.read', responsibility: 'pass'},
+            {id: 188, capability: 'future.resource.read', responsibility: 'review'},
+            {id: 189, capability: 'future.resource.read', responsibility: 'certify'},
+            {id: 1001, capability: 'resource.read', responsibility: 'review'}],
+        previousPairs: PERMISSION_CATALOGUE.pairs};
+}
+
+describe('explicit permanent permission catalogue identities', () => {
+    it('shares physical Unicode identifier bounds without a role-count ceiling or a new key grammar', () => {
+        expect(PERMISSION_IDENTIFIER_LIMITS).toEqual({capability: 96, responsibility: 24});
+        expect(isPermissionIdentifier('😀'.repeat(96), 'capability')).toBe(true);
+        expect(isPermissionIdentifier('😀'.repeat(97), 'capability')).toBe(false);
+        expect(isPermissionIdentifier('review '.repeat(3), 'responsibility')).toBe(true);
+        expect(isPermissionIdentifier('r'.repeat(25), 'responsibility')).toBe(false);
+        expect(isPermissionIdentifier('\uD800', 'capability')).toBe(false);
+        const definition = futureCatalogueDefinition();
+        expect(() => createPermissionCatalogue({...definition,
+            capabilities: definition.capabilities.map(capability => capability.id === 'future.resource.read'
+                ? {...capability, id: 'x'.repeat(97)} : capability)})).toThrow(RangeError);
+        expect(() => createPermissionCatalogue({...definition,
+            responsibilities: [...definition.responsibilities, {id: 'x'.repeat(25), meaning: 'Too long for the shared symbolic key.', management: 'use'}]})).toThrow(RangeError);
+        expect(permissionPairKey('a:b', 'c')).not.toBe(permissionPairKey('a', 'b:c'));
+        expect(permissionPairKey('a', 'b ')).not.toBe(permissionPairKey('a', 'b'));
+    });
+
+    it('declares management relationships as immutable metadata while retaining all current independent meanings', () => {
+        expect(Object.keys(PERMISSION_RESPONSIBILITY_DEFINITIONS)).toEqual(PERMISSION_RESPONSIBILITIES);
+        for (const responsibility of PERMISSION_RESPONSIBILITIES) {
+            const definition = PERMISSION_RESPONSIBILITY_DEFINITIONS[responsibility];
+            expect(definition.meaning.length).toBeGreaterThan(0);
+            expect(getPermissionManagementResponsibility(responsibility)).toBe(definition.management);
+        }
+        expect(Reflect.set(PERMISSION_RESPONSIBILITY_DEFINITIONS.use, 'management', 'pass')).toBe(false);
+        expect(Reflect.set(PERMISSION_PAIR_IDS['resource.read'], 'use', 9)).toBe(false);
+    });
+
+    it('adds a host with six responsibilities and a sparse permanent ID without manufacturing other supported pairs', () => {
+        const future = createPermissionCatalogue(futureCatalogueDefinition());
+        expect(future.pairsFor('future').filter(pair => pair.capability === 'future.resource.read')
+            .map(pair => pair.responsibility)).toEqual(['use', 'share', 'appoint', 'pass', 'review', 'certify']);
+        expect(future.management('review')).toBe('certify');
+        expect(future.management('certify')).toBe('certify');
+        expect(future.pair('resource.read', 'review')?.id).toBe(1001);
+        expect(future.pair('description.read', 'review')).toBeUndefined();
+        expect(future.pair('resource.read', 'certify')).toBeUndefined();
+        expect(future.pairsFor('survey').some(pair => pair.capability === 'future.resource.read')).toBe(false);
+        expect(future.bitLength).toBe(1002);
+        expect(PERMISSION_RESPONSIBILITIES).toEqual(['use', 'share', 'appoint', 'pass']);
+        expect(PERMISSION_CATALOGUE.pairs).toHaveLength(184);
+    });
+
+    it('keeps all old pair IDs and host lookups identical when definition inputs are reordered', () => {
+        const definition = futureCatalogueDefinition();
+        const original = createPermissionCatalogue(definition);
+        const reordered = createPermissionCatalogue({...definition, hosts: [...definition.hosts].reverse(),
+            capabilities: [...definition.capabilities].reverse(), responsibilities: [...definition.responsibilities].reverse(),
+            pairs: [...definition.pairs].reverse()});
+        expect(reordered.pairs).toEqual(original.pairs);
+        expect(reordered.capabilitiesFor('future')).toEqual(original.capabilitiesFor('future'));
+        expect(reordered.pairsFor('survey')).toEqual(original.pairsFor('survey'));
+        for (const previous of PERMISSION_CATALOGUE.pairs) {
+            expect(reordered.pair(previous.capability, previous.responsibility)?.id).toBe(previous.id);
+        }
+    });
+
+    it('detaches and freezes authored facts without exposing its mutable indexes', () => {
+        const pair = {id: 47, capability: 'future.read', responsibility: 'exercise'};
+        const role = {id: 'exercise', meaning: 'Exercise the future action.', management: 'exercise'};
+        const hosts = ['future'];
+        const catalogue = createPermissionCatalogue({hosts, capabilities: [{id: 'future.read', owner: 'future'}],
+            responsibilities: [role], pairs: [pair]});
+        pair.id = 88;
+        role.management = 'unknown';
+        hosts.push('unplanned');
+        expect(catalogue.pair('future.read', 'exercise')?.id).toBe(47);
+        expect(catalogue.management('exercise')).toBe('exercise');
+        expect(() => catalogue.pairsFor('unplanned')).toThrow(RangeError);
+        expect(Object.isFrozen(catalogue.pairs)).toBe(true);
+        expect(Object.isFrozen(catalogue.pairsFor('future'))).toBe(true);
+        expect(Reflect.set(catalogue.pair('future.read', 'exercise')!, 'id', 88)).toBe(false);
+    });
+
+    it('refuses duplicate, undeclared or invalid identities and unknown management references', () => {
+        const definition = futureCatalogueDefinition();
+        for (const pair of [
+            {id: 0, capability: 'future.resource.read', responsibility: 'certify'},
+            {id: 2000, capability: 'resource.read', responsibility: 'use'},
+            {id: 2000, capability: 'missing', responsibility: 'use'},
+            {id: 2000, capability: 'resource.read', responsibility: 'missing'},
+            {id: 1.5, capability: 'resource.read', responsibility: 'certify'},
+            {id: -1, capability: 'resource.read', responsibility: 'certify'},
+        ]) expect(() => createPermissionCatalogue({...definition, pairs: [...definition.pairs, pair]})).toThrow(RangeError);
+        expect(() => createPermissionCatalogue({...definition,
+            responsibilities: definition.responsibilities.map(role => role.id === 'review' ? {...role, management: 'missing'} : role)})).toThrow(RangeError);
+        expect(() => createPermissionCatalogue({...definition,
+            capabilities: [...definition.capabilities, {id: 'missing.read', owner: 'unknown'}]})).toThrow(RangeError);
+    });
+
+    it('rejects published allocation removal, reassignment and filling an earlier reserved gap', () => {
+        const definition = futureCatalogueDefinition();
+        expect(() => createPermissionCatalogue({...definition, pairs: definition.pairs.filter(pair => pair.id !== 0)})).toThrow('published pair');
+        expect(() => createPermissionCatalogue({...definition,
+            pairs: definition.pairs.map(pair => pair.id === 0 ? {...pair, id: 2000} : pair)})).toThrow('published pair');
+        const current = createPermissionCatalogue(definition);
+        expect(() => createPermissionCatalogue({...definition, previousPairs: current.pairs,
+            pairs: [...definition.pairs, {id: 900, capability: 'description.read', responsibility: 'review'}]})).toThrow('append');
+        const appended = createPermissionCatalogue({...definition, previousPairs: current.pairs,
+            pairs: [...definition.pairs, {id: 1002, capability: 'description.read', responsibility: 'review'}]});
+        expect(appended.pair('description.read', 'review')?.id).toBe(1002);
+    });
+
+    it('retires capability and responsibility metadata without losing historical identities or the highest allocated word', () => {
+        const definition = futureCatalogueDefinition();
+        const original = createPermissionCatalogue(definition);
+        const retired = createPermissionCatalogue({...definition,
+            capabilities: definition.capabilities.filter(capability => capability.id !== 'future.resource.read'),
+            responsibilities: definition.responsibilities.filter(responsibility => responsibility.id !== 'review'),
+            pairs: definition.pairs.map(pair => pair.capability === 'future.resource.read' || pair.responsibility === 'review'
+                ? {...pair, retired: true as const} : pair),
+            previousPairs: original.allocatedPairs});
+        expect(retired.pair('future.resource.read', 'use')).toBeUndefined();
+        expect(retired.pair('resource.read', 'review')).toBeUndefined();
+        expect(retired.pairsFor('future').some(pair => pair.capability === 'future.resource.read')).toBe(false);
+        expect(retired.allocation('future.resource.read', 'use')).toEqual({id: 184, capability: 'future.resource.read', responsibility: 'use', retired: true});
+        expect(retired.allocation('resource.read', 'review')).toEqual({id: 1001, capability: 'resource.read', responsibility: 'review', retired: true});
+        expect(retired.allocatedPairs).toHaveLength(original.allocatedPairs.length);
+        expect(retired.bitLength).toBe(original.bitLength);
+        expect(Reflect.set(retired.allocation('resource.read', 'review')!, 'retired', false)).toBe(false);
+        expect(() => retired.management('review')).toThrow(RangeError);
+    });
+
+    it('retires one pair independently and still appends after the highest historical allocation', () => {
+        const definition = futureCatalogueDefinition();
+        const original = createPermissionCatalogue(definition);
+        const pairs = definition.pairs.map(pair => pair.id === 1001 ? {...pair, retired: true as const} : pair);
+        const retired = createPermissionCatalogue({...definition, pairs, previousPairs: original.allocatedPairs});
+        expect(retired.pair('resource.read', 'review')).toBeUndefined();
+        expect(retired.pair('future.resource.read', 'review')?.id).toBe(188);
+        expect(retired.bitLength).toBe(1002);
+        expect(() => createPermissionCatalogue({...definition, previousPairs: retired.allocatedPairs,
+            pairs: [...pairs, {id: 900, capability: 'description.read', responsibility: 'review'}]})).toThrow('append');
+        const appended = createPermissionCatalogue({...definition, previousPairs: retired.allocatedPairs,
+            pairs: [...pairs, {id: 1002, capability: 'description.read', responsibility: 'review'}]});
+        expect(appended.pair('description.read', 'review')?.id).toBe(1002);
+    });
+
+    it('publishes scalar policy pairs separately from their encoding identities', () => {
+        for (const resourceType of Object.values(ENTITIES)) {
+            for (const pair of getPermissionPairs(resourceType)) {
+                expect(Object.keys(pair).sort()).toEqual(['capability', 'responsibility']);
+                expect(isPermissionPairApplicable(resourceType, pair)).toBe(true);
+            }
+        }
+    });
+});
+
 describe('finite permission catalogue contracts', () => {
+    it('retains every historical pair identity while allowing any number of appended declarations', () => {
+        // This fixture freezes earlier meanings, never the current catalogue's size
+        // or vocabulary. New capabilities/roles do not require updating this test.
+        for (const pair of historicalPairIdentities.pairs) {
+            expect(PERMISSION_CATALOGUE.allocation(pair.capability, pair.responsibility)?.id).toBe(pair.id);
+        }
+    });
+
     it('uses the application-wide host identity contract for reusable permissions', () => {
         expectTypeOf<PermissionResourceType>().toEqualTypeOf<EntityType>();
+    });
+
+    it('keeps Read prerequisites finite while retaining literal catalogue kinds', () => {
+        // This independent historical subset allows added information fields;
+        // it does not freeze the current catalogue's complete future vocabulary.
+        expectTypeOf<Extract<PermissionReadCapabilityId, TestHistoricalPermissionReadCapabilityId>>()
+            .toEqualTypeOf<TestHistoricalPermissionReadCapabilityId>();
+        expectTypeOf<Extract<PermissionReadCapabilityId, TestRejectedPermissionReadCapabilityId>>().toBeNever();
+        expectTypeOf<Extract<string, PermissionReadCapabilityId>>().toBeNever();
+
+        // A broad helper return would erase these discriminators and prevent
+        // catalogue-only information additions from entering the derived Read type.
+        expectTypeOf<typeof PERMISSION_CAPABILITIES['description.read']['kind']>()
+            .toEqualTypeOf<Extract<PermissionCapabilityDefinition['kind'], 'information'>>();
+        expectTypeOf<typeof PERMISSION_CAPABILITIES['event.attachments.read']['kind']>()
+            .toEqualTypeOf<Extract<PermissionCapabilityDefinition['kind'], 'action'>>();
+        expectTypeOf<typeof PERMISSION_CAPABILITIES['event.admin.access']['kind']>()
+            .toEqualTypeOf<Extract<PermissionCapabilityDefinition['kind'], 'admission'>>();
+        expect(getPermissionCapability('description.read').kind).toBe('information');
+        expect(getPermissionCapability('event.attachments.read').kind).toBe('action');
+        expect(getPermissionCapability('event.admin.access').kind).toBe('admission');
     });
 
     it('keeps the four independent responsibilities and three local values explicit', () => {
@@ -47,19 +269,16 @@ describe('finite permission catalogue contracts', () => {
 
     it('distinguishes explicit local settings, unavailable effective results and failed source loading in public types', () => {
         expectTypeOf<PermissionEvaluationRequest['localPolicy']>().toEqualTypeOf<PermissionPolicyTarget | undefined>();
-        expectTypeOf<PermissionPairResult['localSetting']>().toEqualTypeOf<{
-            readonly policy: PermissionPolicyTarget;
-            readonly value: PermissionLocalValue;
-        } | null>();
+        expectTypeOf<PermissionPairResult['localSetting']>().toEqualTypeOf<PermissionPolicyContractsPolicyValue | null>();
         expectTypeOf<PermissionPairResult>().not.toHaveProperty('localValue');
-        expectTypeOf<PermissionEffectiveValue>().toEqualTypeOf<'allow' | 'unavailable'>();
-        expectTypeOf<PermissionPairResult['winningValue']>().toEqualTypeOf<'allow' | 'deny' | null>();
+        expectTypeOf<PermissionEffectiveValue>().toEqualTypeOf<TestExpectedPermissionEffectiveValue>();
+        expectTypeOf<PermissionPairResult['winningValue']>().toEqualTypeOf<TestExpectedPermissionWinningValue>();
         expectTypeOf<PermissionOperationAvailability>().not.toHaveProperty('effectiveValue');
         expectTypeOf<PermissionPairResult>().not.toHaveProperty('available');
-        expectTypeOf<Extract<PermissionSourceLoad, {status: 'failed'}>>().not.toHaveProperty('facts');
-        expectTypeOf<Extract<PermissionEvaluationResult, {status: 'failed'}>>().not.toHaveProperty('results');
-        expectTypeOf<Extract<PermissionRecipient, {accountKind: 'anonymous'}>['profileId']>().toEqualTypeOf<null>();
-        expectTypeOf<Exclude<PermissionRecipient, {accountKind: 'anonymous'}>['profileId']>().toEqualTypeOf<string>();
+        expectTypeOf<Extract<PermissionSourceLoad, PermissionPolicyContractsStatus>>().not.toHaveProperty('facts');
+        expectTypeOf<Extract<PermissionEvaluationResult, PermissionPolicyContractsStatus>>().not.toHaveProperty('results');
+        expectTypeOf<Extract<PermissionRecipient, PermissionPolicyContractsAccountKind>['profileId']>().toEqualTypeOf<null>();
+        expectTypeOf<Exclude<PermissionRecipient, PermissionPolicyContractsAccountKind>['profileId']>().toEqualTypeOf<string>();
     });
 
     it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s independently of host operations', resourceType => {

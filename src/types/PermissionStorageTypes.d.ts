@@ -1,8 +1,10 @@
+import type {ObjectLiteral, SelectQueryBuilder} from 'typeorm';
 import type {PermissionAudience, PermissionExplicitValue, PermissionPair, PermissionPolicyTarget, PermissionResourceReference} from './PermissionPolicyTypes';
 import type {EntityManager} from 'typeorm';
 import type {ArchiveTarget, LockedArchiveContext} from './ArchiveTypes';
 import type {ProfileReferenceFact} from './UserTypes';
 import type {Session} from '../backend/modules/database/entities/session/Session';
+import type {StoredCompiledPermissionFrame} from './PermissionCompiledTypes';
 
 /** Actual locked facts for one command, never authority or a caller-constructible lock marker. */
 export interface PermissionWriteContext extends LockedArchiveContext {
@@ -32,22 +34,27 @@ export interface PermissionStoredDecision extends PermissionPair {
     readonly value: PermissionExplicitValue;
 }
 
-/** Exact inline SQL projection; compiled-only readers deliberately omit the canonical JSON column. */
-export interface PermissionPolicyDataSourceRow {
+/** Persisted identities may outlive active catalogue fields; the feature validates their historical allocation. */
+export interface PermissionStoredPair {
+    readonly capability: string;
+    readonly responsibility: string;
+}
+
+export interface PermissionHistoricalDecision extends PermissionStoredPair {
+    readonly value: PermissionExplicitValue;
+}
+
+/** Exact inline SQL projection; compiled-only readers deliberately omit the canonical JSON column.
+ * Nullable evidence is unavailable. Empty binary values are valid empty decisions. */
+export interface PermissionPolicyDataSourceRow extends StoredCompiledPermissionFrame {
     readonly canonical?: unknown;
-    readonly layout: string | null;
-    readonly allow0: number | null;
-    readonly allow1: number | null;
-    readonly allow2: number | null;
-    readonly allow3: number | null;
-    readonly allow4: number | null;
-    readonly allow5: number | null;
-    readonly deny0: number | null;
-    readonly deny1: number | null;
-    readonly deny2: number | null;
-    readonly deny3: number | null;
-    readonly deny4: number | null;
-    readonly deny5: number | null;
+}
+
+/** Raw companions for a bounded Group query whose ordinary metadata fields remain ORM-hydrated. */
+export interface PermissionBoundedGroupRow {
+    readonly permissionPolicyId: string;
+    readonly permissionPolicyAllow: Buffer | null;
+    readonly permissionPolicyDeny: Buffer | null;
 }
 
 /** Separate numeric policy namespaces retain each actual parent even when its canonical cell list is empty. */
@@ -57,24 +64,17 @@ export interface PermissionPolicySourceRow extends PermissionResourceReference, 
     readonly audience: PermissionAudience | null;
 }
 
-/** Recipient-scoped Group/member headers, excluding repeated cells, rosters, names and tracking. */
-export interface PermissionGroupSourceRow extends PermissionResourceReference, PermissionPolicyDataSourceRow {
-    readonly groupId: string;
-    readonly memberProfileId: string;
-    readonly memberGroupId: string;
-}
-
 /** Raw persistence facts; the permission feature owns applicability, precedence and disclosure. */
 export interface PermissionStoredPolicy extends PermissionPolicyHandle {
     readonly target: PermissionHeaderTarget;
-    readonly decisions: readonly PermissionStoredDecision[];
+    readonly decisions: readonly PermissionHistoricalDecision[];
 }
 
 export interface PermissionStoredGroup {
     readonly id: string;
     readonly name: string;
     readonly memberProfileIds: readonly string[];
-    readonly decisions: readonly PermissionStoredDecision[];
+    readonly decisions: readonly PermissionHistoricalDecision[];
 }
 
 /** Complete local editor facts, excluding links and their separate token-delivery boundary. */
@@ -83,19 +83,7 @@ export interface PermissionAccessStorage {
     readonly personal: readonly PermissionStoredPolicy[];
     readonly audiences: readonly PermissionStoredPolicy[];
     readonly groups: readonly PermissionStoredGroup[];
-    readonly acceptedPairs: readonly PermissionPair[];
-}
-
-/** Minimal recipient facts without other personal policies, member rosters, group names or link secrets. */
-export interface PermissionInputStorage {
-    readonly resource: PermissionResourceReference;
-    readonly exists: boolean;
-    readonly ownerProfileId: string | null;
-    readonly eventId: string | null;
-    readonly personal: PermissionStoredPolicy | null;
-    readonly audiences: readonly PermissionStoredPolicy[];
-    readonly groups: readonly {readonly id: string; readonly decisions: readonly PermissionStoredDecision[]}[];
-    readonly acceptedPairs: readonly PermissionPair[];
+    readonly acceptedPairs: readonly PermissionStoredPair[];
 }
 
 export interface PermissionLinkInsert {
@@ -115,7 +103,7 @@ export interface PermissionStoredLink {
     readonly remainingUses: number | null;
     readonly expiresAt: Date | null;
     readonly revoked: boolean;
-    readonly pairs: readonly PermissionPair[];
+    readonly pairs: readonly PermissionStoredPair[];
 }
 
 export interface PermissionLinkMetadataPatch {
@@ -138,6 +126,28 @@ export interface PermissionCleanupReference {
     readonly resourceId: string;
 }
 
+/** Byte-ordered maintenance cursor, separate from application identity comparison. */
+export interface PermissionResourceCursor {
+    resourceTypeBytes: string;
+    resourceIdBytes: string;
+}
+
+/** A locked policy parent retains its physical key and any personal Profile reference. */
+export interface PermissionPolicyOwnerRow {
+    id: number | string;
+    profileId: string | null;
+}
+
+export interface PermissionEventReferenceRow {
+    eventId: string | null;
+}
+
+/** Canonical policy rows grouped in request order without merging subject namespaces. */
+export interface PermissionStoredPolicyRows {
+    personal: PermissionStoredPolicy[][];
+    audiences: PermissionStoredPolicy[][];
+}
+
 export type PermissionResourceVisitor = (reference: PermissionCleanupReference) => Promise<void>;
 
 /** The admitted domain operation retains its existing deletion DBAL on the cleanup transaction. */
@@ -145,3 +155,13 @@ export type PermissionCleanupDeletion<Result = void> = (manager: EntityManager, 
 
 /** Existing feature admission consumes the held Root before any cleanup or domain mutation. */
 export type PermissionCleanupAdmission = (manager: EntityManager, root: ArchiveTarget) => void | Promise<void>;
+
+export type PermissionPolicySubjectKey<Row extends PermissionResourceReference> = (row: Row) => string;
+
+export type PermissionAccessReader = (manager: EntityManager) => Promise<PermissionAccessStorage[]>;
+
+export type PermissionRowSelection<T extends ObjectLiteral & PermissionResourceReference> = (query: SelectQueryBuilder<T>) => void;
+
+export type PermissionLinkReader = (manager: EntityManager) => Promise<PermissionStoredLink[]>;
+
+export type PermissionCompiledSourceKind = PermissionPolicyTarget['kind'] | 'accepted';

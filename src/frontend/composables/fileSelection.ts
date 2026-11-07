@@ -1,11 +1,12 @@
 import {ref, watch} from 'vue';
 import type {Ref} from 'vue';
+import type {FrontendValueGetter} from '../../types/FrontendUiTypes';
 
 /** Keep a browser chooser aligned with its feature-owned file draft. This owner
  * retains only the DOM reference: selected bytes, comparison tokens and the decision
  * to release them remain with the feature. Initial SSR/hydration selections are
  * preserved until that owner actually changes its draft to null. */
-export function useFileSelectionRelease(selectedFile: () => File | null): Ref<HTMLInputElement | null> {
+export function useFileSelectionRelease(selectedFile: FrontendValueGetter<File | null>): Ref<HTMLInputElement | null> {
     const input = ref<HTMLInputElement | null>(null);
 
     // Observe releases rather than initialize the chooser from its model. File

@@ -14,11 +14,113 @@
  * limitations under the License.
  */
 
-import {InvoicePoolDistributions} from '../backend/modules/database/entities/event/EventInvoicePool';
+import type {EventInvoicePool, InvoicePoolDistributions} from '../backend/modules/database/entities/event/EventInvoicePool';
+import type {EventRegistration} from '../backend/modules/database/entities/event/EventRegistration';
+import type {ParticipantRow} from './EventTypes';
+import type {EmailRecipient} from './EmailTypes';
+import type {EntityManager} from 'typeorm';
+import type {ApiOperationId} from './ApiTransportTypes';
+import type {getCalculationRows} from '../backend/modules/database/services/EventInvoiceService';
+import type {SessionLike} from './PermissionTypes';
 import type {EventInvoiceShare} from '../backend/modules/database/entities/event/EventInvoiceShare';
 import type {Event} from '../backend/modules/database/entities/event/Event';
-import type {EventInvoicePool} from '../backend/modules/database/entities/event/EventInvoicePool';
-import type {SessionLike} from './PermissionTypes';
+
+export type CalculationDto = {
+    pool: EventInvoicePool;
+    targetRegistrations: EventRegistration[];
+    individualCosts: Map<number, {
+        total: number;
+        days?: number;
+        factor?: number;
+    }>;
+    exemptIds: Set<number>;
+    surchargeMap: Map<number, {
+        amount: number;
+        note: string;
+    }[]>;
+    invoiceCreditMap: Map<number, number>;
+    takeoverMap: Map<number, number>;
+    participantMap: Map<string | number, ParticipantRow>;
+};
+
+export type InvoiceCalculationSurcharge = {
+    amount: number;
+    note: string;
+};
+
+export type InvoicePayerCalculation = {
+    base: number;
+    surcharges: number;
+    invoiceCredits: number;
+    notes: string[];
+    beneficiaries: number[];
+    detailNotes: string[];
+};
+
+export type InvoiceIndividualCost = {
+    total?: number;
+    days?: number;
+    factor?: number;
+};
+
+export type InvoiceDecimalValue = {
+    coefficient: bigint;
+    scale: number;
+};
+
+export type InvoiceWeightedParticipant = {
+    registrationId: number;
+    weight: number;
+    factor: number;
+};
+
+export type InvoiceDecimalParticipant = {
+    registrationId: number;
+    coefficient: bigint;
+    scale: number;
+};
+
+export type InvoiceIntegerWeightedParticipant = {
+    registrationId: number;
+    weight: bigint;
+};
+
+export type InvoicePdfNodeIdentity = {
+    id?: string;
+};
+
+export type InvoiceNotificationCount = {
+    count: number;
+};
+
+export type InvoiceRecipientMessages = {
+    recipient: EmailRecipient;
+    messages: string[];
+};
+
+export type InvoiceAdjustmentNotification = {
+    amount: number;
+    description?: string;
+};
+
+export type SavedPoolNoticeReason = Exclude<InvoiceSettlementNotice['reason'], 'responsibility-changed'>;
+
+export type SavedInvoiceChangeAction = 'corrected' | 'rejected' | 'retracted';
+
+export type CalculationRecords = Awaited<ReturnType<typeof getCalculationRows>>;
+
+export type InvoiceRollbackOutcome = {
+    needsRecalculation: boolean;
+    externalChanges: boolean;
+};
+
+export type InvoicePoolStateAction<Result> = (manager: EntityManager, pool: EventInvoicePool | null) => Promise<Result>;
+
+export type InvoiceReviewAction = 'approve' | 'decline' | 'close' | 'revise' | 'reject';
+
+export type InvoiceReviewDecision = 'accept' | 'reject';
+
+export type InvoiceReviewApiOperation = Extract<ApiOperationId, 'approveEventFinanceInvoice' | 'declineEventFinanceInvoice' | 'closeEventOrganizerInvoice' | 'reviseEventFinanceInvoice' | 'rejectAcceptedEventFinanceInvoice'>;
 
 /** Captured management authority supplied only by admitted server callers.
  * Trusted internal operations may omit it; submitted bodies never select it. */
@@ -183,7 +285,9 @@ export interface InvoiceAdjustmentInput {
 }
 
 export type InvoiceFinancialKey = 'baseShareAmount' | 'extraAmount' | 'invoiceCreditAmount' | 'paymentCreditAmount' | 'shareAmount';
+
 export interface InvoiceFinancialColumn {key: InvoiceFinancialKey; label: string}
+
 export interface InvoiceFinancialComponent {
     key: InvoiceFinancialKey | keyof InvoiceAdjustmentTotals;
     label: string;
@@ -205,14 +309,17 @@ export interface InvoiceCalculationShare {
 
 /** Plain presentation values keep formula rendering consistent without embedding HTML or PDF details. */
 export interface InvoiceCalculationMetric {label: string; value: string}
+
 export interface InvoiceCalculationTerm extends InvoiceCalculationMetric {
     operator?: '+' | '−' | '×' | '÷';
 }
+
 export interface InvoiceCalculationFormula {
     terms: InvoiceCalculationTerm[];
     result: InvoiceCalculationMetric;
     note?: string;
 }
+
 export interface InvoiceCalculationSection {
     key: string;
     title: string;
@@ -221,22 +328,27 @@ export interface InvoiceCalculationSection {
     metrics?: InvoiceCalculationMetric[];
     formula?: InvoiceCalculationFormula;
 }
+
 export interface InvoiceCalculationDisplay {
     title: string;
     description?: string;
     sections: InvoiceCalculationSection[];
 }
+
 /** A factual overview lists the saved inputs and results; explanations and equations belong to the example. */
 export interface InvoiceCalculationOverview {
     title: string;
     sections: Array<Pick<InvoiceCalculationSection, 'key' | 'title'> & {metrics: InvoiceCalculationMetric[]}>;
 }
+
 export interface InvoiceMoneyMetric {key: string; label: string; amount: number}
+
 export interface InvoicePoolSummary {
     primary: InvoiceMoneyMetric[];
     details: InvoiceMoneyMetric[];
     saved: InvoiceMoneyMetric[];
 }
+
 /** Current-source amounts and saved shares are deliberately separate presentation inputs. */
 export interface InvoicePoolSummaryInput {
     status?: string;
@@ -379,16 +491,93 @@ export interface InvoiceOrganizerRequest {
 
 /** Locale catalogs retain the same stable keys while translated values remain unrestricted strings. */
 export type InvoiceTextKey = keyof typeof import('../backend/modules/invoice/locales/en').englishInvoiceCatalog;
+
 /** Only authored Finance Problem messages can annotate a controller rejection.
  * The generated contract remains the runtime code/status/parameter allowlist. */
 export type InvoiceRejectionKey = Extract<import('./api/v1').components['schemas']['Problem'],
     {code: `FINANCE_${string}`}>['messageKey'] extends `finance.${infer Key}` ? Key : never;
+
 export type InvoicePluralText = Readonly<{other: string} & Partial<Record<Intl.LDMLPluralRule, string>>>;
+
 export type InvoiceCatalog = Readonly<Record<InvoiceTextKey, string | InvoicePluralText>>;
+
 export type InvoiceTextParameters = Readonly<Record<string, string | number>>;
 
 /** Per-call interface wording; existing invoice outputs retain their English default. */
 export type InvoiceTextFormatter = (key: InvoiceTextKey, parameters?: InvoiceTextParameters) => string;
 
-
 export type InvoiceStatus = 'NEW' | 'APPROVED' | 'REJECTED' | 'CLOSED' | 'RETRACTED';
+
+export type InvoiceShareAmounts = {
+    baseShareAmount: number;
+    extraAmount: number;
+    invoiceCreditAmount: number;
+    shareAmount: number;
+    isPaid: boolean;
+    paymentCreditAmount?: number;
+};
+
+export type InvoicePayerContribution = {
+    share: InvoiceCalculationShare;
+    contribution: InvoiceCalculationExplanation['contributions'][number];
+    contributions: InvoiceCalculationExplanation['contributions'];
+    beneficiaryCount: number;
+    features: number;
+    ownRedistributedSurcharge: boolean;
+};
+
+export type InvoiceEmailOptions = {
+    sendEmails?: boolean | 'on' | '';
+    expectedRevision?: number;
+};
+
+export type InvoiceSubmissionRevision = {
+    status: InvoicePoolSubmissionState;
+    expectedRevision: number;
+};
+
+export type InvoiceRejectionStatus = 400 | 409;
+
+export type InvoiceFilePathRow = {
+    path: string;
+};
+
+export type InvoiceFileIdentityRow = {
+    id: number;
+    path: string;
+};
+
+export type InvoiceNullableCountRow = {
+    value: number | string | null;
+};
+
+export type InvoicePreparedOperation<Result> = {
+    result: Result;
+};
+
+export type InvoiceParticipantFactorRow = {
+    registrationId: number;
+    isExempt: boolean;
+    factor: number;
+};
+
+export type InvoiceSurchargeRow = {
+    registrationId: number;
+    amount: number;
+    note: string;
+    subtractFromPool: boolean;
+};
+
+export type InvoiceTakeoverRow = {
+    payerId: number;
+    beneficiaryId: number;
+};
+
+export type InvoicePendingTakeoverRow = {
+    payerRegistrationId: number;
+    beneficiaryRegistrationId: number;
+};
+
+export type InvoicePoolLockAction<T> = (manager: EntityManager, pool: EventInvoicePool | null, event?: Event | null) => Promise<T>;
+
+export type ProofMaintenanceLockOperation = 'acquire' | 'release';

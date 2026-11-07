@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type {WeekDay, WeekInMonth} from '../../../types/SurveyTypes';
+import type {CombinationFieldsProps, CombinationFieldsEmits} from '../../../types/FrontendSurveyTypes';
 import {useFrontend} from '../../app/context';
 import {weekdayMessages} from './presentation';
 import {surveyWeekdays, surveyOccurrences} from '../../../common/generated/domainChoices';
@@ -7,8 +8,8 @@ import {surveyWeekdays, surveyOccurrences} from '../../../common/generated/domai
 // Creation rows and the collaborative add form share the same recurring choices.
 // Their parent owns the draft and removal lifecycle; this control never chooses
 // dates, requests authority or persists an answer.
-defineProps<{weekday: WeekDay; nthWeek: WeekInMonth; prefix: string; disabled?: boolean; creation?: boolean}>();
-const emit = defineEmits<{'update:weekday': [value: WeekDay]; 'update:nthWeek': [value: WeekInMonth]}>();
+defineProps<CombinationFieldsProps>();
+const emit = defineEmits<CombinationFieldsEmits>();
 const {messages} = useFrontend();
 </script>
 

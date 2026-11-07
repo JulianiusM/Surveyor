@@ -4,6 +4,7 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  */
 
+import type {RecommendationJobEntry} from '../../../types/ActivityTypes';
 import type {
     AutoAssignmentContext, RecommendationInput, RecommendationJobStatus, RecommendationJobView,
     RecommendationJobCoordinatorOptions, ActivityRecommendationPersistenceContext,
@@ -18,16 +19,7 @@ import {Worker} from 'node:worker_threads';
 import {generateFairRecommendations} from './fairAssignment';
 
 import {APIError} from '../lib/errors';
-
-interface RecommendationJobRecord extends RecommendationJobView {
-    createdAtMs: number;
-    updatedAtMs: number;
-}
-
-interface CachedRecommendationResult {
-    recommendations: RecommendationInput[];
-    expiresAt: number;
-}
+import type {RecommendationJobRecord, CachedRecommendationResult, RecommendationWorkerPending, RecommendationWorkerReply, RecommendationJobReceipt, RecommendationCancellation} from '../../../types/ActivityTypes';
 
 const MAX_QUEUE_SIZE = 500;
 const MAX_CACHED_JOBS = 256;
@@ -154,10 +146,7 @@ export function fingerprintRecommendationContext(context: AutoAssignmentContext)
 class RecommendationWorkerExecutor {
     private worker?: Worker;
     private requestId = 0;
-    private pending = new Map<number, {
-        resolve: (recommendations: RecommendationInput[]) => void;
-        reject: (error: Error) => void;
-    }>();
+    private pending = new Map<number, RecommendationWorkerPending>();
 
     /** Reuse or lazily start the adjacent compiled allocation worker.
      * Source mode returns undefined; worker replies/failures settle only the
@@ -171,11 +160,7 @@ class RecommendationWorkerExecutor {
 
         // Correlate replies with their pending caller and consume each entry once.
         this.worker = new Worker(workerPath);
-        this.worker.on("message", (message: {
-            requestId: number;
-            recommendations?: RecommendationInput[];
-            error?: string;
-        }) => {
+        this.worker.on("message", (message: RecommendationWorkerReply) => {
             const request = this.pending.get(message.requestId);
             if (!request) return;
             this.pending.delete(message.requestId);
@@ -230,9 +215,9 @@ export class RecommendationJobCoordinator {
     private readonly queue: string[] = [];
     private readonly resultCache = new Map<string, CachedRecommendationResult>();
     private readonly executor: RecommendationWorkerExecutor;
-    private readonly loadContext: (planId: string) => Promise<AutoAssignmentContext>;
-    private readonly executeContext: (context: AutoAssignmentContext) => Promise<RecommendationInput[]>;
-    private readonly persistRecommendations: (planId: string, recommendations: RecommendationInput[], expected: ActivityRecommendationPersistenceContext) => Promise<void>;
+    private readonly loadContext: RecommendationJobCoordinatorOptions['loadContext'];
+    private readonly executeContext: NonNullable<RecommendationJobCoordinatorOptions['execute']>;
+    private readonly persistRecommendations: RecommendationJobCoordinatorOptions['persist'];
     private readonly maxQueueSize: number;
     private readonly maxCachedJobs: number;
     private readonly cacheTtlMs: number;
@@ -254,7 +239,7 @@ export class RecommendationJobCoordinator {
 
     /** Reuse an active plan job or enqueue one new bounded in-process record.
      * Return only its public view; scheduled draining retains the single runner. */
-    enqueue(planId: string): {job: RecommendationJobView; coalesced: boolean} {
+    enqueue(planId: string): RecommendationJobReceipt {
         // Retire expired terminal state before coalescing active plan work.
         this.prune();
         const activeId = this.activeByPlan.get(planId);
@@ -368,7 +353,7 @@ export class RecommendationJobCoordinator {
             this.update(job, "COMPLETE", {recommendationCount: recommendations.length});
         } catch (error) {
             const contextChanged = error instanceof APIError && error.status === 409
-                && (error.data as {reason?: string}).reason === 'activity-context-changed';
+                && (error.data as RecommendationCancellation).reason === 'activity-context-changed';
             this.update(job, this.isInvalidated(job) || contextChanged ? 'STALE' : 'FAILED', {
                 error: error instanceof Error ? error.message : String(error),
             });
@@ -420,7 +405,7 @@ export class RecommendationJobCoordinator {
             if (terminal && now - job.updatedAtMs > this.cacheTtlMs) this.jobs.delete(jobId);
         }
         while (this.jobs.size > this.maxCachedJobs) {
-            const oldest = this.jobs.entries().next().value as [string, RecommendationJobRecord] | undefined;
+            const oldest = this.jobs.entries().next().value as RecommendationJobEntry | undefined;
             if (!oldest || !["COMPLETE", "FAILED", "STALE"].includes(oldest[1].status)) break;
             this.jobs.delete(oldest[0]);
         }

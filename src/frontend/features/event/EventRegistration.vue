@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import type {EventRegistrationProps, FrontendEventDietary as Dietary, EventRegistrationPendingAction} from '../../../types/FrontendEventTypes';
+import type {components} from '../../../types/api/v1';
+import type {FrontendCheckboxChoice, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {fieldAttributes as registrationFields} from '../../../../.generated/api/v1/browser/validateEventRegistrationInput.mjs';
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
-import type {components} from '../../../types/api/v1';
-import type {FrontendCheckboxChoice, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {eventDietaryGroups} from '../../../common/generated/domainChoices';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand} from '../../composables/command';
@@ -15,12 +16,11 @@ import CommandFeedback from '../../components/CommandFeedback.vue';
 import StatusNotice from '../../components/StatusNotice.vue';
 import ChoiceCheckboxes from '../../components/ChoiceCheckboxes.vue';
 
-const props = defineProps<{event: components['schemas']['EventView']; refresh: () => Promise<void>}>();
+const props = defineProps<EventRegistrationProps>();
 const context = useFrontend();
 const {messages} = context;
 const api = useEventApi(context);
 const route = useRoute();
-type Dietary = components['schemas']['EventRegistration']['dietary'][number];
 const meals: readonly Dietary[] = eventDietaryGroups.meal;
 const dietaryOptions = computed(() => ({meal: checkboxChoices(eventDietaryGroups.meal),
     requirement: checkboxChoices(eventDietaryGroups.requirement), text: checkboxChoices(eventDietaryGroups.text)}));
@@ -38,7 +38,7 @@ const baseline = ref('');
 let ownerId: string | null = null;
 // Save and Cancel share protection and server refresh, while their initiating
 // buttons retain separate pending/focus and existing spinner presentation.
-const pendingControl = ref<'save' | 'cancel' | null>(null);
+const pendingControl = ref<EventRegistrationPendingAction | null>(null);
 const command = useCommand(props.refresh, false, {dirty: isDirty, unknownMessage: 'draft.leaveUnknown'});
 // The page displays a usable form to every admitted profile. The deliberate write
 // owns its current permission rejection; the projection never grants authority.

@@ -1,8 +1,7 @@
 <script setup lang="ts">
+import type {BasicEntityMetadataFieldsProps, BasicEntityMetadataFieldsEmits} from '../../types/FrontendEntityMetadataTypes';
 import {fieldAttributes as metadataFields} from '../../../.generated/api/v1/browser/validateBasicEntityMetadataPatch.mjs';
 import {ref} from 'vue';
-import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../types/FrontendEntityMetadataTypes';
-import type {FrontendRead, FrontendRequestScope} from '../../types/FrontendUiTypes';
 import {useFrontend} from '../app/context';
 import {normalizeNullableMetadataText, useMetadataEditorHandle} from '../composables/metadataDraft';
 import EntityMetadataEditor from './EntityMetadataEditor.vue';
@@ -11,13 +10,8 @@ import FormField from './FormField.vue';
 // Packing, Drivers and Surveys share title/nullable-description presentation. Their
 // feature adapters inject scoped reads and generated sparse saves; one shared
 // editor still owns every baseline, draft, comparison and recovery decision.
-withDefaults(defineProps<{
-    prefix: string; resourceId: string; resourceTitle?: string; queryKey: readonly unknown[];
-    disabled?: boolean; busy?: boolean; active?: boolean;
-    read(id: string, scope: FrontendRequestScope, signal?: AbortSignal, previous?: FrontendRead<EntityMetadataSnapshot>): Promise<FrontendRead<EntityMetadataSnapshot>>;
-    save(id: string, patch: EntityMetadataValues, token: string, scope: FrontendRequestScope): Promise<FrontendRead<EntityMetadataSnapshot>>;
-}>(), {active: true});
-const emit = defineEmits<{close: []; saved: []; accessLost: []}>();
+withDefaults(defineProps<BasicEntityMetadataFieldsProps>(), {active: true});
+const emit = defineEmits<BasicEntityMetadataFieldsEmits>();
 const {messages} = useFrontend();
 const editor = ref<InstanceType<typeof EntityMetadataEditor> | null>(null);
 const fieldPolicy = {description: normalizeNullableMetadataText};

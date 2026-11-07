@@ -1,14 +1,14 @@
+import type {TestFrontendFinanceP9Action, FrontendFinanceP9FinanceView as FinanceView} from '../../src/types/TestInvoiceTypes';
+import type {TestPausedNetworkRequest} from '../../src/types/TestFrontendTypes';
+import type {components} from '../../src/types/api/v1';
 import {submitFinanceInvoiceFixture, financeFixtureRequest, createFinancePoolFixture, registerFinanceParticipantFixture} from '../keywords/frontendFinanceE2EKeywords';
 import {expect, request as playwrightRequest, test, type APIRequestContext, type Browser, type BrowserContext, type Locator, type Page, type TestInfo} from '@playwright/test';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {dismissFrontendSuccessNotifications, expectUsableFrontendLayout} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createTranslator} from '../../src/common/localization/translator';
-import type {components} from '../../src/types/api/v1';
 
 test.use({actionTimeout: 10_000});
-
-type FinanceView = components['schemas']['FinanceView'];
 
 /** Read the real admitted saved projection independently of the page issuing a
  * financial command. A fresh read never retries a write or infers rollback. */
@@ -79,7 +79,7 @@ async function applyPreview(page: Page, preview: Locator, closed = false): Promi
 
 /** Confirm one saved signed payer row and observe the existing settlement
  * endpoint. Cancellation is checked by callers before invoking this helper. */
-async function settle(page: Page, row: Locator, action: 'Record payment' | 'Record refund' | 'Undo payment' | 'Undo refund'): Promise<void> {
+async function settle(page: Page, row: Locator, action: TestFrontendFinanceP9Action): Promise<void> {
     await row.getByRole('button', {name: new RegExp(`^${action}`, 'u')}).click();
     const review = page.getByRole('dialog');
     await expect(review).toBeVisible();
@@ -333,7 +333,7 @@ test('keeps an unconfirmed committed calculation locked until saved-state inspec
         const endpoint = `/api/v1/events/${eventId}/finance/pools/${poolId}/close`;
         let attempts = 0;
         page.on('request', request => {if (request.method() === 'POST' && request.url().endsWith(endpoint)) attempts++;});
-        const paused = new Promise<{requestId: string; responseStatusCode?: number}>(resolve => interception.once('Fetch.requestPaused', resolve));
+        const paused = new Promise<TestPausedNetworkRequest>(resolve => interception.once('Fetch.requestPaused', resolve));
         // Pause only delivery of the real committed response. The backend,
         // sessions and persistence remain the integrated built application.
         await interception.send('Fetch.enable', {patterns: [{urlPattern: new URL(endpoint, page.url()).href, requestStage: 'Response'}]});

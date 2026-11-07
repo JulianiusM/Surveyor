@@ -1,7 +1,10 @@
+import type {TestVoidCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestPackingCoexistenceOnQuery, TestPackingCoexistenceMode} from '../../src/types/TestDomainTypes';
+import type {EntityManager, Logger} from 'typeorm';
+import type {SessionLike} from '../../src/types/PermissionTypes';
 import {getLockedListAssignment} from '../../src/backend/modules/database/services/ListService';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {randomUUID} from 'node:crypto';
-import type {EntityManager, Logger} from 'typeorm';
 import * as packingController from '../../src/backend/controller/packingController';
 
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
@@ -10,16 +13,16 @@ import {PackingList} from '../../src/backend/modules/database/entities/packing/P
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import * as lifecycleService from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {SessionLike} from '../../src/types/PermissionTypes';
 import {createPackingListWithItem, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {isSharedLockQuery} from '../support/queryScheduling';
 
 let owner: Profile;
 let participant: Profile;
 
 /** Explicit lock milestones make the competing transactions independent of sleeps. */
 function milestone() {
-    let release!: () => void;
+    let release!: TestVoidCallback;
     const promise = new Promise<void>(function captureRelease(resolve) { release = resolve; });
     return {promise, release};
 }
@@ -27,7 +30,7 @@ function milestone() {
 /** Bound a failed scheduling assertion without replacing any database operation. */
 async function waitForMilestone(signal: ReturnType<typeof milestone>, description: string): Promise<void> {
     let timeout: ReturnType<typeof setTimeout> | undefined;
-    function wait(resolve: () => void, reject: (reason: Error) => void) {
+    function wait(resolve: TestVoidCallback, reject: TestValueConsumer<Error>) {
         // Fail before Vitest's ordinary five-second test deadline so finally can
         // release fixture locks and await all real transactions before teardown.
         timeout = setTimeout(function missingMilestone() { reject(new Error(`Missing lock milestone: ${description}`)); }, 3000);
@@ -44,7 +47,7 @@ async function waitForMilestone(signal: ReturnType<typeof milestone>, descriptio
  * Observe real SQL dispatch only. All queries, locks, FK checks and commits still
  * execute through TypeORM; forwarding/restoring the logger leaves other suites intact.
  */
-function observePackingQueries(onQuery: (query: string, parameters: unknown[] | undefined) => void) {
+function observePackingQueries(onQuery: TestPackingCoexistenceOnQuery) {
     const original = AppDataSource.logger;
     const observer: Logger = {
         logQuery(query, parameters, runner) {
@@ -64,8 +67,8 @@ function observePackingQueries(onQuery: (query: string, parameters: unknown[] | 
     return function restoreLogger() { AppDataSource.logger = original; };
 }
 
-function isRootLock(query: string, mode: 'read' | 'write'): boolean {
-    return query.includes('`packing_lists`') && query.includes(mode === 'read' ? 'LOCK IN SHARE MODE' : 'FOR UPDATE');
+function isRootLock(query: string, mode: TestPackingCoexistenceMode): boolean {
+    return query.includes('`packing_lists`') && (mode === 'read' ? isSharedLockQuery(query) : query.includes('FOR UPDATE'));
 }
 
 function isAssignmentInsert(query: string, parameters: unknown[] | undefined, itemId: string): boolean {

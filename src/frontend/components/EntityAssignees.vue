@@ -1,11 +1,11 @@
 <script setup lang="ts">
+import type {EntityAssigneesProps, EntityAssigneesEmits} from '../../types/FrontendListTypes';
 import ActionButton from './ActionButton.vue';
 
 // Lists pass their admitted names and removable assignment IDs. This shared
 // presentation never treats the visible control as server authorization.
-defineProps<{assignees: {name: string; assignmentId: string | null}[];
-    removable: boolean; disabled: boolean; pendingAssignmentId?: string | null; removeLabel: string}>();
-const emit = defineEmits<{remove: [id: string]}>();
+defineProps<EntityAssigneesProps>();
+const emit = defineEmits<EntityAssigneesEmits>();
 </script>
 
 <template>

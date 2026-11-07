@@ -1,7 +1,6 @@
 <script setup lang="ts">
+import type {FinanceSettlementProps, FinanceSettlementEmits} from '../../../types/FrontendFinanceReviewTypes';
 import {computed, ref, watch} from 'vue';
-import type {components} from '../../../types/api/v1';
-import type {FrontendPlainMessageKey} from '../../../types/FrontendUiTypes';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand, useCommandReview} from '../../composables/command';
 import {useFinanceApi} from './api';
@@ -12,15 +11,8 @@ import CommandFeedback from '../../components/CommandFeedback.vue';
 
 // One organizer review captures the intended signed saved balance. Current read
 // changes remain visible only in deliberate recovery, never inside that capture.
-const props = defineProps<{
-    eventId: string;
-    share: components['schemas']['FinanceShare'];
-    currentShare?: components['schemas']['FinanceShare'];
-    open: boolean;
-    active: boolean;
-    refresh: () => Promise<void>;
-}>();
-const emit = defineEmits<{close: []; saved: [notice: FrontendPlainMessageKey]; pending: [pending: boolean]}>();
+const props = defineProps<FinanceSettlementProps>();
+const emit = defineEmits<FinanceSettlementEmits>();
 const context = useFrontend();
 const {messages, locale} = context;
 const api = useFinanceApi(context);

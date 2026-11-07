@@ -6,7 +6,8 @@
  */
 
 import type {EntityType} from './UtilTypes';
-import type {EntityManager} from 'typeorm';
+import type {EntityManager, EntityTarget} from 'typeorm';
+import type {BaseEntity} from '../backend/modules/database/entities/abstract/BaseEntity';
 
 /**
  * Identity of an overview root; nested records follow their owning root's lifecycle.
@@ -106,3 +107,35 @@ export interface ArchivePresentation extends ArchiveState {
     /** Only provided when the active session may view the governing event. */
     eventUrl?: string;
 }
+
+export type ArchiveAutomationPatch = {
+    paused: boolean;
+};
+
+export type RootLifecycleDescriptor = {
+    entity: EntityTarget<BaseEntity>;
+    linked: boolean;
+    dated: boolean;
+};
+
+export type RootIdentityRow = {
+    id: string;
+};
+
+export type RootEventReference = {
+    eventId: string | null;
+};
+
+export type LockedRootReference = {
+    ref: ArchiveReference;
+    root: ArchiveTarget;
+};
+
+export type RootEndDateRow = {
+    id: string;
+    endDate: string;
+};
+
+export type ArchiveTargetAction<T> = (manager: EntityManager, context: LockedArchiveContext) => Promise<T>;
+
+export type ArchiveTransactionEntry<T> = (manager: EntityManager, acquireRootLocks: () => Promise<T>) => Promise<T>;

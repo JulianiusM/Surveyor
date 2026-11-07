@@ -3,8 +3,7 @@ import type {MysqlDriver} from 'typeorm/driver/mysql/MysqlDriver';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {AppDataSource, initDataSource} from '../../src/backend/modules/database/dataSource';
 import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionSourceService';
-import {evaluatePermissionBatch, evaluatePermissions} from '../../src/backend/modules/permissions/evaluator';
-import {withPermissionQuery} from '../../src/backend/modules/permissions/query';
+import {evaluatePermissionBatch, evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
 import {closeIntegrationDatabase} from '../support/database';
 
 let fixturePoolClosed = false;

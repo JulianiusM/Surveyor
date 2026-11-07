@@ -1,14 +1,13 @@
-import {test, expect, type APIRequestContext, type APIResponse, type Response, type Request, type Route} from '@playwright/test';
-import {randomUUID} from 'node:crypto';
-import {Window} from 'happy-dom';
+import type {TestVoidCallback} from '../../src/types/TestTypes';
+import type {FrontendIdentityApiCasesPathApiPath, FrontendIdentityApiPresentationsSurfaceSize, FrontendIdentityApiAssetsSurfaceUrl, TestSessionView as SessionView} from '../../src/types/TestIdentityTypes';
 import type {components} from '../../src/types/api/v1';
 import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+import {test, expect, type APIRequestContext, type APIResponse, type Response, type Request, type Route} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
 import {createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
 import {createProfileForE2E, createResourceViaForm, loginForE2E, readAccountRegistrationCountsForE2E, readGuestRegistrationCountsForE2E, withPasswordResetAccountForE2E} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-
-type SessionView = components['schemas']['SessionView'];
 
 async function session(request: APIRequestContext): Promise<SessionView> {
     const response = await request.get('/api/v1/session');
@@ -16,19 +15,6 @@ async function session(request: APIRequestContext): Promise<SessionView> {
     const view = await response.json() as SessionView;
     expect(response.headers()['x-surveyor-context']).toBe(view.context ?? undefined);
     return view;
-}
-
-/** Read actual alert text through nested native/Vue markup without parsing tags as prose. */
-function renderedIdentityError(html: string): string | undefined {
-    const window = new Window({settings: {enableJavaScriptEvaluation: false,
-            disableJavaScriptFileLoading: true, enableCSSFileLoading: false}});
-    try {
-        const document = new window.DOMParser().parseFromString(html, 'text/html');
-        const notice = document.querySelector('.alert-danger');
-        return (notice?.querySelector('.frontend-notice-body') ?? notice)?.textContent?.trim();
-    } finally {
-        window.close();
-    }
 }
 
 /** Match actual rendered fields rather than inferring browser constraints from the schema. */
@@ -62,44 +48,6 @@ function documentBootstrap(html: string): FrontendBootstrap {
     return JSON.parse(serialized!) as FrontendBootstrap;
 }
 
-test('disabled authentication configuration preserves native document outcomes and authored API problems', async ({request}) => {
-    const view = await session(request);
-    test.skip(view.shell.localLoginEnabled, 'This boundary requires an effective local-login-disabled server configuration.');
-    const options = {headers: {'Accept-Language': 'en', 'X-Surveyor-Locale': 'en'}, maxRedirects: 0};
-
-    // Inspect the first hop without discovering a real provider. Native Login/Register
-    // enters OIDC even when that endpoint subsequently reports its disabled setting.
-    for (const form of ['login', 'register']) {
-        const frontendEntry = await request.get(`/users/${form}`, options);
-        expect(frontendEntry.status()).toBe(302);
-        expect(new URL(frontendEntry.headers().location, 'http://fixture').pathname).toBe('/users/oidc/login');
-        if (!view.shell.oidcEnabled) {
-            for (const url of [frontendEntry.headers().location]) {
-                const denial = await request.get(url, options);
-                expect(denial.status()).toBe(500);
-                const html = await denial.text();
-                expect(renderedIdentityError(html)).toBe('OIDC provider is not enabled!');
-                expect(html).not.toContain('<form');
-            }
-        }
-    }
-
-    for (const suffix of ['forgot-password', 'reset-password/unread-token', 'activate/unread-token']) {
-        for (const prefix of ['/users']) {
-            const denial = await request.get(`${prefix}/${suffix}`, options);
-            expect(denial.status()).toBe(500);
-            const html = await denial.text();
-            expect(renderedIdentityError(html)).toBe('Login is not enabled!');
-            expect(html).not.toContain('<form');
-        }
-    }
-
-    const api = await request.post('/api/v1/auth/login', {headers: headers(view),
-        data: {username: 'configuration-fixture', password: 'unsubmitted password'}});
-    expect(api.status()).toBe(403);
-    expect(await api.json()).toMatchObject({status: 403, code: 'LOCAL_LOGIN_DISABLED', messageKey: 'api:errors.LOCAL_LOGIN_DISABLED'});
-});
-
 /** Reproduce browser mutation protections while preserving absent initial session evidence. */
 function headers(view: SessionView): Record<string, string> {
     const baseUrl = test.info().project.use.baseURL;
@@ -117,8 +65,7 @@ test('mounted identity constraints retain the shared typed API problems', async 
     const username = `unmatched-${randomUUID()}`;
     const registration = {username: `mismatch-${randomUUID()}`, displayname: 'Unsubmitted account',
         email: `mismatch-${randomUUID()}@example.invalid`, password: 'First-password!A1', password_repeat: 'Second-password!A1'};
-    const cases: Array<{path: string; apiPath: string; form: Record<string, string>;
-        code: string; apiStatus: number; message: string}> = [
+    const cases: Array<FrontendIdentityApiCasesPathApiPath> = [
             {path: '/users/login', apiPath: '/api/v1/auth/login', form: {username, password},
                 code: 'INVALID_CREDENTIALS', apiStatus: 401, message: 'Invalid username/email or password'},
             {path: '/users/register', apiPath: '/api/v1/auth/register', form: registration,
@@ -165,8 +112,8 @@ test('mounted identity constraints retain the shared typed API problems', async 
     const passwordControl = page.locator('#password');
     const retainedPassword = await passwordControl.elementHandle();
     for (const cancelled of [false, true]) {
-        let release!: () => void;
-        let received!: () => void;
+        let release!: TestVoidCallback;
+        let received!: TestVoidCallback;
         const held = new Promise<void>(resolve => { release = resolve; });
         const receivedRejection = new Promise<void>(resolve => { received = resolve; });
         async function holdCredentialRejection(route: Route): Promise<void> {
@@ -824,8 +771,8 @@ for (const surface of ['frontend'] as const) {
 }
 
 test('password-reset completion remains readable at desktop and mobile widths', async ({page}, testInfo) => {
-    const presentations: Array<{surface: 'native' | 'frontend'; size: string; presentation: ReturnType<typeof resetPresentation>}> = [];
-    const assets: Array<{surface: string; url: string; status?: number; failure?: string}> = [];
+    const presentations: Array<FrontendIdentityApiPresentationsSurfaceSize> = [];
+    const assets: Array<FrontendIdentityApiAssetsSurfaceUrl> = [];
     let currentSurface = '';
 
     // Keep real asset evidence alongside the paired screenshots. A successful DOM

@@ -1,3 +1,6 @@
+import type {TestVoidCallback} from '../../src/types/TestTypes';
+import type {TestFrontendDocumentFeedbackPhase, FrontendDocumentFeedbackGatesPhaseArrived} from '../../src/types/TestFrontendTypes';
+import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import http from 'node:http';
 import {randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -18,16 +21,15 @@ import {readStoredSession} from '../../src/backend/modules/lib/session';
 import {asyncHandler} from '../../src/backend/modules/lib/asyncHandler';
 import {bootstrap, applyPageEntry, flashPageNotice, renderNativeDocument, persistCompletedWorkflowFeedback,
     admitFrontendDocument} from '../../src/backend/middleware/frontendDocuments';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 
 /** Actual HTTP milestones establish ordering without pausing a database writer or replacing its store. */
 function deferred() {
-    let resolve!: () => void;
+    let resolve!: TestVoidCallback;
     const promise = new Promise<void>(function retainResolution(settle) { resolve = settle; });
     return {promise, resolve};
 }
 
-const gates = new Map<string, {phase: 'before' | 'after'; arrived: ReturnType<typeof deferred>; release: ReturnType<typeof deferred>}>();
+const gates = new Map<string, FrontendDocumentFeedbackGatesPhaseArrived>();
 let listener: http.Server;
 let origin = '';
 let username = '';
@@ -155,7 +157,7 @@ async function loginActor(currentCookie?: string, accountName = username) {
     return {cookie, sessionId, context: reply.session.context as string};
 }
 
-function hold(phase: 'before' | 'after') {
+function hold(phase: TestFrontendDocumentFeedbackPhase) {
     const key = randomUUID();
     const gate = {phase, arrived: deferred(), release: deferred()};
     gates.set(key, gate);

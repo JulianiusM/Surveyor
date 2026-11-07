@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {QueryFailedError, QueryResult} from 'typeorm';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
@@ -10,12 +11,14 @@ import {PermissionGroup} from '../../src/backend/modules/database/entities/permi
 import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import {readPermissionInputsOnManager, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {readCompiledPermissionInputsOnManager, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {loadPermissionSources} from '../../src/backend/modules/permissions/sources';
-import {evaluatePermissionBatch, evaluatePermissions} from '../../src/backend/modules/permissions/evaluator';
-import {withPermissionQuery} from '../../src/backend/modules/permissions/query';
+import {loadFullPermissionSourcesForTest} from '../keywords/permissionSourceKeywords';
+import {evaluatePermissionBatch, evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
+import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/compilation';
+import type {PermissionCompiledSourceRead, PermissionCompiledSourceTransportRow} from '../../src/types/PermissionCompiledTypes';
+import settings from '../../src/backend/modules/settings';
 import type {PermissionRecipient, PermissionResourceReference, PermissionSourceLoad} from '../../src/types/PermissionPolicyTypes';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {createPackingItemEntity} from '../factories/integrationEntityFactory';
@@ -33,7 +36,7 @@ async function resource(type: PermissionResourceReference['resourceType'], owner
 
 /** Keep each fixture read on the same isolation boundary expected from the production evaluator facade. */
 function load(resources: readonly PermissionResourceReference[], recipient: PermissionRecipient) {
-    return AppDataSource.transaction('REPEATABLE READ', manager => loadPermissionSources(resources, recipient, manager));
+    return AppDataSource.transaction('REPEATABLE READ', manager => loadFullPermissionSourcesForTest(resources, recipient, manager));
 }
 
 /** Fail visibly at the test boundary rather than silently inspect an incomplete source result. */
@@ -81,8 +84,6 @@ describe('complete permission source loading', () => {
             {kind: 'registration', table: 'event_registrations', column: 'profile_id'},
         ] as const;
 
-        // Decision-child FK aliases now belong to the old-to-inline migration
-        // preflight suite; the live schema keeps only the member reference.
         // Run before deliberately malformed later fixtures: each SQL completeness scope sees only its own case.
         for (const uppercase of [false, true]) {
             for (const testCase of cases) {
@@ -269,6 +270,131 @@ describe('complete permission source loading', () => {
         expect(facts.eventSource?.event.eventSource).toBeNull();
     });
 
+    it('keeps numeric shared Event headers stable across mixed-root and single-root transport chunks', async () => {
+        const owner = await persistIntegrationProfile();
+        const viewer = await persistIntegrationProfile();
+        const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: viewer.id};
+        const event = await resource('event', owner.id);
+        const description = {capability: 'description.read', responsibility: 'use'} as const;
+        const everyone = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...event, audience: 'everyone',
+            policyData: inlinePolicyData('event', [{...read, value: 'allow'}, {...description, value: 'allow'}])});
+        const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).save({...event, profile: {id: viewer.id},
+            policyData: inlinePolicyData('event', [{...description, value: 'deny'}])});
+        const expectedHeaders = new Map<string, Set<string>>([
+            ['audience', new Set([String(everyone.id)])], ['personal', new Set([String(personal.id)])],
+        ]);
+        const group = await AppDataSource.getRepository(PermissionGroup).save({...event, name: 'Shared Event group',
+            policyData: inlinePolicyData('event', [{...description, value: 'allow'}])});
+        await AppDataSource.getRepository(PermissionGroupMember).save({groupId: group.id, profileId: viewer.id});
+
+        // One reference per host forms a mixed first chunk. A smaller configured
+        // transport page exercises the same boundary without a hundred Root writes.
+        // The explicit shared Event tail repeats both numeric header identities.
+        const types = ['packing', 'drivers', 'activity', 'survey', 'event'] as const;
+        const references: PermissionResourceReference[] = [];
+        for (const type of types) {
+            const reference = await resource(type, owner.id,
+                type === 'packing' || type === 'drivers' || type === 'activity' ? event.resourceId : undefined);
+            references.push(reference);
+            const header = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...reference, audience: 'everyone',
+                policyData: inlinePolicyData(type, [{...read, value: 'allow'}])});
+            expectedHeaders.get('audience')!.add(String(header.id));
+        }
+        references.push(event);
+
+        const chunkHeaders: PermissionCompiledSourceTransportRow[][] = [];
+        const originalBatchSize = settings.value.permissionSourceBatchSize;
+        settings.value.permissionSourceBatchSize = types.length;
+        let stored: PermissionCompiledSourceRead;
+        try {
+            stored = await AppDataSource.transaction('REPEATABLE READ', async manager => {
+                const runner = manager.queryRunner!;
+                const originalQuery = runner.query;
+                runner.query = async (...args: Parameters<typeof runner.query>) => {
+                    const result = await originalQuery.apply(runner, args);
+                    if (args[0].includes('compiledReadSeed')) {
+                        expect(result).toBeInstanceOf(QueryResult);
+                        const rows = (result as QueryResult).records as PermissionCompiledSourceTransportRow[];
+                        for (const row of rows) {
+                            if (row.kind === 'personal' || row.kind === 'audience') {
+                                expect(String(row.policyId)).toMatch(/^-?(0|[1-9][0-9]*)$/);
+                                expect(expectedHeaders.get(row.kind)!.has(String(row.policyId)), 'Raw header identity must equal a persisted INT key').toBe(true);
+                            } else expect(row.policyId).toBeNull();
+                        }
+                        chunkHeaders.push(rows.filter(row => row.kind === 'personal' || row.kind === 'audience'));
+                        // Exercise both supported raw representations even when a driver chooses only one.
+                        // The exact persisted-ID oracle above establishes safe conversion before injection.
+                        (result as QueryResult).records = rows.map(row => ({...row, policyId: row.policyId === null ? null
+                            : chunkHeaders.length === 1 ? String(row.policyId) : Number(row.policyId)}));
+                    }
+                    return result;
+                };
+                try { return await readCompiledPermissionInputsOnManager(manager, references, viewer.id, PERMISSION_MAX_COMPILED_BYTES); }
+                finally { runner.query = originalQuery; }
+            });
+        } finally { settings.value.permissionSourceBatchSize = originalBatchSize; }
+        expect(chunkHeaders).toHaveLength(2);
+        for (const rows of chunkHeaders) {
+            expect(rows.filter(row => row.kind === 'audience' && String(row.policyId) === String(everyone.id))).toHaveLength(1);
+            expect(rows.filter(row => row.kind === 'personal' && String(row.policyId) === String(personal.id))).toHaveLength(1);
+        }
+        const storedEvent = stored.inputs.find(input => input.resource.resourceType === 'event' && input.resource.resourceId === event.resourceId)!;
+        expect(stored.inputs).toHaveLength(types.length + 1);
+        expect(storedEvent.policies.map(policy => policy.target)).toEqual(expect.arrayContaining([
+            {kind: 'audience', audience: 'everyone'}, {kind: 'personal', profileId: viewer.id}, {kind: 'group', groupId: group.id},
+        ]));
+        expect(storedEvent.policies).toHaveLength(3);
+
+        const requests = references.map(reference => ({resource: reference, context: 'ordinary' as const, pairs: [read, description]}));
+        const batch = await evaluatePermissionBatch({recipient, requests});
+        expect(batch.status).toBe('complete');
+        if (batch.status !== 'complete') throw new Error('Expected the complete mixed-host batch across both transport chunks');
+        expect(batch.entries).toHaveLength(types.length + 1);
+        for (const [index, request] of requests.entries()) {
+            expect(batch.entries[index]!.resource).toEqual(request.resource);
+            expect(batch.entries[index]!.results.map(result => result.effectiveValue)).toEqual(['allow', 'unavailable']);
+        }
+        // Point/batch wiring is witnessed by an associated child, an independent
+        // host and the repeated Event in the tail; ordering above covers every entry.
+        for (const index of [0, types.indexOf('survey'), requests.length - 1]) {
+            expect(await evaluatePermissions({...requests[index]!, recipient}))
+                .toEqual({status: 'complete', results: batch.entries[index]!.results});
+        }
+    }, 60_000);
+
+    it('refuses malformed or out-of-range raw numeric header identities at the source boundary', async () => {
+        const owner = await persistIntegrationProfile();
+        const event = await resource('event', owner.id);
+        const header = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...event, audience: 'everyone',
+            policyData: inlinePolicyData('event', [{...read, value: 'allow'}])});
+        const invalidIds = ['1.0', '+1', '01', '-0', ' 1', '1e2', '2147483648', '-2147483649', '9007199254740993',
+            Number.NaN, 1.5, 2_147_483_648, null];
+        await AppDataSource.transaction('REPEATABLE READ', async manager => {
+            const runner = manager.queryRunner!;
+            const originalQuery = runner.query;
+            try {
+                for (const invalidId of invalidIds) {
+                    runner.query = async (...args: Parameters<typeof runner.query>) => {
+                        const result = await originalQuery.apply(runner, args);
+                        if (args[0].includes('compiledReadSeed')) {
+                            expect(result).toBeInstanceOf(QueryResult);
+                            const rows = (result as QueryResult).records as PermissionCompiledSourceTransportRow[];
+                            expect(rows.some(row => row.kind === 'audience')).toBe(true);
+                            // Replace transport evidence only; the real query, stored INT and held snapshot remain intact.
+                            (result as QueryResult).records = rows.map(row => row.kind === 'audience'
+                                ? {...row, policyId: invalidId} : row);
+                        }
+                        return result;
+                    };
+                    await expect(readCompiledPermissionInputsOnManager(manager, [event], owner.id, PERMISSION_MAX_COMPILED_BYTES))
+                        .rejects.toMatchObject({name: 'PermissionStorageScopeError'});
+                }
+            } finally { runner.query = originalQuery; }
+        });
+        expect(await AppDataSource.getRepository(PermissionAudiencePolicy).findOneByOrFail({id: header.id}))
+            .toMatchObject({id: header.id, audience: 'everyone'});
+    });
+
     it('keeps one repeatable snapshot across policy and registration changes, then reloads current facts', async () => {
         const owner = await persistIntegrationProfile();
         const viewer = await persistIntegrationProfile();
@@ -277,11 +403,11 @@ describe('complete permission source loading', () => {
         const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: viewer.id};
         const old = await AppDataSource.transaction('REPEATABLE READ', async manager => {
             // Pin a real consistent read before a second connection commits both changing source families.
-            await readPermissionInputsOnManager(manager, [child], viewer.id);
+            await loadFullPermissionSourcesForTest([child], recipient, manager);
             await register(event.resourceId, viewer.id);
             await withLockedPermissionWrite(event, [], writer => writePermissionDecisions(writer, event,
                 {kind: 'audience', audience: 'profile'}, [{...read, value: 'allow'}]));
-            return complete((await loadPermissionSources([child], recipient, manager))[0]);
+            return complete((await loadFullPermissionSourcesForTest([child], recipient, manager))[0]);
         });
         expect(old.participant).toBe(false);
         expect(old.eventSource?.event.decisions).toEqual([]);
@@ -299,11 +425,18 @@ describe('complete permission source loading', () => {
         expect(result[0]).toEqual(result[2]);
         expect(result[1]).toEqual({status: 'failed', resource: missing, reason: 'incomplete'});
         const data = inlinePolicyData('survey');
-        await AppDataSource.getRepository(PermissionAudiencePolicy).save({...root, audience: 'everyone',
-            policyData: {...data, allow5: null}});
-        // Retired scalar vocabulary corruption is covered by migration preflight.
-        // A live reader must refuse a missing stored word, never repair it.
+        const repository = AppDataSource.getRepository(PermissionAudiencePolicy);
+        const policy = await repository.save({...root, audience: 'everyone', policyData: data});
+        const beforeNull = await repository.findOneByOrFail({id: policy.id});
+        await expect(AppDataSource.query('UPDATE permission_audience_policies SET policy_allow = ? WHERE id = ?', [null, policy.id]))
+            .rejects.toBeInstanceOf(QueryFailedError);
+        expect(await repository.findOneByOrFail({id: policy.id})).toEqual(beforeNull);
+        // Required fields prevent a NULL placeholder. Non-NULL overlapping vectors
+        // still remain unavailable evidence and readers must never repair them.
+        await repository.update(policy.id, {policyData: {...data, allow: Buffer.from([1]), deny: Buffer.from([1])}});
+        const corrupt = await repository.findOneByOrFail({id: policy.id});
         expect(await load([root], recipient)).toEqual([{status: 'failed', resource: root, reason: 'unavailable'}]);
+        expect(await repository.findOneByOrFail({id: policy.id})).toEqual(corrupt);
         await expect(load([root], {accountKind: 'guest', profileId: ''})).rejects.toThrow();
     });
 
@@ -311,7 +444,7 @@ describe('complete permission source loading', () => {
         const owner = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
         // No active source snapshot is an actual boundary failure, not a mocked database response.
-        expect(await loadPermissionSources([root], {accountKind: 'fullAccount', profileId: owner.id}, AppDataSource.manager))
+        expect(await loadFullPermissionSourcesForTest([root], {accountKind: 'fullAccount', profileId: owner.id}, AppDataSource.manager))
             .toEqual([{status: 'failed', resource: root, reason: 'unavailable'}]);
     });
 
@@ -357,7 +490,7 @@ describe('complete permission source loading', () => {
             const values = {id: randomUUID(), owner: {id: owner.id}, title: 'Dangling source', event: {id: randomUUID()}};
             const root = await getRootRepository(runner.manager, 'packing').save(values);
             const reference = {resourceType: 'packing' as const, resourceId: root.id};
-            expect(await loadPermissionSources([reference], {accountKind: 'fullAccount', profileId: owner.id}, runner.manager))
+            expect(await loadFullPermissionSourcesForTest([reference], {accountKind: 'fullAccount', profileId: owner.id}, runner.manager))
                 .toEqual([{status: 'failed', resource: reference, reason: 'incomplete'}]);
         } finally {
             if (runner.isTransactionActive) await runner.rollbackTransaction();

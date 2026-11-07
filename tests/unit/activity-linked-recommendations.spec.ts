@@ -1,10 +1,10 @@
-import type {AutoAssignmentContext} from '../../src/types/ActivityTypes';
+import type {TestActivityLinkedRecommendationsMode} from '../../src/types/TestDomainTypes';
+import type {AutoAssignmentContext, ActivityLinkedPlanContext, AssignmentCandidate} from '../../src/types/ActivityTypes';
 import {describe, expect, it} from 'vitest';
 import {generateFairRecommendations} from '../../src/backend/modules/activity/fairAssignment';
 import {buildRecommendationWarnings} from '../../src/backend/modules/activity/availability';
 import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationJobs';
 
-import type {ActivityLinkedPlanContext, AssignmentCandidate} from '../../src/types/ActivityTypes';
 import {createAutoAssignmentContext, createAutoAssignmentParticipant, createAutoAssignmentSlot} from '../factories/activityAutoAssignmentFactory';
 import {createParticipantRequirementOverride} from '../factories/activityRequirementFactory';
 import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
@@ -13,7 +13,7 @@ const participant = createAutoAssignmentParticipant('1');
 const participantKey = 'profile:' + participant.profileId;
 
 /** Foreign counts, roles and temporal anchors are deliberately absent from the local requirement fixture. */
-function linkedContext(mode: 'FREE' | 'REQUIRED' = 'REQUIRED', overrides: Partial<AssignmentCandidate> = {}): ActivityLinkedPlanContext {
+function linkedContext(mode: TestActivityLinkedRecommendationsMode = 'REQUIRED', overrides: Partial<AssignmentCandidate> = {}): ActivityLinkedPlanContext {
     return {
         plans: [{id: 'sibling', assignmentMode: mode, startDate: '2027-06-01', endDate: '2027-06-02'}],
         commitments: {[participantKey]: [{

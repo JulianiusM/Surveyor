@@ -15,13 +15,16 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import ts from 'typescript';
-import {parse as parseComponent} from 'vue/compiler-sfc';
+// Verification/approval admission reads metadata only. Load source parsers only
+// for source review, instead of paying their startup cost in every admission CLI.
+let ts;
+let parseComponent;
 
 /** Accept only explicit read-only modes. Unknown options fail rather than reduce scope. */
 function parseOptions(args) {
-    const options = {root: process.cwd(), all: false, json: false, files: [], approvalRequest: undefined};
+    const options = {root: process.cwd(), all: false, json: false, files: [], approvalRequest: undefined, verificationPlan: undefined};
     // Scope narrows readability ownership only. It cannot suppress declaration
     // DBAL or session-ownership boundaries, and there is no ignore-findings option.
     for (let index = 0; index < args.length; index += 1) {
@@ -37,10 +40,112 @@ function parseOptions(args) {
         else if (argument === '--approval-request' && args[index + 1] && !options.approvalRequest) {
             options.approvalRequest = path.resolve(args[++index]);
         }
+        else if (argument === '--verification-plan' && args[index + 1] && !options.verificationPlan) {
+            options.verificationPlan = path.resolve(args[++index]);
+        }
         else throw new Error(`Unknown or incomplete option: ${argument}`);
     }
     if (options.approvalRequest && (options.all || options.files.length)) throw new Error('Approval preflight is separate from source review');
+    if (options.verificationPlan && (options.approvalRequest || options.all || options.files.length)) {
+        throw new Error('Verification admission is separate from source and approval review');
+    }
     return options;
+}
+
+/** Admit only a bounded batch on the caller's shared clock; this read-only tool never launches commands. */
+function checkVerificationPlan(options) {
+    const bytes = fs.readFileSync(options.verificationPlan);
+    const plan = JSON.parse(bytes.toString('utf8'));
+    const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+    if (![1, 2].includes(plan.schemaVersion) || !['runId', 'rootTask', 'tier', 'batch'].every(key => nonempty(plan[key]))) {
+        throw new Error('Verification plan requires schemaVersion 1 or 2 and runId, rootTask, tier and batch');
+    }
+    function utc(value, field) {
+        const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
+        if (!Number.isFinite(parsed) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(value)
+            || ![new Date(parsed).toISOString(), new Date(parsed).toISOString().replace('.000Z', 'Z')].includes(value)) {
+            throw new Error(`Verification ${field} must be an absolute UTC timestamp`);
+        }
+        return parsed;
+    }
+    const startedAt = utc(plan.startedAt, 'startedAt');
+    const deadlineAt = utc(plan.deadlineAt, 'deadlineAt');
+    const interactiveDeadlineAt = plan.schemaVersion === 2 ? utc(plan.interactiveDeadlineAt, 'interactiveDeadlineAt') : deadlineAt;
+    const now = Date.now();
+    if (startedAt > now || deadlineAt <= startedAt || interactiveDeadlineAt <= startedAt) {
+        throw new Error('Verification clock is future-dated or reversed');
+    }
+    if (now >= deadlineAt) throw new Error('Verification deadline expired; do not launch queued commands');
+    if (plan.schemaVersion === 2 && now >= interactiveDeadlineAt) {
+        throw new Error('Verification interactive deadline expired; an already-running final batch may only be awaited');
+    }
+    const defaultBudgetMs = 600_000;
+    if (interactiveDeadlineAt - startedAt > defaultBudgetMs) {
+        const extension = plan.extension;
+        if (!extension || !nonempty(extension.maintainerResponse)
+            || utc(extension.approvedDeadlineAt, 'extension.approvedDeadlineAt') !== interactiveDeadlineAt
+            || extension.addedTimeMs !== interactiveDeadlineAt - startedAt - defaultBudgetMs
+            || !Array.isArray(extension.approvedCommands)) {
+            throw new Error('An extended clock requires the actual maintainer response, approved deadline, added time and exact commands');
+        }
+    } else if (plan.extension !== undefined) {
+        throw new Error('Do not attach a reusable extension to a default verification clock');
+    }
+    if (!Array.isArray(plan.commands) || !plan.commands.length || plan.commands.some(command => !command
+        || !nonempty(command.command) || !Number.isSafeInteger(command.timeoutMs) || command.timeoutMs <= 0)) {
+        throw new Error('Verification commands require exact nonempty command strings and positive integer timeoutMs');
+    }
+    if (plan.extension && JSON.stringify(plan.extension.approvedCommands) !== JSON.stringify(plan.commands.map(command => command.command))) {
+        throw new Error('Verification extension commands do not match this exact batch');
+    }
+    const remainingMs = deadlineAt - now;
+    const batchTimeoutMs = plan.commands.reduce((total, command) => total + command.timeoutMs, 0);
+    let cleanupMs = 0;
+    if (plan.schemaVersion === 2) {
+        if (plan.replanned !== false || plan.previousFullBatches !== 0) {
+            throw new Error('Verification requires an unreplanned batch and no previous full-batch repeat');
+        }
+        if (plan.tier === 'final') {
+            const investigation = plan.investigation;
+            const positive = value => Number.isSafeInteger(value) && value > 0;
+            const nonnegative = value => Number.isSafeInteger(value) && value >= 0;
+            if (plan.implementationFrozen !== true || !investigation || !nonempty(investigation.evidence)
+                || !positive(investigation.estimateMs) || !nonnegative(investigation.marginMs)
+                || !positive(investigation.cleanupMs) || investigation.cleanupMs > 120_000
+                || plan.commands.some(command => !positive(command.estimateMs) || !nonnegative(command.marginMs)
+                    || command.timeoutMs < command.estimateMs + command.marginMs)) {
+                throw new Error('Verification final batch requires frozen implementation, investigated estimates and at most two minutes cleanup');
+            }
+            const estimateMs = plan.commands.reduce((total, command) => total + command.estimateMs, 0);
+            const marginMs = plan.commands.reduce((total, command) => total + command.marginMs, 0);
+            if (!Number.isSafeInteger(estimateMs) || !Number.isSafeInteger(marginMs)
+                || investigation.estimateMs !== estimateMs || investigation.marginMs !== marginMs) {
+                throw new Error('Verification investigation totals must match the exact command estimates and margins');
+            }
+            cleanupMs = investigation.cleanupMs;
+        } else if (deadlineAt > interactiveDeadlineAt) {
+            throw new Error('Verification: only an investigated frozen final batch may outlive the interactive deadline');
+        }
+    }
+    if (!Number.isSafeInteger(batchTimeoutMs) || !Number.isSafeInteger(batchTimeoutMs + cleanupMs)
+        || batchTimeoutMs + cleanupMs > remainingMs) {
+        throw new Error('Verification command timeouts exceed the remaining shared wall-clock budget');
+    }
+    return {mode: 'verification-admission', runId: plan.runId, rootTask: plan.rootTask,
+        manifest: options.verificationPlan, identity: createHash('sha256').update(bytes).digest('hex'),
+        startedAt: plan.startedAt, deadlineAt: plan.deadlineAt, checkedAt: new Date(now).toISOString(),
+        remainingMs, tier: plan.tier, batch: plan.batch, commands: plan.commands, batchTimeoutMs, cleanupMs,
+        ...(plan.schemaVersion === 2 ? {interactiveDeadlineAt: plan.interactiveDeadlineAt,
+            commandDeadlineAt: new Date(deadlineAt - cleanupMs).toISOString(), investigation: plan.investigation,
+            implementationFrozen: plan.implementationFrozen, replanned: plan.replanned,
+            previousFullBatches: plan.previousFullBatches, waitingOnlyAfterInteractiveDeadline: plan.tier === 'final'} : {}), errors: [],
+        limitations: [
+            'Admission validates this input and current clock only; it does not authenticate maintainer approval or prove an unchanged root-held clock/identity.',
+            'Every agent must share the root manifest identity and clock, recheck immediately before each batch, and enforce remaining time in the actual execution tool.',
+            'No command is launched or cancelled here. The root and each agent own host enforcement, stopping active work and bounded cleanup; this is not bypass-proof supervision.',
+            'Investigation evidence, estimates, implementation freeze and claimed batch history are declared inputs, not authenticated facts. A final batch must be admitted before interactive expiry; afterward only its planned wait and cleanup remain.',
+            'This version does not automatically pause/reopen an expired interactive clock for focused repairs after a completed final batch.',
+        ]};
 }
 
 /** Repository-relative paths are compared uniformly on Windows and Linux. */
@@ -113,6 +218,126 @@ function hasGitHead(root) {
 function sourceInventory(root) {
     return [...new Set(git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
         .split('\0').filter(Boolean))].map(toPosix).filter(file => file.startsWith('src/'));
+}
+
+/** Inspect authored TypeScript contracts in application code, tests and tooling alike.
+ * Git owns generated-file exclusions; declaration files are the permitted contract owners. */
+function checkDeclarationPlacement(root, config, errors) {
+    const inventory = git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+    const files = [...new Set(inventory.split('\0').filter(Boolean))].map(toPosix);
+    // Worktree and separately staged content are independent evidence. Neither a scoped
+    // readability selection nor restoring a worktree file may conceal a staged contract.
+    for (const file of files) {
+        if (!config.sourceExtensions.includes(path.extname(file))) continue;
+        if (fs.existsSync(path.join(root, file))) inspect(file, readSource(root, file), false);
+    }
+    if (!hasGitHead(root)) return;
+    const staged = git(root, ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z', 'HEAD']);
+    for (const file of staged.split('\0').filter(Boolean).map(toPosix)) {
+        if (!config.sourceExtensions.includes(path.extname(file))) continue;
+        inspect(file, git(root, ['show', ':' + file]), true);
+    }
+
+    /** TypeScript AST nodes distinguish type-only shapes from executable classes and object values. */
+    function inspect(file, text, staged) {
+        if (file.endsWith('.d.ts')) {
+            if (!file.startsWith(config.declarationDirectory + '/')) {
+                errors.push({file, line: 1, rule: 'declaration-placement', ...(staged ? {snapshot: 'index'} : {}),
+                    message: 'Authored declaration files belong in an appropriate src/types/*.d.ts owner.'});
+            }
+            return;
+        }
+        for (const block of sourceBlocks(file, text)) {
+            const source = ts.createSourceFile(file + '.ts', block.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+            // Parsing remains a tool failure rather than silently reducing the inspected scope.
+            if (source.parseDiagnostics.length) throw new Error(`Cannot parse declaration inventory: ${file}`);
+            visit(source);
+
+            /** Report the outermost contract once; its nested shapes move with its declaration owner. */
+            function visit(node) {
+                if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)
+                    || ts.isTypeLiteralNode(node) || ts.isMappedTypeNode(node)
+                    || ts.isFunctionTypeNode(node) || ts.isConstructorTypeNode(node) || ts.isTupleTypeNode(node)
+                    || isInlineFiniteVocabulary(node, file)) {
+                    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 + block.lineOffset;
+                    errors.push({file, line, rule: 'declaration-placement', ...(staged ? {snapshot: 'index'} : {}),
+                        message: 'Declaration-only aliases, interfaces, callable, constructor, tuple, finite-vocabulary and structural contracts belong in an appropriate src/types/*.d.ts owner.'});
+                    return;
+                }
+                ts.forEachChild(node, visit);
+            }
+        }
+    }
+
+    /** Nullability and primitive boolean choices compose existing types; other literal choices define a contract. */
+    function isInlineFiniteVocabulary(node, file) {
+        if (!ts.isUnionTypeNode(node)) return false;
+        const members = unionMembers(node);
+        const literals = members.filter(member => ts.isLiteralTypeNode(member)
+            && member.literal.kind !== ts.SyntaxKind.NullKeyword);
+        const booleanKinds = [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword];
+        const primitiveBoolean = members.some(member => member.kind === ts.SyntaxKind.BooleanKeyword)
+            || booleanKinds.every(kind => literals.some(member => member.literal.kind === kind));
+        if (!literals.some(member => !primitiveBoolean || !booleanKinds.includes(member.literal.kind))) return false;
+        // Only an actual utility selector over a referenced contract receives the exemption.
+        // Array/Promise/Record and other generic wrappers still contain a new choice definition.
+        let argument = node;
+        while (ts.isParenthesizedTypeNode(argument.parent)) argument = argument.parent;
+        const parent = argument.parent;
+        return !(ts.isTypeReferenceNode(parent) && isUtilitySelector(parent, file)
+            && parent.typeArguments?.[1] === argument && isContractReference(parent.typeArguments[0]));
+    }
+
+    /** Recognize the standard selectors and the existing shared required-key selector, including import aliases. */
+    function isUtilitySelector(reference, file) {
+        if (!ts.isIdentifier(reference.typeName)) return false;
+        const name = reference.typeName.text;
+        if (hasLocalTypeBinding(reference, name)) return false;
+        const statements = reference.getSourceFile().statements;
+        for (const statement of statements) {
+            if (ts.isImportEqualsDeclaration(statement) && statement.name.text === name) return false;
+            if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
+                if (statement.importClause?.name?.text === name) return false;
+                const bindings = statement.importClause?.namedBindings;
+                if (bindings && ts.isNamespaceImport(bindings) && bindings.name.text === name) return false;
+                const imported = bindings && ts.isNamedImports(bindings)
+                    ? bindings.elements.find(element => element.name.text === name) : undefined;
+                if (!imported) continue;
+                const owner = path.posix.normalize(path.posix.join(path.posix.dirname(file), statement.moduleSpecifier.text));
+                return (imported.propertyName ?? imported.name).text === 'WithRequired' && owner === 'src/types/UtilTypes';
+            }
+        }
+        return ['Pick', 'Omit', 'Extract', 'Exclude'].includes(name);
+    }
+
+    /** A local type parameter or declaration takes precedence over a global utility with the same name. */
+    function hasLocalTypeBinding(reference, name) {
+        for (let scope = reference.parent; scope; scope = scope.parent) {
+            if (scope.typeParameters?.some(parameter => parameter.name.text === name)) return true;
+            if ((ts.isClassDeclaration(scope) || ts.isClassExpression(scope)) && scope.name?.text === name) return true;
+            if (scope.statements?.some(statement => (ts.isClassDeclaration(statement) || ts.isEnumDeclaration(statement)
+                || ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) || ts.isModuleDeclaration(statement))
+                && statement.name?.text === name)) return true;
+        }
+        return false;
+    }
+
+    /** Parentheses and nested unions cannot hide a literal sentinel among referenced or primitive members. */
+    function unionMembers(node) {
+        if (ts.isParenthesizedTypeNode(node)) return unionMembers(node.type);
+        return ts.isUnionTypeNode(node) ? node.types.flatMap(unionMembers) : [node];
+    }
+
+    /** Syntactic reference composition supports selectors without exempting a newly defined primitive vocabulary. */
+    function isContractReference(node) {
+        if (!node) return false;
+        if (ts.isParenthesizedTypeNode(node)) return isContractReference(node.type);
+        if (ts.isTypeReferenceNode(node) || ts.isIndexedAccessTypeNode(node) || ts.isTypeQueryNode(node)) return true;
+        if (ts.isTypeOperatorNode(node)) return isContractReference(node.type);
+        return (ts.isUnionTypeNode(node) || ts.isIntersectionTypeNode(node)) && node.types.every(member =>
+            member.kind === ts.SyntaxKind.UndefinedKeyword || ts.isLiteralTypeNode(member)
+            && member.literal.kind === ts.SyntaxKind.NullKeyword || isContractReference(member));
+    }
 }
 
 /**
@@ -851,6 +1076,7 @@ function buildReport(options) {
     const config = JSON.parse(readSource(options.root, 'docs/policies/development-check.json'));
     validateConfig(config);
     const errors = [];
+    checkDeclarationPlacement(options.root, config, errors);
     const files = sourceInventory(options.root);
     for (const file of options.files) {
         if (!files.includes(file) || !fs.existsSync(path.join(options.root, file))
@@ -900,11 +1126,21 @@ function buildReport(options) {
 }
 
 /** Fail on observable violations or unavailable prerequisites, without hiding failures. */
-function main() {
+async function main() {
     try {
         const options = parseOptions(process.argv.slice(2));
-        const report = options.approvalRequest ? checkApprovalRequest(options) : buildReport(options);
+        if (!options.verificationPlan && !options.approvalRequest) {
+            const [typescript, component] = await Promise.all([import('typescript'), import('vue/compiler-sfc')]);
+            ts = typescript.default;
+            parseComponent = component.parse;
+        }
+        const report = options.verificationPlan ? checkVerificationPlan(options)
+            : options.approvalRequest ? checkApprovalRequest(options) : buildReport(options);
         if (options.json) console.log(JSON.stringify(report, null, 2));
+        else if (options.verificationPlan) {
+            console.log(`Verification batch ${report.batch}: ${report.remainingMs} ms remain; identity ${report.identity}.`);
+            for (const limitation of report.limitations) console.log(limitation);
+        }
         else if (options.approvalRequest) {
             console.log(`Approval request syntax: ${report.checkedRequests} request(s); ${report.errors.length} findings.`);
             for (const error of report.errors) console.log(`Line ${error.line} [${error.rule}] ${error.message}`);
@@ -931,4 +1167,4 @@ function main() {
     }
 }
 
-main();
+await main();

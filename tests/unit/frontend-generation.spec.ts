@@ -1,3 +1,7 @@
+import type {TestVoidCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestLocaleProjection} from '../../src/types/TestFrontendTypes';
+import type {FrontendGenerationInputInputOperationId, FrontendGenerationTraceElapsedMsEvent, FrontendGenerationReceiveWatcherGateMessageKindScript} from '../../src/types/TestFrontendTypes';
+import type {ApiContractManifest} from '../../src/types/ApiTransportTypes';
 import {describe, expect, it} from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -5,7 +9,6 @@ import os from 'node:os';
 import {execFileSync, spawn} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import YAML from 'yaml';
-import type {ApiContractManifest} from '../../src/types/ApiTransportTypes';
 
 const root = process.cwd();
 const artifacts = ['.generated/api/v1/openapi.json', '.generated/api/v1/operations.json',
@@ -100,7 +103,7 @@ async function stopWatcher(watcher: ReturnType<typeof spawn>): Promise<void> {
     if (watcher.exitCode !== null || watcher.signalCode !== null) return;
     await new Promise<void>(requestWatcherStop);
 
-    function requestWatcherStop(resolve: () => void, reject: (error: Error) => void): void {
+    function requestWatcherStop(resolve: TestVoidCallback, reject: TestValueConsumer<Error>): void {
         // Generators finish their own synchronous subprocesses before the preload
         // emits the production stop event. Parent close then settles streams/cwd.
         const timer = setTimeout(stopExpired, 30_000);
@@ -487,11 +490,11 @@ describe('contract and catalog generation', () => {
 
                 // Runtime dispatch selects the strict operation graph even if
                 // bundling chose a response-only alias as its canonical name.
-                const input = policy.operationInputs.find((input: {operationId: string}) => input.operationId === 'roleRequest');
+                const input = policy.operationInputs.find((input: FrontendGenerationInputInputOperationId) => input.operationId === 'roleRequest');
                 const validateRequest = await policy.loadInputValidator(input.bodyValidator);
                 expect(validateRequest(payload)).toBe(true);
                 expect(validateRequest({...payload, future: true})).toBe(false);
-                const multipart = policy.operationInputs.find((input: {operationId: string}) => input.operationId === 'roleMultipart');
+                const multipart = policy.operationInputs.find((input: FrontendGenerationInputInputOperationId) => input.operationId === 'roleMultipart');
                 expect(multipart.binaryParts).toEqual(['image']);
 
                 // Direct requests and their genuine shared owner are strict.
@@ -589,7 +592,7 @@ describe('contract and catalog generation', () => {
     it('watches atomically replaced shared declarations and publishes readiness only after successful dependent generation', async function watchesPermissionDependency(test) {
         const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-generation-'));
         const started = Date.now();
-        const trace: {elapsedMs: number; event: string}[] = [];
+        const trace: FrontendGenerationTraceElapsedMsEvent[] = [];
         let watcher: ReturnType<typeof spawn> | undefined;
         let output = '';
         let phase = 'prepare detached generation inputs';
@@ -642,7 +645,7 @@ describe('contract and catalog generation', () => {
                 path.join(temporary, 'scripts/watch-frontend-inputs.mjs')],
                 {cwd: temporary, stdio: ['pipe', 'pipe', 'pipe', 'ipc']});
             function captureWatcherOutput(chunk: Buffer): void { output += chunk.toString(); }
-            function receiveWatcherGate(message: {kind?: string; script?: string; code?: number}): void {
+            function receiveWatcherGate(message: FrontendGenerationReceiveWatcherGateMessageKindScript): void {
                 trace.push({elapsedMs: Date.now() - started,
                     event: [message.kind, message.script, message.code].filter(value => value !== undefined).join(' ')});
                 if (message.kind === 'readiness-held') publicationHeld = true;
@@ -1205,7 +1208,7 @@ describe('contract and catalog generation', () => {
             await fs.writeFile(path.join(source, 'nl.json'), JSON.stringify(added));
             generate('generate-locales.mjs', ['--source', source, '--output-root', destination]);
             const manifest = JSON.parse(await fs.readFile(path.join(destination, 'src/common/localization/generated/manifest.json'), 'utf8'));
-            expect(manifest.locales.map((locale: {locale: string}) => locale.locale)).toContain('nl');
+            expect(manifest.locales.map((locale: TestLocaleProjection) => locale.locale)).toContain('nl');
             expect(manifest.helpSources.nl).toBe('nl');
             const germanPath = path.join(source, 'de.json');
             const german = JSON.parse(await fs.readFile(germanPath, 'utf8'));

@@ -1,18 +1,13 @@
 <script setup lang="ts" generic="Value extends string">
+import type {ChoiceCheckboxesProps, ChoiceCheckboxesEmits} from '../../types/FrontendComponentTypes';
 import type {FrontendCheckboxChoice} from '../../types/FrontendUiTypes';
 import FormField from './FormField.vue';
 
 // Features own their selected values, labels and mutual-exclusion rules. This
 // shared renderer supplies native IDs and field spelling to the shared field;
 // it keeps no state that could outlive the admitted draft or actor.
-const props = defineProps<{
-    choices: readonly FrontendCheckboxChoice<Value>[];
-    selected: readonly Value[];
-    idPrefix: string;
-    name: string;
-    disabled?: boolean;
-}>();
-const emit = defineEmits<{change: [value: Value, checked: boolean]}>();
+const props = defineProps<ChoiceCheckboxesProps<Value>>();
+const emit = defineEmits<ChoiceCheckboxesEmits<Value>>();
 
 function inputValue(choice: FrontendCheckboxChoice<Value>): string {
     return choice.inputValue ?? choice.value;

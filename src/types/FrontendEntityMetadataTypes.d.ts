@@ -1,7 +1,8 @@
-import type {FrontendMetadataFieldPolicy, FrontendMetadataSnapshot, FrontendRead, FrontendRequestScope} from './FrontendUiTypes';
+import type {FrontendMetadataSnapshot, FrontendMetadataFieldPolicy, FrontendRequestScope, FrontendRead} from './FrontendUiTypes';
 
 /** Scalar presentation drafts; feature-generated declarations retain wire authority. */
 export type EntityMetadataValues = Record<string, string | number | boolean | null | undefined>;
+
 export type EntityMetadataSnapshot = FrontendMetadataSnapshot<EntityMetadataValues>;
 
 /** Mounted metadata workflow shared by feature adapters and their settings host.
@@ -35,3 +36,35 @@ export interface EntityMetadataEditorProps {
     save: (id: string, patch: EntityMetadataValues, token: string,
         scope: FrontendRequestScope) => Promise<FrontendRead<EntityMetadataSnapshot>>;
 }
+
+export type EntityMetadataEditorEmits = {close: []; saved: []; accessLost: []};
+
+/** A metadata conflict choice names which existing value the user deliberately retains. */
+
+export type FrontendMetadataChoice = 'mine' | 'current';
+
+export type BasicEntityMetadataFieldsProps = {
+    prefix: string;
+    resourceId: string;
+    resourceTitle?: string;
+    queryKey: readonly unknown[];
+    disabled?: boolean;
+    busy?: boolean;
+    active?: boolean;
+    read(id: string, scope: FrontendRequestScope, signal?: AbortSignal, previous?: FrontendRead<EntityMetadataSnapshot>): Promise<FrontendRead<EntityMetadataSnapshot>>;
+    save(id: string, patch: EntityMetadataValues, token: string, scope: FrontendRequestScope): Promise<FrontendRead<EntityMetadataSnapshot>>;
+};
+
+export type BasicEntityMetadataFieldsEmits = {
+    close: [
+    ];
+    saved: [
+    ];
+    accessLost: [
+    ];
+};
+
+export type MetadataDraftDataEtag<TValues extends object, TMetadata extends FrontendMetadataSnapshot<TValues>> = {
+    data: TMetadata;
+    etag: string;
+};

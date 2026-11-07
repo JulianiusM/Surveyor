@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import type {FrontendActionState} from '../../types/FrontendUiTypes';
+import type {RefreshButtonProps, RefreshButtonEmits} from '../../types/FrontendComponentTypes';
 import {useFrontend} from '../app/context';
 import ActionButton from './ActionButton.vue';
 
 // The feature retains read admission, pending state, cooldown and recovery.
 // Desktop uses the compact heading action; phones use the same complete button
 // row as other actions. Hidden startup presentation retains this exact node.
-defineProps<{state: FrontendActionState; showLabel?: boolean}>();
-const emit = defineEmits<{refresh: []}>();
+defineProps<RefreshButtonProps>();
+const emit = defineEmits<RefreshButtonEmits>();
 const {messages, hydrated} = useFrontend();
 </script>
 

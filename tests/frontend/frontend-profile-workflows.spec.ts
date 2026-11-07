@@ -1,6 +1,11 @@
 // @vitest-environment happy-dom
+import type {TestVoidCallback, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestFrontendProfileWorkflowsStatus, TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendBootstrap, FrontendProfileWorkflow} from '../../src/types/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {defineComponent, nextTick, ref} from 'vue';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
@@ -13,12 +18,18 @@ import {frontendContextKey} from '../../src/frontend/app/context';
 import {useDraftProtection} from '../../src/frontend/composables/command';
 import ProfileWorkflowPage from '../../src/frontend/features/identity/ProfileWorkflowPage.vue';
 import {IdentityAdministrationApi} from '../../src/frontend/features/identity/administrationApi';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap, FrontendProfileWorkflow} from '../../src/types/FrontendTypes';
+
+beforeAll(() => prepareFrontendInputContracts([
+    'getSession',
+    'getProfileAdministrationEntry',
+    'getIdentityProfile',
+    'getProfileWorkflowEntry',
+    'requestProfileMigrationToken',
+]));
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const token = 'private-migration-token-1234567890';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', context: 'workflow-context-12345678901234567890', csrfToken: 'workflow-csrf-12345678901234567890',
     deployment: {buildId: 'fixture', apiCompatibility}, locale: 'en',
     activeProfile: {id: profileId, name: 'Fixture profile'}, profiles: [{id: profileId, name: 'Fixture profile'}],
@@ -28,7 +39,7 @@ const session: components['schemas']['SessionView'] & {context: string; csrfToke
 const preview: components['schemas']['ProfileMigrationPreview'] = {kind: 'preview', token,
     profile: {id: profileId, name: 'Transferred <profile>', owner: {kind: 'account', name: 'Original owner',
             username: 'original-owner', email: 'owner@example.test'}}};
-const cleanups: (() => void)[] = [];
+const cleanups: (TestVoidCallback)[] = [];
 
 afterEach(() => {
     for (const cleanup of cleanups.splice(0)) cleanup();
@@ -44,7 +55,7 @@ afterEach(() => {
 async function mounted(workflow: FrontendProfileWorkflow | undefined,
     path = '/users/profile/migrate/show',
     read: typeof fetch = rejectUnexpectedRequest,
-    readAdmission?: (request: Request) => Promise<Response>) {
+    readAdmission?: TestValueCallback<Request, Promise<Response>>) {
     const request = vi.fn(function deliverWorkflowRequest(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
         const received = input as Request;
         const pathname = new URL(received.url).pathname;
@@ -85,7 +96,7 @@ function json(value: unknown, status = 200, responseContext = session.context): 
             'X-Surveyor-Context': responseContext}});
 }
 
-function rejection(status: 400 | 500): Response {
+function rejection(status: TestFrontendProfileWorkflowsStatus): Response {
     return new Response(JSON.stringify({type: 'about:blank', title: 'Workflow rejected', status,
         code: status === 400 ? 'VALIDATION_FAILED' : 'WORKFLOW_OUTCOME_UNKNOWN',
         messageKey: status === 400 ? 'api:errors.VALIDATION_FAILED' : 'api:errors.WORKFLOW_OUTCOME_UNKNOWN',
@@ -230,7 +241,7 @@ describe('SPA profile workflows', () => {
     it('recovers a failed workflow authority read through the visible common retry without releasing its draft', async function recoversWorkflowRead() {
         vi.useFakeTimers();
         let unavailable = true;
-        let finishRecovery!: () => void;
+        let finishRecovery!: TestVoidCallback;
         const recovered = new Promise<void>(resolve => { finishRecovery = resolve; });
         const {host, context, request} = await mounted({kind: 'deactivate', value: ''},
             '/users/profile/delete', async function verifyCurrentSession(input) {
@@ -277,7 +288,7 @@ describe('SPA profile workflows', () => {
     });
 
     it('keeps token submission blocked while authority Refresh awaits its entry read after session verification', async function holdsWorkflowAuthority() {
-        let finishAdmission!: (response: Response) => void;
+        let finishAdmission!: TestValueConsumer<Response>;
         const admissionResponse = new Promise<Response>(resolve => { finishAdmission = resolve; });
         const {host, context, request} = await mounted({kind: 'token', token: ''},
             '/users/profile/migrate/request', async function verifySession(input) {
@@ -315,7 +326,7 @@ describe('SPA profile workflows', () => {
     });
 
     it('blocks authority Refresh without making it busy while the token command is pending', async function separatesWorkflowRefresh() {
-        let finishToken!: (response: Response) => void;
+        let finishToken!: TestValueConsumer<Response>;
         const response = new Promise<Response>(resolve => { finishToken = resolve; });
         const {host, context, request} = await mounted({kind: 'token', token: ''},
             '/users/profile/migrate/request', async function holdTokenCommand(input) {
@@ -355,7 +366,7 @@ describe('SPA profile workflows', () => {
         {kind: 'deactivate', path: 'profile/delete', field: 'name'},
         {kind: 'delete-account', path: 'account/delete', field: 'username'},
     ] as const)('shows paused $kind admission and retains its draft until an explicit recovered submit', async function mirrorsWorkflowAdmission(candidate) {
-        let finishBootstrap!: (response: Response) => void;
+        let finishBootstrap!: TestValueConsumer<Response>;
         const bootstrap = new Promise<Response>(resolve => { finishBootstrap = resolve; });
         const {host, context, request} = await mounted(candidate.kind === 'entry' ? {kind: 'entry'}
             : {kind: candidate.kind, value: ''}, `/users/${candidate.path}`,
@@ -772,7 +783,7 @@ describe('SPA profile workflows', () => {
         {kind: 'deactivate', path: 'profile/delete', field: 'name', method: 'POST', endpoint: '/profiles/current/deactivate'},
         {kind: 'delete-account', path: 'account/delete', field: 'username', method: 'DELETE', endpoint: '/account'},
     ] as const)('submits one captured $kind command while pending work fences navigation', async function submitsWorkflowOnce(candidate) {
-        let finish!: (response: Response) => void;
+        let finish!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finish = resolve; });
         const {host, context, router, request} = await mounted({kind: candidate.kind, value: ''},
             '/users/' + candidate.path, function holdWorkflow() { return held; });
@@ -848,7 +859,7 @@ describe('SPA profile workflows', () => {
     });
 
     it('never publishes a preview read completed after the admitted actor is retired', async function rejectsLatePreview() {
-        let finish: (response: Response) => void = () => { throw new Error('The read has not started.'); };
+        let finish: TestValueConsumer<Response> = () => { throw new Error('The read has not started.'); };
         const response = new Promise<Response>(function captureCompletion(resolve) { finish = resolve; });
         const {host, context, request} = await mounted({kind: 'entry'}, undefined,
             function holdPrivatePreview() { return response; });

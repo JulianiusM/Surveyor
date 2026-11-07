@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+import type {ListMembershipTransport} from '../../types/ListMembershipTypes';
+import type {SaveOpts} from '../../types/PermissionTypes';
+import type {PackingManagementAction} from '../../types/PackingTypes';
 import {
     projectEntityEventOption, readAuthorizedEventUrl, authorizeEventLink, readEventLinkSelection,
     changeEntityEvent, getEntityViewAdmission,
@@ -41,7 +44,7 @@ import type {EntityManager} from 'typeorm';
 import {comparisonToken, comparisonActor, requireFieldComparison, entityTag} from '../modules/api/transport';
 import {classifyArchiveCommandError, archiveEntity, restoreEntity} from '../modules/entityArchival';
 import {
-    entityMethodPermission, saveDefaultPermsFromBody, evaluateSubject, isOwner, isCurrentOwner,
+    entityMethodPermission, saveDefaultPermsFromBody, evaluateSubject, isOwner,
 } from '../modules/permissionEngine';
 
 import type {components} from '../../types/api/v1';
@@ -66,6 +69,7 @@ import {performImageSwap, checkNewImage, removeImage} from '../modules/lib/fileC
 import {ENTITIES, generateUniqueId, sameUuid, uuidKey, groupByUuid, countListItems} from '../modules/lib/util';
 import type {EntityBase} from '../../types/UserTypes';
 import type {PackingMethod} from '../../types/PackingTypes';
+import type {PackingInitialItems, PackingCopyItems, DirectPackingAssignment, VersionedPackingAssignment} from '../../types/PackingTypes';
 
 // Template constant for create errors
 const CREATE_TEMPLATE = 'packing/packing-create';
@@ -73,7 +77,7 @@ const CREATE_TEMPLATE = 'packing/packing-create';
 /** Decode the established form before its creation hook runs. Keep its
  * JSON item collector, Joi coercion and renderer diagnostics separate from v1's
  * generated request validation; both adapters later use the same creation owner. */
-export function preprocessCreate(body: any): Omit<Partial<PackingList>, 'items' | 'eventId'> & { items: Partial<PackingItem>[]; eventId: string | null } {
+export function preprocessCreate(body: any): Omit<Partial<PackingList>, 'items' | 'eventId'> & PackingInitialItems {
     // Form item controls submit one serialized collection. Decode it before
     // coercion so malformed JSON retains the form's contextual diagnostic.
     let items;
@@ -131,9 +135,9 @@ export function preprocessCreate(body: any): Omit<Partial<PackingList>, 'items' 
  */
 export async function createEntity(
     ownerId: string,
-    listData: Omit<Partial<PackingList>, 'items' | 'eventId'> & { items: Partial<PackingItem>[]; eventId?: string | null },
+    listData: Omit<Partial<PackingList>, 'items' | 'eventId'> & PackingCopyItems,
     manager?: EntityManager,
-    transport: 'direct' | 'versioned' = 'direct',
+    transport: ListMembershipTransport = 'direct',
 ) {
     // Fresh row identities and adapter-specific coercion stay in this controller;
     // the existing service persists the complete root/item set atomically.
@@ -200,7 +204,7 @@ export async function deleteEntity(list: PackingList, session: SessionLike, mana
     return deleteRootWithPermissionState({type: 'packing', id: list.id},
         function removeStoredList(transaction, current) { return packingService.deletePackingList(current.id, transaction); }, manager,
         async function admitCurrentList(transaction, current) {
-            if (!await isCurrentOwner(session, current.ownerId, transaction)) throw new APIError('Forbidden', {}, 403);
+            if (!isOwner(session, current.ownerId)) throw new APIError('Forbidden', {}, 403);
             await admitted?.(transaction, current);
         });
 }
@@ -274,7 +278,7 @@ export async function deleteAssignment(assignId: string, manager?: EntityManager
 
 /** Route both audience collectors to the established permission-matrix owner.
  * Form input uses permission keys; only validated v1 commands opt into masks. */
-export async function updateSettings(id: string, body: any, manager?: EntityManager, inputFormat?: 'permissionKeys' | 'masks') {
+export async function updateSettings(id: string, body: any, manager?: EntityManager, inputFormat?: NonNullable<SaveOpts['inputFormat']>) {
     await saveDefaultPermsFromBody(ENTITIES.PACKING, id, body, {manager, inputFormat});
     return 'Settings saved';
 }
@@ -397,11 +401,10 @@ export async function readPackingList(id: string, session: SessionLike) {
         // authorization evaluation after acquiring locks, never reusing a page's permission view.
         const caches: PermEngineCaches = {participant: new Map(), defaults: new Map(), userPerms: new Map()};
         const permissions = await authorizeListRead('packing', manager, list, session, caches);
-        const owner = await isCurrentOwner(session, list.ownerId, manager, 'unmatched');
+        const owner = isOwner(session, list.ownerId);
 
         // Child admission never implies permission to open its parent. Reuse the authorized Event URL
         // policy, but evaluate the captured parent inside this projection's existing snapshot.
-        await lifecycleService.assertAssociatedRootIdentity('event', list.eventId, list.event?.id, manager);
         const currentEventUrl = await readAuthorizedEventUrl(list.event, session, manager);
 
         // Group persisted assignments once before building rows and shared counters.
@@ -409,7 +412,7 @@ export async function readPackingList(id: string, session: SessionLike) {
         const assignmentsByItem = groupByUuid(assignments, assignment => assignment.itemId);
 
         const profileId = requireApiProfileId(session);
-        const selfAssignedItems = await listSelfAssignedItemIds(manager, assignments, profileId);
+        const selfAssignedItems = listSelfAssignedItemIds(assignments, profileId);
         const itemRows: components['schemas']['PackingItemView'][] = [];
         for (const item of items) {
             const itemPermissions = await listItemPermissions('packing', manager, list, item, session, caches);
@@ -451,7 +454,7 @@ export async function readPackingList(id: string, session: SessionLike) {
                 selfAssign: mayPerformPackingMethod(permissions, 'selfAssignment'),
                 addItem: mayPerformPackingMethod(permissions, 'addItem'),
                 reorder: mayPerformPackingMethod(permissions, 'reorderItems'),
-                manageSettings: mayOpenListSettings('packing', permissions, session, owner)
+                manageSettings: mayOpenListSettings('packing', list, permissions, session)
             },
             orderToken: orderEditToken(list, items, session),
             counters: countListItems(itemRows.filter(item => !item.requiredByAll), assignmentsByItem),
@@ -549,7 +552,7 @@ export async function setPackingSelfAssignment(listId: string, itemId: string, a
  * preserves its original vanished-row diagnostic (Everyone acknowledges that case).
  */
 async function applyPackingItemPatch(itemId: string, fields: components['schemas']['PackingItemPatch'],
-    context: {kind: 'direct'; body: any; acknowledgeMissing?: boolean} | {kind: 'versioned'; manager: EntityManager; item: PackingItem}): Promise<boolean> {
+    context: DirectPackingAssignment | VersionedPackingAssignment): Promise<boolean> {
     const changed = context.kind === 'direct'
         || Object.entries(fields).some(([key, value]) => (context.item[key as keyof PackingItem] ?? null) !== value);
     if (changed) {
@@ -634,7 +637,7 @@ function orderEditToken(list: PackingList, items: PackingItem[], session: Sessio
 
 /** Parent/root locks serialize management with relinking. DBAL owns locks; this controller owns every decision. */
 async function withPackingManagement<T>(id: string, session: SessionLike,
-    operation: (manager: EntityManager, list: PackingList, permissions: PermView) => Promise<T>): Promise<T> {
+    operation: PackingManagementAction<T>): Promise<T> {
     /** A root/parent wait may change both the relationship and effective grants.
      * Every selected command receives current evidence from this same manager. */
     async function manageLocked(manager: EntityManager, context: LockedArchiveContext): Promise<T> {
@@ -732,7 +735,7 @@ export async function readPackingSettings(id: string, session: SessionLike): Pro
  * approved order uses the next stored position under its existing root transaction.
  */
 async function addPackingItem(id: string, fields: Partial<PackingItem>, profileId: string,
-    transport: 'direct' | 'versioned', manager?: EntityManager): Promise<string> {
+    transport: ListMembershipTransport, manager?: EntityManager): Promise<string> {
     const itemId = generateUniqueId();
     const pos = transport === 'versioned' ? Math.max(0, await packingService.getLastPackingItemNumber(id, manager)) + 1 : undefined;
     await packingService.createPackingItem(id, {...fields, id: itemId, ...(pos !== undefined ? {pos} : {})}, profileId, manager);

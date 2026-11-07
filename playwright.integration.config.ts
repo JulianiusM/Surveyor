@@ -1,8 +1,8 @@
 import {defineConfig, devices} from '@playwright/test';
 import * as dotenv from 'dotenv';
 
-// Preserve the source suite's existing explicit environment selector and legacy
-// opt-in flag. Loading configuration does not initialize or alter its schema.
+// Selecting this configuration explicitly selects source-runtime integration.
+// Loading configuration does not initialize or alter its schema.
 dotenv.config({path: process.env.E2E_DOTENV_FILE ?? '.env.e2e'});
 
 // Source-runtime integration uses an explicitly supplied development server and

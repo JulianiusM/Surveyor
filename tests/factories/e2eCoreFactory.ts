@@ -1,52 +1,8 @@
-import type {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
+import type {E2eCoreFactoryCreateE2EPasswordResetAccountUserProfile, E2ELoginCredentials} from '../../src/types/TestIdentityTypes';
+import type {E2ECreateCase, E2EEventForm, E2ESurveyForm, E2EActivityPlanForm, E2EDriversListForm, E2EPackingListForm} from '../../src/types/TestDomainTypes';
 import type {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
-import type {DriversList} from '../../src/backend/modules/database/entities/drivers/DriversList';
-import type {Event} from '../../src/backend/modules/database/entities/event/Event';
 import type {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
-import type {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
-import type {Survey} from '../../src/backend/modules/database/entities/surveys/Survey';
-import type {SurveyCombination} from '../../src/backend/modules/database/entities/surveys/SurveyCombination';
-import type {User} from '../../src/backend/modules/database/entities/user/User';
-import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {randomUUID} from 'node:crypto';
-
-export interface E2ECreateCase<TForm extends E2ECreateForm> {
-    title: string;
-    createPath: string;
-    expectedViewText: string;
-    expectedDetailTexts: string[];
-    form: TForm;
-}
-
-export interface E2ELoginCredentials {
-    username: string;
-    password: string;
-}
-
-export interface E2EEventForm extends Pick<Event, 'title' | 'description' | 'startDate' | 'endDate' | 'location'> {
-    maxParticipants: string;
-    bindingDeadline: string;
-    deadlineTz: string;
-    requireDietaryInfo: 'on';
-    allowDietComment: 'on';
-}
-
-export interface E2ESurveyForm extends Pick<Survey, 'title' | 'description'> {
-    'combinations[0][weekday]': SurveyCombination['weekday'];
-    'combinations[0][week]': SurveyCombination['nthWeek'];
-}
-
-export interface E2EActivityPlanForm extends Pick<ActivityPlan, 'title' | 'description' | 'startDate' | 'endDate'> {
-    slots: string;
-}
-
-export interface E2EDriversListForm extends Pick<DriversList, 'title' | 'description'> {}
-
-export interface E2EPackingListForm extends Pick<PackingList, 'title' | 'description'> {
-    items: string;
-}
-
-export type E2ECreateForm = E2EEventForm | E2ESurveyForm | E2EActivityPlanForm | E2EDriversListForm | E2EPackingListForm;
 
 export function createE2ELogin(): E2ELoginCredentials {
     return {
@@ -57,7 +13,7 @@ export function createE2ELogin(): E2ELoginCredentials {
 
 /** An isolated password-reset account uses no shared seed identity or external mailbox.
  * The keyword persists these inputs through the built application's TypeORM metadata. */
-export function createE2EPasswordResetAccount(passwordHash: string): {user: Partial<User>; profile: Partial<Profile>} {
+export function createE2EPasswordResetAccount(passwordHash: string): E2eCoreFactoryCreateE2EPasswordResetAccountUserProfile {
     const username = `reset-${randomUUID().slice(0, 12)}`;
     return {
         user: {username, name: username, email: `${username}@example.invalid`, password: passwordHash,

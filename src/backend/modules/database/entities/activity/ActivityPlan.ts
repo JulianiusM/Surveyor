@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type {ActivityAssignmentMode} from '../../../../../types/ActivityRequirementTypes';
 import {Column, Entity, Index, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
 import type {RoundingMode} from '../../../../../types/ActivityRequirementTypes';
 import {DefaultEntity} from '../abstract/BaseEntity';
@@ -47,7 +48,7 @@ export class ActivityPlan extends DefaultEntity {
     endDate!: string;
 
     @Column('simple-enum', {name: 'assignment_mode', enum: ['FREE', 'REQUIRED'], default: 'FREE'})
-    assignmentMode!: 'FREE' | 'REQUIRED';
+    assignmentMode!: ActivityAssignmentMode;
 
     @Column('smallint', {name: 'general_required_shifts', nullable: true})
     generalRequiredShifts?: number | null;

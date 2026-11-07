@@ -1,5 +1,10 @@
-import type {FrontendEventPickerSelection, FrontendEventPickerSource, FrontendImageRead, FrontendPlainMessageKey,
-    FrontendRequestScope} from './FrontendUiTypes';
+import type {
+    FrontendEventPickerSelection,
+    FrontendEventPickerSource,
+    FrontendImageRead,
+    FrontendPlainMessageKey,
+    FrontendRequestScope
+} from './FrontendUiTypes';
 
 /** One displayed entity header receives only its feature's admitted presentation.
  * The exact query key supplies successful read receipts; it grants no image or
@@ -114,3 +119,8 @@ export interface EntityLifecycleActionsProps {
     /** Only entities with an admitted automatic schedule expose this distinct action. */
     automation?: {paused: boolean; pauseLabel: string; resumeLabel: string; pausedHint: string};
 }
+
+export type EntitySettingsDialogEmits = {close: []; saved: []; accessLost: []};
+
+export type EntitySettingsDialogEventOriginalValue = {original: string | null; value: string | null; token: string;
+confirmed?: string | null};

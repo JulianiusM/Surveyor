@@ -8,6 +8,7 @@
 
 import {invoiceText, invoiceRejectionCause} from './wording';
 import type {InvoiceDistributionResult} from '../../../types/InvoicePoolTypes';
+import type {InvoiceDecimalValue, InvoiceWeightedParticipant, InvoiceDecimalParticipant, InvoiceIntegerWeightedParticipant} from '../../../types/InvoicePoolTypes';
 
 /** Validate the existing bounded, four-decimal share factor without rounding it. */
 export function validateInvoiceFactor(factor: number): number {
@@ -19,7 +20,7 @@ export function validateInvoiceFactor(factor: number): number {
 }
 
 /** Retain decimal weights exactly instead of introducing errors at whole-cent boundaries. */
-function decimalWeight(value: number): {coefficient: bigint; scale: number} {
+function decimalWeight(value: number): InvoiceDecimalValue {
     // Expand decimal or exponent notation into an integer coefficient and its decimal scale.
     const [significand, exponent = "0"] = value.toString().split("e");
     const [whole, fractional = ""] = significand.split(".");
@@ -33,7 +34,7 @@ function decimalWeight(value: number): {coefficient: bigint; scale: number} {
 /** Round every participant's weighted base share in the pool's chosen direction. */
 export function distributeInvoiceAmount(
     amount: number,
-    participants: {registrationId: number; weight: number; factor: number}[],
+    participants: InvoiceWeightedParticipant[],
     roundUpShares = true,
 ): Map<number, number> {
     return explainInvoiceDistribution(amount, participants, roundUpShares).amounts;
@@ -42,14 +43,14 @@ export function distributeInvoiceAmount(
 /** Return the exact ratios used for rounding along with their allocations, without a second calculator. */
 export function explainInvoiceDistribution(
     amount: number,
-    participants: {registrationId: number; weight: number; factor: number}[],
+    participants: InvoiceWeightedParticipant[],
     roundUpShares = true,
 ): InvoiceDistributionResult {
     // Validate cents and every attendance/factor input before any allocation is produced.
     if (!Number.isFinite(amount)) throw new Error(invoiceText('theSharedAmountMustBeFinite'), {cause: invoiceRejectionCause('theSharedAmountMustBeFinite')});
     const cents = Math.round(amount * 100);
     if (!Number.isSafeInteger(cents)) throw new Error(invoiceText('theSharedAmountIsTooLarge'), {cause: invoiceRejectionCause('theSharedAmountIsTooLarge')});
-    const weighted: {registrationId: number; coefficient: bigint; scale: number}[] = [];
+    const weighted: InvoiceDecimalParticipant[] = [];
     let scale = 0;
     for (const participant of participants) {
         validateInvoiceFactor(participant.factor);
@@ -65,7 +66,7 @@ export function explainInvoiceDistribution(
         scale = Math.max(scale, weight.scale);
     }
     // Put all effective weights on one integer scale; the common factor scale cancels in each ratio.
-    const integerWeights: {registrationId: number; weight: bigint}[] = [];
+    const integerWeights: InvoiceIntegerWeightedParticipant[] = [];
     let totalWeight = 0n;
     for (const participant of weighted) {
         const weight = participant.coefficient * 10n ** BigInt(scale - participant.scale);

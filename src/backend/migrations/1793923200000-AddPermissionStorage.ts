@@ -1,44 +1,33 @@
 import type {MigrationInterface, QueryRunner} from 'typeorm';
 import {Table, TableColumn, TableForeignKey, TableIndex} from 'typeorm';
-import {assertMigrationForeignKeyNameAvailable, tableExists} from '../modules/database/utils/migration-helper';
+import {
+    assertMigrationForeignKeyNameAvailable, getMigrationChecks, getMigrationPrimaryColumns, getMigrationTableEngines,
+    migrationColumnDefault, migrationColumnLength, migrationIndexesHavePrefixes, migrationReferenceColumn,
+    migrationReferenceHasOrphans, migrationSchemaColumnDefinition, sameMigrationForeignKey, tableExists,
+} from '../modules/database/utils/migration-helper';
+import type {MigrationCheckRow} from '../../types/MigrationTypes';
 
-export const NORMALIZED_PERMISSION_TABLES = [
+export const PERMISSION_STORAGE_TABLES = [
     'permission_personal_policies', 'permission_audience_policies',
-    'permission_personal_decisions', 'permission_audience_decisions',
-    'permission_groups', 'permission_group_members', 'permission_group_decisions',
+    'permission_groups', 'permission_group_members',
     'permission_acceptances', 'permission_links', 'permission_link_pairs',
 ] as const;
 
-/** Clone only actual parent storage; a child reference cannot inherit generated identity/defaults. */
-function referenceColumn(parent: TableColumn, name: string, nullable = false): TableColumn {
-    const column = parent.clone();
-    column.name = name;
-    column.isPrimary = false;
-    column.isUnique = false;
-    column.isGenerated = false;
-    column.generationStrategy = undefined;
-    column.isNullable = nullable;
-    column.default = undefined;
-    return column;
-}
-
 /** TypeORM's index metadata omits prefix lengths, which can silently narrow unique identity. */
 async function assertFullLengthIndexes(runner: QueryRunner, tableName: string, indexes: readonly string[]): Promise<void> {
-    const prefixes = await runner.query(`SELECT INDEX_NAME FROM information_schema.STATISTICS
-        WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = BINARY ?
-            AND INDEX_NAME IN (${indexes.map(() => '?').join(',')}) AND SUB_PART IS NOT NULL LIMIT 1`, [tableName, ...indexes]);
-    if (prefixes.length) throw new Error(`Unsupported permission index prefix on ${tableName}`);
+    if (await migrationIndexesHavePrefixes(runner, tableName, indexes)) {
+        throw new Error(`Unsupported permission index prefix on ${tableName}`);
+    }
 }
 
-/** Describe this historical additive schema without importing future live entity/catalogue definitions. */
+/** Freeze the final dormant schema without importing live entities, catalogues or policy compilers. */
 async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
     // The real Profile FK supports both current MariaDB UUID and existing textual UUID installations.
     // Event identity is not mirrored here: optional selection belongs directly to its actual resource.
     const profiles = await runner.getTable('profiles');
     const profileId = profiles?.findColumnByName('id');
     if (!profileId) throw new Error('Permission storage requires profiles.id');
-    const engines = await runner.query(`SELECT ENGINE AS engine FROM information_schema.TABLES
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'profiles'`);
+    const engines = await getMigrationTableEngines(runner, ['profiles']);
     if (engines.length !== 1 || engines[0].engine?.toLowerCase() !== 'innodb'
         || profiles!.primaryColumns.length !== 1 || !profileId.isPrimary || profileId.asExpression
         || profileId.type !== 'uuid' && (!['varchar', 'char'].includes(profileId.type) || profileId.length !== '36')) {
@@ -55,8 +44,12 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
     }
     const uuid = runner.dataSource.driver.normalizeType({type: 'uuid'});
 
-    function uuidColumn(name: string, primary = false): TableColumn {
-        return new TableColumn({name, type: uuid, length: uuid === 'varchar' ? '36' : undefined, isPrimary: primary});
+    function uuidColumn(name: string, primary = false, generated = false): TableColumn {
+        // Generated UUID identities have TypeORM's 36-character representation. Explicit UUID
+        // properties instead use the normalized type's default length; native UUID has none.
+        const length = generated && uuid === 'varchar' ? '36'
+            : runner.dataSource.driver.dataTypeDefaults[uuid]?.length?.toString();
+        return new TableColumn({name, type: uuid, length, isPrimary: primary});
     }
     function numericId(): TableColumn {
         return new TableColumn({name: 'id', type: 'int', isPrimary: true, isGenerated: true, generationStrategy: 'increment'});
@@ -73,12 +66,16 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
                 onUpdate: 'CURRENT_TIMESTAMP(6)'})];
     }
     function pairColumns(): TableColumn[] {
-        return [new TableColumn({name: 'capability', type: 'varchar', length: '96', charset: 'utf8mb4',
-            collation: 'utf8mb4_bin', isPrimary: true}),
-        new TableColumn({name: 'responsibility', type: 'enum', enum: ['use', 'share', 'appoint', 'pass'], isPrimary: true})];
+        // Freeze the approved 96/24 code-point limits at four UTF-8 bytes per point.
+        return [new TableColumn({name: 'capability', type: 'varbinary', length: '384', isPrimary: true}),
+        new TableColumn({name: 'responsibility', type: 'varbinary', length: '96', isPrimary: true})];
     }
-    function valueColumn(): TableColumn {
-        return new TableColumn({name: 'value', type: 'enum', enum: ['allow', 'deny']});
+    function policyColumns(): TableColumn[] {
+        // Keep the semantic JSON type; inspection accepts its native or checked-text metadata.
+        return [new TableColumn({name: 'policy_json', type: 'json'}),
+            new TableColumn({name: 'policy_layout', type: 'varchar', length: '64'}),
+            new TableColumn({name: 'policy_allow', type: 'longblob'}),
+            new TableColumn({name: 'policy_deny', type: 'longblob'})];
     }
     function index(name: string, columns: string[], unique = false): TableIndex {
         return new TableIndex({name, columnNames: columns, isUnique: unique});
@@ -87,37 +84,36 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
         return new TableForeignKey({name, columnNames: [column], referencedTableName: table,
             referencedColumnNames: ['id'], onDelete: 'CASCADE', onUpdate: 'CASCADE'});
     }
-    function pairTable(name: string, owner: TableColumn, ownerTable: string, constraint: string,
-        decisions = false): Table {
+    function pairTable(name: string, owner: TableColumn, ownerTable: string, constraint: string): Table {
         // Owner-first primary keys match their containing-record reads/deletes, independent of tracking order.
-        return new Table({name, columns: [...trackingColumns(), owner, ...pairColumns(), ...(decisions ? [valueColumn()] : [])],
+        return new Table({name, columns: [...trackingColumns(), owner, ...pairColumns()],
             foreignKeys: [foreignKey(constraint, owner.name, ownerTable)]});
     }
 
+    // This explicit UUID property differs from the inferred personal-policy Profile join.
+    // Retain the actual referenced encoding, including historical CHAR Profile identities.
+    const memberProfile = migrationReferenceColumn(profileId, 'profile_id');
+    memberProfile.isPrimary = true;
+    if (memberProfile.type === uuid) memberProfile.length = uuidColumn('profile_id').length;
+
     return [
         new Table({name: 'permission_personal_policies', columns: [...trackingColumns(), numericId(), ...resourceColumns(),
-            referenceColumn(profileId, 'profile_id', true), new TableColumn({name: 'created_by', type: 'int', isNullable: true})],
+            migrationReferenceColumn(profileId, 'profile_id'), new TableColumn({name: 'created_by', type: 'int', isNullable: true}), ...policyColumns()],
         indices: [index('uk_permission_personal_subject', ['resource_type', 'resource_id', 'profile_id'], true)],
         foreignKeys: [foreignKey('fk_permission_personal_profile', 'profile_id', 'profiles')]}),
         new Table({name: 'permission_audience_policies', columns: [...trackingColumns(), numericId(), ...resourceColumns(),
-            new TableColumn({name: 'audience', type: 'enum', enum: ['everyone', 'profile', 'guest', 'fullAccount', 'participant']})],
+            new TableColumn({name: 'audience', type: 'enum', enum: ['everyone', 'profile', 'guest', 'fullAccount', 'participant']}), ...policyColumns()],
         indices: [index('uk_permission_audience_subject', ['resource_type', 'resource_id', 'audience'], true)]}),
-        pairTable('permission_personal_decisions', new TableColumn({name: 'policy_id', type: 'int', isPrimary: true}),
-            'permission_personal_policies', 'fk_permission_personal_decision_policy', true),
-        pairTable('permission_audience_decisions', new TableColumn({name: 'policy_id', type: 'int', isPrimary: true}),
-            'permission_audience_policies', 'fk_permission_audience_decision_policy', true),
-        new Table({name: 'permission_groups', columns: [...trackingColumns(), uuidColumn('id', true), ...resourceColumns(),
-            new TableColumn({name: 'name', type: 'varchar', length: '255'})],
+        new Table({name: 'permission_groups', columns: [...trackingColumns(), uuidColumn('id', true, true), ...resourceColumns(),
+            new TableColumn({name: 'name', type: 'varchar', length: '255'}), ...policyColumns()],
         indices: [index('idx_permission_group_resource', ['resource_type', 'resource_id'])]}),
         new Table({name: 'permission_group_members', columns: [...trackingColumns(), uuidColumn('group_id', true),
-            Object.assign(referenceColumn(profileId, 'profile_id'), {isPrimary: true})],
+            memberProfile],
         indices: [index('idx_permission_group_member_profile', ['profile_id'])], foreignKeys: [
             foreignKey('fk_permission_member_group', 'group_id', 'permission_groups'),
             foreignKey('fk_permission_member_profile', 'profile_id', 'profiles')]}),
-        pairTable('permission_group_decisions', uuidColumn('group_id', true), 'permission_groups',
-            'fk_permission_group_decision_group', true),
         new Table({name: 'permission_acceptances', columns: [...trackingColumns(), ...resourceColumns(true), ...pairColumns()]}),
-        new Table({name: 'permission_links', columns: [...trackingColumns(), uuidColumn('id', true), ...resourceColumns(),
+        new Table({name: 'permission_links', columns: [...trackingColumns(), uuidColumn('id', true, true), ...resourceColumns(),
             new TableColumn({name: 'token', type: 'varchar', length: '64', charset: 'utf8mb4', collation: 'utf8mb4_bin'}),
             uuidColumn('issuer_profile_id'),
             new TableColumn({name: 'remaining_uses', type: 'int', unsigned: true, isNullable: true, default: '1'}),
@@ -128,50 +124,36 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
     ];
 }
 
-/** Render only migration-authored columns; request input never supplies schema identifiers or SQL. */
-function columnSql(column: TableColumn): string {
-    let type = column.type;
-    if (column.enum) type += `(${column.enum.map(value => `'${value}'`).join(', ')})`;
-    else if (column.length) type += `(${column.length})`;
-    else if (column.precision !== undefined && column.precision !== null) type += `(${column.precision})`;
-    if (column.unsigned) type += ' UNSIGNED';
-    if (column.charset) type += ` CHARACTER SET ${column.charset}`;
-    if (column.collation) type += ` COLLATE ${column.collation}`;
-    type += column.isNullable ? ' NULL' : ' NOT NULL';
-    if (column.isGenerated && column.generationStrategy === 'increment') type += ' AUTO_INCREMENT';
-    if (column.default !== undefined && column.default !== null) type += ` DEFAULT ${column.default}`;
-    if (column.onUpdate) type += ` ON UPDATE ${column.onUpdate}`;
-    return `\`${column.name}\` ${type}`;
-}
-
-/** Compare reference semantics independently of a later/generated constraint name. */
-function sameReference(actual: TableForeignKey, expected: TableForeignKey): boolean {
-    return actual.columnNames.join() === expected.columnNames.join()
-        && actual.referencedTableName === expected.referencedTableName
-        && actual.referencedColumnNames.join() === expected.referencedColumnNames.join()
-        && actual.onDelete === expected.onDelete && actual.onUpdate === expected.onUpdate;
-}
-
 /** Verify required owned structure; forward bootstrap may already contain later additive schema. */
-async function inspectTable(runner: QueryRunner, expected: Table, strict: boolean): Promise<void> {
+async function inspectTable(runner: QueryRunner, expected: Table, strict: boolean,
+    checks: readonly MigrationCheckRow[]): Promise<void> {
     const actual = await runner.getTable(expected.name);
     if (!actual) return;
-    const engines = await runner.query(`SELECT ENGINE AS engine FROM information_schema.TABLES
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`, [expected.name]);
+    const primary = expected.primaryColumns.map(column => column.name);
+    const actualPrimary = actual.primaryColumns.map(column => column.name);
+    const engines = await getMigrationTableEngines(runner, [expected.name]);
     if (engines[0]?.engine?.toLowerCase() !== 'innodb' || strict && actual.columns.length !== expected.columns.length
-        || actual.primaryColumns.map(column => column.name).join() !== expected.primaryColumns.map(column => column.name).join()) {
+        || actualPrimary.length !== primary.length || primary.some(name => !actualPrimary.includes(name))) {
+        throw new Error(`Incompatible existing permission table ${expected.name}`);
+    }
+    // Loaded Table.columns has no ordering guarantee. Only index ordinals prove
+    // the resource/owner-first physical key required by the frozen storage model.
+    const physicalPrimary = await getMigrationPrimaryColumns(runner, expected.name);
+    if (physicalPrimary.length !== primary.length || physicalPrimary.some((column, index) => column !== primary[index])) {
         throw new Error(`Incompatible existing permission table ${expected.name}`);
     }
     // Owned columns cannot change identity, current state, tracking or required reference interpretation.
     // A later nullable description column is not grounds to reject current-schema bootstrap.
     for (const column of expected.columns) {
         const found = actual.findColumnByName(column.name);
-        const defaultValue = found?.default === 'NULL' || found?.default === null ? undefined : found?.default;
         const sameEnum = strict ? JSON.stringify(found?.enum) === JSON.stringify(column.enum)
             : !column.enum || column.enum.every(value => found?.enum?.includes(value));
-        if (!found || found.type !== column.type || found.length !== column.length || found.precision !== column.precision
+        const sameType = found?.type === column.type || column.type === 'json' && found?.type === 'longtext'
+            && found.collation === 'utf8mb4_bin' && checks.some(check => check.tableName === expected.name
+                && check.clause.replace(/[`\s]/g, '').toLowerCase() === 'json_valid(policy_json)');
+        if (!found || !sameType || migrationColumnLength(runner, found) !== migrationColumnLength(runner, column) || found.precision !== column.precision
             || found.isNullable !== column.isNullable || found.isPrimary !== column.isPrimary
-            || found.unsigned !== column.unsigned || defaultValue !== column.default || !sameEnum
+            || found.unsigned !== column.unsigned || migrationColumnDefault(found) !== migrationColumnDefault(column) || !sameEnum
             || column.collation && found.collation !== column.collation || found.asExpression
             || found.isGenerated !== column.isGenerated || found.onUpdate !== column.onUpdate) {
             throw new Error(`Incompatible existing permission column ${expected.name}.${column.name}`);
@@ -191,7 +173,7 @@ async function inspectTable(runner: QueryRunner, expected: Table, strict: boolea
     const ownedColumns = new Set(expected.columns.map(column => column.name));
     const ownedUniqueIndexes = actual.indices.filter(index => index.isUnique && index.columnNames.some(column => ownedColumns.has(column)));
     if (actual.foreignKeys.some(key => (key.columnNames.some(column => ownedColumns.has(column)) || key.onDelete === 'CASCADE')
-        && !expected.foreignKeys.some(reference => sameReference(key, reference)))) {
+        && !expected.foreignKeys.some(reference => sameMigrationForeignKey(key, reference)))) {
         throw new Error(`Unexpected permission identity or lifetime reference on ${expected.name}`);
     }
     // A query index is additive; new uniqueness on owned values can couple
@@ -217,43 +199,42 @@ async function inspectTable(runner: QueryRunner, expected: Table, strict: boolea
     for (const foreignKey of expected.foreignKeys) {
         const found = actual.foreignKeys.find(candidate => candidate.name === foreignKey.name
             || candidate.columnNames.join() === foreignKey.columnNames.join());
-        if (!found || !sameReference(found, foreignKey)) {
+        if (!found || !sameMigrationForeignKey(found, foreignKey)) {
             throw new Error(`Incompatible permission reference ${expected.name}.${foreignKey.name}`);
         }
         // A constraint installed while checks were disabled does not prove that current rows resolve.
         const targetExists = await tableExists(runner, foreignKey.referencedTableName);
         const column = foreignKey.columnNames[0]!;
-        const unresolved = targetExists
-            ? await runner.query(`SELECT 1 FROM \`${expected.name}\` child LEFT JOIN \`${foreignKey.referencedTableName}\` parent
-                ON parent.\`id\` = child.\`${column}\` WHERE child.\`${column}\` IS NOT NULL AND parent.\`id\` IS NULL LIMIT 1`)
-            : await runner.query(`SELECT 1 FROM \`${expected.name}\` WHERE \`${column}\` IS NOT NULL LIMIT 1`);
-        if (unresolved.length) throw new Error(`Unresolved permission reference ${expected.name}.${column}`);
+        if (await migrationReferenceHasOrphans(runner, expected.name, column, foreignKey.referencedTableName, 'id', targetExists)) {
+            throw new Error(`Unresolved permission reference ${expected.name}.${column}`);
+        }
     }
 }
 
 /** A destructive reversal cannot remove unknown checks/triggers, even when its own rows are empty. */
-async function inspectRemovalObjects(runner: QueryRunner): Promise<void> {
-    const placeholders = NORMALIZED_PERMISSION_TABLES.map(() => '?').join(',');
-    const checks = await runner.query(`SELECT CONSTRAINT_NAME FROM information_schema.CHECK_CONSTRAINTS
-        WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME IN (${placeholders}) LIMIT 1`, [...NORMALIZED_PERMISSION_TABLES]);
+async function inspectRemovalObjects(runner: QueryRunner, checks: readonly MigrationCheckRow[]): Promise<void> {
+    const placeholders = PERMISSION_STORAGE_TABLES.map(() => '?').join(',');
     const triggers = await runner.query(`SELECT TRIGGER_NAME FROM information_schema.TRIGGERS
-        WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE IN (${placeholders}) LIMIT 1`, [...NORMALIZED_PERMISSION_TABLES]);
-    if (checks.length || triggers.length) throw new Error('Cannot revert extended permission checks or triggers');
+        WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE IN (${placeholders}) LIMIT 1`, [...PERMISSION_STORAGE_TABLES]);
+    // JSON's own validity constraint is part of the authored schema. No other check
+    // is discarded merely because the target rows happen to be empty today.
+    const parents = new Set(['permission_personal_policies', 'permission_audience_policies', 'permission_groups']);
+    if (checks.some(check => !parents.has(check.tableName) || check.constraintName !== 'policy_json'
+        || check.clause.replace(/[`\s]/g, '').toLowerCase() !== 'json_valid(policy_json)') || triggers.length) {
+        throw new Error('Cannot revert extended permission checks or triggers');
+    }
 }
 
-/** Add dormant target storage; legacy policy rows and all business/attachment records remain untouched. */
-export class AddNormalizedPermissionStorage1793318400000 implements MigrationInterface {
-    name = 'AddNormalizedPermissionStorage1793318400000';
+/** Create the final dormant seven-table representation directly; legacy application grants remain untouched. */
+export class AddPermissionStorage1793923200000 implements MigrationInterface {
+    name = 'AddPermissionStorage1793923200000';
 
     /** Preflight every existing object before any recoverable CREATE TABLE statement can commit. */
     public async up(runner: QueryRunner): Promise<void> {
         const tables = await permissionSchema(runner);
-        // Rejected prototype storage is not an approved installed source to overwrite or silently convert.
-        for (const obsolete of ['permission_policies', 'permission_decisions', 'permission_associations']) {
-            if (await tableExists(runner, obsolete)) throw new Error(`Preserve obsolete draft storage for explicit conversion: ${obsolete}`);
-        }
+        const checks = await getMigrationChecks(runner, PERMISSION_STORAGE_TABLES, 'permission');
         for (const table of tables) {
-            await inspectTable(runner, table, false);
+            await inspectTable(runner, table, false, checks);
             // Existing equivalent constraints may use a later/generated name; no DDL will name them here.
             if (!await tableExists(runner, table.name)) {
                 for (const key of table.foreignKeys) await assertMigrationForeignKeyNameAvailable(runner, table.name, key.name!);
@@ -262,7 +243,7 @@ export class AddNormalizedPermissionStorage1793318400000 implements MigrationInt
         for (const table of tables) {
             if (await tableExists(runner, table.name)) continue;
             // Frozen dependency order allows an interrupted DDL prefix to be retried without replacing data.
-            const definitions = table.columns.map(columnSql);
+            const definitions = table.columns.map(migrationSchemaColumnDefinition);
             definitions.push(`PRIMARY KEY (${table.primaryColumns.map(column => `\`${column.name}\``).join(', ')})`);
             for (const index of table.indices) {
                 definitions.push(`${index.isUnique ? 'UNIQUE ' : ''}INDEX \`${index.name}\` (${index.columnNames.map(name => `\`${name}\``).join(', ')})`);
@@ -278,12 +259,13 @@ export class AddNormalizedPermissionStorage1793318400000 implements MigrationInt
     /** Remove only unused, unextended target storage; durable rows require forward repair or lossless conversion. */
     public async down(runner: QueryRunner): Promise<void> {
         const tables = await permissionSchema(runner);
-        await inspectRemovalObjects(runner);
+        const checks = await getMigrationChecks(runner, PERMISSION_STORAGE_TABLES, 'permission');
+        await inspectRemovalObjects(runner, checks);
         for (const table of tables) {
-            await inspectTable(runner, table, true);
+            await inspectTable(runner, table, true, checks);
             if (await tableExists(runner, table.name)) {
                 const rows = await runner.query(`SELECT 1 FROM \`${table.name}\` LIMIT 1`);
-                if (rows.length) throw new Error('Cannot revert populated normalized permission storage without lossless conversion');
+                if (rows.length) throw new Error('Cannot revert populated permission storage without lossless conversion');
             }
         }
         // Unknown dependents must not be detached to force a reversal MariaDB cannot atomically undo.

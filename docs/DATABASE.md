@@ -5,20 +5,20 @@ documentation-metadata
 audience: database administrators; operators; site reliability engineers; maintainers
 owner: application operators
 status: current
-last-verified: 2026-10-29
+last-verified: 2026-11-06
 verification-baseline: docs-baseline-2026-09-05-d00
-verification-scope: controller/feature/DBAL wording aligned with the development policy; existing preservation preflights, rollback refusals, pairing, proof recovery and targeting guidance retained; no full-bootstrap or deployment certification
+verification-scope: MySQL production support distinguished from the MariaDB test environment; existing safety guidance retained without full-bootstrap or deployment certification
 source-anchors: src/backend/migrations/1793232000000-AddActivityRecommendationPairing.ts; src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts; src/backend/modules/activity/recommendations.ts; src/backend/migrations/1789862400000-AddEntityArchival.ts; src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/database/dataSource.ts; migrationDataSource.ts; scripts/runMigration.ts; scripts/genTypeormIdx.ts; scripts/generate-api.mjs; scripts/generate-locales.mjs; src/backend/controller/packingController.ts; src/backend/modules/database/services/PackingService.ts; src/backend/modules/api/contracts.ts; src/backend/modules/database/entities/session/Session.ts; src/backend/migrations; package.json; .github/workflows/ci.yml; src/backend/migrations/1785163809347-AddItemOwners.ts; src/backend/migrations/1785610467095-AddProfiles.ts; src/backend/modules/database/utils/migration-helper.ts
 next-review: database-schema-or-targeting-change
 -->
 
-Surveyor uses TypeORM with MariaDB for application data and server-side sessions. The application opens the database
+Surveyor uses TypeORM with the configured MySQL or MariaDB driver for application data and server-side sessions. The application opens the database
 before it starts listening for HTTP requests, but it does **not** apply schema migrations automatically.
 
 This guide defines the supported database workflow. For filesystem backups, service control, and recovery rehearsal,
 continue with the [operations runbook](OPERATIONS.md). For release sequencing, use [Upgrading Surveyor](UPGRADING.md).
 
-## Supported baseline
+## Repository verification environment
 
 The repository's CI exercises the application with:
 
@@ -27,8 +27,9 @@ The repository's CI exercises the application with:
 - The `mariadb` TypeORM driver.
 - Process timezone `UTC`.
 
-Use MariaDB 10.11 as the production compatibility baseline unless a release explicitly certifies another version. The
-runtime datasource sets the database connection timezone to UTC and returns SQL `DATE` columns as date strings rather
+This CI environment does not restrict production to MariaDB or approve removing MySQL support. Select the actual
+deployment's driver through `DB_TYPE`; a test against one engine/version does not certify another. The runtime
+datasource sets the database connection timezone to UTC and returns SQL `DATE` columns as date strings rather
 than converting them to JavaScript timestamps.
 
 ## One database target, two loading stages
@@ -295,7 +296,7 @@ pre-upgrade database and persistent files with their matching previous release.
 
 ## Sessions are database data
 
-Surveyor stores sessions in MariaDB through `connect-typeorm`. Session cookies and stored sessions have a one-day
+Surveyor stores sessions in the configured database through `connect-typeorm`. Session cookies and stored sessions have a one-day
 lifetime. This has several operational consequences:
 
 - Database loss signs everyone out and can interrupt active forms.

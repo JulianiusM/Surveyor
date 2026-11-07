@@ -1,14 +1,10 @@
 <script setup lang="ts">
+import type {EntityDescriptionProps} from '../../types/FrontendComponentTypes';
 import {computed} from 'vue';
 
 // The admitted feature supplies its read-only description. This presentation
 // owns newline rendering only; it retains no draft, permission or HTML content.
-const props = withDefaults(defineProps<{
-    description?: string | null;
-    separator?: boolean;
-    paragraphId?: string | null;
-    paragraphClass?: string;
-}>(), {paragraphId: 'planDesc', paragraphClass: 'mb-0 mt-2'});
+const props = withDefaults(defineProps<EntityDescriptionProps>(), {paragraphId: 'planDesc', paragraphClass: 'mb-0 mt-2'});
 const lines = computed(() => props.description?.split('\n') ?? []);
 </script>
 

@@ -19,6 +19,7 @@ import type {InvoiceAdjustmentInput, InvoiceAdjustmentTotals, InvoiceCalculation
     InvoiceCalculationTerm, InvoiceCalculationFormula, InvoiceMoneyMetric,
     InvoicePoolSummary, InvoicePoolSummaryInput, InvoiceBalanceAudience, InvoiceAppliedTakeoversInput,
     InvoiceSettledShareNoticePresentation, InvoiceTextKey, InvoiceTextFormatter} from '../../../types/InvoicePoolTypes';
+import type {InvoiceShareAmounts, InvoicePayerContribution} from '../../../types/InvoicePoolTypes';
 
 /** Identify organizer recording independently from the participant who may have paid the invoice. */
 export function isOrganizerInvoice(invoice: Pick<EventInvoice, 'registrationId' | 'recordedByName'
@@ -102,10 +103,7 @@ export function formatInvoiceMoney(amount: number | string | null | undefined): 
 }
 
 /** Present the saved calculated balance independently from its payment or refund status. */
-export function presentInvoiceShare(share: {
-    baseShareAmount: number; extraAmount: number; invoiceCreditAmount: number;
-    shareAmount: number; isPaid: boolean; paymentCreditAmount?: number;
-}, text: InvoiceTextFormatter = invoiceText): InvoiceSharePresentation {
+export function presentInvoiceShare(share: InvoiceShareAmounts, text: InvoiceTextFormatter = invoiceText): InvoiceSharePresentation {
     // The saved residual is the calculated balance for this calculation, including carried credits.
     // Marking it paid records settlement; it must never replace that visible balance with zero.
     const originalBalance = Number(share.shareAmount);
@@ -486,9 +484,7 @@ function compareCalculationContributions(first: InvoiceCalculationExplanation['c
 /** Choose an ordinary positive payer, preferring a useful own redistributed surcharge within that eligible group. */
 function calculationExample(explanation: InvoiceCalculationExplanation, shares: readonly InvoiceCalculationShare[],
     savedAdjustments?: readonly InvoiceAdjustmentInput[], text: InvoiceTextFormatter = invoiceText) {
-    let selected: {share: InvoiceCalculationShare; contribution: InvoiceCalculationExplanation['contributions'][number];
-        contributions: InvoiceCalculationExplanation['contributions']; beneficiaryCount: number; features: number;
-        ownRedistributedSurcharge: boolean} | undefined;
+    let selected: InvoicePayerContribution | undefined;
     // Only supplied payer rows authorize an example. A covered participant, exempt participant, refund,
     // or zero balance must never become the apparent ordinary payment example just because it comes first.
     for (const share of shares) {

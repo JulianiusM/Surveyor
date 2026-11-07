@@ -1,3 +1,6 @@
+import type {RetainedOutputAuthorizationErrorStatusCode, RetainedOutputAuthorizationSid} from '../../src/types/TestFrontendTypes';
+import type {NextFunction, Request, Response} from 'express';
+import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import express from 'express';
 import session from 'express-session';
@@ -5,14 +8,12 @@ import flash from 'express-flash';
 import http from 'node:http';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import type {NextFunction, Request, Response} from 'express';
 import * as userController from '../../src/backend/controller/userController';
 import {captureApiActor} from '../../src/backend/modules/api/session';
 import {asyncHandler} from '../../src/backend/modules/lib/asyncHandler';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
-import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
@@ -57,7 +58,7 @@ beforeAll(async () => {
     }));
     app.use('/activity', activityRouter);
     app.use('/event', eventRouter);
-    app.use(function outputError(error: {status?: number; code?: string}, _req: Request, res: Response, _next: NextFunction) {
+    app.use(function outputError(error: RetainedOutputAuthorizationErrorStatusCode, _req: Request, res: Response, _next: NextFunction) {
         res.status(error.status ?? 500).json({code: error.code ?? 'OUTPUT_REJECTED'});
     });
     server = http.createServer(app);
@@ -89,7 +90,7 @@ describe('retained outputs share captured identity and audience grants', () => {
         }
         expect(login.status).toBe(200);
         const cookie = login.headers.get('set-cookie')!.split(';', 1)[0];
-        const {sid} = await login.json() as {sid: string};
+        const {sid} = await login.json() as RetainedOutputAuthorizationSid;
         const stored = (await AppDataSource.getRepository(Session).findOneByOrFail({id: sid})).json;
         const raw = JSON.parse(stored);
         expect(raw.profile.user).toBeUndefined();

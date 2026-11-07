@@ -44,8 +44,8 @@ export interface AssignmentRouteParameters {
 }
 
 /** List adapters use separate desired-membership methods on the same existing URL. */
-export interface AssignmentRoutePair<Assign extends 'assignPackingItem' | 'assignDriversItem',
-    Unassign extends 'unassignPackingItem' | 'unassignDriversItem'> extends AssignmentRouteParameters {
+export interface AssignmentRoutePair<Assign extends ListAssignOperation,
+    Unassign extends ListUnassignOperation> extends AssignmentRouteParameters {
     assign: AssignmentCommand<Assign>;
     unassign: AssignmentCommand<Unassign>;
 }
@@ -54,3 +54,7 @@ export interface AssignmentRoutePair<Assign extends 'assignPackingItem' | 'assig
 export interface AssignmentRoleRoute extends AssignmentRouteParameters {
     command: AssignmentCommand<'setActivityAssignment'>;
 }
+
+export type ListAssignOperation = Extract<AssignmentOperation, 'assignPackingItem' | 'assignDriversItem'>;
+
+export type ListUnassignOperation = Extract<AssignmentOperation, 'unassignPackingItem' | 'unassignDriversItem'>;

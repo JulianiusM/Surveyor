@@ -2,19 +2,20 @@ import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import type {ComputedRef} from 'vue';
 import {hashKey, useQuery} from '@tanstack/vue-query';
 import type {Query, QueryFunctionContext} from '@tanstack/vue-query';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {EntityEntryRetirement} from '../../../types/FrontendEntityEntryTypes';
+import type {FrontendQueryRefreshInterval} from '../../../types/FrontendUiTypes';
+import type {EntityEntryRetirement, EntityRouteIntent} from '../../../types/FrontendEntityEntryTypes';
 import {eventKeys, overviewKeys} from '../../app/queryKeys';
 import {refreshInterval, useActionState, useFrontend} from '../../app/context';
 import {refetchFreshQuery, retireQueryFamily, useQueryAdmission, useQuerySnapshotRetention} from '../../app/queryCache';
 import {isReadDenial, ObsoleteRequestError} from '../../app/transport';
 import {readFailureMessage, useReadRetry, useReadRetryAt} from '../../composables/feedback';
+import type {FrontendEventSectionRead, FrontendEventSectionRetention} from '../../../types/FrontendEventTypes';
 
 /** Event admission and detail failures retire the same affected projections.
  * Administration, roster and Settings retain their independently granted scopes;
  * only a missing root invalidates all of that Event's cached private projections. */
 export function eventDeniedQueries(actor: string | null | undefined, resource: string,
-    intent: 'detail' | 'guest' | 'admin', status: number): EntityEntryRetirement {
+    intent: EntityRouteIntent, status: number): EntityEntryRetirement {
     const families: (readonly unknown[])[] = intent === 'guest' ? [eventKeys.guest(actor, resource)]
         : [eventKeys.detail(actor, resource, intent === 'admin'), eventKeys.things(actor, resource, intent === 'admin'),
         eventKeys.finance(actor, resource, intent === 'admin')];
@@ -41,10 +42,10 @@ export function eventDeniedQueries(actor: string | null | undefined, resource: s
  * Denials retire private data immediately; transient failures retain only that same
  * scoped query's result. Collapsing a disclosure keeps that admitted snapshot/draft. */
 export function useEventSection<T>(key: ComputedRef<readonly unknown[]>,
-    read: (scope: FrontendRequestScope, signal: AbortSignal) => Promise<T>,
+    read: FrontendEventSectionRead<T>,
     eligible: ComputedRef<boolean>,
     polling: ComputedRef<boolean> = eligible,
-    retainPrevious?: (previousKey: readonly unknown[], currentKey: readonly unknown[]) => boolean) {
+    retainPrevious?: FrontendEventSectionRetention) {
     const context = useFrontend();
     const revoked = ref(false);
     // The shared cache owner retains a registered locale Query without copying
@@ -98,7 +99,7 @@ export function useEventSection<T>(key: ComputedRef<readonly unknown[]>,
     watch(eligible, retireHiddenRead, {flush: 'sync'});
     onBeforeUnmount(retire);
 
-    function refreshSectionInterval(state: Query<T>): number | false {
+    function refreshSectionInterval(state: Query<T>): FrontendQueryRefreshInterval {
         return eligible.value && context.visible.value && context.mayRead()
             ? refreshInterval(state.state.error, state.state.fetchFailureCount, jitter) : false;
     }

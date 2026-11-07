@@ -1,7 +1,8 @@
-import {expect, test} from '@playwright/test';
+import type {TestVoidCallback} from '../../src/types/TestTypes';
 import type {APIRequestContext, Locator, Page} from '@playwright/test';
-import {randomUUID} from 'node:crypto';
 import type {components} from '../../src/types/api/v1';
+import {expect, test} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {dismissFrontendSuccessNotifications, updateEntityDefaultsForE2E, updateEntityMetadataForE2E} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
@@ -417,7 +418,7 @@ test('keeps a pending registration draft and reconciles uncertain delivery witho
     await page.locator('#arrivalDate').fill('2030-06-01');
     await page.locator('#departureDate').fill('2030-06-04');
     await page.locator('#diet-vegan').check();
-    let releaseDelivery!: () => void;
+    let releaseDelivery!: TestVoidCallback;
     const delivery = new Promise<void>(resolve => { releaseDelivery = resolve; });
     let writes = 0;
 

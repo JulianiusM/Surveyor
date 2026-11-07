@@ -1,21 +1,19 @@
+import type {TestVoidCallback} from '../../../src/types/TestTypes';
+import type {FrontendDevelopmentAssetsPathStatus} from '../../../src/types/TestFrontendTypes';
+import type {TestSessionView as SessionView} from '../../../src/types/TestIdentityTypes';
 import {expect, test, type Page, type Route} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createE2EEvent, createE2ELogin, createE2EPackingList} from '../../factories/e2eCoreFactory';
 import {createProfileForE2E, createResourceViaForm, loginForE2E, selectProfileForE2E} from '../../keywords/e2eCoreKeywords';
 import {createBrowserReadGate, waitForFrontendHydration} from '../../keywords/frontendDynamicKeywords';
-import type {components} from '../../../src/types/api/v1';
-
-type SessionView = components['schemas']['SessionView'];
 
 // Development has a different module loader and HTML transform from installed builds.
 // The caller must provide an owned source server and its dedicated disposable schema;
 // this suite neither starts a process nor initializes or resets a database.
 test.describe('actual frontend development runtime', () => {
-    test.skip(process.env.E2E_FRONTEND_DEVELOPMENT !== 'true', 'Requires the explicitly selected source development server.');
-
     test('loads executable source assets and preserves navigation during a locale refresh', async ({page}) => {
         const errors: string[] = [];
-        const assets: Array<{path: string; status: number; contentType: string}> = [];
+        const assets: Array<FrontendDevelopmentAssetsPathStatus> = [];
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
         page.on('response', response => {
@@ -63,9 +61,9 @@ test.describe('actual frontend development runtime', () => {
 
         // Hold genuine HTTP responses rather than replace data/components. A slow help
         // refresh and a cold lazy page make the navigation/locale race deterministic.
-        let releaseHelp!: () => void;
-        let releaseIdentity!: () => void;
-        let identityStarted!: () => void;
+        let releaseHelp!: TestVoidCallback;
+        let releaseIdentity!: TestVoidCallback;
+        let identityStarted!: TestVoidCallback;
         const helpGate = new Promise<void>(resolve => { releaseHelp = resolve; });
         const identityGate = new Promise<void>(resolve => { releaseIdentity = resolve; });
         const identityAttempt = new Promise<void>(resolve => { identityStarted = resolve; });

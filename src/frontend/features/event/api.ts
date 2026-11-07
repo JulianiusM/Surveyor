@@ -1,13 +1,14 @@
+import type {FrontendEventMetadata as Metadata, FrontendEventChildType} from '../../../types/FrontendEventTypes';
+import type {components} from '../../../types/api/v1';
+import type {FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import type {FrontendApi} from '../../app/api';
+import type {FrontendInputField} from '../../../types/FrontendFeedbackTypes';
 import {createFeatureApiResolver} from '../../app/api';
 import {validateGuestEntry} from '../../../../.generated/api/v1/browser/validateGuestEntry.mjs';
 import {validateEventCreatedRegistrationLink} from '../../../../.generated/api/v1/browser/validateEventCreatedRegistrationLink.mjs';
 import {validateEventRegistrationLinkInput} from '../../../../.generated/api/v1/browser/validateEventRegistrationLinkInput.mjs';
 import {validateEventRegistrationDates} from '../../../../.generated/api/v1/browser/validateEventRegistrationDates.mjs';
 import {validateEventRegistrationInput} from '../../../../.generated/api/v1/browser/validateEventRegistrationInput.mjs';
-import type {components} from '../../../types/api/v1';
-import type {FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {FrontendApi} from '../../app/api';
-import type {FrontendInputField} from '../../../types/FrontendFeedbackTypes';
 import {createMultipartForm, generatedInputError} from '../../app/transport';
 import {validateEventCreateEntry} from '../../../../.generated/api/v1/browser/validateEventCreateEntry.mjs';
 import {validateEventCreateInput} from '../../../../.generated/api/v1/browser/validateEventCreateInput.mjs';
@@ -23,8 +24,7 @@ import {validateEventView} from '../../../../.generated/api/v1/browser/validateE
 import {validateEventParticipants} from '../../../../.generated/api/v1/browser/validateEventParticipants.mjs';
 import {validateEventRegistrationLinks} from '../../../../.generated/api/v1/browser/validateEventRegistrationLinks.mjs';
 import {validateEventThingsToDo} from '../../../../.generated/api/v1/browser/validateEventThingsToDo.mjs';
-
-type Metadata = components['schemas']['EventMetadata'];
+import type {EntityRouteIntent} from '../../../types/FrontendEntityEntryTypes';
 
 /** Events select generated operations while the existing transport owns captured actor admission. */
 export class EventApi {
@@ -104,7 +104,7 @@ export class EventApi {
 
     /** Detail and explicit guest routes deliberately have different admission. Never
      * infer either route from session presence or from permissions on the other projection. */
-    async resourceEntry(eventId: string, view: 'detail' | 'guest' | 'admin', scope: FrontendRequestScope,
+    async resourceEntry(eventId: string, view: EntityRouteIntent, scope: FrontendRequestScope,
         signal?: AbortSignal, regToken?: string): Promise<components['schemas']['EventResourceEntry']> {
         const transport = this.transport;
         function readResourceEntry() {
@@ -344,7 +344,7 @@ export class EventApi {
     }
 
     /** Child lifecycle commands use the current Event view intent and existing shared operation. */
-    async archiveChild(eventId: string, entityType: 'packing' | 'activity' | 'drivers', entityId: string,
+    async archiveChild(eventId: string, entityType: FrontendEventChildType, entityId: string,
         restore: boolean, scope: FrontendRequestScope, admin = false) {
         const options = {params: {path: {eventId, entityType, entityId}, query: {view: admin ? 'admin' as const : 'detail' as const},
                 header: this.transport.headers(scope)}, cache: 'no-store' as const};
@@ -355,7 +355,7 @@ export class EventApi {
 
     /** Delete an owner-managed child only within its admitted parent/type scope.
      * The existing feature operation owns deletion and best-effort file cleanup. */
-    async deleteChild(eventId: string, entityType: 'packing' | 'activity' | 'drivers', entityId: string,
+    async deleteChild(eventId: string, entityType: FrontendEventChildType, entityId: string,
         scope: FrontendRequestScope, admin = false): Promise<components['schemas']['MutationResult']> {
         const result = await this.transport.client.DELETE('/events/{eventId}/things-to-do/{entityType}/{entityId}', {
             params: {path: {eventId, entityType, entityId}, query: {view: admin ? 'admin' : 'detail'},
@@ -365,7 +365,7 @@ export class EventApi {
     }
 
     /** Pausing/resuming preserves shared archival state rather than editing personal placement. */
-    async automateChild(eventId: string, entityType: 'packing' | 'activity' | 'drivers', entityId: string,
+    async automateChild(eventId: string, entityType: FrontendEventChildType, entityId: string,
         paused: boolean, scope: FrontendRequestScope, admin = false) {
         const result = await this.transport.client.PUT('/events/{eventId}/things-to-do/{entityType}/{entityId}/automatic-archive', {
             params: {path: {eventId, entityType, entityId}, query: {view: admin ? 'admin' : 'detail'}, header: this.transport.headers(scope)},

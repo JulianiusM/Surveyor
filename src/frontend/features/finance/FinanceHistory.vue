@@ -1,7 +1,6 @@
 <script setup lang="ts">
+import type {FinanceHistoryEmits, FinanceInvoice as Invoice, FinanceHistoryProps} from '../../../types/FrontendFinanceReviewTypes';
 import {computed, ref, useId, watch} from 'vue';
-import type {components} from '../../../types/api/v1';
-import type {FinanceHistoryProps} from '../../../types/FrontendFinanceReviewTypes';
 import {useFrontend} from '../../app/context';
 import {invoiceStatus, invoiceStatusClass} from './presentation';
 import FormField from '../../components/FormField.vue';
@@ -9,12 +8,10 @@ import FinanceLedgerFooter from './FinanceLedgerFooter.vue';
 import {useFinancePagination} from './pagination';
 import FinanceInvoiceRow from './FinanceInvoiceRow.vue';
 
-type Invoice = components['schemas']['FinanceInvoice'];
 // Both audiences receive their server-authorized records. Filters affect this
 // display only; proof access and participant commands keep their own authority.
 const props = defineProps<FinanceHistoryProps>();
-const emit = defineEmits<{retract: [invoice: Invoice]; closeInvoice: [invoice: Invoice]; refresh: [];
-    review: [invoice: Invoice, action: 'approve' | 'decline' | 'revise' | 'reject' | 'close']}>();
+const emit = defineEmits<FinanceHistoryEmits>();
 const context = useFrontend();
 const {messages} = context;
 const id = useId();

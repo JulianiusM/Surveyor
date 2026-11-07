@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
+import type {FrontendEntityPresentationWritesPathPaused, FrontendEntityPresentationInputPaused} from '../../src/types/TestFrontendTypes';
+import type {components} from '../../src/types/api/v1';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {defineComponent} from 'vue';
-import type {components} from '../../src/types/api/v1';
 import EntityHeader from '../../src/frontend/components/EntityHeader.vue';
 import EventPage from '../../src/frontend/features/event/EventPage.vue';
 import EventSettings from '../../src/frontend/features/event/EventSettings.vue';
@@ -15,7 +17,7 @@ import {frontendEventJson, mountFrontendEvent} from '../keywords/frontendUiKeywo
 
 const session = createFrontendEventSession();
 const childId = '22222222-2222-4222-8222-222222222222';
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 beforeEach(() => vi.stubGlobal('confirm', vi.fn(() => true)));
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -195,8 +197,8 @@ describe('shared automatic archival consumers', () => {
         {label: 'Pause automatic archival', method: 'PUT', suffix: 'automatic-archive'},
     ].flatMap(gesture => [false, true].map(failed => ({...gesture, failed}))))(
         'retains the initiating child menu through $label and fresh delivery (failed=$failed)', async gesture => {
-            let finishWrite!: (value: Response) => void;
-            let finishRead!: (value: Response) => void;
+            let finishWrite!: TestValueConsumer<Response>;
+            let finishRead!: TestValueConsumer<Response>;
             const write = new Promise<Response>(resolve => { finishWrite = resolve; });
             const read = new Promise<Response>(resolve => { finishRead = resolve; });
             const selected: components['schemas']['OverviewCard'] = {
@@ -350,7 +352,7 @@ describe('shared automatic archival consumers', () => {
         'preserves resume confirmation and immediate pause through %s',
         async consumer => {
             let paused = true;
-            const writes: {path: string; paused: boolean}[] = [];
+            const writes: FrontendEntityPresentationWritesPathPaused[] = [];
             const settings: components['schemas']['EventSettings'] = {
                 id: frontendEventId, title: 'Scheduled Event', settingsToken: '"settings"',
                 headerUrl: null, headerVersion: null, editableFields: [], access: null,
@@ -368,7 +370,7 @@ describe('shared automatic archival consumers', () => {
             const mounted = await mountFrontendEvent(consumer === 'settings' ? EventSettings : EventThingsToDo,
                 async request => {
                     if (request.method === 'PUT') {
-                        const input = await request.json() as {paused: boolean};
+                        const input = await request.json() as FrontendEntityPresentationInputPaused;
                         paused = input.paused;
                         writes.push({path: new URL(request.url).pathname, paused});
                         return json({changed: true});

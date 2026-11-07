@@ -4,16 +4,11 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  */
 
-import type {FairAssignmentContext} from '../../../types/ActivityTypes';
 
 
 import {parentPort} from 'node:worker_threads';
 import {generateFairRecommendations} from './fairAssignment';
-
-interface RecommendationWorkerRequest {
-    requestId: number;
-    context: FairAssignmentContext;
-}
+import type {RecommendationWorkerRequest} from '../../../types/ActivityTypes';
 
 if (!parentPort) {
     throw new Error("Recommendation worker must run in a worker thread");

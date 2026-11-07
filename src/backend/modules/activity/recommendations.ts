@@ -14,15 +14,50 @@
  * limitations under the License.
  */
 
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 import type {
-    AssignmentCandidate, RecommendationApplicationSummary, RecommendationApplicationResult,
-    RecommendationGenerationOutcome, RecommendationOperation, RecommendationStatus,
-    ActivityRecommendationOperationInput, RecommendationWarningPreview, AssignmentWarning,
-    AssignmentWarningPreview, RecommendationInput, RecommendationWarningResult,
+    AssignmentCandidate,
+    RecommendationApplicationSummary,
+    RecommendationApplicationResult,
+    RecommendationGenerationOutcome,
+    ActivityRecommendationOperationInput,
+    RecommendationWarningPreview,
+    AssignmentWarning,
+    AssignmentWarningPreview,
+    RecommendationInput,
+    RecommendationWarningResult,
     SlotAssignmentMap,
 } from '../../../types/ActivityTypes';
 import type {ActivityCommandPreparation} from '../../../types/ActivityV1Types';
-import {generateAndSaveRecommendations, queueAutoGenerateRecommendations, toRecommendationInput, normalizeRecommendationForPersistence, saveReviewedRecommendations, recommendationContext, applyActivityRecommendationOperations, requireRequirementConfiguration, requireRecommendationContext, buildParticipantAttendanceMap, buildLinkedPlanContext, projectActivityAssignees, isActivityOversized} from './autoAssignment';
+import {
+    generateAndSaveRecommendations,
+    queueAutoGenerateRecommendations,
+    toRecommendationInput,
+    normalizeRecommendationForPersistence,
+    saveReviewedRecommendations,
+    recommendationContext,
+    applyActivityRecommendationOperations,
+    requireRequirementConfiguration,
+    requireRecommendationContext,
+    buildParticipantAttendanceMap,
+    buildLinkedPlanContext,
+    projectActivityAssignees,
+    isActivityOversized,
+} from './autoAssignment';
 import type {EntityManager} from 'typeorm';
 import Joi from 'joi';
 import {projectEventParticipants, ENTITIES, uuidKey, sameUuid, indexByUuid} from '../lib/util';
@@ -34,22 +69,24 @@ import {ActivityAssignmentRecommendation} from '../database/entities/activity/Ac
 import {ActivityPlan} from '../database/entities/activity/ActivityPlan';
 import * as recommendationService from '../database/services/ActivityRecommendationService';
 import * as activityService from '../database/services/ActivityService';
-import {assertAssociatedRootIdentity} from '../database/services/EntityLifecycleService';
-import {assertUnambiguousProfileIdentities} from '../database/services/UserService';
+
 import * as eventService from '../database/services/EventService';
 import {APIError} from '../lib/errors';
 import type {SessionLike, PermBundle} from '../../../types/PermissionTypes';
 import {Request} from 'express';
 import crypto from 'node:crypto';
 import {
-    buildRecommendationWarnings, collectAssignmentWarnings, toAssignmentCandidate,
-    normalizeRecommendationInput, recommendationInputKey, requireRecommendationWarningTargets,
+    buildRecommendationWarnings,
+    collectAssignmentWarnings,
+    toAssignmentCandidate,
+    normalizeRecommendationInput,
+    recommendationInputKey,
+    requireRecommendationWarningTargets,
 } from './availability';
 import {evaluateEntities, entityPermissionKey} from '../permissionEngine';
 
 import {ActivitySlot} from '../database/entities/activity/ActivitySlot';
-
-
+import type {RecommendationBatchInput, RecommendationCandidateInput, RecommendationProfileReference} from '../../../types/ActivityTypes';
 
 /** Decode review rows while preserving legacy statuses, operation defaults and collected form diagnostics. */
 function preprocessRecommendationUpdate(body: any) {
@@ -89,17 +126,7 @@ function preprocessRecommendationUpdate(body: any) {
         throw new APIError(msg, body, 400);
     }
 
-    const validated = value as {
-        recommendations: {
-            id?: string;
-            itemId: string;
-            profileId: string;
-            status?: RecommendationStatus;
-            operation: RecommendationOperation;
-            sourceItemId?: string | null;
-            manual?: boolean;
-        }[]
-    };
+    const validated = value as RecommendationBatchInput;
     return {recommendations: validated.recommendations.map((recommendation) => normalizeRecommendationInput(recommendation))};
 }
 
@@ -268,9 +295,6 @@ export async function getRecommendations(planId: string, session?: SessionLike, 
     if (!plan) {
         throw new APIError('Activity plan not found', {planId}, 404);
     }
-    // The eventual attendance projection requires a complete parent identity.
-    // Prove it before workspace maintenance can persist any recommendation changes.
-    await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id);
     // Resolve the source first so every FK read uses its retained physical key.
     const [requirementConfig, initialRecommendations, slots, assignments, assignees] = await Promise.all([
         requireRequirementConfiguration(plan.id, undefined, false),
@@ -290,12 +314,6 @@ export async function getRecommendations(planId: string, session?: SessionLike, 
     const visibleRecommendations = recommendations.filter(
         (recommendation) => !recommendation.hidden && recommendation.status !== "APPLIED",
     );
-    // Qualify only post-maintenance warning/attendance inputs. A linked Event's
-    // unused applied/hidden/rejected history cannot become an availability gate.
-    await assertUnambiguousProfileIdentities([
-        ...eventParticipants.map(row => row.profileId), ...Object.values(assignees).flat().map(row => row.profileId),
-        ...visibleRecommendations.filter(row => !plan.eventId || ['PENDING', 'APPROVED'].includes(row.status)).map(row => row.profileId),
-    ]);
     // The original batches remain together, after source proof and before job
     // admission/warnings. Classification changes no database state on rejection.
     if (maintain) {
@@ -693,8 +711,6 @@ export async function collectRecommendationWarnings(
     );
     const plan = await activityService.getActivityPlanById(planId, manager);
     if (!plan) throw new APIError('Activity plan not found', {planId}, 404);
-    // This warning projection consumes the Event roster on this same snapshot.
-    await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id, manager);
     const [requirementConfig, slots, existingAssignments] = await Promise.all([
         requireRequirementConfiguration(plan.id, manager, false),
         activityService.getActivitySlotsFlat(plan.id, manager),
@@ -705,7 +721,6 @@ export async function collectRecommendationWarnings(
     // participant groups. Normal mutation-target validation already proves these
     // same active Profile inputs on this manager.
     const slotsById = requireRecommendationWarningTargets(slots, activeRecommendations);
-    if (!validateTargets) await assertUnambiguousProfileIdentities(activeRecommendations.map(row => row.profileId), manager);
 
     const slotCapacities: Record<string, number> = {};
     if (plan && !plan.allowOverfillAfterFull) {
@@ -745,7 +760,6 @@ export async function collectRecommendationWarnings(
     // their sources or consume ordinary capacity in the batch that is actually being applied.
     const reservedProposals = otherProposals.filter(row => ['PENDING', 'APPROVED'].includes(row.status ?? 'PENDING')
         && row.operation !== 'UNASSIGN' && slotsById.has(uuidKey(row.itemId)));
-    await assertUnambiguousProfileIdentities(reservedProposals.map(row => row.profileId), manager);
     for (const proposal of reservedProposals) {
         const slot = slotsById.get(uuidKey(proposal.itemId));
         if (!slot) continue;
@@ -788,13 +802,7 @@ export async function collectRecommendationWarnings(
 
 /** Validate referenced activities, optional assignment state and participant eligibility
  * through the supplied transaction's current plan snapshot, without writing proposals. */
-export async function validateRecommendationTargets(planId: string, recommendations: {
-    itemId: string;
-    profileId?: string | null;
-    status?: RecommendationStatus;
-    operation?: RecommendationOperation;
-    sourceItemId?: string | null;
-}[], validateAssignmentState = false, manager?: EntityManager) {
+export async function validateRecommendationTargets(planId: string, recommendations: RecommendationCandidateInput[], validateAssignmentState = false, manager?: EntityManager) {
     // Read only this plan's current activities and commitments through the DBAL.
     const plan = await activityService.getActivityPlanById(planId, manager);
     if (!plan) {
@@ -819,7 +827,6 @@ export async function validateRecommendationTargets(planId: string, recommendati
     // Only live submitted intents enter Profile pair/source/eligibility tests.
     // Applied or rejected history and unrelated roster namespaces stay inert.
     const activeProfileInputs = recommendations.filter(row => !['APPLIED', 'REJECTED'].includes(row.status ?? 'PENDING'));
-    await assertUnambiguousProfileIdentities(activeProfileInputs.map(row => row.profileId), manager);
 
     // Applying a batch additionally requires consistent source/target pairs;
     // history rows already applied or rejected are not pending assignment intents.
@@ -880,7 +887,6 @@ export async function validateRecommendationTargets(planId: string, recommendati
 
     // Linked-event membership constrains new recommendations. Existing assignees
     // remain eligible only through the plan's explicit external-assignee setting.
-    await assertAssociatedRootIdentity('event', plan.eventId, plan.event?.id, manager);
     if (!plan.event?.id) return;
 
     const eventParticipants = await eventService.getEventParticipantRows(plan.event.id, manager).then(projectEventParticipants);
@@ -903,7 +909,7 @@ export async function validateRecommendationTargets(planId: string, recommendati
 function resolveWarningTarget(
     session: Request["session"],
     permData: PermBundle | undefined,
-    body: { profileId?: string | null } = {},
+    body: RecommendationProfileReference = {},
 ) {
     // Check delegated authority before accepting a submitted identity; anonymous self selection remains an error.
     if (body.profileId) {
@@ -924,7 +930,7 @@ export async function getAssignmentWarnings(
     slotId: string,
     session: Request["session"],
     permData?: PermBundle,
-    body?: { profileId?: string | null },
+    body?: RecommendationProfileReference,
 ) {
     return (await getAssignmentWarningPreview(planId, slotId, session, permData, body)).warnings;
 }
@@ -932,7 +938,7 @@ export async function getAssignmentWarnings(
 /** The existing warning read remains available; HTTP clients also receive its confirmation digest. */
 export async function getAssignmentWarningPreview(
     planId: string, slotId: string, session: Request['session'], permData?: PermBundle,
-    body?: {profileId?: string | null},
+    body?: RecommendationProfileReference,
 ): Promise<AssignmentWarningPreview> {
     const target = resolveWarningTarget(session, permData, body);
     /** Read one target/slot snapshot, compute its confirmation evidence, then redact hidden sibling details. */

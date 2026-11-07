@@ -1,11 +1,16 @@
 <script setup lang="ts">
+import type {
+    EntitySettingsDialogEmits,
+    EntitySettingsDialogEventOriginalValue,
+    EntityHeaderLabels,
+    EntityLifecycleLabels
+} from '../../types/FrontendEntitySettingsTypes';
+import type {components} from '../../types/api/v1';
+import type {FrontendRequestScope} from '../../types/FrontendUiTypes';
+import type {EntitySettingsDialogProps, EntitySettingsProjection, EntitySettingsPendingAction} from '../../types/FrontendEntityDialogTypes';
+import type {EntityAccessOperations} from '../../types/FrontendEntityAccessTypes';
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {useQuery} from '@tanstack/vue-query';
-import type {components} from '../../types/api/v1';
-import type {EntityHeaderLabels, EntityLifecycleLabels} from '../../types/FrontendEntitySettingsTypes';
-import type {FrontendRequestScope} from '../../types/FrontendUiTypes';
-import type {EntitySettingsDialogProps, EntitySettingsProjection} from '../../types/FrontendEntityDialogTypes';
-import type {EntityAccessOperations} from '../../types/FrontendEntityAccessTypes';
 import {createEntityLifecycle, useEntityRemoval} from '../composables/entityLifecycle';
 import {useActionState, useFrontend, refreshInterval} from '../app/context';
 import {isReadDenial} from '../app/transport';
@@ -28,7 +33,7 @@ import EntityAccessEditor from './EntityAccessEditor.vue';
 // The detail's metadata capability schedules its independent read early. It never
 // grants fields or commands; each metadata response supplies its own authority/token.
 const props = defineProps<EntitySettingsDialogProps>();
-const emit = defineEmits<{close: []; saved: []; accessLost: []}>();
+const emit = defineEmits<EntitySettingsDialogEmits>();
 const context = useFrontend();
 const api = props.operations;
 const {messages} = context;
@@ -54,7 +59,6 @@ onBeforeUnmount(retireEditor);
 function retireEditor(): void {
     active = false;
 }
-type Settings = EntitySettingsProjection;
 const panel = ref(props.metadataAvailable === true ? 'general' : '');
 const accessEditor = ref<InstanceType<typeof EntityAccessEditor> | null>(null);
 // Surveys deliberately have no general permission model. Require a complete
@@ -74,13 +78,12 @@ function hasAccessOperations(operations: EntitySettingsDialogProps['operations']
 }
 const fields = ref<InstanceType<typeof EntityMetadataEditor> | null>(null);
 const image = ref<File | null>(null);
-const event = ref<{original: string | null; value: string | null; token: string;
-    confirmed?: string | null} | null>(null);
+const event = ref<EntitySettingsDialogEventOriginalValue | null>(null);
 const imageToken = ref<string | null>(null);
 const imageOriginal = ref<string | null>(null);
 // The shared command blocks every settings control, but only its initiating
 // action may recover focus. This presentation tag grants no command admission.
-const pendingAction = ref<'upload' | 'removeImage' | 'event' | 'archive' | 'automation' | 'remove' | null>(null);
+const pendingAction = ref<EntitySettingsPendingAction | null>(null);
 const jitter = context.browser ? Math.round(Math.random() * 3000) : 0;
 const settingsKey = computed(() => props.settingsKey);
 const settingsAdmission = useQueryAdmission(context, settingsKey,
@@ -94,12 +97,12 @@ const settings = useQuery({
 });
 // Retain draft owners through same-key language refreshes, but remove authority immediately on a confirmed
 // denial. Each independently saved form keeps the token of the snapshot it actually edited.
-const last = ref<Settings | null>(null);
+const last = ref<EntitySettingsProjection | null>(null);
 let completedSettingsReads = 0;
 let relinkingMetadata = false;
 
 /** Reconcile each independent editor with authority without replacing another editor's dirty baseline. */
-function receiveSettings(value: Settings | undefined, fresh = false): void {
+function receiveSettings(value: EntitySettingsProjection | undefined, fresh = false): void {
     if (!value) return;
     last.value = value;
     // A canceled warm refetch can expose retained data as a successful observer
@@ -194,7 +197,7 @@ async function refreshAfterCommand(): Promise<void> {
     if (!active || isReadDenial(settings.error.value)) return;
     const scope = context.capture();
     const resource = props.resourceId;
-    const result = await refetchFreshQuery<Settings>(context.queryClient, settingsKey.value, refetchSettings, mayRead);
+    const result = await refetchFreshQuery<EntitySettingsProjection>(context.queryClient, settingsKey.value, refetchSettings, mayRead);
     if (!active || resource !== props.resourceId || !context.isCurrent(scope)) return;
     receiveSettings(result, true);
     completedSettingsReads++;
@@ -222,10 +225,10 @@ const removal = useEntityRemoval(command, destination);
 // Observe ordinary DTO changes for initial/clean drafts. Equal background network
 // successes restore confirmed editors too; idle/cancel and manual aliases do not.
 watch(settings.data, value => receiveSettings(value), {immediate: true});
-const stopSettingsReads = observeQueryReads<Settings>(context.queryClient, () => settingsKey.value, receiveSettingsRead);
+const stopSettingsReads = observeQueryReads<EntitySettingsProjection>(context.queryClient, () => settingsKey.value, receiveSettingsRead);
 onBeforeUnmount(stopSettingsReads);
 
-function receiveSettingsRead(value: Settings): void {
+function receiveSettingsRead(value: EntitySettingsProjection): void {
     if (active && !command.pending.value && !command.recovering.value) receiveSettings(value, true);
 }
 
@@ -262,7 +265,7 @@ async function metadataSaved(): Promise<void> {
     try {
         const scope = context.capture();
         const resource = props.resourceId;
-        const result = await refetchFreshQuery<Settings>(context.queryClient, settingsKey.value, refetchSettings, mayRead);
+        const result = await refetchFreshQuery<EntitySettingsProjection>(context.queryClient, settingsKey.value, refetchSettings, mayRead);
         if (active && resource === props.resourceId && context.isCurrent(scope)) receiveSettings(result, true);
 
         function mayRead(): boolean {

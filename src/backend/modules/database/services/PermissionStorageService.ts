@@ -1,10 +1,15 @@
+import type {DeferredDatabaseAction} from '../../../../types/UtilTypes';
+import type {PermissionRowSelection, PermissionLinkReader} from '../../../../types/PermissionStorageTypes';
 import {Equal, In, Raw, type EntityManager, type EntityTarget, type FindOptionsWhere, type ObjectLiteral, type SelectQueryBuilder} from 'typeorm';
 import type {CanonicalPolicyDocument, CompiledPermissionFrame, ExistingPolicyRecord, PreparedPolicyRecord} from '../../../../types/PermissionCompiledTypes';
+import type {StoredCompiledPermissionFrame} from '../../../../types/PermissionCompiledTypes';
 import type {PermissionPair, PermissionResourceReference} from '../../../../types/PermissionPolicyTypes';
-import type {PermissionCellParent, PermissionCleanupReference, PermissionLinkInsert, PermissionLinkMetadataPatch, PermissionResourceVisitor, PermissionStoredLink} from '../../../../types/PermissionStorageTypes';
+import type {PermissionBoundedGroupRow, PermissionCellParent, PermissionCleanupReference, PermissionEventReferenceRow, PermissionLinkInsert, PermissionLinkMetadataPatch,
+    PermissionPolicyDataSourceRow, PermissionPolicyOwnerRow, PermissionResourceCursor, PermissionResourceVisitor, PermissionStoredLink, PermissionStoredPair} from '../../../../types/PermissionStorageTypes';
 import {generateUniqueId, generateUniqueToken, isEntityType, isUuidIdentity, sameUuid, uuidKey} from '../../lib/util';
-import {PERMISSION_RESPONSIBILITIES} from '../../permissions/values';
+import {isPermissionIdentifier, permissionPairKey} from '../../../../common/lib/permissionIdentifiers';
 import {AppDataSource} from '../dataSource';
+import settings from '../../settings';
 import {PermissionAcceptance} from '../entities/permissions/PermissionAcceptance';
 import {PermissionGroup} from '../entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../entities/permissions/PermissionGroupMember';
@@ -15,7 +20,9 @@ import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPerson
 import {PermissionAudiencePolicy} from '../entities/permissions/PermissionAudiencePolicy';
 import {getRootEventColumn, getRootRepository, lockRootIdentity, RootIdentityScopeError} from './EntityLifecycleService';
 import {assertProfileReferenceScope} from './UserService';
-import {sqlIdentityCandidate, sqlTextEqual, sqlUuidEqual} from '../utils/textComparison';
+import {sqlTextEqual, sqlUuidCandidate, sqlUuidEqual} from '../utils/textComparison';
+import {assertPermissionCompiledByteExtent, decodePermissionWords, encodePermissionWords, permissionPolicySqlBytes,
+    readStoredPermissionCanonical, storePermissionCanonical} from '../utils/permissionPolicyEncoding';
 
 // This callback lifetime retains only the admitted root for containment. It does
 // not stand in for SQL locks, Profile ownership, actor admission or authorization.
@@ -43,7 +50,7 @@ export class PermissionCompiledStorageError extends Error {
 }
 
 /** Reject collation-expanded physical tuples before a source reader can drop them during exact grouping. */
-export function assertPermissionResourceScope(rows: readonly {resourceType: string; resourceId: string}[],
+export function assertPermissionResourceScope(rows: readonly PermissionCleanupReference[],
     references: readonly PermissionResourceReference[]): void {
     const requested = new Set(references.map(resource => `${resource.resourceType}:${uuidKey(resource.resourceId)}`));
     // UUID spelling remains equivalent; an unknown or altered resource type is never silently canonicalized.
@@ -65,7 +72,7 @@ export function permissionResourceWhere(reference: PermissionResourceReference):
     // it cannot rely on an indexed canonical-ID candidate which would omit it.
     return {
         resourceType: exactPermissionText(ref.resourceType, 'permissionResourceType'),
-        resourceId: Raw(alias => (isUuidIdentity(ref.resourceId) ? sqlUuidEqual : sqlTextEqual)(alias, ':permissionResourceId'),
+        resourceId: Raw(alias => sqlUuidEqual(alias, ':permissionResourceId'),
             {permissionResourceId: ref.resourceId}),
     };
 }
@@ -73,13 +80,12 @@ export function permissionResourceWhere(reference: PermissionResourceReference):
 /** Retain both physical collation matches and legitimate UUID-case candidates for source inspection. */
 function permissionResourceCandidate(reference: PermissionResourceReference, index: number, current: boolean): FindOptionsWhere<PermissionResourceReference> {
     const ref = normalizePermissionResource(reference);
-    if (!isUuidIdentity(ref.resourceId)) return ref;
     const parameter = `permissionSourceResource${index}`;
     // Ordinary comparison deliberately retains malformed collation aliases for
     // assertPermissionResourceScope; the second branch adds binary-text UUID cases.
     return {...ref, resourceId: Raw(alias => current
         ? `(${alias} = :${parameter} OR ${sqlUuidEqual(alias, `:${parameter}`)})`
-        : sqlIdentityCandidate(alias, `:${parameter}`, sqlUuidEqual(alias, `:${parameter}`)),
+        : sqlUuidCandidate(alias, `:${parameter}`),
         {[parameter]: ref.resourceId})};
 }
 
@@ -103,14 +109,11 @@ export async function assertPermissionResourceQueryScope<T extends ObjectLiteral
     for (const [index, reference] of references.entries()) {
         const ref = normalizePermissionResource(reference);
         const parameter = `${prefix}${index}`;
-        const compare = isUuidIdentity(ref.resourceId) ? sqlUuidEqual : sqlTextEqual;
         // The physical candidate must be inspected separately for each admitted
         // reference. Belonging exactly to A cannot excuse being a CI alias of B.
         mismatches.push({resourceType: ref.resourceType, resourceId: Raw(alias => {
-            const exact = compare(alias, `:${parameter}`);
-            const candidate = isUuidIdentity(ref.resourceId)
-                ? current ? `(${alias} = :${parameter} OR ${exact})` : sqlIdentityCandidate(alias, `:${parameter}`, exact)
-                : `${alias} = :${parameter}`;
+            const exact = sqlUuidEqual(alias, `:${parameter}`);
+            const candidate = current ? `(${alias} = :${parameter} OR ${exact})` : sqlUuidCandidate(alias, `:${parameter}`);
             return `(${candidate} AND NOT ${exact})`;
         }, {[parameter]: ref.resourceId})});
     }
@@ -147,10 +150,10 @@ export async function deletePermissionResourceState(manager: EntityManager, refe
 }
 
 /** Visit every stored resource scope in bounded keyset pages, without interpreting its validity or lifetime. */
-export async function visitPermissionResourceReferences(visit: PermissionResourceVisitor, batchSize = 200): Promise<void> {
-    if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 1000) throw new RangeError('Invalid permission cleanup batch size');
+export async function visitPermissionResourceReferences(visit: PermissionResourceVisitor, batchSize = settings.value.permissionCleanupBatchSize): Promise<void> {
+    if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > settings.value.permissionCleanupMaxBatchSize) throw new RangeError('Invalid permission cleanup batch size');
     for (const target of permissionResourceTargets) {
-        let previous: {resourceTypeBytes: string; resourceIdBytes: string} | undefined;
+        let previous: PermissionResourceCursor | undefined;
         while (true) {
             const query = AppDataSource.getRepository<PermissionCleanupReference>(target).createQueryBuilder('stored')
                 .select('stored.resourceType', 'resourceType').addSelect('stored.resourceId', 'resourceId')
@@ -164,7 +167,7 @@ export async function visitPermissionResourceReferences(visit: PermissionResourc
                 query.where('(HEX(stored.resourceType) > :resourceTypeBytes OR (HEX(stored.resourceType) = :resourceTypeBytes'
                     + ' AND HEX(stored.resourceId) > :resourceIdBytes))', previous);
             }
-            const references = await query.getRawMany<PermissionCleanupReference & {resourceTypeBytes: string; resourceIdBytes: string}>();
+            const references = await query.getRawMany<PermissionCleanupReference & PermissionResourceCursor>();
             if (!references.length) break;
 
             // The caller receives even unknown or malformed stored values. The
@@ -178,7 +181,7 @@ export async function visitPermissionResourceReferences(visit: PermissionResourc
 
 /** Bind one admitted root after the actual identity/source lock owners have run; clear it on every exit. */
 export async function withPermissionWriteResource<T>(manager: EntityManager, reference: PermissionResourceReference,
-    action: () => Promise<T>): Promise<T> {
+    action: DeferredDatabaseAction<T>): Promise<T> {
     assertProfileReferenceScope(manager, []);
     if (permissionWriteRoots.has(manager)) throw new Error('Nested permission write entry is not allowed');
     const ref = normalizePermissionResource(reference);
@@ -213,7 +216,7 @@ export function requirePermissionTransaction(manager: EntityManager): void {
 
 /** Reject missing predicates before TypeORM can ignore them; identity belongs to the application. */
 export function normalizePermissionResource(ref: PermissionResourceReference): PermissionResourceReference {
-    if (!ref || !isEntityType(ref.resourceType) || typeof ref.resourceId !== 'string' || !ref.resourceId.length) {
+    if (!ref || !isEntityType(ref.resourceType) || !isUuidIdentity(ref.resourceId)) {
         throw new TypeError('A complete application resource identity is required');
     }
     return {resourceType: ref.resourceType, resourceId: uuidKey(ref.resourceId)};
@@ -250,18 +253,27 @@ export async function requirePermissionResource(manager: EntityManager, referenc
 
 /** Load exact type/ID alternatives in bounded statements; an empty request never selects all rows. */
 export async function readPermissionResourceRows<T extends ObjectLiteral & PermissionResourceReference>(manager: EntityManager, entity: EntityTarget<T>,
-    references: readonly PermissionResourceReference[], selection?: (query: SelectQueryBuilder<T>) => void, current = false): Promise<T[]> {
+    references: readonly PermissionResourceReference[], selection?: PermissionRowSelection<T>, current = false,
+    maxCompiledBytes?: number): Promise<T[]> {
     if (current) requirePermissionTransaction(manager);
     const resources = [...new Map(references.map(normalizePermissionResource).map(ref => [`${ref.resourceType}:${ref.resourceId}`, ref])).values()];
     const result: T[] = [];
+    const batchSize = settings.value.permissionStorageBatchSize;
     // Preserve paired polymorphic identities rather than cross-matching separate IN lists.
-    for (let offset = 0; offset < resources.length; offset += 100) {
-        const batch = resources.slice(offset, offset + 100);
+    for (let offset = 0; offset < resources.length; offset += batchSize) {
+        const batch = resources.slice(offset, offset + batchSize);
         const query = manager.getRepository(entity).createQueryBuilder('stored').where(permissionResourceCandidates(batch, current));
         selection?.(query);
         if (current) query.setLock('pessimistic_read');
         await assertPermissionResourceQueryScope(query, batch, current);
-        const rows = await query.getMany();
+        if (entity === PermissionGroup && maxCompiledBytes === undefined) {
+            // An unqualified Group read is identity/metadata only. Policy consumers supply
+            // the feature's explicit extent and take the bounded path below.
+            query.select(query.expressionMap.mainAlias!.metadata.columns.filter(column => !column.propertyPath.startsWith('policyData.'))
+                .map(column => `${query.alias}.${column.propertyPath}`));
+        }
+        const rows = entity === PermissionGroup && maxCompiledBytes !== undefined
+            ? await readBoundedGroupRows(query, maxCompiledBytes) : await query.getMany();
         // MariaDB's case/accent-insensitive text equality may return an unknown stored type.
         // Reject it before exact JavaScript grouping can discard a source; retain UUID spelling as evidence.
         assertPermissionResourceScope(rows, batch);
@@ -270,14 +282,45 @@ export async function readPermissionResourceRows<T extends ObjectLiteral & Permi
     return result;
 }
 
+/** Hydrate normal Group metadata while explicitly attaching only bounded raw binary companions.
+ * CASE aliases alone do not opt columns into TypeORM hydration; native BLOB columns are never selected. */
+async function readBoundedGroupRows<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, maxCompiledBytes: number): Promise<T[]> {
+    assertPermissionCompiledByteExtent(maxCompiledBytes);
+    const alias = query.alias;
+    const metadata = query.expressionMap.mainAlias!.metadata;
+    query.select(metadata.columns.filter(column => !['policy_allow', 'policy_deny'].includes(column.databaseName))
+        .map(column => `${alias}.${column.propertyPath}`));
+    query.addSelect(`${alias}.id`, 'permissionPolicyId')
+        .addSelect(permissionPolicySqlBytes(alias, 'allow', 'permissionGroupMaxBytes'), 'permissionPolicyAllow')
+        .addSelect(permissionPolicySqlBytes(alias, 'deny', 'permissionGroupMaxBytes'), 'permissionPolicyDeny')
+        .setParameter('permissionGroupMaxBytes', maxCompiledBytes);
+    const {entities, raw} = await query.getRawAndEntities<PermissionBoundedGroupRow>();
+    const companions = new Map(raw.map(row => [row.permissionPolicyId, row]));
+    for (const entity of entities) {
+        // This helper is selected only for PermissionGroup's repository above. Raw physical IDs
+        // map its own rows exactly; scope/UUID ambiguity checks still run at the existing owner.
+        const group = entity as unknown as PermissionGroup;
+        const row = companions.get(group.id);
+        if (!row) throw new PermissionStorageScopeError();
+        // A bounded CASE may return NULL for invalid evidence even though physical columns are required.
+        // Refuse it before assigning projected values to the complete persisted-entity contract.
+        if (!Buffer.isBuffer(row.permissionPolicyAllow) || !Buffer.isBuffer(row.permissionPolicyDeny)) {
+            throw new PermissionCompiledStorageError();
+        }
+        group.policyData = Object.assign(group.policyData ?? new PermissionPolicyColumns(),
+            {allow: row.permissionPolicyAllow, deny: row.permissionPolicyDeny});
+    }
+    return entities;
+}
+
 /** Check tuple mechanics once. Applicability and management authority stay in the permission feature. */
 function requirePairs(pairs: readonly PermissionPair[]): void {
     const seen = new Set<string>();
     // Validate before any delete/insert so malformed input cannot partially replace a set.
     for (const pair of pairs) {
-        if (!pair || typeof pair.capability !== 'string' || !pair.capability.length
-            || !PERMISSION_RESPONSIBILITIES.includes(pair.responsibility)) throw new TypeError('Invalid permission pair');
-        const key = `${pair.capability}:${pair.responsibility}`;
+        if (!pair || !isPermissionIdentifier(pair.capability, 'capability')
+            || !isPermissionIdentifier(pair.responsibility, 'responsibility')) throw new TypeError('Invalid permission pair');
+        const key = permissionPairKey(pair.capability, pair.responsibility);
         if (seen.has(key)) throw new TypeError('Repeated permission pair');
         seen.add(key);
     }
@@ -295,40 +338,37 @@ function requireLinkMetadata(patch: PermissionLinkMetadataPatch): void {
 
 /** Decode only the stored JSON envelope; finite vocabulary and policy meaning belong to the feature. */
 export function permissionCanonicalDocument(value: unknown): CanonicalPolicyDocument {
-    let document = value;
-    if (typeof document === 'string') {
-        try { document = JSON.parse(document); } catch { throw new PermissionStorageScopeError(); }
-    }
-    if (!document || typeof document !== 'object' || Array.isArray(document)
-        || (document as CanonicalPolicyDocument).version !== 1 || !Array.isArray((document as CanonicalPolicyDocument).cells)) {
+    try {
+        return readStoredPermissionCanonical(value);
+    } catch {
+        // A malformed tuple/envelope is retained invalid evidence, never an empty policy.
         throw new PermissionStorageScopeError();
     }
-    return document as CanonicalPolicyDocument;
 }
 
-/** Extract the fixed physical frame without interpreting its catalogue layout or permission bits. */
-export function permissionCompiledFrame(data: PermissionPolicyColumns): CompiledPermissionFrame {
-    const allow = [data?.allow0, data?.allow1, data?.allow2, data?.allow3, data?.allow4, data?.allow5];
-    const deny = [data?.deny0, data?.deny1, data?.deny2, data?.deny3, data?.deny4, data?.deny5];
-    if (typeof data?.layout !== 'string' || !data.layout.length
-        || [...allow, ...deny].some(word => typeof word !== 'number' || !Number.isInteger(word) || word < 0 || word > 0xffff_ffff)) {
+/** Extract physical binary vectors without interpreting their catalogue applicability or authority. */
+export function permissionCompiledFrame(data: StoredCompiledPermissionFrame, maxCompiledBytes: number): CompiledPermissionFrame {
+    assertPermissionCompiledByteExtent(maxCompiledBytes);
+    if (typeof data?.layout !== 'string' || !data.layout.length) throw new PermissionCompiledStorageError();
+    if (!Buffer.isBuffer(data.allow) || !Buffer.isBuffer(data.deny)
+        || data.allow.length > maxCompiledBytes || data.deny.length > maxCompiledBytes) throw new PermissionCompiledStorageError();
+    try {
+        return {layout: data.layout, allow: decodePermissionWords(data.allow), deny: decodePermissionWords(data.deny)};
+    } catch {
+        // Null/text/broken transport cannot be coerced into an all-zero permission source.
         throw new PermissionCompiledStorageError();
     }
-    return {layout: data.layout, allow: allow as number[], deny: deny as number[]};
 }
 
-/** Map a feature-prepared record to the same embedded scalar columns on every real policy family. */
+/** Pack one feature-prepared record into the same compact canonical/binary columns on every policy family. */
 export function permissionPreparedColumns(record: PreparedPolicyRecord): PermissionPolicyColumns {
-    if (!record || !record.compiled || record.compiled.allow.length !== 6 || record.compiled.deny.length !== 6) {
-        throw new TypeError('A complete six-word prepared policy record is required');
+    if (!record || !record.compiled || typeof record.compiled.layout !== 'string'
+        || !record.compiled.layout.length || record.compiled.layout.length > 64) {
+        throw new TypeError('A physically representable prepared policy record is required');
     }
-    const data = Object.assign(new PermissionPolicyColumns(), {canonical: permissionCanonicalDocument(record.canonical),
-        layout: record.compiled.layout, allow0: record.compiled.allow[0], allow1: record.compiled.allow[1],
-        allow2: record.compiled.allow[2], allow3: record.compiled.allow[3], allow4: record.compiled.allow[4], allow5: record.compiled.allow[5],
-        deny0: record.compiled.deny[0], deny1: record.compiled.deny[1], deny2: record.compiled.deny[2],
-        deny3: record.compiled.deny[3], deny4: record.compiled.deny[4], deny5: record.compiled.deny[5]});
+    const data = Object.assign(new PermissionPolicyColumns(), {canonical: storePermissionCanonical(record.canonical),
+        layout: record.compiled.layout, allow: encodePermissionWords(record.compiled.allow), deny: encodePermissionWords(record.compiled.deny)});
     // Reject physically unrepresentable values before UPDATE; this is not catalogue validation or compilation.
-    permissionCompiledFrame(data);
     return data;
 }
 
@@ -347,7 +387,7 @@ export async function writePreparedPermissionPolicy(manager: EntityManager, pare
     const owner = await manager.getRepository<ObjectLiteral>(ownerEntity).createQueryBuilder('owner')
         .select('owner.id', 'id').addSelect(parent.kind === 'personal' ? 'owner.profile_id' : 'NULL', 'profileId')
         .where({...permissionResourceWhere(ref), id: Equal(parent.kind === 'group' ? uuidKey(parent.id) : parent.id)})
-        .setLock('pessimistic_write').getRawOne<{id: number | string; profileId: string | null}>();
+        .setLock('pessimistic_write').getRawOne<PermissionPolicyOwnerRow>();
     if (!owner || parent.kind === 'group' && uuidKey(String(owner.id)) !== uuidKey(parent.id)) {
         throw new Error('Permission parent does not belong to this admitted resource');
     }
@@ -362,6 +402,7 @@ async function requireGroup(manager: EntityManager, reference: PermissionResourc
     if (typeof groupId !== 'string' || !groupId.length) throw new TypeError('Group identity is required');
     const group = await manager.getRepository(PermissionGroup).findOne({
         where: {...permissionResourceWhere(ref), id: Equal(uuidKey(groupId))}, lock: {mode: 'pessimistic_write'},
+        select: {id: true, resourceType: true, resourceId: true, name: true},
     });
     if (!group || uuidKey(group.id) !== uuidKey(groupId)) throw new Error('Permission group does not belong to this resource');
     return group;
@@ -396,16 +437,28 @@ export async function replacePermissionGroupMembers(manager: EntityManager, ref:
     // A failed insertion/FK rolls this complete replacement back on the caller's transaction.
     for (const row of existing) if (!desired.has(uuidKey(row.profileId))) await repository.delete({groupId: group.id, profileId: row.profileId});
     const added = [...desired].filter(id => !previous.has(id)).sort();
-    for (let offset = 0; offset < added.length; offset += 100) {
-        await repository.insert(added.slice(offset, offset + 100).map(profileId => ({groupId: group.id, profileId: storedIds.get(profileId)!})));
+    const batchSize = settings.value.permissionStorageBatchSize;
+    for (let offset = 0; offset < added.length; offset += batchSize) {
+        await repository.insert(added.slice(offset, offset + batchSize).map(profileId => ({groupId: group.id, profileId: storedIds.get(profileId)!})));
     }
 }
 
 /** Return current raw canonical/compiled data after the existing Group/root lock and scope proof. */
-export async function readPermissionGroupPolicyForWrite(manager: EntityManager, ref: PermissionResourceReference, groupId: string): Promise<ExistingPolicyRecord> {
+export async function readPermissionGroupPolicyForWrite(manager: EntityManager, ref: PermissionResourceReference, groupId: string,
+    maxCompiledBytes: number): Promise<ExistingPolicyRecord> {
+    assertPermissionCompiledByteExtent(maxCompiledBytes);
     const group = await requireGroup(manager, ref, groupId);
-    return {parent: {kind: 'group', id: group.id}, canonical: permissionCanonicalDocument(group.policyData?.canonical),
-        compiled: permissionCompiledFrame(group.policyData)};
+    // The identity query already retains this exact Group lock. Fetch current canonical/bounded
+    // bytes under the same manager without hydrating or transferring an unsupported BLOB.
+    const query = manager.getRepository(PermissionGroup).createQueryBuilder('policyGroup')
+        .select('policyGroup.policy_json', 'canonical').addSelect('policyGroup.policy_layout', 'layout')
+        .addSelect(permissionPolicySqlBytes('policyGroup', 'allow', 'permissionGroupWriteMaxBytes'), 'allow')
+        .addSelect(permissionPolicySqlBytes('policyGroup', 'deny', 'permissionGroupWriteMaxBytes'), 'deny')
+        .where({id: Equal(group.id)}).setParameter('permissionGroupWriteMaxBytes', maxCompiledBytes).setLock('pessimistic_write');
+    const stored = await query.getRawOne<PermissionPolicyDataSourceRow>();
+    if (!stored) throw new PermissionStorageScopeError();
+    return {parent: {kind: 'group', id: group.id}, canonical: permissionCanonicalDocument(stored.canonical),
+        compiled: permissionCompiledFrame(stored, maxCompiledBytes)};
 }
 
 /** Group FKs remove its decisions/members only, leaving independent personal settings untouched. */
@@ -422,24 +475,24 @@ export async function replacePermissionAcceptedPairs(manager: EntityManager, ref
     const column = getRootEventColumn(manager, ref.resourceType);
     if (!column) throw new Error('Resource has no Event relationship');
     const root = await repository.createQueryBuilder('root').select(`root.${column}`, 'eventId')
-        .where('root.id = :id', {id: permissionResourcePhysicalId(manager, reference)}).setLock('pessimistic_write').getRawOne<{eventId: string | null}>();
+        .where('root.id = :id', {id: permissionResourcePhysicalId(manager, reference)}).setLock('pessimistic_write').getRawOne<PermissionEventReferenceRow>();
     if (!root?.eventId) throw new Error('Optional inheritance requires a current Event relationship');
     const accepted = manager.getRepository(PermissionAcceptance);
     const where = permissionResourceWhere(ref);
     const existing = await accepted.find({where, lock: {mode: 'pessimistic_write'}});
     // Mandatory connection inputs come from the relationship and never become optional rows.
-    const desired = new Set(pairs.map(pair => `${pair.capability}:${pair.responsibility}`));
-    const previous = new Set(existing.map(pair => `${pair.capability}:${pair.responsibility}`));
+    const desired = new Set(pairs.map(pair => permissionPairKey(pair.capability, pair.responsibility)));
+    const previous = new Set(existing.map(pair => permissionPairKey(pair.capability, pair.responsibility)));
     for (const pair of existing) {
-        if (!desired.has(`${pair.capability}:${pair.responsibility}`)) {
-            // Whole-set replacement may remove old pairs, but a PAD SPACE alias
-            // must not also remove a different exact pair retained by the submission.
-            await accepted.delete({...where, capability: exactPermissionText(pair.capability, 'acceptedCapability'),
-                responsibility: exactPermissionText(pair.responsibility, 'acceptedResponsibility')});
+        if (!desired.has(permissionPairKey(pair.capability, pair.responsibility))) {
+            // Remove only this exact tuple, including meaningful trailing spaces.
+            // Native equality uses the same binary transformer as inserts and reads.
+            await accepted.delete({...where, capability: pair.capability, responsibility: pair.responsibility});
         }
     }
-    const added = pairs.filter(pair => !previous.has(`${pair.capability}:${pair.responsibility}`));
-    for (let offset = 0; offset < added.length; offset += 100) await accepted.insert(added.slice(offset, offset + 100).map(pair => ({...ref, ...pair})));
+    const added = pairs.filter(pair => !previous.has(permissionPairKey(pair.capability, pair.responsibility)));
+    const batchSize = settings.value.permissionStorageBatchSize;
+    for (let offset = 0; offset < added.length; offset += batchSize) await accepted.insert(added.slice(offset, offset + batchSize).map(pair => ({...ref, ...pair})));
 }
 
 /** Persist a fixed operation definition independently of creator lifespan and accepted personal policies. */
@@ -454,8 +507,9 @@ export async function createPermissionLink(manager: EntityManager, input: Permis
     const link = repository.create({...ref, id: generateUniqueId(), token, issuerProfileId: uuidKey(input.issuerProfileId),
         remainingUses: input.remainingUses === undefined ? 1 : input.remainingUses, expiresAt: input.expiresAt ?? null, revoked: false});
     await repository.insert(link);
-    for (let offset = 0; offset < input.pairs.length; offset += 100) {
-        await manager.getRepository(PermissionLinkPair).insert(input.pairs.slice(offset, offset + 100).map(pair => ({linkId: link.id, ...pair})));
+    const batchSize = settings.value.permissionStorageBatchSize;
+    for (let offset = 0; offset < input.pairs.length; offset += batchSize) {
+        await manager.getRepository(PermissionLinkPair).insert(input.pairs.slice(offset, offset + batchSize).map(pair => ({linkId: link.id, ...pair})));
     }
     // Hydration normalizes MariaDB raw INSERT returning values before result preparation.
     return repository.findOneByOrFail({id: Equal(link.id)});
@@ -496,16 +550,17 @@ export async function decrementPermissionLink(manager: EntityManager, ref: Permi
 }
 
 /** Share the exact nonsecret projection between snapshots and current source-owned transactions. */
-function permissionLinkReader(reference: PermissionResourceReference, current: boolean): (manager: EntityManager) => Promise<PermissionStoredLink[]> {
+function permissionLinkReader(reference: PermissionResourceReference, current: boolean): PermissionLinkReader {
     const ref = normalizePermissionResource(reference);
     /** Explicit columns prevent later ORM additions from broadening this operation's projection. */
     async function read(manager: EntityManager): Promise<PermissionStoredLink[]> {
         const links = await manager.getRepository(PermissionLink).find({where: permissionResourceWhere(ref),
             select: {id: true, issuerProfileId: true, remainingUses: true, expiresAt: true, revoked: true}, lock: current ? {mode: 'pessimistic_read'} : undefined});
-        const pairsByLink = new Map<string, PermissionPair[]>();
+        const pairsByLink = new Map<string, PermissionStoredPair[]>();
+        const batchSize = settings.value.permissionStorageBatchSize;
         // Bound statements without issuing one dependent query per offer.
-        for (let offset = 0; offset < links.length; offset += 100) {
-            const pairs = await manager.getRepository(PermissionLinkPair).find({where: {linkId: In(links.slice(offset, offset + 100).map(link => link.id))},
+        for (let offset = 0; offset < links.length; offset += batchSize) {
+            const pairs = await manager.getRepository(PermissionLinkPair).find({where: {linkId: In(links.slice(offset, offset + batchSize).map(link => link.id))},
                 select: {linkId: true, capability: true, responsibility: true}, lock: current ? {mode: 'pessimistic_read'} : undefined});
             for (const pair of pairs) {
                 const selected = pairsByLink.get(uuidKey(pair.linkId)) ?? [];

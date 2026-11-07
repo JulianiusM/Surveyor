@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import type {FinanceSharesProps, FinanceSharesEmits, FinanceShare as Share} from '../../../types/FrontendFinanceReviewTypes';
 import {computed, ref, useId, watch} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useFrontend} from '../../app/context';
 import {financeMoney, financeSettlementMessages} from './presentation';
 import ActionButton from '../../components/ActionButton.vue';
@@ -9,13 +9,10 @@ import StatusNotice from '../../components/StatusNotice.vue';
 import FinanceLedgerFooter from './FinanceLedgerFooter.vue';
 import {useFinancePagination} from './pagination';
 
-type Share = components['schemas']['FinanceShare'];
 // Organizer payer rows and personal pool rows share saved signed balances,
 // display filters and paging. The server supplies status/caption/coverage facts.
-const props = defineProps<{shares: Share[]; admin?: boolean; disabled?: boolean; readOnly?: boolean;
-    settlement?: boolean; pendingShareId?: string | null; refreshVersion?: number; refreshing?: boolean;
-    pools?: Pick<components['schemas']['FinancePool'], 'id' | 'description'>[]}>();
-const emit = defineEmits<{inspect: [share: Share]; settle: [share: Share]; refresh: []}>();
+const props = defineProps<FinanceSharesProps>();
+const emit = defineEmits<FinanceSharesEmits>();
 const {messages, locale} = useFrontend();
 const id = useId();
 const search = ref('');

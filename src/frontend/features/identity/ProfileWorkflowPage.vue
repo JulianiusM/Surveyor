@@ -1,4 +1,11 @@
 <script setup lang="ts">
+import type {
+    ProfileWorkflowWorkflowKind as WorkflowKind,
+    ProfileWorkflowPresentation as Presentation
+} from '../../../types/IdentityPresentationTypes';
+import type {FrontendCommonPage} from '../../../types/FrontendTypes';
+import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import type {components} from '../../../types/api/v1';
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {RouterLink, useRoute, useRouter} from 'vue-router';
 import {useActionState, useFrontend} from '../../app/context';
@@ -7,9 +14,6 @@ import {useCommand} from '../../composables/command';
 import {completeIdentityEntry, useConfirmedNavigation, usePageEntry} from '../../composables/pageEntry';
 import {useReadRetry, useReadRetryAt} from '../../composables/feedback';
 import {usePageTitle} from '../../composables/pageTitle';
-import type {FrontendCommonPage, FrontendProfileWorkflow} from '../../../types/FrontendTypes';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {components, operations} from '../../../types/api/v1';
 import {frontendDocumentUrl} from '../../../common/lib/frontendIdentity';
 import {IdentityAdministrationApi} from './administrationApi';
 import ActionButton from '../../components/ActionButton.vue';
@@ -22,8 +26,6 @@ import RefreshButton from '../../components/RefreshButton.vue';
 import PageHeading from '../../components/PageHeading.vue';
 import CommonPage from '../common/CommonPage.vue';
 
-type WorkflowKind = operations['getProfileWorkflowEntry']['parameters']['query']['kind'];
-type Presentation = FrontendProfileWorkflow | components['schemas']['ProfileMigrationPreview'];
 const context = useFrontend();
 const {messages} = context;
 const route = useRoute();

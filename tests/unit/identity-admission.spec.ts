@@ -1,6 +1,7 @@
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import type {TestVoidCallback} from '../../src/types/TestTypes';
 import type {Request, Response} from 'express';
 import type {IdentityAdmission, IdentityAdmissionLimits} from '../../src/types/IdentityAdmissionTypes';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createIdentityAdmission} from '../../src/backend/middleware/identityAdmission';
 import settings from '../../src/backend/modules/settings';
 import {MemoryStore} from 'express-rate-limit';
@@ -102,7 +103,7 @@ describe('shared identity HTTP budgets', () => {
         vi.useFakeTimers();
         const owner = admission({authLoginFailureClientLimit: 1, authLoginWindowMinutes: 1});
         const read = MemoryStore.prototype.get;
-        let releaseRead!: () => void;
+        let releaseRead!: TestVoidCallback;
         const delayed = new Promise<void>(resolve => { releaseRead = resolve; });
         let held = false;
         // Exercise a counter read settling after expiry, rather than asserting

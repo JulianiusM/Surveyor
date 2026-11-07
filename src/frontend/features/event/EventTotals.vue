@@ -1,12 +1,12 @@
 <script setup lang="ts">
+import type {EventTotalsProps} from '../../../types/FrontendEventTypes';
 import {computed} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useFrontend} from '../../app/context';
 import {eventDietaryLabel} from './presentation';
 
 // Date totals and dietary totals share the badge layout. The controller
 // supplies all counts; this presentation owner only omits zero-count badges.
-const props = defineProps<{entries: components['schemas']['EventParticipants']['totals']; dates?: boolean}>();
+const props = defineProps<EventTotalsProps>();
 const {messages} = useFrontend();
 const entries = computed(() => props.entries.filter(entry => entry.count > 0));
 </script>

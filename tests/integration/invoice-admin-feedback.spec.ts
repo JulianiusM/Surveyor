@@ -1,8 +1,9 @@
-import * as invoiceOperations from '../../src/backend/modules/invoice/invoiceOperations';
+import type {TestVoidCallback} from '../../src/types/TestTypes';
 import type {Request} from 'express';
+import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import * as invoiceOperations from '../../src/backend/modules/invoice/invoiceOperations';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import * as eventPoolController from '../../src/backend/controller/eventPoolController';
-import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
@@ -39,7 +40,7 @@ describe('invoice administration feedback and committed decisions', () => {
     it.each(['accept', 'reject', 'close'] as const)('acknowledges a committed %s without waiting for SMTP delivery', async (action) => {
         const {event, poolId, invoiceId, session} = await context();
         if (action === 'close') await invoiceOperations.acceptSavedInvoice(poolId, invoiceId);
-        let releaseDelivery!: () => void;
+        let releaseDelivery!: TestVoidCallback;
         const delivery = new Promise<void>(resolve => { releaseDelivery = resolve; });
         sendEmail.mockReturnValueOnce(delivery);
         const operation = action === 'accept'

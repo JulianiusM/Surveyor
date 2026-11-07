@@ -1,0 +1,925 @@
+{
+  "purpose": "Historical meaning regression fixture, not the runtime catalogue. Additions need no fixture change; assigned positions cannot move or be reused.",
+  "pairs": [
+    {
+      "id": 0,
+      "capability": "resource.read",
+      "responsibility": "use"
+    },
+    {
+      "id": 1,
+      "capability": "resource.read",
+      "responsibility": "share"
+    },
+    {
+      "id": 2,
+      "capability": "resource.read",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 3,
+      "capability": "resource.read",
+      "responsibility": "pass"
+    },
+    {
+      "id": 4,
+      "capability": "description.read",
+      "responsibility": "use"
+    },
+    {
+      "id": 5,
+      "capability": "description.read",
+      "responsibility": "share"
+    },
+    {
+      "id": 6,
+      "capability": "description.read",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 7,
+      "capability": "description.read",
+      "responsibility": "pass"
+    },
+    {
+      "id": 8,
+      "capability": "participants.read",
+      "responsibility": "use"
+    },
+    {
+      "id": 9,
+      "capability": "participants.read",
+      "responsibility": "share"
+    },
+    {
+      "id": 10,
+      "capability": "participants.read",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 11,
+      "capability": "participants.read",
+      "responsibility": "pass"
+    },
+    {
+      "id": 12,
+      "capability": "self.contribute",
+      "responsibility": "use"
+    },
+    {
+      "id": 13,
+      "capability": "self.contribute",
+      "responsibility": "share"
+    },
+    {
+      "id": 14,
+      "capability": "self.contribute",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 15,
+      "capability": "self.contribute",
+      "responsibility": "pass"
+    },
+    {
+      "id": 16,
+      "capability": "items.add",
+      "responsibility": "use"
+    },
+    {
+      "id": 17,
+      "capability": "items.add",
+      "responsibility": "share"
+    },
+    {
+      "id": 18,
+      "capability": "items.add",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 19,
+      "capability": "items.add",
+      "responsibility": "pass"
+    },
+    {
+      "id": 20,
+      "capability": "items.title.edit",
+      "responsibility": "use"
+    },
+    {
+      "id": 21,
+      "capability": "items.title.edit",
+      "responsibility": "share"
+    },
+    {
+      "id": 22,
+      "capability": "items.title.edit",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 23,
+      "capability": "items.title.edit",
+      "responsibility": "pass"
+    },
+    {
+      "id": 24,
+      "capability": "items.description.edit",
+      "responsibility": "use"
+    },
+    {
+      "id": 25,
+      "capability": "items.description.edit",
+      "responsibility": "share"
+    },
+    {
+      "id": 26,
+      "capability": "items.description.edit",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 27,
+      "capability": "items.description.edit",
+      "responsibility": "pass"
+    },
+    {
+      "id": 28,
+      "capability": "items.remove",
+      "responsibility": "use"
+    },
+    {
+      "id": 29,
+      "capability": "items.remove",
+      "responsibility": "share"
+    },
+    {
+      "id": 30,
+      "capability": "items.remove",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 31,
+      "capability": "items.remove",
+      "responsibility": "pass"
+    },
+    {
+      "id": 32,
+      "capability": "items.own.manage",
+      "responsibility": "use"
+    },
+    {
+      "id": 33,
+      "capability": "items.own.manage",
+      "responsibility": "share"
+    },
+    {
+      "id": 34,
+      "capability": "items.own.manage",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 35,
+      "capability": "items.own.manage",
+      "responsibility": "pass"
+    },
+    {
+      "id": 36,
+      "capability": "assignments.others.manage",
+      "responsibility": "use"
+    },
+    {
+      "id": 37,
+      "capability": "assignments.others.manage",
+      "responsibility": "share"
+    },
+    {
+      "id": 38,
+      "capability": "assignments.others.manage",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 39,
+      "capability": "assignments.others.manage",
+      "responsibility": "pass"
+    },
+    {
+      "id": 40,
+      "capability": "resource.title.edit",
+      "responsibility": "use"
+    },
+    {
+      "id": 41,
+      "capability": "resource.title.edit",
+      "responsibility": "share"
+    },
+    {
+      "id": 42,
+      "capability": "resource.title.edit",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 43,
+      "capability": "resource.title.edit",
+      "responsibility": "pass"
+    },
+    {
+      "id": 44,
+      "capability": "resource.description.edit",
+      "responsibility": "use"
+    },
+    {
+      "id": 45,
+      "capability": "resource.description.edit",
+      "responsibility": "share"
+    },
+    {
+      "id": 46,
+      "capability": "resource.description.edit",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 47,
+      "capability": "resource.description.edit",
+      "responsibility": "pass"
+    },
+    {
+      "id": 48,
+      "capability": "resource.header.edit",
+      "responsibility": "use"
+    },
+    {
+      "id": 49,
+      "capability": "resource.header.edit",
+      "responsibility": "share"
+    },
+    {
+      "id": 50,
+      "capability": "resource.header.edit",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 51,
+      "capability": "resource.header.edit",
+      "responsibility": "pass"
+    },
+    {
+      "id": 52,
+      "capability": "resource.archive.manage",
+      "responsibility": "use"
+    },
+    {
+      "id": 53,
+      "capability": "resource.archive.manage",
+      "responsibility": "share"
+    },
+    {
+      "id": 54,
+      "capability": "resource.archive.manage",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 55,
+      "capability": "resource.archive.manage",
+      "responsibility": "pass"
+    },
+    {
+      "id": 56,
+      "capability": "resource.duplicate",
+      "responsibility": "use"
+    },
+    {
+      "id": 57,
+      "capability": "resource.duplicate",
+      "responsibility": "share"
+    },
+    {
+      "id": 58,
+      "capability": "resource.duplicate",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 59,
+      "capability": "resource.duplicate",
+      "responsibility": "pass"
+    },
+    {
+      "id": 60,
+      "capability": "resource.export",
+      "responsibility": "use"
+    },
+    {
+      "id": 61,
+      "capability": "resource.export",
+      "responsibility": "share"
+    },
+    {
+      "id": 62,
+      "capability": "resource.export",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 63,
+      "capability": "resource.export",
+      "responsibility": "pass"
+    },
+    {
+      "id": 64,
+      "capability": "connections.read",
+      "responsibility": "use"
+    },
+    {
+      "id": 65,
+      "capability": "connections.read",
+      "responsibility": "share"
+    },
+    {
+      "id": 66,
+      "capability": "connections.read",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 67,
+      "capability": "connections.read",
+      "responsibility": "pass"
+    },
+    {
+      "id": 68,
+      "capability": "connections.manage",
+      "responsibility": "use"
+    },
+    {
+      "id": 69,
+      "capability": "connections.manage",
+      "responsibility": "share"
+    },
+    {
+      "id": 70,
+      "capability": "connections.manage",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 71,
+      "capability": "connections.manage",
+      "responsibility": "pass"
+    },
+    {
+      "id": 72,
+      "capability": "packing.items.order",
+      "responsibility": "use"
+    },
+    {
+      "id": 73,
+      "capability": "packing.items.order",
+      "responsibility": "share"
+    },
+    {
+      "id": 74,
+      "capability": "packing.items.order",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 75,
+      "capability": "packing.items.order",
+      "responsibility": "pass"
+    },
+    {
+      "id": 76,
+      "capability": "packing.items.capacity",
+      "responsibility": "use"
+    },
+    {
+      "id": 77,
+      "capability": "packing.items.capacity",
+      "responsibility": "share"
+    },
+    {
+      "id": 78,
+      "capability": "packing.items.capacity",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 79,
+      "capability": "packing.items.capacity",
+      "responsibility": "pass"
+    },
+    {
+      "id": 80,
+      "capability": "packing.requiredByAll.edit",
+      "responsibility": "use"
+    },
+    {
+      "id": 81,
+      "capability": "packing.requiredByAll.edit",
+      "responsibility": "share"
+    },
+    {
+      "id": 82,
+      "capability": "packing.requiredByAll.edit",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 83,
+      "capability": "packing.requiredByAll.edit",
+      "responsibility": "pass"
+    },
+    {
+      "id": 84,
+      "capability": "drivers.items.order",
+      "responsibility": "use"
+    },
+    {
+      "id": 85,
+      "capability": "drivers.items.order",
+      "responsibility": "share"
+    },
+    {
+      "id": 86,
+      "capability": "drivers.items.order",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 87,
+      "capability": "drivers.items.order",
+      "responsibility": "pass"
+    },
+    {
+      "id": 88,
+      "capability": "drivers.items.capacity",
+      "responsibility": "use"
+    },
+    {
+      "id": 89,
+      "capability": "drivers.items.capacity",
+      "responsibility": "share"
+    },
+    {
+      "id": 90,
+      "capability": "drivers.items.capacity",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 91,
+      "capability": "drivers.items.capacity",
+      "responsibility": "pass"
+    },
+    {
+      "id": 92,
+      "capability": "drivers.assignments.ownOffers.manage",
+      "responsibility": "use"
+    },
+    {
+      "id": 93,
+      "capability": "drivers.assignments.ownOffers.manage",
+      "responsibility": "share"
+    },
+    {
+      "id": 94,
+      "capability": "drivers.assignments.ownOffers.manage",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 95,
+      "capability": "drivers.assignments.ownOffers.manage",
+      "responsibility": "pass"
+    },
+    {
+      "id": 96,
+      "capability": "activity.slots.order",
+      "responsibility": "use"
+    },
+    {
+      "id": 97,
+      "capability": "activity.slots.order",
+      "responsibility": "share"
+    },
+    {
+      "id": 98,
+      "capability": "activity.slots.order",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 99,
+      "capability": "activity.slots.order",
+      "responsibility": "pass"
+    },
+    {
+      "id": 100,
+      "capability": "activity.slots.capacity",
+      "responsibility": "use"
+    },
+    {
+      "id": 101,
+      "capability": "activity.slots.capacity",
+      "responsibility": "share"
+    },
+    {
+      "id": 102,
+      "capability": "activity.slots.capacity",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 103,
+      "capability": "activity.slots.capacity",
+      "responsibility": "pass"
+    },
+    {
+      "id": 104,
+      "capability": "activity.slots.times.edit",
+      "responsibility": "use"
+    },
+    {
+      "id": 105,
+      "capability": "activity.slots.times.edit",
+      "responsibility": "share"
+    },
+    {
+      "id": 106,
+      "capability": "activity.slots.times.edit",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 107,
+      "capability": "activity.slots.times.edit",
+      "responsibility": "pass"
+    },
+    {
+      "id": 108,
+      "capability": "activity.slots.roles.configure",
+      "responsibility": "use"
+    },
+    {
+      "id": 109,
+      "capability": "activity.slots.roles.configure",
+      "responsibility": "share"
+    },
+    {
+      "id": 110,
+      "capability": "activity.slots.roles.configure",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 111,
+      "capability": "activity.slots.roles.configure",
+      "responsibility": "pass"
+    },
+    {
+      "id": 112,
+      "capability": "activity.roles.create",
+      "responsibility": "use"
+    },
+    {
+      "id": 113,
+      "capability": "activity.roles.create",
+      "responsibility": "share"
+    },
+    {
+      "id": 114,
+      "capability": "activity.roles.create",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 115,
+      "capability": "activity.roles.create",
+      "responsibility": "pass"
+    },
+    {
+      "id": 116,
+      "capability": "activity.sharedText.manage",
+      "responsibility": "use"
+    },
+    {
+      "id": 117,
+      "capability": "activity.sharedText.manage",
+      "responsibility": "share"
+    },
+    {
+      "id": 118,
+      "capability": "activity.sharedText.manage",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 119,
+      "capability": "activity.sharedText.manage",
+      "responsibility": "pass"
+    },
+    {
+      "id": 120,
+      "capability": "activity.sharedText.edit",
+      "responsibility": "use"
+    },
+    {
+      "id": 121,
+      "capability": "activity.sharedText.edit",
+      "responsibility": "share"
+    },
+    {
+      "id": 122,
+      "capability": "activity.sharedText.edit",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 123,
+      "capability": "activity.sharedText.edit",
+      "responsibility": "pass"
+    },
+    {
+      "id": 124,
+      "capability": "activity.sharedText.read",
+      "responsibility": "use"
+    },
+    {
+      "id": 125,
+      "capability": "activity.sharedText.read",
+      "responsibility": "share"
+    },
+    {
+      "id": 126,
+      "capability": "activity.sharedText.read",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 127,
+      "capability": "activity.sharedText.read",
+      "responsibility": "pass"
+    },
+    {
+      "id": 128,
+      "capability": "activity.assignments.own.manage",
+      "responsibility": "use"
+    },
+    {
+      "id": 129,
+      "capability": "activity.assignments.own.manage",
+      "responsibility": "share"
+    },
+    {
+      "id": 130,
+      "capability": "activity.assignments.own.manage",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 131,
+      "capability": "activity.assignments.own.manage",
+      "responsibility": "pass"
+    },
+    {
+      "id": 132,
+      "capability": "activity.assignments.ownSlots.manage",
+      "responsibility": "use"
+    },
+    {
+      "id": 133,
+      "capability": "activity.assignments.ownSlots.manage",
+      "responsibility": "share"
+    },
+    {
+      "id": 134,
+      "capability": "activity.assignments.ownSlots.manage",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 135,
+      "capability": "activity.assignments.ownSlots.manage",
+      "responsibility": "pass"
+    },
+    {
+      "id": 136,
+      "capability": "activity.requirements.manage",
+      "responsibility": "use"
+    },
+    {
+      "id": 137,
+      "capability": "activity.requirements.manage",
+      "responsibility": "share"
+    },
+    {
+      "id": 138,
+      "capability": "activity.requirements.manage",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 139,
+      "capability": "activity.requirements.manage",
+      "responsibility": "pass"
+    },
+    {
+      "id": 140,
+      "capability": "activity.dates.edit",
+      "responsibility": "use"
+    },
+    {
+      "id": 141,
+      "capability": "activity.dates.edit",
+      "responsibility": "share"
+    },
+    {
+      "id": 142,
+      "capability": "activity.dates.edit",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 143,
+      "capability": "activity.dates.edit",
+      "responsibility": "pass"
+    },
+    {
+      "id": 144,
+      "capability": "event.attendance.read",
+      "responsibility": "use"
+    },
+    {
+      "id": 145,
+      "capability": "event.attendance.read",
+      "responsibility": "share"
+    },
+    {
+      "id": 146,
+      "capability": "event.attendance.read",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 147,
+      "capability": "event.attendance.read",
+      "responsibility": "pass"
+    },
+    {
+      "id": 148,
+      "capability": "event.contacts.read",
+      "responsibility": "use"
+    },
+    {
+      "id": 149,
+      "capability": "event.contacts.read",
+      "responsibility": "share"
+    },
+    {
+      "id": 150,
+      "capability": "event.contacts.read",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 151,
+      "capability": "event.contacts.read",
+      "responsibility": "pass"
+    },
+    {
+      "id": 152,
+      "capability": "event.dietary.read",
+      "responsibility": "use"
+    },
+    {
+      "id": 153,
+      "capability": "event.dietary.read",
+      "responsibility": "share"
+    },
+    {
+      "id": 154,
+      "capability": "event.dietary.read",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 155,
+      "capability": "event.dietary.read",
+      "responsibility": "pass"
+    },
+    {
+      "id": 156,
+      "capability": "event.location.edit",
+      "responsibility": "use"
+    },
+    {
+      "id": 157,
+      "capability": "event.location.edit",
+      "responsibility": "share"
+    },
+    {
+      "id": 158,
+      "capability": "event.location.edit",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 159,
+      "capability": "event.location.edit",
+      "responsibility": "pass"
+    },
+    {
+      "id": 160,
+      "capability": "event.dates.edit",
+      "responsibility": "use"
+    },
+    {
+      "id": 161,
+      "capability": "event.dates.edit",
+      "responsibility": "share"
+    },
+    {
+      "id": 162,
+      "capability": "event.dates.edit",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 163,
+      "capability": "event.dates.edit",
+      "responsibility": "pass"
+    },
+    {
+      "id": 164,
+      "capability": "event.capacity.edit",
+      "responsibility": "use"
+    },
+    {
+      "id": 165,
+      "capability": "event.capacity.edit",
+      "responsibility": "share"
+    },
+    {
+      "id": 166,
+      "capability": "event.capacity.edit",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 167,
+      "capability": "event.capacity.edit",
+      "responsibility": "pass"
+    },
+    {
+      "id": 168,
+      "capability": "event.registration.use",
+      "responsibility": "use"
+    },
+    {
+      "id": 169,
+      "capability": "event.registration.use",
+      "responsibility": "share"
+    },
+    {
+      "id": 170,
+      "capability": "event.registration.use",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 171,
+      "capability": "event.registration.use",
+      "responsibility": "pass"
+    },
+    {
+      "id": 172,
+      "capability": "event.registration.manage",
+      "responsibility": "use"
+    },
+    {
+      "id": 173,
+      "capability": "event.registration.manage",
+      "responsibility": "share"
+    },
+    {
+      "id": 174,
+      "capability": "event.registration.manage",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 175,
+      "capability": "event.registration.manage",
+      "responsibility": "pass"
+    },
+    {
+      "id": 176,
+      "capability": "event.admin.access",
+      "responsibility": "use"
+    },
+    {
+      "id": 177,
+      "capability": "event.admin.access",
+      "responsibility": "share"
+    },
+    {
+      "id": 178,
+      "capability": "event.admin.access",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 179,
+      "capability": "event.admin.access",
+      "responsibility": "pass"
+    },
+    {
+      "id": 180,
+      "capability": "event.attachments.read",
+      "responsibility": "use"
+    },
+    {
+      "id": 181,
+      "capability": "event.attachments.read",
+      "responsibility": "share"
+    },
+    {
+      "id": 182,
+      "capability": "event.attachments.read",
+      "responsibility": "appoint"
+    },
+    {
+      "id": 183,
+      "capability": "event.attachments.read",
+      "responsibility": "pass"
+    }
+  ]
+}

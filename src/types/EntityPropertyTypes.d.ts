@@ -5,11 +5,13 @@
  */
 
 import type {EntityType} from './UtilTypes';
+import type {ArchiveTarget, ArchivePresentation} from './ArchiveTypes';
 import type {EntityManager} from 'typeorm';
-import type {ArchivePresentation, ArchiveTarget} from './ArchiveTypes';
 import type {EntityBase} from './UserTypes';
-import type {PermView, SessionLike} from './PermissionTypes';
-import type {ListPersistenceType, ListRootRows, ListItemRows, ListAssignmentRows} from './ListPersistenceTypes';
+import type {SessionLike, PermView} from './PermissionTypes';
+import type {ListPersistenceType, ListItemRows, ListRootRows, ListAssignmentRows} from './ListPersistenceTypes';
+
+export type EntityPropertyFieldScope = 'page' | 'method';
 
 /** Explicit edit surface; omitted values are never made available to unauthorized forms. */
 export type EntityPropertyField = 'title' | 'description' | 'startDate' | 'endDate' | 'location'
@@ -43,6 +45,7 @@ export interface BasicEntityPropertyValues {
 }
 
 export type BasicEntityPropertyField = keyof BasicEntityPropertyValues;
+
 export type BasicEntityPropertyPatch = BasicEntityPropertyValues;
 
 /** Locked mutation evidence describes the resulting root, never a later mutable page read. */
@@ -72,6 +75,7 @@ export interface EntityCommandHost {
     begin(control: HTMLButtonElement): EntityCommand | null;
     reportError(control: Element, error: unknown): void;
 }
+
 /** Select the comparison resource separately from query/write references;
  * the shared token owner canonicalizes typed UUID components. */
 export interface EntityDefaultReviewOptions {

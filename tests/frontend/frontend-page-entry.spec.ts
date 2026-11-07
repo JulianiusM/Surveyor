@@ -1,15 +1,18 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/TestTypes';
+import type {TestFrontendPageEntryDecision, FrontendPageEntryFreshEntryVisitReadEntry} from '../../src/types/TestFrontendTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {Component} from 'vue';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {computed, defineComponent, ref} from 'vue';
-import type {Component} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {QueryObserver, VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import {packingKeys} from '../../src/frontend/app/queryKeys';
 import PackingEntry from '../../src/frontend/features/packing/PackingEntry.vue';
@@ -19,14 +22,14 @@ import {completePageEntry, navigatePageEntry, useConfirmedNavigation, usePageEnt
 
 const firstId = '11111111-1111-4111-8111-111111111111';
 const secondId = '22222222-2222-4222-8222-222222222222';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility},
     context: 'page-entry-context-1234567890', csrfToken: 'page-entry-csrf-1234567890', locale: 'en',
     activeProfile: null, profiles: [], loginUrl: '/users/login', logoutUrl: null,
     shell: {version: 'fixture', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true,
         oidcEnabled: false, oidcName: 'Provider'},
 };
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 const privateList: components['schemas']['PackingListView'] = {
     entityType: 'packing', id: firstId, title: 'Confidential list', description: 'Protected description',
     headerUrl: null, headerVersion: null, orderToken: '"order"', currentEventId: null, currentEventUrl: null,
@@ -37,7 +40,7 @@ const privateList: components['schemas']['PackingListView'] = {
 };
 
 function deferredResponse() {
-    let resolveResponse!: (response: Response) => void;
+    let resolveResponse!: TestValueConsumer<Response>;
     const response = new Promise<Response>(function captureResponse(resolve) { resolveResponse = resolve; });
     return {response, resolve: resolveResponse};
 }
@@ -57,7 +60,7 @@ afterEach(async () => {
 
 /** The production wrapper, generated response validators, query owner and real router remain
  * intact. Only HTTP delivery is replaced; fixtures carry server-owned entry decisions. */
-async function mounted(path: string, handler: (request: Request) => Promise<Response>, detailIsDestination = false,
+async function mounted(path: string, handler: TestValueCallback<Request, Promise<Response>>, detailIsDestination = false,
     initial: Omit<FrontendBootstrap, 'session'> = {}) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
     const context = createFrontendContext({...initial, session}, true, request);
@@ -92,7 +95,7 @@ async function mounted(path: string, handler: (request: Request) => Promise<Resp
 
 /** Keep the originating route while its small logical owner unmounts. The real
  * shell then presents the same application-owned confirmed receipt as fallback. */
-async function confirmedReadVisit(read: (request: Request) => Promise<Response>) {
+async function confirmedReadVisit(read: TestValueCallback<Request, Promise<Response>>) {
     const visit = await mounted(`/packing/${firstId}/guest`, async request =>
         new URL(request.url).pathname === '/api/v1/session' ? read(request)
             : json({entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'}}));
@@ -113,7 +116,7 @@ async function confirmedReadVisit(read: (request: Request) => Promise<Response>)
 
 /** Exercise the shared admission owner and real query promise independently of a
  * feature's command UI, including its own denial-generation transition. */
-async function freshEntryVisit(read: () => Promise<{entry: components['schemas']['PageEntryOutcome']}>) {
+async function freshEntryVisit(read: TestValueFactory<Promise<FrontendPageEntryFreshEntryVisitReadEntry>>) {
     const visit = await mounted('/', async request => {
         if (new URL(request.url).pathname === '/api/v1/locale') {
             const {locale} = await request.json();
@@ -121,7 +124,7 @@ async function freshEntryVisit(read: () => Promise<{entry: components['schemas']
         }
         return json(session);
     });
-    let admission!: ReturnType<typeof usePageEntry<{entry: components['schemas']['PageEntryOutcome']}>>;
+    let admission!: ReturnType<typeof usePageEntry<FrontendPageEntryFreshEntryVisitReadEntry>>;
     const EntryOwner = defineComponent({template: '<p>Shared admission visit</p>', setup() {
             admission = usePageEntry({key: computed(() => ['fresh-entry-fixture']), read});
             return {};
@@ -136,7 +139,7 @@ describe('server-owned page entry and canonical navigation', () => {
     it('certifies only fresh restored render admission and keeps a later typed denial retired', async () => {
         const denied: components['schemas']['PageEntryOutcome'] = {kind: 'denied', status: 403,
             messageKey: 'api:errors.FORBIDDEN'};
-        let value: {entry: components['schemas']['PageEntryOutcome']} = {entry: denied};
+        let value: FrontendPageEntryFreshEntryVisitReadEntry = {entry: denied};
         const read = vi.fn(async () => value);
         const {admission} = await freshEntryVisit(read);
         expect(admission.outcome.value).toEqual(denied);
@@ -155,8 +158,8 @@ describe('server-owned page entry and canonical navigation', () => {
 
     it.each(['locale', 'route'] as const)('rejects fresh authority delivered after its %s retires', async retirement => {
         let hold = false;
-        let resolveRead!: (value: {entry: components['schemas']['PageEntryOutcome']}) => void;
-        const held = new Promise<{entry: components['schemas']['PageEntryOutcome']}>(resolve => { resolveRead = resolve; });
+        let resolveRead!: TestValueConsumer<FrontendPageEntryFreshEntryVisitReadEntry>;
+        const held = new Promise<FrontendPageEntryFreshEntryVisitReadEntry>(resolve => { resolveRead = resolve; });
         const {admission, context, router} = await freshEntryVisit(async () => hold ? held : {entry: {kind: 'render'}});
         hold = true;
         const fresh = admission.readFreshAdmission();
@@ -291,7 +294,7 @@ describe('server-owned page entry and canonical navigation', () => {
         const {context, router} = await mounted(`/packing/${firstId}/guest`, async () => json({
             entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'},
         }));
-        let finishDelivery!: (component: Component) => void;
+        let finishDelivery!: TestValueConsumer<Component>;
         router.addRoute({path: '/packing/slow-destination', component: function loadDestination() {
                 return new Promise<Component>(resolve => { finishDelivery = resolve; });
             }});
@@ -626,7 +629,7 @@ describe('server-owned page entry and canonical navigation', () => {
                 return {};
             }});
         const Destination = defineComponent({template: '<p>Confirmed destination</p>'});
-        let finishDelivery!: (page: typeof Destination) => void;
+        let finishDelivery!: TestValueConsumer<typeof Destination>;
         const held = new Promise<typeof Destination>(resolve => { finishDelivery = resolve; });
 
         function deliverDestination() {
@@ -726,7 +729,7 @@ describe('server-owned page entry and canonical navigation', () => {
     });
 
     it('does not let a late retired-resource redirect replace the next page', async () => {
-        let finishRead!: (response: Response) => void;
+        let finishRead!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finishRead = resolve; });
         const {wrapper, router} = await mounted(`/packing/${firstId}`, async () => held);
         await router.push('/help');
@@ -737,7 +740,7 @@ describe('server-owned page entry and canonical navigation', () => {
     });
 
     it('retires the prior resource projection when the same wrapper receives another identifier', async () => {
-        let finishSecond!: (response: Response) => void;
+        let finishSecond!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finishSecond = resolve; });
         const {wrapper, router} = await mounted(`/packing/${firstId}/guest`, async request => {
             return request.url.includes(secondId) ? held
@@ -754,7 +757,7 @@ describe('server-owned page entry and canonical navigation', () => {
     });
 
     it('keeps the admitted guest draft and focus mounted during a slower same-resource locale admission read', async () => {
-        let finishLocale!: (response: Response) => void;
+        let finishLocale!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finishLocale = resolve; });
         const fixture = {entry: {kind: 'render'}, guest: {id: firstId, title: 'Shared guest title'}};
         const {wrapper, context} = await mounted(`/packing/${firstId}/guest`, async request => {
@@ -822,7 +825,7 @@ describe('server-owned page entry and canonical navigation', () => {
 
     it('keeps a dirty admitted guest subtree through a canceled server-read redirect and retires it on denial', async () => {
         const path = `/packing/${firstId}/guest`;
-        let decision: 'render' | 'redirect' | 'denied' = 'render';
+        let decision: TestFrontendPageEntryDecision = 'render';
         const guest = {id: firstId, title: 'Public guest title'};
         const {wrapper, context, router} = await mounted(path, async request => {
             if (!new URL(request.url).pathname.endsWith('/entry')) return json(guest);
@@ -1032,7 +1035,7 @@ describe('server-owned page entry and canonical navigation', () => {
             entry: {kind: 'render'}, guest: {id: firstId, title: 'Public guest title'},
         }));
         const destinationPage = defineComponent({template: '<p>Completed destination</p>'});
-        let finishPage!: (page: typeof destinationPage) => void;
+        let finishPage!: TestValueConsumer<typeof destinationPage>;
         const heldPage = new Promise<typeof destinationPage>(resolve => { finishPage = resolve; });
         router.addRoute({path: destination, component: readDelayedPage});
 

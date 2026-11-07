@@ -1,17 +1,19 @@
+import type {AdvancedActivityFixtureOptions, ActivitySwapFixtureSelection} from '../../src/types/TestDomainTypes';
+import type {TestNamedIdentifierRow} from '../../src/types/TestTypes';
+import type {FrontendActivityAdvancedE2EKeywordsOpenActivityRulesForE2EPlanPathDays} from '../../src/types/TestFrontendTypes';
+import type {components} from '../../src/types/api/v1';
 import {patchActivitySlotForE2E, createActivityRoleForE2E, createActivityForE2E,
     assignActivityForE2E, captureActivityPresentation, readActivityForE2E} from './frontendActivityE2EKeywords';
 import {commandHeadersForE2E, createProfileForE2E, selectProfileForE2E, updateEntityMetadataForE2E} from './e2eCoreKeywords';
 import {expect, type APIRequestContext, type Locator, type Page, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
-import type {components} from '../../src/types/api/v1';
 import {createFrontendEventFixture, frontendEventHeaders} from './frontendEventE2EKeywords';
 import {waitForFrontendHydration} from './frontendDynamicKeywords';
 
 /** Create persisted inputs through the established HTTP owners: registered
  * profiles, saved rules and a pending recommendation when requested. */
 export async function createAdvancedActivityForE2E(request: APIRequestContext,
-    options: {assigned?: boolean; secondAssigned?: boolean; recommendation?: boolean;
-        period?: Pick<components['schemas']['ActivityCreateInput'], 'startDate' | 'endDate'>} = {}) {
+    options: AdvancedActivityFixtureOptions = {}) {
     const event = await createFrontendEventFixture(request);
     const attendance = options.period ?? {startDate: '2030-06-01', endDate: '2030-06-04'};
     // Calendar scenarios reuse the existing Event operation before either real
@@ -86,7 +88,7 @@ export async function createActivitySwapPairsForE2E(request: APIRequestContext) 
     // Each slot needs two real occupants. Increasing the existing second slot
     // keeps capacity warnings separate from the review-pairing regression.
     await patchActivitySlotForE2E(request, plan.id, second!.id, {maxAssignees: 2});
-    const additional: Array<{id: string; name: string}> = [];
+    const additional: Array<TestNamedIdentifierRow> = [];
 
     try {
         for (const slot of [first!, second!]) {
@@ -115,7 +117,7 @@ export async function createActivitySwapPairsForE2E(request: APIRequestContext) 
 /** Stage one complete swap through the actual manual editor. Its two emitted
  * legs remain a client draft until the separate reviewed application command. */
 export async function stageActivitySwapForE2E(page: Page,
-    selection: {sourceSlotId: string; targetSlotId: string; profileId: string; counterpartId: string}, stageLabel = 'Stage as approved'): Promise<void> {
+    selection: ActivitySwapFixtureSelection, stageLabel = 'Stage as approved'): Promise<void> {
     await page.locator(`.slot[data-slot-id="${selection.targetSlotId}"] [data-add-recommendation]`).click();
     const dialog = page.locator('#addRecommendationModal');
     // Use the real participant/source controls so pairing is established by
@@ -130,7 +132,7 @@ export async function stageActivitySwapForE2E(page: Page,
 
 /** Open the real built route and wait for saved Rules inputs, rather than a
  * framework mount or a response that has not yet populated visible controls. */
-export async function openActivityRulesForE2E(page: Page, plan: {path: string; days: number}): Promise<void> {
+export async function openActivityRulesForE2E(page: Page, plan: FrontendActivityAdvancedE2EKeywordsOpenActivityRulesForE2EPlanPathDays): Promise<void> {
     await page.goto(`${plan.path}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     await page.getByRole('tab', {name: 'Rules & auto-assign', exact: true}).click();

@@ -14,16 +14,14 @@
  * limitations under the License.
  */
 
+import type {PermissionSubjectGetter} from '../../types/PermissionTypes';
 import {NextFunction, Request, Response} from 'express';
 import {ExpectedError} from '../modules/lib/errors';
 import {normalizeToArray} from '../modules/lib/util';
 import {can} from '../modules/permissionEngine';
 import {captureApiActor} from '../modules/api/session';
 import type {EntityGetter, Subject} from '../../types/PermissionTypes';
-
-type ErrorAdapter = {
-    forbidden: () => never;
-};
+import type {ErrorAdapter} from '../../types/PermissionTypes';
 
 const expectedErrors: ErrorAdapter = {
     forbidden: () => {
@@ -50,7 +48,7 @@ export async function isLoggedIn(req: Request, res: Response, next: NextFunction
 /** Resolve each retained output's subject through the shared permission engine.
  * Any permitted subject admits the document; a denial preserves its existing 403. */
 function requirePermInternal(
-    getSubjects: ((req: Request) => Promise<Subject> | Subject)[],
+    getSubjects: (PermissionSubjectGetter)[],
     requiredPerm: number,
     err: ErrorAdapter,
     requiredParentPerm?: number | number[],
@@ -74,7 +72,7 @@ function requirePermInternal(
 
 /** Keep each route's existing root loader as an entity subject for engine.can. */
 function transformEntityGetter(getEntity: EntityGetter[]) {
-    const getters: ((req: Request) => Promise<Subject> | Subject)[] = [];
+    const getters: (PermissionSubjectGetter)[] = [];
     // Resolve the matched request's loaded resource when admission runs; never
     // cache an entity or its authority across requests and actors.
     for (const getter of getEntity) {

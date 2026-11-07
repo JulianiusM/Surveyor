@@ -4,6 +4,7 @@ import type {PermissionCleanupAdmission, PermissionCleanupDeletion, PermissionCl
 import * as lifecycle from '../database/services/EntityLifecycleService';
 import * as storage from '../database/services/PermissionStorageService';
 import {createHourlyJob, isEntityType, isUuidIdentity, sameUuid, uuidKey} from '../lib/util';
+import settings from '../settings';
 
 let running: Promise<PermissionCleanupResult> | undefined;
 
@@ -77,7 +78,7 @@ export async function deleteRootWithPermissionState<Result = void>(reference: Ar
 }
 
 /** Preserve live/unknown resources and remove only metadata whose current root is permanently absent. */
-export async function cleanupOrphanPermissionState(batchSize = 200): Promise<PermissionCleanupResult> {
+export async function cleanupOrphanPermissionState(batchSize = settings.value.permissionCleanupBatchSize): Promise<PermissionCleanupResult> {
     let removed = 0;
     let preserved = 0;
     /** Interpret stored maintenance references without treating malformed or future kinds as deletion authority. */
@@ -135,4 +136,5 @@ function reportPermissionCleanupFailure(error: unknown): void {
     console.error('[permission-cleanup] Cleanup failed:', error);
 }
 
-export const startPermissionCleanupJob = createHourlyJob(runPermissionCleanup, reportPermissionCleanupFailure);
+export const startPermissionCleanupJob = createHourlyJob(runPermissionCleanup, reportPermissionCleanupFailure,
+    () => settings.value.maintenanceJobIntervalMs);

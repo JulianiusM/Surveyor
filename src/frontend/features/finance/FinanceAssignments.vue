@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import type {FinanceAdjustmentsProps, FinanceAdjustmentsEmits, FinanceAssignmentsDraftIdName} from '../../../types/FrontendFinanceReviewTypes';
 import {computed, nextTick, reactive, ref, useId, watch} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand} from '../../composables/command';
 import {useFinanceApi} from './api';
@@ -14,15 +14,8 @@ import FormField from '../../components/FormField.vue';
 
 // Membership, factors and exemptions form one independent saved-input boundary.
 // Current totals/shares come from the server and are never rebuilt from this draft.
-const props = defineProps<{
-    eventId: string;
-    pool: components['schemas']['FinancePool'];
-    participants: NonNullable<components['schemas']['FinanceView']['participants']>;
-    open: boolean;
-    active: boolean;
-    refresh: () => Promise<void>;
-}>();
-const emit = defineEmits<{close: []}>();
+const props = defineProps<FinanceAdjustmentsProps>();
+const emit = defineEmits<FinanceAdjustmentsEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useFinanceApi(context);
@@ -30,7 +23,7 @@ const id = useId();
 const search = ref('');
 const dirty = ref(false);
 const draft = reactive({assignAll: false, isDefault: false, subtractPersonalInvoices: true,
-    rows: [] as Array<{id: string; name: string; email: string | null; selected: boolean; factor: string; exempt: boolean}>});
+    rows: [] as Array<FinanceAssignmentsDraftIdName>});
 // This form's saved input baseline survives a confirmed write whose following
 // Query read fails. It contains only form fields, never a second finance projection.
 const baseline = ref('');

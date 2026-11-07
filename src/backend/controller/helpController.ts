@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type {HelpTokenVisitor} from '../../types/HelpTypes';
 import {marked} from 'marked';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,7 +22,8 @@ import {ExpectedError} from '../modules/lib/errors';
 import {createTranslator, helpSourceDirectory, resolveLocale, resolveSupportedLocale} from '../../common/localization/translator';
 import {localizedHelpUrl} from '../../common/lib/helpNavigation';
 import {classifyHelpUri, hasSafeHelpScheme, isHelpRasterExtension} from '../../common/lib/helpPolicy';
-import type {HelpAssetSource, HelpDocumentSummary, HelpNavigationGroup, HelpTocEntry, HelpSearchResult, HelpPageData} from '../../types/HelpTypes';
+import type {HelpAssetSource, HelpDocumentSummary, HelpNavigationGroup, HelpSearchResult, HelpPageData} from '../../types/HelpTypes';
+import type {ParsedHelpDocument, HelpFileSource, HeadingInfo, HelpDocumentPath, HelpDocumentNavigation, HelpSearchScore} from '../../types/HelpTypes';
 
 const DOCUMENTATION_METADATA_RE = /<!--\s*documentation-metadata\s*\r?\n[\s\S]*?-->\s*/iu;
 const HELP_DOC_SLUG_RE = /^[a-z0-9_-]+$/iu;
@@ -35,26 +37,8 @@ const HELP_NAVIGATION = [
     {title: 'help.advanced', paths: ['permissions']},
 ] as const;
 
-interface ParsedHelpDocument {
-    content: string;
-    title: string;
-    toc: HelpTocEntry[];
-    headings: HelpTocEntry[];
-    fallbackToEnglish: boolean;
-}
-
-/** Implementation-only source selection. Requests never provide a filesystem directory. */
-interface HelpFileSource {
-    filePath: string;
-    locale: string;
-}
-
 /** Only absent valid localized figures permit complete-article English selection. */
 class MissingLocalizedHelpAssetsError extends Error {}
-
-interface HeadingInfo extends HelpTocEntry {
-    renderedIndex: number;
-}
 
 /**
  * Fixed, release-controlled source for in-app help. This directory is trusted
@@ -159,7 +143,7 @@ function assertSafeHelpUri(href: string, sourceName: string): void {
 }
 
 /** Separate the earliest query/fragment suffix while retaining its original spelling. */
-function splitUriSuffix(href: string): { base: string; suffix: string } {
+function splitUriSuffix(href: string): HelpDocumentPath {
     // Filesystem lookup receives only the base; route rewriting keeps the whole suffix.
     const queryIndex = href.indexOf('?');
     const fragmentIndex = href.indexOf('#');
@@ -226,7 +210,7 @@ function managedHelpDocName(href: string, locale = 'en'): string | null {
 }
 
 /** Visit each object/token once across Marked's nested token representation. */
-function visitTokenTree(value: unknown, visitor: (token: Record<string, any>) => void, seen = new WeakSet<object>()): void {
+function visitTokenTree(value: unknown, visitor: HelpTokenVisitor, seen = new WeakSet<object>()): void {
     // Ignore primitive leaves and already-seen objects before descending into children.
     if (!value || typeof value !== 'object') {
         return;
@@ -618,10 +602,7 @@ function getDocsCatalog(locale: string): HelpDocumentSummary[] {
 /** Arrange the selected article catalog into the established navigation groups.
  * Localize group labels through the shared translator and include
  * ungrouped topics once in the final alphabetized group. */
-function buildNavigation(catalog: HelpDocumentSummary[], locale = 'en'): {
-    docsList: HelpDocumentSummary[];
-    docsGroups: HelpNavigationGroup[]
-} {
+function buildNavigation(catalog: HelpDocumentSummary[], locale = 'en'): HelpDocumentNavigation {
     // Known groups retain their authored order, but unavailable topics contribute
     // no placeholder link. Track included paths separately from displayed titles.
     const byPath = new Map(catalog.map(doc => [doc.path, doc]));
@@ -703,7 +684,7 @@ export function searchHelpDocuments(rawQuery: string, requestedLocale?: string):
     if (!query) {
         return [];
     }
-    const results: Array<HelpSearchResult & { score: number }> = [];
+    const results: Array<HelpSearchResult & HelpSearchScore> = [];
 
     // A catalog already contains each logical topic once. Search its selected
     // article/figure bundle, not an additional independent English result corpus.

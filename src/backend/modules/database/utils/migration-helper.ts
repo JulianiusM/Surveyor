@@ -14,13 +14,88 @@
  * limitations under the License.
  */
 
+import {TableForeignKey} from 'typeorm';
 import type {QueryRunner, Table, TableColumn} from 'typeorm';
-import type {MigrationColumnStorage, MigrationReference, MigrationReferencePlan} from '../../../../types/MigrationTypes';
+import type {
+    IdColumnMetadata, MigrationCheckMetadata, MigrationCheckRow, MigrationColumnStorage, MigrationEngineRow,
+    MigrationObjectRow, MigrationPrimaryColumnRow, MigrationReference, MigrationReferencePlan,
+} from '../../../../types/MigrationTypes';
 
 /** Quote only migration-authored identifiers, never arbitrary SQL fragments. */
 function migrationIdentifier(value: string): string {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/u.test(value)) throw new Error('Unsupported migration identifier');
     return `\`${value}\``;
+}
+
+/** Copy a parent's physical representation without its identity, generation or default ownership. */
+export function migrationReferenceColumn(parent: TableColumn, name: string, nullable = false): TableColumn {
+    // Keep the caller's relation lifetime independent of the parent's generated identity.
+    const column = parent.clone();
+    column.name = name;
+    column.isPrimary = false;
+    column.isUnique = false;
+    column.isGenerated = false;
+    column.generationStrategy = undefined;
+    column.isNullable = nullable;
+    column.default = undefined;
+    return column;
+}
+
+/** Read the physical UUID encoding without applying today's entity or driver defaults. */
+export async function getMigrationColumnEncoding(queryRunner: QueryRunner, table: string,
+    column: string): Promise<IdColumnMetadata | null> {
+    const rows: IdColumnMetadata[] = await queryRunner.query(`SELECT COLUMN_TYPE AS columnType,
+        CHARACTER_SET_NAME AS characterSet, COLLATION_NAME AS collation
+        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`, [table, column]);
+    return rows[0] ?? null;
+}
+
+/** Render the historical UUID storage accepted by existing Activity FK migrations.
+ * Keep raw physical spelling and their existing text/binary/native admission scope. */
+export function migrationUuidStorageDefinition(column: IdColumnMetadata, identity: string): string {
+    const text = /^(?:var)?char\([1-9][0-9]*\)$/iu.test(column.columnType);
+    const binary = /^(?:var)?binary\([1-9][0-9]*\)$/iu.test(column.columnType);
+    if (!text && !binary && !/^uuid$/iu.test(column.columnType)) {
+        throw new Error(`Unexpected column type in ${identity.toLowerCase()} ID metadata`);
+    }
+    if (!text) return column.columnType;
+    // Character identifiers cannot be bound as values; validate before rendering DDL.
+    if (!column.characterSet || !column.collation) throw new Error(`${identity} text ID character metadata is missing`);
+    for (const [label, value] of [['character set', column.characterSet], ['collation', column.collation]]) {
+        if (!/^[A-Za-z0-9_]+$/u.test(value!)) throw new Error(`Unexpected ${label} in ${identity.toLowerCase()} ID metadata`);
+    }
+    return `${column.columnType} CHARACTER SET ${column.characterSet} COLLATE ${column.collation}`;
+}
+
+/** Render shared column attributes while retaining distinct historical and new-schema contracts. */
+function migrationColumnAttributes(column: TableColumn, physical: boolean, emitNullability: boolean): string {
+    let definition = '';
+    // Physical copies retain quoted metadata, comments and generated expressions.
+    // Authored schema columns omit those historical-only additions and JSON character attributes.
+    const character = physical || column.type !== 'json';
+    const quote = physical ? '"' : '';
+    if (character && column.charset) definition += ` CHARACTER SET ${quote}${column.charset}${quote}`;
+    if (character && column.collation) definition += ` COLLATE ${quote}${column.collation}${quote}`;
+    if (physical && column.asExpression) definition += ` AS (${column.asExpression}) ${column.generatedType ?? 'VIRTUAL'}`;
+    if (emitNullability) definition += column.isNullable ? ' NULL' : ' NOT NULL';
+    if (column.isGenerated && column.generationStrategy === 'increment') definition += ' AUTO_INCREMENT';
+    if (physical && column.comment) {
+        const comment = column.comment.replaceAll('\\', '\\\\').replaceAll("'", "''").replaceAll('\u0000', '');
+        definition += ` COMMENT '${comment}'`;
+    }
+    if (column.default !== undefined && column.default !== null) definition += ` DEFAULT ${column.default}`;
+    if (column.onUpdate) definition += ` ON UPDATE ${column.onUpdate}`;
+    return definition;
+}
+
+/** Render a frozen, migration-authored new column without reading a live entity or source column. */
+export function migrationSchemaColumnDefinition(column: TableColumn): string {
+    let type = column.type === 'json' ? 'JSON' : column.type;
+    if (column.enum) type += `(${column.enum.map(value => `'${value}'`).join(', ')})`;
+    else if (column.length) type += `(${column.length})`;
+    else if (column.precision !== undefined && column.precision !== null) type += `(${column.precision})`;
+    if (column.unsigned) type += ' UNSIGNED';
+    return `${migrationIdentifier(column.name)} ${type}${migrationColumnAttributes(column, false, true)}`;
 }
 
 /** Quote configured metadata identifiers separately, preserving literal punctuation. */
@@ -45,27 +120,11 @@ export async function migrationColumnDefinition(queryRunner: QueryRunner, table:
     if (rows.length !== 1 || typeof rows[0].columnType !== 'string') {
         throw new Error(`Missing migration column metadata for ${table}.${sourceColumn}`);
     }
-    let definition = `${migrationIdentifier(column.name)} ${rows[0].columnType}`;
-    // Character metadata and generated expressions come from the inspected
-    // historical column, not assumptions about today's UUID entity mapping.
-    if (column.charset) definition += ` CHARACTER SET "${column.charset}"`;
-    if (column.collation) definition += ` COLLATE "${column.collation}"`;
-    if (column.asExpression) definition += ` AS (${column.asExpression}) ${column.generatedType ?? 'VIRTUAL'}`;
-
     // MariaDB excludes NULL/NOT NULL on generated columns. Ordinary reference
     // clones and nullable registration changes retain their selected nullability.
-    if (!(queryRunner.dataSource.options.type === 'mariadb' && column.asExpression
-        && ['VIRTUAL', 'STORED'].includes(column.generatedType ?? 'VIRTUAL'))) {
-        definition += column.isNullable ? ' NULL' : ' NOT NULL';
-    }
-    if (column.isGenerated && column.generationStrategy === 'increment') definition += ' AUTO_INCREMENT';
-    if (column.comment) {
-        const comment = column.comment.replaceAll('\\', '\\\\').replaceAll("'", "''").replaceAll('\u0000', '');
-        definition += ` COMMENT '${comment}'`;
-    }
-    if (column.default !== undefined && column.default !== null) definition += ` DEFAULT ${column.default}`;
-    if (column.onUpdate) definition += ` ON UPDATE ${column.onUpdate}`;
-    return definition;
+    const emitNullability = !(queryRunner.dataSource.options.type === 'mariadb' && column.asExpression
+        && ['VIRTUAL', 'STORED'].includes(column.generatedType ?? 'VIRTUAL'));
+    return `${migrationIdentifier(column.name)} ${rows[0].columnType}${migrationColumnAttributes(column, true, emitNullability)}`;
 }
 
 /** Retain native ADD/CREATE generated-expression bookkeeping after its DDL.
@@ -144,7 +203,7 @@ export async function getMigrationColumnStorage(queryRunner: QueryRunner, table:
             || !/^[A-Za-z0-9_]+$/u.test(row.characterSet) || !/^[A-Za-z0-9_]+$/u.test(row.collation)) {
             throw new Error(`Missing or unsupported character storage for ${table}.${column}`);
         }
-        definition += ` CHARACTER SET ${row.characterSet} COLLATE ${row.collation}`;
+        definition = migrationUuidStorageDefinition({columnType, characterSet: row.characterSet, collation: row.collation}, `${table}.${column}`);
     } else if (row.characterSet !== null || row.collation !== null) {
         throw new Error(`Unexpected character attributes for ${table}.${column}`);
     }
@@ -154,14 +213,105 @@ export async function getMigrationColumnStorage(queryRunner: QueryRunner, table:
 }
 
 /** Compare the physical attributes required by an actual foreign key. */
-export function sameMigrationColumnStorage(left: MigrationColumnStorage, right: MigrationColumnStorage): boolean {
+export function sameMigrationColumnStorage(left: IdColumnMetadata, right: IdColumnMetadata, caseInsensitive = false): boolean {
+    if (caseInsensitive) {
+        // Historical Activity alignment compares metadata spelling without case;
+        // stricter reference admission compares its already-normalized values exactly.
+        return left.columnType.toLowerCase() === right.columnType.toLowerCase()
+            && (left.characterSet ?? '').toLowerCase() === (right.characterSet ?? '').toLowerCase()
+            && (left.collation ?? '').toLowerCase() === (right.collation ?? '').toLowerCase();
+    }
     return left.columnType === right.columnType && left.characterSet === right.characterSet && left.collation === right.collation;
+}
+
+/** Resolve omitted driver-default lengths without changing the frozen column definition. */
+export function migrationColumnLength(queryRunner: QueryRunner, column: TableColumn): string {
+    return column.length || queryRunner.dataSource.driver.dataTypeDefaults[column.type]?.length?.toString() || '';
+}
+
+/** Normalize metadata's quoted integer defaults; leave SQL expressions untouched. */
+export function migrationColumnDefault(column: TableColumn): unknown {
+    const value: unknown = column.default;
+    if (value === null || value === 'NULL') return undefined;
+    return typeof value === 'string' && /^'-?(?:0|[1-9][0-9]*)'$/.test(value) ? value.slice(1, -1) : value;
+}
+
+/** Read only the selected schema's actual engines; callers own their acceptance policy. */
+export async function getMigrationTableEngines(queryRunner: QueryRunner, tables: readonly string[]): Promise<MigrationEngineRow[]> {
+    return queryRunner.query(`SELECT TABLE_NAME AS tableName, ENGINE AS engine FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${tables.map(() => '?').join(',')})`, [...tables]);
+}
+
+/** ORM metadata omits prefix lengths; inspect the actual named physical index components. */
+export async function migrationIndexesHavePrefixes(queryRunner: QueryRunner, table: string,
+    indexes: readonly string[]): Promise<boolean> {
+    const rows = await queryRunner.query(`SELECT INDEX_NAME FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = BINARY ?
+            AND INDEX_NAME IN (${indexes.map(() => '?').join(',')}) AND SUB_PART IS NOT NULL LIMIT 1`, [table, ...indexes]);
+    return rows.length > 0;
+}
+
+/** Read primary-key order from index ordinals, independent of Table.columns ordering. */
+export async function getMigrationPrimaryColumns(queryRunner: QueryRunner, table: string): Promise<string[]> {
+    const rows: MigrationPrimaryColumnRow[] = await queryRunner.query(`SELECT COLUMN_NAME AS columnName
+        FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = BINARY ?
+            AND INDEX_NAME = 'PRIMARY' ORDER BY SEQ_IN_INDEX`, [table]);
+    return rows.map(row => row.columnName);
+}
+
+/** A foreign key installed with checks disabled cannot prove current reference integrity. */
+export async function migrationReferenceHasOrphans(queryRunner: QueryRunner, table: string,
+    column: string, parent: string, parentColumn: string, parentExists = true): Promise<boolean> {
+    // A missing parent table cannot be joined; every retained non-NULL child is then unresolved.
+    const rows = parentExists
+        ? await queryRunner.query(`SELECT 1 FROM ${migrationIdentifier(table)} child LEFT JOIN ${migrationIdentifier(parent)} parent
+            ON parent.${migrationIdentifier(parentColumn)} = child.${migrationIdentifier(column)}
+            WHERE child.${migrationIdentifier(column)} IS NOT NULL AND parent.${migrationIdentifier(parentColumn)} IS NULL LIMIT 1`)
+        : await queryRunner.query(`SELECT 1 FROM ${migrationIdentifier(table)} WHERE ${migrationIdentifier(column)} IS NOT NULL LIMIT 1`);
+    return rows.length > 0;
+}
+
+/** Resolve actual CHECK ownership before reading optional clause metadata.
+ * No checks means no dependency on CHECK_CONSTRAINTS; missing clauses never mean absence. */
+export async function getMigrationChecks(queryRunner: QueryRunner, tables: readonly string[], context = 'migration'): Promise<MigrationCheckRow[]> {
+    const placeholders = tables.map(() => '?').join(',');
+    const owners: Omit<MigrationCheckRow, 'clause'>[] = await queryRunner.query(`SELECT TABLE_NAME AS tableName,
+        CONSTRAINT_NAME AS constraintName FROM information_schema.TABLE_CONSTRAINTS
+        WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_TYPE = 'CHECK' AND TABLE_NAME IN (${placeholders})`, [...tables]);
+    if (!owners.length) return [];
+    const rows: MigrationCheckMetadata[] = await queryRunner.query(`SELECT metadataCheck.*, constraintOwner.TABLE_NAME AS ownerTable
+        FROM information_schema.TABLE_CONSTRAINTS constraintOwner INNER JOIN information_schema.CHECK_CONSTRAINTS metadataCheck
+            ON metadataCheck.CONSTRAINT_SCHEMA = constraintOwner.CONSTRAINT_SCHEMA
+                AND metadataCheck.CONSTRAINT_NAME = constraintOwner.CONSTRAINT_NAME
+        WHERE constraintOwner.CONSTRAINT_SCHEMA = DATABASE() AND constraintOwner.CONSTRAINT_TYPE = 'CHECK'
+            AND constraintOwner.TABLE_NAME IN (${placeholders})`, [...tables]);
+    // Some engines allow repeated check names. Never borrow another table's clause.
+    const checks = rows.filter(row => row.TABLE_NAME === undefined || row.TABLE_NAME === row.ownerTable)
+        .map(row => ({tableName: row.ownerTable, constraintName: row.CONSTRAINT_NAME, clause: row.CHECK_CLAUSE}));
+    for (const owner of owners) {
+        const definitions = checks.filter(check => check.tableName === owner.tableName && check.constraintName === owner.constraintName);
+        if (definitions.length !== 1 || typeof definitions[0]!.clause !== 'string' || !definitions[0]!.clause.trim()) {
+            throw new Error(`Incomplete ${context} CHECK definition on ${owner.tableName}.${owner.constraintName}`);
+        }
+    }
+    return checks;
 }
 
 /** MariaDB treats NO ACTION as immediate RESTRICT; preserve either spelling. */
 function referenceAction(action: string | undefined): string {
     const value = (action ?? 'RESTRICT').toUpperCase();
     return value === 'NO ACTION' ? 'RESTRICT' : value;
+}
+
+/** Compare full FK mappings independently of constraint names; schema qualification is caller-scoped. */
+export function sameMigrationForeignKey(actual: TableForeignKey, expected: TableForeignKey, database?: string): boolean {
+    const targets = database ? [expected.referencedTableName, `${database}.${expected.referencedTableName}`] : [expected.referencedTableName];
+    return actual.columnNames.join() === expected.columnNames.join()
+        && targets.includes(actual.referencedTableName)
+        && (!database || !actual.referencedDatabase || actual.referencedDatabase === database)
+        && actual.referencedColumnNames.join() === expected.referencedColumnNames.join()
+        && referenceAction(actual.onDelete) === referenceAction(expected.onDelete)
+        && referenceAction(actual.onUpdate) === referenceAction(expected.onUpdate);
 }
 
 /** Validate complete FK mappings and name collisions before changing any table. */
@@ -171,12 +321,10 @@ function inspectReferenceConstraints(table: Table, reference: MigrationReference
     for (const key of table.foreignKeys) {
         const usesColumn = key.columnNames.includes(reference.column);
         if (!usesColumn && key.name !== expected?.name) continue;
-        const sameTarget = key.columnNames.length === 1 && key.columnNames[0] === reference.column
-            && key.referencedColumnNames.length === 1 && key.referencedColumnNames[0] === reference.referencedColumn
-            && [reference.referencedTable, `${database}.${reference.referencedTable}`].includes(key.referencedTableName)
-            && (!key.referencedDatabase || key.referencedDatabase === database);
-        if (!sameTarget || expected && (referenceAction(key.onDelete) !== referenceAction(expected.onDelete)
-            || referenceAction(key.onUpdate) !== referenceAction(expected.onUpdate))) {
+        const target = new TableForeignKey({columnNames: [reference.column], referencedTableName: reference.referencedTable,
+            referencedColumnNames: [reference.referencedColumn], onDelete: expected?.onDelete ?? key.onDelete,
+            onUpdate: expected?.onUpdate ?? key.onUpdate});
+        if (!sameMigrationForeignKey(key, target, database)) {
             throw new Error(`Incompatible existing reference for ${reference.table}.${reference.column}`);
         }
         present = true;
@@ -193,7 +341,7 @@ export async function assertMigrationForeignKeyNameAvailable(queryRunner: QueryR
     migrationIdentifier(name);
     const constraints = await queryRunner.query(`SELECT TABLE_NAME AS tableName, CONSTRAINT_TYPE AS kind
         FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = ?`,
-        [name]) as Array<{tableName: string; kind: string}>;
+        [name]) as Array<MigrationObjectRow>;
     if (constraints.some(constraint => constraint.kind === 'FOREIGN KEY' && constraint.tableName !== table
         || constraint.tableName === table && constraint.kind !== 'FOREIGN KEY')) {
         throw new Error(`Incompatible migration constraint name ${name}`);
@@ -251,9 +399,7 @@ async function admitEmptyReferenceAlignment(queryRunner: QueryRunner, reference:
 /** Prove the real storage engines and complete unique key can support this FK.
  * ORM index metadata omits prefix lengths, so inspect actual index components. */
 async function requireReferenceTable(queryRunner: QueryRunner, reference: MigrationReference): Promise<Table> {
-    const engines = await queryRunner.query(`SELECT TABLE_NAME AS tableName, ENGINE AS engine
-        FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?)`,
-        [reference.table, reference.referencedTable]) as Array<{tableName: string; engine: string | null}>;
+    const engines = await getMigrationTableEngines(queryRunner, [reference.table, reference.referencedTable]);
     const expected = new Set([reference.table, reference.referencedTable]);
     if (engines.length !== expected.size || engines.some(row => row.engine?.toLowerCase() !== 'innodb')) {
         throw new Error(`Missing or unsupported reference table engine for ${reference.table}.${reference.column}`);
@@ -297,12 +443,8 @@ export async function prepareMigrationReferences(queryRunner: QueryRunner,
             if (action === 'align') await admitEmptyReferenceAlignment(queryRunner, reference, child, table);
             else {
                 // Existing FKs may have been installed while checks were disabled.
-                const orphan = await queryRunner.query(`SELECT 1 FROM ${migrationIdentifier(reference.table)} child
-                    LEFT JOIN ${migrationIdentifier(reference.referencedTable)} parent
-                    ON parent.${migrationIdentifier(reference.referencedColumn)} = child.${migrationIdentifier(reference.column)}
-                    WHERE child.${migrationIdentifier(reference.column)} IS NOT NULL
-                    AND parent.${migrationIdentifier(reference.referencedColumn)} IS NULL LIMIT 1`);
-                if (orphan.length) throw new Error(`Unresolved reference ${key}`);
+                if (await migrationReferenceHasOrphans(queryRunner, reference.table, reference.column,
+                    reference.referencedTable, reference.referencedColumn)) throw new Error(`Unresolved reference ${key}`);
             }
         }
         plans.push({reference, storage, action, foreignKeyPresent});

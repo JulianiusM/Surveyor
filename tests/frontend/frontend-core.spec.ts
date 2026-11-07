@@ -1,3 +1,8 @@
+import type {TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {FrontendCoreResultTitle, FrontendCoreMetadata as Metadata, FrontendCoreValues as Values, FrontendCoreSnapshot as Snapshot} from '../../src/types/TestFrontendTypes';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendMetadataFieldPolicy, FrontendRequestScope} from '../../src/types/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {afterEach, describe, expect, it, vi} from 'vitest';
@@ -11,13 +16,10 @@ import {canRetryRead, createFrontendContext, refreshInterval} from '../../src/fr
 import {decodeBootstrap, serializeBootstrap} from '../../src/frontend/app/serializeBootstrap';
 import {evictQueryFamilies} from '../../src/frontend/app/queryCache';
 import {helpKeys, overviewKeys, packingKeys} from '../../src/frontend/app/queryKeys';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendMetadataFieldPolicy, FrontendMetadataSnapshot, FrontendRequestScope} from '../../src/types/FrontendUiTypes';
 
 const listId = '11111111-1111-4111-8111-111111111111';
 const itemId = '22222222-2222-4222-8222-222222222222';
 const scope = {context: 'test-context-1234567890', csrfToken: 'csrf-token-1234567890', epoch: 0, locale: 'en'} satisfies FrontendRequestScope;
-type Metadata = components['schemas']['PackingMetadata'];
 const packingFieldPolicy: FrontendMetadataFieldPolicy<Metadata['values']> = {description: normalizeNullableText};
 
 function normalizeNullableText(value: string | null | undefined): string | null | undefined {
@@ -28,7 +30,7 @@ function metadata(values: components['schemas']['PackingMetadata']['values'] = {
     return {entityType: 'packing', id: listId, values, editableFields: ['title', 'description'],
         currentEventId: null, archived: false, inheritedArchived: false};
 }
-function session(context = scope.context, locale = 'en'): components['schemas']['SessionView'] & {context: string; csrfToken: string} {
+function session(context = scope.context, locale = 'en'): components['schemas']['SessionView'] & TestSessionProof {
     return {kind: 'account', deployment: {buildId: 'fixture', apiCompatibility}, context, csrfToken: scope.csrfToken, locale,
         activeProfile: {id: itemId, name: 'A profile'}, profiles: [{id: itemId, name: 'A profile'}],
         loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'fixture', imprintUrl: '/imprint',
@@ -44,7 +46,7 @@ function response(data: unknown, status = 200, headers: Record<string, string> =
             'X-Surveyor-Context': scope.context, ...headers}});
 }
 function deferred<T>() {
-    let resolve!: (result: T) => void;
+    let resolve!: TestValueConsumer<T>;
     const promise = new Promise<T>(finish => { resolve = finish; });
     return {promise, resolve};
 }
@@ -253,9 +255,7 @@ describe('packing draft reconciliation', () => {
 
 describe('generic metadata draft reconciliation', () => {
     it('preserves numeric/boolean edits, caller-owned nullable text and field revocation across review', () => {
-        type Values = {capacity?: number; enabled?: boolean; note?: string | null};
-        type Snapshot = FrontendMetadataSnapshot<Values> & {entityType: 'fixture'};
-        const policy: FrontendMetadataFieldPolicy<Values> = {note: normalizeNullableText};
+                        const policy: FrontendMetadataFieldPolicy<Values> = {note: normalizeNullableText};
         const initial: Snapshot = {entityType: 'fixture', values: {capacity: 5, enabled: true, note: null},
             editableFields: ['capacity', 'enabled', 'note']};
         const draft = new MetadataDraft<Values, Snapshot>(initial, '"a"', policy);
@@ -423,7 +423,7 @@ describe('typed frontend transport', () => {
     ])('retires canceled JSON reads before $status classification and shared publication (body held: $deferredBody)',
         async ({status, deferredBody}) => {
             const held = deferred<Response>();
-            let finishBody!: () => void;
+            let finishBody!: TestVoidCallback;
             const error = {type: 'about:blank', title: 'Read unavailable', status,
                 detail: 'Synthetic read issue.', requestId: 'canceled-json-read'};
             let body: unknown;
@@ -711,7 +711,7 @@ describe('identity, refresh and local state boundaries', () => {
 
     it('cancels an in-flight containing overview read before it can restore an evicted private card', async () => {
         const context = createFrontendContext({session: session()}, false);
-        const result = deferred<{title: string}>();
+        const result = deferred<FrontendCoreResultTitle>();
         const key = overviewKeys.region(scope.context, 'en', {collection: 'owner', region: 'main'});
         let signal!: AbortSignal;
         const pending = context.queryClient.fetchQuery({queryKey: key, queryFn: (query) => {

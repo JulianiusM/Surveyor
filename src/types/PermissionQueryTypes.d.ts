@@ -1,7 +1,10 @@
+import type {PermissionReadFailureReason} from './PermissionPolicyTypes';
+import type {SelectQueryBuilder, EntityManager} from 'typeorm';
 import type {PermissionPair, PermissionQuerySelection} from './PermissionPolicyTypes';
 import type {ObjectLiteral} from 'typeorm';
+import type {PermissionStoredPair} from './PermissionStorageTypes';
 import type {PermissionDecisionAlgebra, PermissionEffectiveResolutionFacts, PermissionEventResolutionFacts,
-    PermissionLocalResolutionFacts, PermissionResolutionInputs, PermissionSourceSelector} from './PermissionResolutionTypes';
+    PermissionLocalResolutionFacts, PermissionResolutionInputs, PermissionSourceSelector, PermissionWinnerChoice} from './PermissionResolutionTypes';
 
 export interface PermissionQueryIntegrity {
     readonly missingEvent: boolean;
@@ -13,13 +16,13 @@ export interface PermissionQueryIntegrity {
 export interface PermissionQueryFrame {
     readonly layout: string;
     readonly supported: readonly number[];
-    readonly acceptedCapabilities: readonly string[];
+    readonly recognized: readonly number[];
+    readonly acceptedPairs: readonly PermissionStoredPair[];
 }
 
 /** Exact finite relational labels supplied by the feature; malformed stored spellings remain failures. */
 export interface PermissionQueryVocabulary {
     readonly audiences: readonly string[];
-    readonly responsibilities: readonly string[];
 }
 
 /** One nonempty requested word, with finite acceptance cells and feature-owned qualification masks. */
@@ -29,6 +32,15 @@ export interface PermissionQueryWord {
     readonly eventApplicable: number;
     readonly mandatory: number;
     readonly pairs: readonly (PermissionPair & {readonly mask: number})[];
+}
+
+/** Private mutable construction state, published as PermissionQueryWord after collecting its requested pairs. */
+export interface PermissionQueryWordDraft {
+    index: number;
+    required: number;
+    eventApplicable: number;
+    mandatory: number;
+    pairs: (PermissionPair & {readonly mask: number})[];
 }
 
 /** Candidate construction precedes authorization; execution, projection and pagination are unavailable here. */
@@ -56,14 +68,22 @@ export interface PermissionQuerySemantics {
     readonly sources: readonly PermissionSourceSelector[];
     readonly words: readonly PermissionQueryWord[];
     event<T, Winner>(facts: PermissionQueryEventFacts<T>, algebra: PermissionDecisionAlgebra<T>,
-        chooseWinner: (condition: T, position: number, otherwise: Winner) => Winner, empty: Winner): {allow: T; winner: Winner};
+        chooseWinner: PermissionWinnerChoice<T, Winner>, empty: Winner): {allow: T; winner: Winner};
     inputs<T>(facts: PermissionQueryLocalFacts<T>, algebra: PermissionDecisionAlgebra<T>): PermissionQueryInputs<T>;
     effective<T>(facts: PermissionQueryEffectiveFacts<T>, algebra: PermissionDecisionAlgebra<T>): T;
 }
 
-/** The feature supplies each selected pair's semantics; DBAL owns fixed-width relational projection and composition. */
+/** The feature supplies each selected pair's semantics; DBAL owns word-based relational projection and composition. */
 export type PermissionQuerySemanticsFactory = (selection: PermissionQuerySelection) => PermissionQuerySemantics;
 
 /** A failed source read cannot be presented as an empty authorized selection. */
 export type PermissionQueryResult<T> = {readonly status: 'complete'; readonly value: T}
-    | {readonly status: 'failed'; readonly reason: 'unavailable' | 'incomplete'};
+    | {readonly status: 'failed'; readonly reason: PermissionReadFailureReason};
+
+export type PermissionQueryIntegrityRow = {invalidIdentity: string | number; invalidCompiled: string | number};
+
+export type PermissionQueryAction<T> = (query: SelectQueryBuilder<ObjectLiteral>, manager: EntityManager) => Promise<T>;
+
+export type PermissionQuerySourceOrigin = 'l' | 'e';
+
+export type PermissionQuerySourceState = 'complete' | PermissionReadFailureReason;

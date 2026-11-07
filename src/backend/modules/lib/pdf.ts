@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
+import type {PdfPageMargins} from '../../../types/UtilTypes';
 import pdfmake from 'pdfmake';
 import type {Content, TFontDictionary} from 'pdfmake/interfaces';
 
-export const PAGE_MARGINS: [number, number, number, number] = [28, 28, 28, 36];
+export const PAGE_MARGINS: PdfPageMargins = [28, 28, 28, 36];
 export const FONT_SIZE_BASE = 8;
 export const FONT_SIZE_SMALL = 7;
 export const FONT_SIZE_TITLE = 16;

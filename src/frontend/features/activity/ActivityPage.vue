@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import type {ActivityPageEditorIdDay, ActivityAssignmentReview, ActivityInlineField} from '../../../types/FrontendActivityTypes';
+import type {components} from '../../../types/api/v1';
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {useRoute} from 'vue-router';
-import type {components} from '../../../types/api/v1';
-import type {ActivityAssignmentReview} from '../../../types/FrontendActivityTypes';
 import {useFrontend} from '../../app/context';
 import {activityKeys, overviewKeys} from '../../app/queryKeys';
 import {evictQueryFamilies, retireQueryFamily} from '../../app/queryCache';
@@ -41,7 +41,7 @@ const key = computed(() => windowStart.value
     : activityKeys.detail(context.session.value?.context, planId.value));
 const tab = ref('schedule');
 const settingsOpen = ref(false);
-const editor = ref<{id?: string; day: string} | null>(null);
+const editor = ref<ActivityPageEditorIdDay | null>(null);
 const roleSlotId = ref<string | null>(null);
 const review = shallowRef<ActivityAssignmentReview | null>(null);
 const reviewOpen = ref(false);
@@ -161,7 +161,7 @@ async function settingsAccessLost(): Promise<void> {
 function openEditor(day: string, id?: string): void { if (!blocked.value) editor.value = {day, id}; }
 /** The shared inline owner supplies its captured value/token; persist just that
  * field so sibling draft values never become incidental updates. */
-async function patch(slot: components['schemas']['ActivitySlotView'], field: 'title' | 'description' | 'maxAssignees', value: string, token: string): Promise<boolean> {
+async function patch(slot: components['schemas']['ActivitySlotView'], field: ActivityInlineField, value: string, token: string): Promise<boolean> {
     return !!await command.run(scope => api.updateSlot(planId.value, slot.id, {[field]: value}, token, scope), true, false,
         {success: 'common.updated'});
 }

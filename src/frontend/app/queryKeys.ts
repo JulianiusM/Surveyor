@@ -1,4 +1,7 @@
 import {matchQuery} from '@tanstack/vue-query';
+import type {EntityEntryRetirementSource, EntityRouteIntent} from '../../types/FrontendEntityEntryTypes';
+import type {FrontendProfileAdministrationView} from '../../types/IdentityPresentationTypes';
+import type {FrontendProfileWorkflow} from '../../types/FrontendTypes';
 
 /** Event projections have distinct grants and lifetimes. Admission keeps a stable
  * intent prefix so resource denial can retire every cached visit of that intent. */
@@ -6,7 +9,7 @@ export const eventKeys = {
     all: (context: string | null | undefined) => ['v1', context, 'event'] as const,
     resource: (context: string | null | undefined, id: string) => [...eventKeys.all(context), id] as const,
     detail: (context: string | null | undefined, id: string, admin = false) => [...eventKeys.resource(context, id), 'detail', admin] as const,
-    entry: (context: string | null | undefined, id: string, view: 'detail' | 'guest' | 'admin', visit?: number) =>
+    entry: (context: string | null | undefined, id: string, view: EntityRouteIntent, visit?: number) =>
         [...eventKeys.resource(context, id), 'entry', view, ...(visit === undefined ? [] : [{visit}])] as const,
     participants: (context: string | null | undefined, id: string) => [...eventKeys.resource(context, id), 'participants'] as const,
     links: (context: string | null | undefined, id: string) => [...eventKeys.resource(context, id), 'links'] as const,
@@ -35,7 +38,7 @@ function entityQueryKeys<Feature extends string>(feature: Feature) {
         resource: (context: string | null | undefined, id: string) => [...keys.all(context), id] as const,
         detailFamily: (context: string | null | undefined, id: string) => [...keys.resource(context, id), 'detail'] as const,
         detail: (context: string | null | undefined, id: string) => keys.detailFamily(context, id),
-        entry: (context: string | null | undefined, id: string, intent: 'guest' | 'detail') =>
+        entry: (context: string | null | undefined, id: string, intent: EntityEntryRetirementSource['intent']) =>
             [...keys.resource(context, id), 'entry', intent] as const,
         editors: (context: string | null | undefined, id: string) => [...keys.resource(context, id), 'editors'] as const,
         metadata: (context: string | null | undefined, id: string) => [...keys.editors(context, id), 'metadata'] as const,
@@ -111,9 +114,9 @@ export const helpKeys = {
 /** Private profile administration uses actor-scoped, language-independent machine projections. */
 export const identityAdministrationKeys = {
     all: (context: string | null | undefined) => ['v1', context, 'identity-administration'] as const,
-    entry: (context: string | null | undefined, view: 'edit' | 'manage' | 'create') =>
+    entry: (context: string | null | undefined, view: FrontendProfileAdministrationView) =>
         [...identityAdministrationKeys.all(context), 'entry', view] as const,
-    workflow: (context: string | null | undefined, kind: 'token' | 'entry' | 'deactivate' | 'delete-account') =>
+    workflow: (context: string | null | undefined, kind: FrontendProfileWorkflow['kind']) =>
         [...identityAdministrationKeys.all(context), 'workflow-entry', kind] as const,
     current: (context: string | null | undefined) => [...identityAdministrationKeys.all(context), 'current'] as const,
     profiles: (context: string | null | undefined) => [...identityAdministrationKeys.all(context), 'profiles'] as const,

@@ -1,3 +1,4 @@
+import type {TestValueConsumer} from '../../src/types/TestTypes';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
     archiveKey, automaticArchiveCutoff, isEffectivelyArchived, isHiddenInOverview,
@@ -8,7 +9,9 @@ import {
 // the integration suite separately exercises the real archival service and its transactions.
 const archiveExpiredEntities = vi.hoisted(() => vi.fn());
 vi.mock('../../src/backend/modules/database/services/EntityLifecycleService', () => ({archiveExpiredEntities}));
-vi.mock('../../src/backend/modules/settings', () => ({default: {value: {autoArchiveEnabled: true, autoArchiveAfterDays: 30}}}));
+vi.mock('../../src/backend/modules/settings', () => ({default: {value: {
+    autoArchiveEnabled: true, autoArchiveAfterDays: 30, maintenanceJobIntervalMs: 3600000,
+}}}));
 import settings from '../../src/backend/modules/settings';
 import {runEntityArchival, startEntityArchivalJob} from '../../src/backend/modules/entityArchival';
 
@@ -112,7 +115,7 @@ describe('automatic archival runner', () => {
     it('coalesces overlapping sweeps and allows later sweeps', async () => {
         // Hold the first write boundary open without timers or a database. A second caller
         // must share that in-flight result; after resolution, a later call starts fresh work.
-        let finish!: (count: number) => void;
+        let finish!: TestValueConsumer<number>;
         archiveExpiredEntities.mockImplementationOnce(() => new Promise<number>((resolve) => { finish = resolve; }));
         const first = runEntityArchival();
         const second = runEntityArchival();

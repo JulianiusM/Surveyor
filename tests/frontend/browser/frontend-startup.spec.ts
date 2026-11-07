@@ -1,24 +1,25 @@
+import type {OverviewCollection, OverviewRegion} from '../../../src/types/UserTypes';
+import type {FrontendStartupDeliveriesDocumentsCommands, FrontendStartupManifestFileName, StartupDocumentRenderer} from '../../../src/types/TestFrontendTypes';
+import type {TestSessionView as Session} from '../../../src/types/TestIdentityTypes';
+import type {Response} from 'express';
+import type {components} from '../../../src/types/api/v1';
+import type {FrontendBootstrap} from '../../../src/types/FrontendTypes';
 import {apiCompatibility} from '../../../.generated/api/v1/policy.mjs';
 import {validatePackingListView} from '../../../.generated/api/v1/browser/validatePackingListView.mjs';
 import {expect, test, type Dialog, type Locator, type Page, type Route} from '@playwright/test';
 import fs, {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import type {Response} from 'express';
 import {createBrowserReadGate as readGate, waitForFrontendHydration} from '../../keywords/frontendDynamicKeywords';
-import type {components} from '../../../src/types/api/v1';
-import type {FrontendBootstrap, FrontendPreparedDocument} from '../../../src/types/FrontendTypes';
 import {createFrontendEventView} from '../../factories/frontendEventFactory';
 
-type Session = components['schemas']['SessionView'];
-const deliveries = new WeakMap<Page, {documents: number; commands: number; nativeStyles: number;
-    externalAssets: string[]; fontAssets: string[]}>();
+const deliveries = new WeakMap<Page, FrontendStartupDeliveriesDocumentsCommands>();
 
 for (const ambiguous of [false, true]) {
     test(`initial route preloads ${ambiguous ? 'skip ambiguous build names' : 'include its resolved view and shared runtime'}`, async ({page}, testInfo) => {
         const manifestPath = resolve('dist/public/app/.vite/manifest.json');
         const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string,
-            {file: string; name?: string; isDynamicEntry?: boolean}>;
+            FrontendStartupManifestFileName>;
         const identity = manifest['src/frontend/features/identity/IdentityPage.vue']!;
         const originalRead = fs.readFileSync;
         let intercepted = 0;
@@ -95,10 +96,7 @@ function startupSession(locale: Session['locale'] = 'en'): Session {
  * API fixtures retain production decoding while refusing every command. */
 async function startupDocument(page: Page, path: string, bootstrap: FrontendBootstrap,
     documentHeaders?: Record<string, string>) {
-    const renderer = await import(pathToFileURL(resolve('dist/backend/modules/frontendRenderer.js')).href) as {
-        initializeFrontendRenderer(): Promise<void>;
-        prepareFrontend(response: Response, url: string, bootstrap: FrontendBootstrap): Promise<FrontendPreparedDocument>;
-    };
+    const renderer = await import(pathToFileURL(resolve('dist/backend/modules/frontendRenderer.js')).href) as StartupDocumentRenderer;
     // Match installed readiness: warm only code, then render each fixture's own
     // public bootstrap through the same owner used by subsequent requests.
     await renderer.initializeFrontendRenderer();
@@ -653,7 +651,7 @@ for (const kind of ['anonymous', 'account', 'guest'] as const) {
                 overviewReads.push(route.request().url());
                 const query = new URL(route.request().url()).searchParams;
                 const data: components['schemas']['OverviewRegion'] = {
-                    collection: query.get('collection') as 'owner' | 'participant', region: query.get('region') as 'main' | 'hidden',
+                    collection: query.get('collection') as OverviewCollection, region: query.get('region') as OverviewRegion,
                     q: '', type: 'all', availableTypes: [], page: 1, childPage: 1, eventId: null, pageSize: 12,
                     totalEntities: 0, hiddenEntities: 0, regionEntities: 0, matchingEntities: 0, totalCards: 0,
                     totalChildren: 0, hasPrevious: false, hasNext: false, parent: null, items: [],

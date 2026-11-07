@@ -4,19 +4,61 @@ documentation-metadata
 audience: permission concept agent; maintainers; implementation agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-05
+last-verified: 2026-11-06
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: approved D1/D2/G1 adaptation returned with inline existing policy rows and row-only TypeORM tracking; independent/root reconciliation required before runtime edits
+verification-scope: exact C-series approvals reconciled, including portable sparse-pair bytes and UUID boundaries; runtime verification remains separate
 source-anchors: docs/permission-rework/SURVEYOR_PERMISSION_CONCEPT.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/IMPLEMENTATION_PLAN.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md; src/backend/modules/permissions/; src/backend/modules/database/services/PermissionStorageService.ts; src/backend/modules/database/services/EntityAdminService.ts
 next-review: returned-concept-reconciliation-and-approved-foundation-implementation
 -->
 
 ## Assignment and release condition
 
+**Required fields, 6 November 2026:** apply the maintainer's explicit required-field instruction to the four
+canonical/compiled fields on each policy row and the personal policy's Profile subject. Empty policies already
+have empty canonical cells and zero-length vectors, written atomically; they require no NULL placeholder state.
+Profile erasure cascades the personal policy. Keep raw transport/projection NULLs and failure checks: outer joins
+and bounded SQL deliberately use them. Shared legacy bases, optional attribution and malformed legacy conversion
+evidence retain their separate contracts. Independent/root model review precedes this constraint correction and
+recreation of the same unpublished migration; no additional staged or installed conversion is introduced.
+
+**Approved reconciliation, 6 November 2026 (C1–C12, C9b/C10b):** apply the
+[actual individual approvals](AUTHORIZATION.md#operative-amendment-c-series-repair-approval--2026-11-06), which
+supersede the pending statuses below. C1 selects variable binary UTF-8 sparse acceptance/link pair keys with the
+same logical strings and identifier lengths. Extend the existing catalogue-free storage codec and TypeORM mappings;
+decode raw projections through the same strict owner. Preserve tuple identities, FKs/tracking and no role count
+ceiling. The byte bounds are 384/96 for 96/24 Unicode code points. Do not add a key grammar or normalize its case.
+
+MySQL remains mandatory, with no new version/engine settings control, database-specific workaround or forced row
+format/page-size prerequisite. Existing transaction/FK storage remains. Correct semantic JSON metadata inspection
+independently, without engine/version branching; native JSON and its checked-text representation are physical
+forms of the same required value. Recreate only the unpublished final migration after independent/root model
+reconciliation. None of this changes writer-only compilation, permanent field allocation, short-policy Inherit,
+retirement or complete-mask caching. C2's UUID admission and C3/C4's removal of optional SQL shortcuts retain their
+exact scopes; preserve R6/R7 and U25/U26/U27 while applying the approved named workflow restorations.
+
+**Current correction, 6 November 2026:** apply the latest [authority and operating constraints](AUTHORIZATION.md#operative-amendment-authority-audit-and-explicit-operating-constraints--2026-11-06).
+Catalogue removals are ignored without rewriting stored policies. The permanent allocation ledger retains retired
+identities; active metadata determines current eligibility. Known retired canonical cells and their derived bits
+remain consistent on actual writes, while effective evaluation ignores them. The cache uses the existing shared
+job and settings owners and never creates untracked duplicate loads at pending saturation. MySQL support remains
+required. Earlier implementation/portability acceptance is withdrawn; specific physical and optimization choices
+await individual decisions. A1 ordinary-miss grouping is now approved prospectively, without approving neighboring
+SQL mechanisms. No performance target grants implementation authority or acts as a routine completion gate.
+
+**Current reconciliation, 5 November 2026:** the maintainer rejects the fixed catalogue capacity, bulk policy
+rewrites for additions and a four-responsibility ceiling. The retained original D2 request did not specify six
+SQL words; this document's later physical encoding detail is not an independently approved requirement. Its
+fixed-width/full-catalogue-rebuild clauses are superseded by the [latest repair direction](AUTHORIZATION.md#operative-amendment-reject-fixed-limits-and-repair-all-reviewed-findings--2026-11-05).
+The returned replacement below was independently and root reconciled before dependent implementation and new migrations. D1 and D2
+remain distinct: compilation does not require JSON, but matched storage evidence supports retaining D1 using compact
+self-contained string tuples. No normalization reversal is selected or awaiting approval. Earlier bounded reviews
+do not accept the new model or establish approval of the rejected limits. Preserve their actual scope/history.
+
 The [adapted existing synthesis](SURVEYOR_PERMISSION_CONCEPT.md) returns the selected design below. It was produced
 from the exact frozen original, preserving the unrelated core/module/default/conversion contracts. It is the
 current repository adaptation, not a parallel concept or a replacement audited ZIP. The maintainer requires its
-independent/root reconciliation **before** dependent runtime/schema source edits start.
+independent/root reconciliation **before** dependent runtime/schema source edits start. That reconciliation was
+completed for this returned compact/extensible model before its source edits; it is not runtime acceptance.
 
 **Approval provenance, 5 November 2026:** the maintainer explicitly approved the immediately preceding final
 answer's **D1**, qualified it with no individual cell tracking, only automatic TypeORM creation/update timestamps
@@ -73,7 +115,15 @@ whole-policy removal removes it. No universal renamed identity pool, parallel ba
 language or new Group nesting is introduced.
 
 Canonical format version 1 is a deterministic ordered list of finite cells containing only capability identity,
-independent responsibility and explicit Allow/Deny. Pairs are unique; Inherit is absence of that pair. **No individual
+independent responsibility and explicit Allow/Deny, packed as self-contained string tuples under the cells field.
+Order follows the explicit permanent pair ledger. Internal object-cell DTOs are decoded views, not a second store;
+the catalogue-free DBAL codec packs/unpacks shape while feature validation owns meaning. Pairs are unique; Inherit
+is absence of that pair. The approved C1 sparse relational selections use varbinary(384)/varbinary(96), encoded
+from the same exact UTF-8 capability/responsibility strings with existing logical 96/24-character limits and their
+current tuple identities/FKs. The earlier varchar/exact-collation and DYNAMIC-row-format choices are superseded by
+the dated amendment above. There is no role enum or numeric canonical identity dependency. Catalogue declarations
+validate identifier lengths, not capability/responsibility counts; no row-format or page-size setting is required.
+**No individual
 cell tracking is retained:** no cell creation/update timestamps or substitute per-cell audit metadata in JSON,
 child rows or another ledger. Keep the SQL policy entry's normal automatic TypeORM creation/update timestamps.
 A policy edit updates that row's ordinary update timestamp; it is not a permission revision or conflict history.
@@ -90,17 +140,28 @@ This replaces the approved scalar representation in Part I sections 6 and 10, no
 The explicit D1 approval is the narrow amendment to C01-B's rejected JSON-map proposal and normalized/database-query
 direction in the original decision input. C01-B remains preserved; it is not itself approval of the new JSON value.
 Canonical JSON is authoritative; it is not an executable rule language. Normalized cells, a second full canonical
-copy and compiled state must not remain competing permanent authorities. New migrations preserve the source until
-lossless validation; retirement of only the replaced cells follows the later authorized conversion/cutover.
+copy and compiled state must not remain competing permanent authorities. Discard both unpublished rework migrations
+and create the seven final tables directly, without an intermediate scalar schema or conversion machinery. Preserve
+the actually live legacy permission source until the separately authorized lossless conversion/cutover; it is not
+abandoned code. No installed schema or migration history is rewritten.
 
 ## Selected compilation amendment — D2
 
-Persist two disjoint, fixed-position Allow/Deny vectors per actual policy, plus an immutable format/catalogue-layout
-identifier, directly on the same existing policy row as its canonical JSON. Inherit sets neither bit. Runtime vectors use unsigned 32-bit words; the current
-184 catalogue pairs require six words per decision value. Use separately selectable unsigned word fields in the
-initial SQL shape so ordinary getters and relational predicates need not fetch/parse canonical JSON. Increasing
-layout width requires the matching entity/migration and writer-owned rebuild before that generation is accepted.
-Layout identity describes encoding compatibility; it is not a resource permission revision counter.
+Persist two disjoint variable-length Allow/Deny binary vectors and an immutable encoding-format identifier directly
+on each actual policy row. The existing logical word contract uses unsigned 32-bit values; the physical codec writes
+little-endian bytes and trims zero suffixes. Empty buffers are valid empty decisions, null frames are unavailable,
+and missing suffix bytes/words mean zero/Inherit. Permanent pair IDs come from explicit append-only catalogue
+metadata, independent of capability object order or role count; meanings are never renumbered/reused. Supported
+pair lookup replaces a global capability-by-role cross-product. Runtime word extent follows the highest allocated
+historical ID, including retired fields. Current eligibility and historical recognition are distinct views of
+that one ledger; retirement cannot renumber or release an allocation for reuse.
+Catalogue additions need no schema alteration or unchanged-policy rewrite; old short vectors remain valid. The
+stored format is independent of runtime catalogue identity, which still namespaces RAM cache keys. Read all known
+words when validating overlap/unsupported bits; overlong/malformed/unsupported evidence is unavailable, never an
+omitted source or ordinary Deny. SQL decodes the same physical words and validates exact accepted tuples supplied
+by the feature, not independent capability/global-role lists. Recognized retired positions are ignored by active
+resolution rather than classified as unknown bits. A future physical-format change requires its own explicit
+migration decision; no bulk rewrite, counter, dependency cache or read-side repair is authorized here.
 
 The existing permission feature compiles each distinct changed policy once after all its authorized changes.
 Existing DBAL services persist canonical and compiled values atomically on the command's manager. Do not place
@@ -111,13 +172,19 @@ without child or actor-document fanout. Do not rebuild a resource's entire canon
 Readers validate the compiled frame, supported bits and expected layout, then decode/use it. Missing, incomplete
 or incompatible compiled evidence is unavailable, never ordinary Deny/Allow or a source silently omitted. Reads
 perform no raw-policy compilation, persisted repair, DML or writer scheduling. Writer-owned initial backfill and
-catalogue upgrades include unchanged policies before readers switch. Maintenance/import/migration writers obey
+genuine encoding upgrades include unchanged policies before readers switch; ordinary catalogue additions do not.
+Maintenance/import/migration writers obey
 the same atomic canonical/compiled contract. A valid frame alone does not detect arbitrary same-layout corruption;
 complete actual writer adoption and consistency tests are essential, not replaced by TTL.
 Canonical-only maintenance is unsupported while serving compiled reads: quiesce those reads until a validated
 rebuild is complete. Do not add a digest/revision mirror and claim it proves agreement without reading authority.
 
 ## Ordinary read cache and prepared policy
+
+All operational reads enter the existing evaluator's single dispatcher and generic cache boundary. Ordinary
+eligible modes reuse complete masks; detailed, manager-bound, batch and collection modes select fresh loading
+inside that same boundary. Feature orchestration calls pure DBAL for facts; DBAL never re-enters the dispatcher
+or cache. The catalogue-free codec packs data only. No forwarding read entry or alternate engine is retained.
 
 Use one in-process TTL wrapper around the existing permission getter, with a complete prepared actor/resource
 policy as the returned value. The permission feature prepares its full effective mask from one coherent source
@@ -152,8 +219,10 @@ is part of the selected design.
 The normal getter must finish its own committed snapshot before global insertion. Lower-level manager-bound
 reads, ambient writes and inherited old RR snapshots bypass global reuse; uncommitted values must not outlive
 rollback. TTL bounds residence since getter return, not the age of a stalled query's database observation. Existing
-database admission owns miss capacity. Coalesce equal pending keys; on bookkeeping saturation or oversized/accounting
-failure return the ordinary loader's successful result uncached, preserving its errors and admission behavior.
+database admission owns miss capacity. Coalesce equal pending keys before checking capacity. A new distinct key
+at bookkeeping saturation fails unavailable without an untracked loader; existing pending keys still join their
+one load. Oversized values or failed accounting prevent retention of a successfully loaded value without changing
+its service result. Configuration changes require the existing documented process restart.
 
 Initial settings use the existing defaults/CSV/environment/declaration path, with all thresholds configurable:
 
@@ -170,7 +239,8 @@ Initial settings use the existing defaults/CSV/environment/declaration path, wit
 
 The queue wait is a bound, not a performance target or cancellation of running transactions. Actual capacity
 remains measured. Byte accounting includes hidden vector state, keys and retained metadata; it is not an exact
-process heap bound. Cleanup is one process timer with normal shutdown/unref behavior, not one timer per request.
+process heap bound. The existing shared job owner schedules cache cleanup from the configured interval with normal
+shutdown/unref behavior; the generic RAM cache owns no timer or scheduler.
 The 500 ms alternative is configurable; it increases expiration/refill pressure without changing hit semantics.
 
 ## Current boundaries that bypass ordinary TTL reuse
@@ -252,6 +322,12 @@ the affected work under the approval policy; unrelated later-phase boundaries re
 ## Evidence sufficient for concept work
 
 These observations motivate the amendment, not a production SLO or physical-space guarantee:
+
+- A matched 5,001-policy/181,401-cell prototype held source rows and compiled bytes constant: normalized string-key
+  cells occupied 13.734 MiB, verbose JSON 24.234 MiB, and self-contained string-tuple JSON 12.188 MiB. Tuple JSON was
+  also smaller in each sparse, audience and dense comparison. Numeric-pair variants were smaller still but would
+  introduce a canonical numeric semantic dependency and are not selected. This supports retaining D1 with compact
+  strings; it does not reclassify the earlier unmatched +60.1% result or prove final ORM footprint/performance.
 
 - Prior mixed 1,000-context DB wave: current dormant evaluator p99 10.8 s; compiled uncached bundles 735 ms;
   populated global prepared-mask cache 8.9 ms/zero SQL. Expanded admission was explicit in that comparison.

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import {computed, ref} from 'vue';
+import type {EventMetadataFieldsProps, EventMetadataFieldsEmits} from '../../../types/FrontendEventTypes';
 import type {components} from '../../../types/api/v1';
 import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../../types/FrontendEntityMetadataTypes';
 import type {FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import {computed, ref} from 'vue';
 import {useEventApi} from './api';
 import {useFrontend} from '../../app/context';
 import {eventKeys} from '../../app/queryKeys';
@@ -12,8 +13,8 @@ import EntityMetadataEditor from '../../components/EntityMetadataEditor.vue';
 
 // Event owns its permitted fields and local deadline/capacity semantics; the shared
 // editor owns admitted reads, sparse drafts, confirmation and explicit recovery.
-const props = withDefaults(defineProps<{eventId: string; eventTitle?: string; disabled?: boolean; busy?: boolean; active?: boolean}>(), {active: true});
-const emit = defineEmits<{close: []; saved: []; accessLost: []}>();
+const props = withDefaults(defineProps<EventMetadataFieldsProps>(), {active: true});
+const emit = defineEmits<EventMetadataFieldsEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useEventApi(context);

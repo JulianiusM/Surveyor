@@ -1,7 +1,8 @@
-import {createFeatureApiResolver} from '../../app/api';
+import type {SurveysApiSurvey as Survey, SurveysApiMetadata as Metadata} from '../../../types/FrontendSurveyTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import type {FrontendApi} from '../../app/api';
+import {createFeatureApiResolver} from '../../app/api';
 import {createMultipartForm, generatedInputError, InvalidInputError} from '../../app/transport';
 import {validateSurveyView} from '../../../../.generated/api/v1/browser/validateSurveyView.mjs';
 import {validateSurveyCreateEntry} from '../../../../.generated/api/v1/browser/validateSurveyCreateEntry.mjs';
@@ -17,9 +18,7 @@ import {validateSurveyCombinationInput} from '../../../../.generated/api/v1/brow
 import {validateMutationResult} from '../../../../.generated/api/v1/browser/validateMutationResult.mjs';
 import {validateGuestEntry} from '../../../../.generated/api/v1/browser/validateGuestEntry.mjs';
 import {combinationIdentity} from './presentation';
-
-type Survey = components['schemas']['SurveyView'];
-type Metadata = components['schemas']['SurveyMetadata'];
+import type {EntityEntryRetirementSource} from '../../../types/FrontendEntityEntryTypes';
 
 /** Survey selects authored operations and their generated validation. The shared
  * transport owns actor scope, cancellation, cooldown and outcome classification;
@@ -57,7 +56,7 @@ export class SurveysApi {
 
     /** Explicit guest and detail URLs retain their distinct native admission.
      * A private detail grant cannot stand in for the public guest exception. */
-    async resourceEntry(surveyId: string, view: 'detail' | 'guest', scope: FrontendRequestScope, signal?: AbortSignal) {
+    async resourceEntry(surveyId: string, view: EntityEntryRetirementSource['intent'], scope: FrontendRequestScope, signal?: AbortSignal) {
         const transport = this.transport;
         function readEntry() {
             // Carry route intent and actor through the same cancelable read.

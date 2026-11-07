@@ -1,3 +1,4 @@
+import type {PermissionFactsIndexer} from '../../../types/PermissionResolutionTypes';
 import type {
     PermissionEvaluationRequest, PermissionEvaluationResult, PermissionExplanation, PermissionPair,
     PermissionPairResult, PermissionPolicyTarget, PermissionSourceDecision, PermissionSourceFacts,
@@ -10,6 +11,8 @@ import {assertPermissionPairs, assertPermissionRecipient, PERMISSION_BOOLEAN_ALG
     PERMISSION_RESOLUTION_SLOTS, isMandatoryPermissionPair, permissionAudiencePosition, permissionAudienceQualification,
     permissionInheritedPosition, resolvePermissionAllow, resolvePermissionWinner} from './resolution';
 import {PERMISSION_AUDIENCES} from './values';
+import type {PermissionEvaluationScope, PermissionEvaluationBudget} from '../../../types/PermissionResolutionTypes';
+import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
 
 function sameResource(left: PermissionSourceFacts['resource'], right: PermissionSourceFacts['resource']): boolean {
     return left.resourceType === right.resourceType && sameUuid(left.resourceId, right.resourceId);
@@ -38,7 +41,7 @@ function policyKey(policy: PermissionPolicyTarget, identities?: Map<string, stri
 }
 
 function pairKey(pair: PermissionPair): string {
-    return `${pair.capability}:${pair.responsibility}`;
+    return permissionPairKey(pair.capability, pair.responsibility);
 }
 
 /** Activate real recipient facts only; membership lookup never walks the group roster per decision. */
@@ -103,7 +106,7 @@ function indexFacts(facts: PermissionSourceFacts, selected: ReadonlySet<string>)
     const policies = new Map<string, Map<string, PermissionStoredDecision>>();
     const activePairs = new Map<string, ReturnType<typeof decisionBuckets>>();
     const validPairs = new Map<string, Map<string, string>>();
-    const policyScopes = new Map<string, {seen: Set<string>; active: boolean; slot: number}>();
+    const policyScopes = new Map<string, PermissionEvaluationScope>();
     const resourceScopes = new Set<PermissionSourceFacts['resource']>();
     // The shared tuple validator still owns applicability. A distinct vocabulary
     // cell needs that check once, while duplicate detection remains per policy.
@@ -284,7 +287,7 @@ export function evaluatePermissionFacts(request: PermissionEvaluationRequest, lo
 export function evaluatePermissionFactsBatch(entries: readonly PermissionFactsEvaluationInput[]): readonly PermissionEvaluationResult[] {
     const indexes = new Map<PermissionSourceFacts, ReturnType<typeof indexFacts>>();
     const invalidSources = new Set<PermissionSourceFacts>();
-    const uses = new Map<PermissionSourceFacts, {remaining: number; selected: Set<string>}>();
+    const uses = new Map<PermissionSourceFacts, PermissionEvaluationBudget>();
     const selected = new Set<string>();
     for (const {request} of entries) {
         assertPermissionRecipient(request.recipient);
@@ -360,7 +363,7 @@ export function evaluatePermissionFactsBatch(entries: readonly PermissionFactsEv
 
 /** Validate request/source agreement before resolving from invocation-owned indexes. */
 function evaluateEntry(request: PermissionEvaluationRequest, load: PermissionSourceLoad,
-    indexed: (facts: PermissionSourceFacts) => ReturnType<typeof indexFacts>): PermissionEvaluationResult {
+    indexed: PermissionFactsIndexer<ReturnType<typeof indexFacts>>): PermissionEvaluationResult {
     assertPermissionRecipient(request.recipient);
     assertPermissionPairs(request.resource.resourceType, request.pairs);
     try {

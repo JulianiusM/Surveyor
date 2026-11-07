@@ -25,6 +25,8 @@ const reporters: ReporterDescription[] = IS_CI || junitReporter
 export default defineConfig({
     testDir: 'tests/e2e',
     testMatch: '**/*.spec.ts',
+    // The opposite authentication configuration runs through its own built-server runner.
+    testIgnore: '**/frontend-authentication-disabled.spec.ts',
     timeout: 30_000,
     expect: {timeout: 5_000},
     fullyParallel: true,

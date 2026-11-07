@@ -1,15 +1,16 @@
-import {describe, expect, it, vi} from 'vitest';
+import type {TestValueCallback, TestValueFactory, TestValueConsumer, TestIdentifierRow} from '../../src/types/TestTypes';
 import type {EntityManager} from 'typeorm';
+import {describe, expect, it, vi} from 'vitest';
 import {createSessionStore} from '../../src/backend/modules/database/services/UserService';
 
 /** Replace only the asynchronous repository boundary; exercise the actual configured store adapter. */
-function storeWithDeletion(remove: (criteria: {id: string}) => Promise<unknown>) {
+function storeWithDeletion(remove: TestValueCallback<TestIdentifierRow, Promise<unknown>>) {
     const manager = {getRepository: () => ({softDelete: remove})} as unknown as EntityManager;
     return createSessionStore(manager);
 }
 
 /** Hold only the expiry SQL boundary while retaining the configured production store. */
-function storeWithRenewal(execute: () => Promise<unknown>) {
+function storeWithRenewal(execute: TestValueFactory<Promise<unknown>>) {
     const builder = {
         update: vi.fn().mockReturnThis(),
         whereInIds: vi.fn().mockReturnThis(),
@@ -22,7 +23,7 @@ function storeWithRenewal(execute: () => Promise<unknown>) {
 
 describe('configured session renewal completion', () => {
     it('does not acknowledge renewal while its expiry update is pending', async () => {
-        let release!: (result: unknown) => void;
+        let release!: TestValueConsumer<unknown>;
         const renewal = new Promise(resolve => { release = resolve; });
         const {store, builder} = storeWithRenewal(() => renewal);
         // Existing browser sessions have an expiry cookie. Its presence must not
@@ -49,7 +50,7 @@ describe('configured session renewal completion', () => {
 
     it('reports a rejected pending update once without acknowledging success first', async () => {
         const failure = new Error('Controlled renewal failure');
-        let rejectUpdate!: (error: Error) => void;
+        let rejectUpdate!: TestValueConsumer<Error>;
         const renewal = new Promise((_, reject) => { rejectUpdate = reject; });
         const {store} = storeWithRenewal(() => renewal);
         const complete = vi.fn();
@@ -100,7 +101,7 @@ describe('configured session renewal completion', () => {
         const complete = vi.fn();
         const disconnected = vi.fn();
         store.on('disconnect', disconnected);
-        let finish!: (error: unknown) => void;
+        let finish!: TestValueConsumer<unknown>;
         const settled = new Promise(resolve => { finish = resolve; });
         expect(() => store.touch('synthetic-session', {cookie: {}}, error => {
             complete(error);
@@ -127,7 +128,7 @@ describe('configured session renewal completion', () => {
 
 describe('configured session destruction completion', () => {
     it('does not acknowledge destruction while its soft deletion is pending', async () => {
-        let release!: (result: unknown) => void;
+        let release!: TestValueConsumer<unknown>;
         const deletion = new Promise(resolve => { release = resolve; });
         const store = storeWithDeletion(() => deletion);
         const complete = vi.fn();

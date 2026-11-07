@@ -1,17 +1,14 @@
-import {inject, onBeforeUnmount, provide} from 'vue';
+import type {FrontendFinanceDraft as FinanceDraft, FinanceDraftGuard} from '../../../types/FrontendFinanceReviewTypes';
 import type {InjectionKey} from 'vue';
+import {inject, onBeforeUnmount, provide} from 'vue';
 
 // Only mounted form predicates are registered. Saved finance data and field
 // values stay with their existing query/form owners, scoped to this section.
-interface FinanceDraft {
-    poolId: () => string | undefined;
-    blocked: () => boolean;
-}
 const draftsKey: InjectionKey<Set<FinanceDraft>> = Symbol('finance-drafts');
 
 /** Coordinate the per-pool saved-input preview boundary across sibling
  * Vue forms without copying their drafts or introducing another state store. */
-export function provideFinanceDrafts(): (poolId: string) => boolean {
+export function provideFinanceDrafts(): FinanceDraftGuard {
     const drafts = new Set<FinanceDraft>();
     provide(draftsKey, drafts);
 

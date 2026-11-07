@@ -4,9 +4,9 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-05
+last-verified: 2026-11-07
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: approved D1/D2/G1 foundation with row-only tracking and inline policy records; concept-first gate and prior phase boundaries retained
+verification-scope: approved cohesion repair and scoped verification routed with narrow prior authority and preserved failed-run history
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: authorized-next-phase-or-scope-change
 activation-scope: shared permission rework, permission conversion and migration planning, its inventories, decision preparation, implementation or cutover review
@@ -14,7 +14,99 @@ activation-scope: shared permission rework, permission conversion and migration 
 
 Apply this profile after both general policies. It owns temporary task context and confers no implementation approval.
 
-## Current task: approved D1/D2/G1 foundation — 2026-11-05
+## Current task: implement reviewed cohesion and workload repairs — 2026-11-07
+
+The maintainer explicitly approves the preceding six-part review plan. Apply the
+[exact repair amendment](AUTHORIZATION.md#operative-amendment-cohesion-migration-reuse-and-test-workload-repairs--2026-11-07).
+Consolidate declarations at coherent existing owners with direct imports and no alias exports; extend or compose
+contracts instead of duplicating their smaller shapes. Centralize reusable migration mechanics while preserving
+frozen definitions, historical callers, required/composite references, statement order and refusal semantics.
+Keep one unpublished permission migration and preserve older migration identities.
+
+Reduce redundant fixture/matrix work at its actual owner without weakening distinct correctness, safety or race
+assertions. Restore ordinary behavior budgets and localize investigated DDL setup allowances. The maintainer permits
+at most three attempts per worked-on test for this repair; track them across agents and continuations rather than
+enabling automatic retries or repeating passing suites. Reconcile source evidence and obtain fresh independent/root
+review before restoring affected cohesion/DRY acceptance. The closed V1/V2 runs remain historical evidence only.
+Existing semantic approvals stay narrow; no later activation, installed-data work or benchmark is authorized.
+
+## Earlier task: implement approved C-series repairs — 2026-11-06
+
+The maintainer explicitly approves all fourteen C-series requests from the preceding final answer. Apply the
+[exact scope amendment](AUTHORIZATION.md#operative-amendment-c-series-repair-approval--2026-11-06) rather than older
+pending-decision statements. C1 expressly forbids database-specific workarounds or version/engine settings control;
+MySQL remains mandatory with no new support floor. Reconcile the approved binary sparse-pair storage with the
+existing concept/handoff before dependent schema edits, then recreate only the unpublished permission migration.
+
+C2 selects actual UUID admission at the specified common boundaries without stored-ID conversion or loss of raw
+maintenance evidence. C3/C4 remove the two optional SQL shortcuts. Restore the named wider live workflows under
+C5/C7/C8/C11/C12, keep C6 create-only insertion and genuine C9/C10 containment, and remove C9b/C10b Profile
+qualification. Preserve legacy comparison behavior, R6/R7, U25/U26/U27 and one directional read/cache/service path.
+Use appropriate .d.ts contracts and existing settings/jobs. A1 is already approved; do not reask it or optimize
+from targets. No installed-data work, later activation or performance benchmark is authorized.
+
+The earlier explicit required-field instruction also applies to the four canonical/compiled columns on each of
+the three policy families and the personal policy's Profile subject. The current authorization/model amendment
+records the verified empty-policy, atomic-writer and cascading-subject contracts. Keep shared legacy bases,
+optional attribution and nullable raw SQL projections/defensive checks unchanged. This is thirteen required
+storage positions in the same unpublished model, not a new migration stage or catalogue-triggered rewrite.
+
+## Earlier task: exact replies and simpler UUID handling — 2026-11-06
+
+Read the [latest individual replies](AUTHORIZATION.md#operative-amendment-individual-replies-uuid-values-and-legacy-reference--2026-11-06)
+before applying older pending-decision statements. U1/U3/U4/U5/U10/U25/U26/U27 are approved; U9/U11/U12 are
+approved with MySQL mandatory. Record actual scope rather than reasking those choices or interpreting an unanswered
+question as approval. The legacy permission system remains a comparison reference; restore its changed behavior
+without undoing approved R6 cleanup, R7 normalized writes or separately approved business operations.
+
+UUID hexadecimal case is representation only. Correct shared UUID value/capture/comparison owners, including
+cache identity, while keeping token/provider and symbolic permission text exact. Do not invent opaque Root IDs,
+bulk UUID storage conversion, per-domain namespace scans or database-version requirements. The already existing
+User-to-many-Profiles relationship is not an unanswered design. Only truly required relations may become non-null;
+prove their lifetime and historical-data contract rather than changing deliberately optional links.
+
+U2's catalogue-growth/compiled-read constraints remain mandatory. Key encoding/grammar and the preference to remove
+MariaDB mechanisms must be reconciled at their actual scope before dependent changes. Explain concrete queries,
+comparisons and effects instead of repeating approval/rejection outcomes. No performance target grants extra work.
+
+## Earlier task: exact authority audit and directed corrections — 2026-11-06
+
+Apply the [latest authority amendment](AUTHORIZATION.md#operative-amendment-authority-audit-and-explicit-operating-constraints--2026-11-06).
+The maintainer withdraws reliance on broad approval interpretations and requires separately explained decisions
+for unapproved retained changes, including authentication-disabled E2E coverage and database-specific assumptions.
+MySQL production support must not be narrowed. Reconstruct exact approval scope before interpreting source;
+older agent summaries, performance measurements and conceptual exploration supply no production authority.
+
+Only the exact **A1** ordinary-miss batching request from the preceding final answer is newly approved. Its
+adoption must respect existing jobs, settings, coherent snapshots and fresh modes. The maintainer expressly directs
+shared job/settings ownership, complete-mask reuse for repeated and simultaneous lookups, and writer-only
+compilation with missing fields inherited and removed fields ignored. Audit the complete permission work for
+duplicates and leftovers. Do not introduce another scheduler or treat targets as permission to optimize. Every
+further optimization requires its own explicit decision; routine final checks must not become performance runs.
+
+Preserve prior evidence while withdrawing affected acceptance. Audit/decision preparation does not itself approve
+retention or replacement of an unresolved choice. Complete independent authorized corrections and present every
+remaining individual decision in full in the final answer under both general policies.
+
+## Earlier task: full repairs and extensible model reconciliation — 2026-11-05
+
+Apply the [latest repair amendment](AUTHORIZATION.md#operative-amendment-reject-fixed-limits-and-repair-all-reviewed-findings--2026-11-05).
+The maintainer rejects catalogue capacity and bulk-rebuild requirements, requires responsibility extensibility,
+directs replacing the unpublished migration chain after the model is settled, and expressly includes pre-existing
+type-placement violations in the repairs. One directional permission read path must include cache/service
+dispatch while preserving the established internal fresh modes. No installed-data work or later activation follows.
+
+The original D2 request did not specify six SQL words or a catalogue-wide rebuild on additions. Their later
+appearance in the adaptation is not proof of approval; the affected approval attribution and acceptance are
+withdrawn. D1's distinct canonical JSON choice remains recorded at its actual scope. Read the latest amendment
+before relying on the older foundation instructions below. Independent repairs can proceed while replacement
+model choices are reconciled; do not implement an unresolved representation or invent extra authority semantics.
+The current returned model retains D1 as compact self-contained string tuples, D2 as variable binary vectors with
+permanent pair identities, and relational selections without role enums. No normalization reversal is pending.
+Discard the two unpublished migrations in favor of one direct final schema; preserve the actually live legacy
+source until its later cutover. Current prototype measurements do not establish final runtime acceptance.
+
+## Earlier task: approved D1/D2/G1 foundation — 2026-11-05
 
 The maintainer approves D1 with no per-cell tracking, automatic SQL-row creation/update tracking and no redundant
 header overhead, plus D2 and G1. Follow the [exact approval amendment](AUTHORIZATION.md#operative-amendment-d1d2g1-approval-with-row-only-tracking--2026-11-05).

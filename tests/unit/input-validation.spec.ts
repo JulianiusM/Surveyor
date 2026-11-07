@@ -1,5 +1,6 @@
-import {describe, expect, it} from 'vitest';
+import type {TestValueFactory} from '../../src/types/TestTypes';
 import type {ApiOperationId} from '../../src/types/ApiTransportTypes';
+import {describe, expect, it} from 'vitest';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {ApiProblem, validatedProblemBody} from '../../src/backend/modules/api/problem';
 import {decodeApiParameters, validateApiInput} from '../../src/backend/modules/api/transport';
@@ -9,7 +10,7 @@ import {problemMessage} from '../../src/frontend/composables/feedback';
 
 /** Capture an actual generated transport rejection without starting an HTTP
  * listener or substituting the schema validator or response formatter. */
-function rejection(operation: () => unknown): ApiProblem {
+function rejection(operation: TestValueFactory<unknown>): ApiProblem {
     try { operation(); } catch (error) {
         expect(error).toBeInstanceOf(ApiProblem);
         return error as ApiProblem;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type {FileFieldProps, FileFieldEmits} from '../../types/FrontendComponentTypes';
 import {useFileSelectionRelease} from '../composables/fileSelection';
 import FormField from './FormField.vue';
 import {imageFileAccept} from '../../common/lib/fileMedia';
@@ -6,21 +7,8 @@ import {imageFileAccept} from '../../common/lib/fileMedia';
 // Matching creation and settings choosers share their label/control markup.
 // The feature owns selected bytes and decides when a confirmed operation or
 // accepted departure releases them; this control never persists or copies them.
-const props = withDefaults(defineProps<{
-    id: string;
-    name?: string;
-    label: string;
-    labelIcon?: string;
-    labelClass?: string;
-    selectedFile: File | null;
-    disabled?: boolean;
-    dark?: boolean;
-    hydrationDraft?: boolean;
-    accept?: string;
-    required?: boolean;
-    describedBy?: string;
-}>(), {labelClass: '', dark: true, accept: imageFileAccept});
-const emit = defineEmits<{choose: [file: File | null]}>();
+const props = withDefaults(defineProps<FileFieldProps>(), {labelClass: '', dark: true, accept: imageFileAccept});
+const emit = defineEmits<FileFieldEmits>();
 const input = useFileSelectionRelease(() => props.selectedFile);
 
 /** Decode the existing browser chooser once. A rejected or unknown command

@@ -1,3 +1,7 @@
+import type {SharedPermissionAdministrationPermissionFeature as PermissionFeature} from '../../src/types/TestPermissionTypes';
+import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import type {components} from '../../src/types/api/v1';
+import type {SessionLike} from '../../src/types/PermissionTypes';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import * as packing from '../../src/backend/controller/packingController';
@@ -14,15 +18,10 @@ import {DriversItem} from '../../src/backend/modules/database/entities/drivers/D
 import {DriversAssignment} from '../../src/backend/modules/database/entities/drivers/DriversAssignment';
 import {buildPermBundle, evaluateEntities, entityPermissionKey} from '../../src/backend/modules/permissionEngine';
 import {PERM} from '../../src/backend/modules/lib/permissions';
-import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {components} from '../../src/types/api/v1';
-import type {SessionLike} from '../../src/types/PermissionTypes';
-import type {EntityType} from '../../src/types/UtilTypes';
 import {createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent,
     createPackingListWithItem, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
 
-type PermissionFeature = Exclude<EntityType, 'survey'>;
 const features: PermissionFeature[] = ['packing', 'drivers', 'event', 'activity'];
 let owner: Profile;
 let target: Profile;

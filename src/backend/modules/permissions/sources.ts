@@ -1,3 +1,4 @@
+import type {PermissionReadFailureReason} from '../../../types/PermissionPolicyTypes';
 import type {EntityManager} from 'typeorm';
 import type {
     PermissionEventSourceFacts,
@@ -10,17 +11,18 @@ import type {
     PermissionSourceFacts,
     PermissionSourceLoad,
 } from '../../../types/PermissionPolicyTypes';
-import type {PermissionInputStorage} from '../../../types/PermissionStorageTypes';
 import type {PermissionFactsInput} from '../../../types/PermissionSourceTypes';
 import type {PermissionCompiledInputStorage} from '../../../types/PermissionCompiledTypes';
-import {readPermissionSources, readCompiledPermissionSources} from '../database/services/PermissionSourceService';
+import {readCompiledPermissionSources} from '../database/services/PermissionSourceService';
 import {RootIdentityScopeError} from '../database/services/EntityLifecycleService';
 import {ProfileReferenceScopeError} from '../database/services/UserService';
 import {normalizePermissionResource, PermissionStorageScopeError} from '../database/services/PermissionStorageService';
 import {isUuidIdentity, sameUuid, uuidKey} from '../lib/util';
-import {assertPermissionPairs, assertPermissionRecipient, capturePermissionRecipient, permissionAudiencePosition} from './resolution';
+import {assertPermissionPairs, capturePermissionRecipient, permissionAudiencePosition} from './resolution';
 import {PERMISSION_AUDIENCES, PERMISSION_EXPLICIT_VALUES} from './values';
-import {permissionPairIndex, PermissionCompiledFrameError, validateCompiledPermissionInput} from './compilation';
+import {permissionPairIndex, PermissionCompiledFrameError, PERMISSION_MAX_COMPILED_BYTES, validateCompiledPermissionInput} from './compilation';
+import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
+import {readStoredPermissionPairs} from './catalogue';
 
 /** Validate retained storage before interpreting it; malformed evidence must not become an ordinary empty policy. */
 function validateInput(input: PermissionFactsInput, recipient: PermissionRecipient): void {
@@ -98,87 +100,15 @@ function sourceFacts(input: PermissionFactsInput, participant: boolean, recipien
         decisions: Object.freeze(decisions), ...(localPolicies ? {localPolicies} : {}), eventSource: null});
 }
 
-/**
- * Load complete same-recipient source facts for direct, batch and preview evaluation on one snapshot.
- * Infrastructure failures stay failures; absent roots and malformed evidence never resolve as Inherit.
- */
-export async function loadPermissionSources(resources: readonly PermissionResourceReference[], recipient: PermissionRecipient,
-    manager: EntityManager, includeInspection: boolean = true): Promise<readonly PermissionSourceLoad[]> {
-    assertPermissionRecipient(recipient);
-    const admittedRecipient = Object.freeze({...recipient});
-    const references = resources.map(normalizePermissionResource);
-    const failed = (reason: 'unavailable' | 'incomplete'): readonly PermissionSourceLoad[] => references.map(resource => ({status: 'failed', resource, reason}));
-    let rows;
-    try {
-        rows = await readPermissionSources(manager, references, admittedRecipient.profileId);
-    } catch (error) {
-        // Do not expose driver details or mislabel a failed membership/policy read as source absence.
-        return failed(error instanceof PermissionStorageScopeError || error instanceof RootIdentityScopeError
-            || error instanceof ProfileReferenceScopeError ? 'incomplete' : 'unavailable');
-    }
-
-    const byResource = new Map(rows.map(row => [`${row.input.resource.resourceType}:${uuidKey(row.input.resource.resourceId)}`, row]));
-    const sourceFactsByInput = new Map<PermissionInputStorage, PermissionSourceFacts>();
-    const invalidInputs = new Set<PermissionInputStorage>();
-    const completeFacts = new Map<PermissionInputStorage, PermissionSourceFacts>();
-    const inspectedInputs = includeInspection ? new Set(rows.map(row => row.input)) : undefined;
-    // Only facts from this single loaded snapshot are shared. A different read,
-    // recipient or later write always starts with new source objects and indexes.
-    function materialize(input: PermissionInputStorage, participant: boolean): PermissionSourceFacts {
-        if (invalidInputs.has(input)) throw new Error('Incomplete shared permission input');
-        let facts = sourceFactsByInput.get(input);
-        if (!facts) {
-            // An Event explicitly requested in this batch keeps its inspection
-            // projection even when the same object also supplies child inputs.
-            try {
-                facts = sourceFacts(input, participant, admittedRecipient, inspectedInputs?.has(input) ?? false);
-                sourceFactsByInput.set(input, facts);
-            } catch (error) {
-                // Failed shared Event evidence cannot become absence for a
-                // later child or repeatedly allocate/validate the same input.
-                invalidInputs.add(input);
-                throw error;
-            }
-        }
-        return facts;
-    }
-    return references.map(resource => {
-        const row = byResource.get(`${resource.resourceType}:${uuidKey(resource.resourceId)}`);
-        if (!row?.input.exists || row.input.eventId && !row.eventSource?.input.exists) {
-            return {status: 'failed', resource, reason: 'incomplete'};
-        }
-        try {
-            const complete = completeFacts.get(row.input);
-            if (complete) return {status: 'complete', facts: complete};
-            const facts = materialize(row.input, row.participant);
-            if (!row.eventSource) {
-                completeFacts.set(row.input, facts);
-                return {status: 'complete', facts};
-            }
-
-            // Event resolution uses its own genuine registration and ordinary source facts, never child membership.
-            const event = materialize(row.eventSource.input, row.eventSource.participant);
-            if (event.resource.resourceType !== 'event') throw new Error('Invalid source Event identity');
-            const acceptedPairs = Object.freeze(row.input.acceptedPairs.map(pair => Object.freeze({...pair})));
-            const linkedFacts = Object.freeze({...facts, eventSource: Object.freeze({
-                event: event as PermissionEventSourceFacts['event'], acceptedPairs})});
-            completeFacts.set(row.input, linkedFacts);
-            return {status: 'complete', facts: linkedFacts};
-        } catch {
-            return {status: 'failed', resource, reason: 'incomplete'};
-        }
-    });
-}
-
 /** Load persisted words for detailed evaluation, projecting only requested cells after complete frame validation.
- * The canonical inspection loader above remains available; no artificial SQL header identity or Inherit row is made. */
+ * No artificial SQL header identity or Inherit row is made. */
 export async function loadCompiledPermissionSources(requests: readonly Omit<PermissionEvaluationRequest, 'recipient'>[],
     recipient: PermissionRecipient, manager: EntityManager, includeInspection: boolean): Promise<readonly PermissionSourceLoad[]> {
     const admitted = capturePermissionRecipient(recipient);
     const references = requests.map(request => normalizePermissionResource(request.resource));
     let rows;
     try {
-        rows = await readCompiledPermissionSources(manager, references, admitted.profileId);
+        rows = await readCompiledPermissionSources(manager, references, admitted.profileId, PERMISSION_MAX_COMPILED_BYTES);
     } catch (error) {
         const reason = error instanceof PermissionStorageScopeError || error instanceof RootIdentityScopeError
             || error instanceof ProfileReferenceScopeError ? 'incomplete' : 'unavailable';
@@ -195,11 +125,11 @@ export async function loadCompiledPermissionSources(requests: readonly Omit<Perm
             if (!input) continue;
             let pairs = selections.get(input);
             if (!pairs) selections.set(input, pairs = new Map());
-            for (const pair of requests[index]!.pairs) pairs.set(pair.capability + ':' + pair.responsibility, pair);
+            for (const pair of requests[index]!.pairs) pairs.set(permissionPairKey(pair.capability, pair.responsibility), pair);
         }
     }
     const factsByInput = new Map<PermissionCompiledInputStorage, PermissionSourceFacts>();
-    const invalid = new Map<PermissionCompiledInputStorage, 'incomplete' | 'unavailable'>();
+    const invalid = new Map<PermissionCompiledInputStorage, PermissionReadFailureReason>();
     /** Validate every frame once, then share immutable requested-pair evidence for an Event reused in this batch. */
     function materialize(input: PermissionCompiledInputStorage, participant: boolean): PermissionSourceFacts {
         if (invalid.has(input)) throw new Error('Invalid shared compiled source');
@@ -212,16 +142,18 @@ export async function loadCompiledPermissionSources(requests: readonly Omit<Perm
                 // Full-frame validation precedes this bounded requested-cell provenance projection.
                 const decisions = selected.flatMap(pair => {
                     const index = permissionPairIndex(pair);
-                    const bit = 1 << (index & 31);
-                    const allow = (policy.compiled.allow[index >>> 5]! & bit) !== 0;
-                    const deny = (policy.compiled.deny[index >>> 5]! & bit) !== 0;
+                    const word = Math.floor(index / 32);
+                    const bit = 1 << (index % 32);
+                    const allow = ((policy.compiled.allow[word] ?? 0) & bit) !== 0;
+                    const deny = ((policy.compiled.deny[word] ?? 0) & bit) !== 0;
                     return allow || deny ? [{...pair, value: allow ? 'allow' as const : 'deny' as const}] : [];
                 });
                 return {target: policy.target, decisions};
             });
             // No numeric parent ID is synthesized: sourceFacts consumes logical policy identity only.
             const projected: PermissionFactsInput = {resource: input.resource, exists: input.exists,
-                ownerProfileId: input.ownerProfileId, eventId: input.eventId, acceptedPairs: input.acceptedPairs,
+                ownerProfileId: input.ownerProfileId, eventId: input.eventId,
+                acceptedPairs: readStoredPermissionPairs(input.resource.resourceType, input.acceptedPairs),
                 personal: policies.find(policy => policy.target.kind === 'personal') as PermissionFactsInput['personal'] ?? null,
                 audiences: policies.filter(policy => policy.target.kind === 'audience') as PermissionFactsInput['audiences'],
                 groups: policies.flatMap(policy => policy.target.kind === 'group'
@@ -248,7 +180,7 @@ export async function loadCompiledPermissionSources(requests: readonly Omit<Perm
                 || event.eventSource !== null) throw new Error('Unrelated actual Event source');
             return {status: 'complete', facts: Object.freeze({...local, eventSource: Object.freeze({
                 event: event as PermissionEventSourceFacts['event'],
-                acceptedPairs: Object.freeze(row.input.acceptedPairs.map(pair => Object.freeze({...pair}))),
+                acceptedPairs: readStoredPermissionPairs(row.input.resource.resourceType, row.input.acceptedPairs),
             })})};
         } catch {
             return {status: 'failed', resource, reason: invalid.get(row.input)

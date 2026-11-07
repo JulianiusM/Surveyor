@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type {HourlyJobTask, HourlyJobFailureReporter, HourlyJobInterval, HourlyJobRun, UuidIdentitySelector, IgnoredOperation} from '../../../types/UtilTypes';
 import {Request} from 'express';
 import crypto from 'node:crypto';
 import {v4 as uuidv4} from 'uuid';
@@ -28,6 +29,7 @@ import type {CustomHelpers, ErrorReport} from 'joi';
 import type {EventRegistration} from '../database/entities/event/EventRegistration';
 import type {ParticipantRow} from '../../../types/EventTypes';
 import type {components} from '../../../types/api/v1';
+import type {UtilityIdentityRow, AttendanceDateRange} from '../../../types/UtilTypes';
 
 /** Reject impossible or pre-1000 stored calendar dates without applying a local timezone. */
 export function validateCalendarDate(value: string, helpers: CustomHelpers): string | ErrorReport {
@@ -152,24 +154,39 @@ export function countListItems(items: readonly ListCounterItem[],
     return {participants: participants.size, open, empty};
 }
 
-/** Bind one independent process-local immediate/hourly job.
+/** Bind one independent process-local immediate job through the existing hourly job owner.
+ * Its historical name remains shared; initialized settings now supply the cadence.
  * Repeated starts still await catch-up before the timer guard; overlap policy
  * belongs to the supplied task and startup failures prevent registration. */
-export function createHourlyJob(task: () => Promise<unknown>, reportFailure: (error: unknown) => void): () => Promise<void> {
+export function createHourlyJob(task: HourlyJobTask, reportFailure: HourlyJobFailureReporter,
+    interval: HourlyJobInterval): HourlyJobRun {
     let timer: NodeJS.Timeout | undefined;
+    let closed = false;
     /** Timer failure is reported independently from its next scheduled run. */
     async function runScheduled(): Promise<void> {
         try { await task(); }
         catch (error) { reportFailure(error); }
     }
     /** Catch up before registering exactly one interval for this job owner. */
-    return async function startHourlyJob(): Promise<void> {
+    async function startHourlyJob(): Promise<void> {
+        if (closed) throw new Error('The background job is closed');
+        const milliseconds = interval();
+        // Node truncates unsupported intervals, so reject them before catch-up or registration.
+        if (!Number.isSafeInteger(milliseconds) || milliseconds < 1 || milliseconds > 2_147_483_647) {
+            throw new RangeError('Invalid background job interval');
+        }
         await task();
         // A second initialization retains catch-up without creating another timer.
-        if (timer) return;
-        timer = setInterval(runScheduled, 60 * 60 * 1000);
+        if (timer || closed) return;
+        timer = setInterval(runScheduled, milliseconds);
         timer.unref();
+    }
+    startHourlyJob.close = (): void => {
+        closed = true;
+        clearInterval(timer);
+        timer = undefined;
     };
+    return startHourlyJob;
 }
 
 // Resolve a human-friendly label for the current actor, falling back to usernames where names are missing.
@@ -225,14 +242,14 @@ export function sameUuid(left: string | null | undefined, right: string | null |
 
 /** Index one loaded batch by UUID identity while retaining each original row.
  * Returned values keep their stored ID spelling for persistence and presentation. */
-export function indexByUuid<Value>(values: Iterable<Value>, id: (value: Value) => string): Map<string, Value> {
+export function indexByUuid<Value>(values: Iterable<Value>, id: UuidIdentitySelector<Value>): Map<string, Value> {
     const index = new Map<string, Value>();
     for (const value of values) index.set(uuidKey(id(value)), value);
     return index;
 }
 
 /** Group one loaded batch by UUID identity, preserving row order and stored values. */
-export function groupByUuid<Value>(values: Iterable<Value>, id: (value: Value) => string): Map<string, Value[]> {
+export function groupByUuid<Value>(values: Iterable<Value>, id: UuidIdentitySelector<Value>): Map<string, Value[]> {
     const groups = new Map<string, Value[]>();
     // Bucket each row once; aliases share a bucket without copying or reordering rows.
     for (const value of values) {
@@ -247,7 +264,7 @@ export function groupByUuid<Value>(values: Iterable<Value>, id: (value: Value) =
 /** Resolve submitted UUID references against one loaded batch. Partial sequences,
  * ordering and multiplicity are preserved; a missing reference rejects the sequence. */
 export function resolveUuidReferences<Value>(ids: readonly string[], values: Iterable<Value>,
-    id: (value: Value) => string): Value[] | undefined {
+    id: UuidIdentitySelector<Value>): Value[] | undefined {
     const index = indexByUuid(values, id);
     const resolved: Value[] = [];
 
@@ -262,7 +279,7 @@ export function resolveUuidReferences<Value>(ids: readonly string[], values: Ite
 
 /** Resolve a complete unique list order, rejecting even differently spelled
  * aliases of one UUID. Partial-order workflows use resolveUuidReferences instead. */
-export function resolveCompleteUuidOrder<Value extends {id: string}>(ids: readonly string[],
+export function resolveCompleteUuidOrder<Value extends UtilityIdentityRow>(ids: readonly string[],
     values: readonly Value[]): Value[] | undefined {
     if (ids.length !== values.length) return undefined;
     const resolved = resolveUuidReferences(ids, values, value => value.id);
@@ -416,7 +433,7 @@ function maxDate(a: string, b: string) {
 export function buildDateTotals(
     eventStart: string,
     eventEnd: string,
-    regs: Array<{ arrivalDate: string | null; departureDate: string | null }>
+    regs: Array<AttendanceDateRange>
 ): Record<string, number> {
     // Initialize all days in the event window to 0
     const totals: Record<string, number> = {};
@@ -456,7 +473,7 @@ export function buildDateTotals(
 }
 
 /** Await a best-effort operation and retain its established warning-only failure handling. */
-export async function ignoreException(fct: () => any) {
+export async function ignoreException(fct: IgnoredOperation) {
     // Recovery belongs to the caller; this boundary neither retries nor rethrows.
     try {
         return await fct();

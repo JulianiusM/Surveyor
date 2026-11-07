@@ -5,6 +5,7 @@
  * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
  */
 
+import type {StoredPersonalVisibility} from '../../../../../types/UserTypes';
 import {Column, Entity, Index, Unique} from 'typeorm';
 import type {EntityType} from '../../../../../types/UtilTypes';
 import {NumericProfileBase} from '../abstract/Base';
@@ -31,5 +32,5 @@ export class EntityVisibilityPreference extends NumericProfileBase {
     // Store only overrides. Resetting to the default removes this profile's row,
     // allowing future archive/restore changes to determine placement automatically.
     @Column('simple-enum', {name: 'visibility', enum: ['HIDDEN', 'SHOWN']})
-    visibility!: 'HIDDEN' | 'SHOWN';
+    visibility!: StoredPersonalVisibility;
 }

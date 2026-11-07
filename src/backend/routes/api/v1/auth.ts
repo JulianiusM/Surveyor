@@ -1,3 +1,5 @@
+import type {ProfileWorkflowWorkflowKind, FrontendProfileAdministrationView} from '../../../../types/IdentityPresentationTypes';
+import type {IdentityLinkOptions} from '../../../../types/IdentityTypes';
 import {Router, type Request, type Response} from 'express';
 import * as userController from '../../../controller/userController';
 import {ApiProblem} from '../../../modules/api/problem';
@@ -15,7 +17,7 @@ const router = Router();
 router.get('/profiles/workflow-entry', asyncHandler(async function getProfileWorkflowEntry(req, res) {
     await admit(req, res, 'getProfileWorkflowEntry');
     sendValidatedJson(req, res, 'getProfileWorkflowEntry', 200,
-        userController.getProfileWorkflowEntry(req.apiActor!, req.query.kind as 'token' | 'entry' | 'deactivate' | 'delete-account', req.query.returnTo));
+        userController.getProfileWorkflowEntry(req.apiActor!, req.query.kind as ProfileWorkflowWorkflowKind, req.query.returnTo));
 }));
 
 /** Explicit issuance is a non-replayed command; no query refresh calls this owner. */
@@ -69,8 +71,9 @@ async function admit(req: Request, res: Response, operation: ApiOperationId): Pr
 }
 
 /** Reply from the completed transition's own evidence, without reloading a later tab's actor. */
-async function sendIdentity(req: Request, res: Response, operation: 'logoutIdentity',
-    personalLink: string | null = null, redirect: string | null = null, providerLogout?: 'unconfirmed'): Promise<void> {
+async function sendIdentity(req: Request, res: Response, operation: Extract<ApiOperationId, 'logoutIdentity'>,
+    personalLink: string | null = null, redirect: string | null = null,
+    providerLogout?: components['schemas']['IdentityResult']['providerLogout']): Promise<void> {
     // Provider logout currently persists its authoritative transition before its
     // receipt. A later store read belongs to another actor and cannot replace it.
     const session = committedSessionView(req);
@@ -107,7 +110,7 @@ router.post('/auth/login', asyncHandler(async function loginIdentity(req, res) {
 }));
 
 /** Bind shared mail admission to this request without retaining recipient data. */
-function identityMailAdmission(req: Request, res: Response): (recipient: string) => Promise<void> {
+function identityMailAdmission(req: Request, res: Response): NonNullable<IdentityLinkOptions['beforeIdentityMail']> {
     return recipient => getIdentityAdmission().mail(req, res, recipient);
 }
 
@@ -252,7 +255,7 @@ router.put('/auth/profile', asyncHandler(async function switchIdentityProfile(re
 /** Account-only navigation redirects a valid guest without treating it as lost identity. */
 router.get('/profiles/entry', asyncHandler(async function getProfileAdministrationEntry(req, res) {
     await admit(req, res, 'getProfileAdministrationEntry');
-    const view = req.query.view as 'edit' | 'manage' | 'create';
+    const view = req.query.view as FrontendProfileAdministrationView;
     sendValidatedJson(req, res, 'getProfileAdministrationEntry', 200,
         userController.getProfileAdministrationEntry(req.apiActor!, view, req.query.returnTo));
 }));

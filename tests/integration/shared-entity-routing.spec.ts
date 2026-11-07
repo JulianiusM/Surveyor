@@ -1,3 +1,7 @@
+import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestSharedEntityRoutingStage, SharedEntityRoutingSavedNameMime, SharedEntityRoutingObservedIdActor, SharedEntityRoutingCallsActorBody} from '../../src/types/TestDomainTypes';
+import type {ApiActor} from '../../src/types/ApiTypes';
+import type {components} from '../../src/types/api/v1';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import express from 'express';
 import session from 'express-session';
@@ -15,8 +19,6 @@ import {ApiProblem, handleApiProblem} from '../../src/backend/modules/api/proble
 import settings from '../../src/backend/modules/settings';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {User} from '../../src/backend/modules/database/entities/user/User';
-import type {ApiActor} from '../../src/types/ApiTypes';
-import type {components} from '../../src/types/api/v1';
 import {prepareFileUploader} from '../../src/backend/modules/lib/fileCommons';
 import {receiveApiUpload} from '../../src/backend/modules/api/transport';
 import {createAccessLogger} from '../../src/backend/modules/lib/http';
@@ -24,7 +26,7 @@ import {asyncHandler} from '../../src/backend/modules/lib/asyncHandler';
 
 const entityId = '84305c09-5386-47bc-b62d-520b8a8edbb2';
 const itemId = '52a92e09-e6c5-47ce-9eea-6329be8415f4';
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async function disposeRoutingFixtures(): Promise<void> {
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -34,7 +36,7 @@ afterEach(async function disposeRoutingFixtures(): Promise<void> {
 /** Exercise real HTTP, Session/context middleware, generated contracts and shared routing.
  * Feature persistence is an injected callback outside this component boundary. A supplied
  * captured actor represents prior ORM hydration; it makes no account/permission claim. */
-async function routingFixture(configure: (app: express.Express) => void, capturedActor?: ApiActor) {
+async function routingFixture(configure: TestValueConsumer<express.Express>, capturedActor?: ApiActor) {
     const temporaryRoot = path.resolve('.temp');
     await fs.mkdir(temporaryRoot, {recursive: true});
     const directory = await fs.mkdtemp(path.join(temporaryRoot, 'surveyor-shared-routing-'));
@@ -190,7 +192,7 @@ describe('shared entity routing components', () => {
             const result = await fetch(fixture.origin + '/media', {method: 'POST', body: form});
             expect(result.status, filename).toBe(status);
             if (status === 200) {
-                const saved = await result.json() as {name: string; mime: string};
+                const saved = await result.json() as SharedEntityRoutingSavedNameMime;
                 expect(saved.mime).toBe(mime);
                 expect(path.extname(saved.name)).toBe(path.extname(filename).toLowerCase());
                 expect(await fs.readFile(path.join(fixture.directory, saved.name), 'utf8')).toBe('retained upload bytes');
@@ -202,7 +204,7 @@ describe('shared entity routing components', () => {
     it('admits and validates scoped searches before spending the shared limiter budget', async () => {
         const actor: ApiActor = {context: null, auth: {user: Object.assign(new User(), {id: 7})},
             profile: Object.assign(new Profile(), {id: entityId, userId: 7})};
-        const observed: Array<{id: string; actor: ApiActor; query: string}> = [];
+        const observed: Array<SharedEntityRoutingObservedIdActor> = [];
         const fixture = await routingFixture(app => {
             const router = express.Router();
             createUserSearchApiRouter<'packing'>(router, {
@@ -296,7 +298,7 @@ describe('shared entity routing components', () => {
     });
 
     it('rejects changed context and invalid assignment input before invoking a feature operation', async () => {
-        const calls: Array<{actor: ApiActor; body: components['schemas']['ActivityAssignmentInput']}> = [];
+        const calls: Array<SharedEntityRoutingCallsActorBody> = [];
         const fixture = await routingFixture(app => {
             const router = express.Router();
             attachAssignRoleRoutes(router, {
@@ -373,7 +375,7 @@ describe('shared entity routing components', () => {
     });
 
     it('keeps upload preflight, rejected-byte cleanup and successful image retention in the shared header routes', async () => {
-        let stage: 'preflight' | 'reject-operation' | 'completed-operation' = 'preflight';
+        let stage: TestSharedEntityRoutingStage = 'preflight';
         let calls = 0;
         let acceptedPath: string | undefined;
         const fixture = await routingFixture(app => {

@@ -1,8 +1,9 @@
-import {createFeatureApiResolver} from '../../app/api';
+import type {DriversApiList as List, DriversApiMetadata as Metadata, DriversApiAssignment as Assignment} from '../../../types/FrontendListTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendEventPickerQuery, FrontendEventPickerSource, FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import type {FrontendApi} from '../../app/api';
 import type {FrontendInputField} from '../../../types/FrontendFeedbackTypes';
+import {createFeatureApiResolver} from '../../app/api';
 import {driversKeys} from '../../app/queryKeys';
 import {createMultipartForm, generatedInputError} from '../../app/transport';
 import {validateDriversListView} from '../../../../.generated/api/v1/browser/validateDriversListView.mjs';
@@ -22,10 +23,7 @@ import {validateDriversProfileOptions} from '../../../../.generated/api/v1/brows
 import {validateGuestEntry} from '../../../../.generated/api/v1/browser/validateGuestEntry.mjs';
 import {validateDriversCreateEntry} from '../../../../.generated/api/v1/browser/validateDriversCreateEntry.mjs';
 import {validateDriversResourceEntry} from '../../../../.generated/api/v1/browser/validateDriversResourceEntry.mjs';
-
-type List = components['schemas']['DriversListView'];
-type Metadata = components['schemas']['DriversMetadata'];
-type Assignment = components['schemas']['DriversAssignmentResult'];
+import type {EntityEntryRetirementSource} from '../../../types/FrontendEntityEntryTypes';
 
 /** Feature operations own their generated validators; transport and actor admission are shared. */
 export class DriversApi {
@@ -121,7 +119,7 @@ export class DriversApi {
 
     /** Detail and explicit guest routes deliberately have different admission. Never
      * infer either route from session presence or from permissions on the other projection. */
-    async resourceEntry(listId: string, view: 'detail' | 'guest', scope: FrontendRequestScope,
+    async resourceEntry(listId: string, view: EntityEntryRetirementSource['intent'], scope: FrontendRequestScope,
         signal?: AbortSignal): Promise<components['schemas']['DriversResourceEntry']> {
         const transport = this.transport;
         function readResourceEntry() {

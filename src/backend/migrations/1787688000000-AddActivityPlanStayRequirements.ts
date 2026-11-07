@@ -19,65 +19,23 @@ import {
     addColumnIfNotExists,
     createConstraintIfNotExists,
     createUniqueIndexIfNotExists,
+    getMigrationColumnEncoding,
+    migrationUuidStorageDefinition,
     tableExists,
 } from '../modules/database/utils/migration-helper';
+import type {MigrationCountRow} from '../../types/MigrationTypes';
 
 const TABLE = "activity_plan_stay_requirements";
 const PLAN_TABLE = "activity_plans";
 
-interface IdColumnMetadata {
-    columnType: string;
-    characterSet: string | null;
-    collation: string | null;
-}
-
-/** Admit only metadata identifiers safe to interpolate into the migration's DDL. */
-function assertSafeSqlName(value: string, label: string): void {
-    // Character set and collation names cannot be bound as SQL value parameters.
-    if (!/^[a-zA-Z0-9_]+$/.test(value)) {
-        throw new Error(`Unexpected ${label} in activity plan ID metadata`);
-    }
-}
-
-/** Match the child FK's physical UUID storage to the actual parent definition.
- * Validate interpolated type/character identifiers before issuing the ALTER. */
+/** Match the child FK to the actual parent storage before installing the missing reference. */
 async function alignEntityIdWithActivityPlan(queryRunner: QueryRunner): Promise<void> {
-    const columns: IdColumnMetadata[] = await queryRunner.query(`
-        SELECT COLUMN_TYPE AS columnType,
-               CHARACTER_SET_NAME AS characterSet,
-               COLLATION_NAME AS collation
-        FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE()
-          AND TABLE_NAME = ?
-          AND COLUMN_NAME = 'id'
-    `, [PLAN_TABLE]);
-    const planId = columns[0];
-
-    if (!planId) {
-        throw new Error("Activity plan ID metadata is missing");
-    }
-
-    const isTextId = /^(?:var)?char\([1-9][0-9]*\)$/i.test(planId.columnType);
-    const isBinaryId = /^(?:var)?binary\([1-9][0-9]*\)$/i.test(planId.columnType);
-    const isNativeUuid = /^uuid$/i.test(planId.columnType);
-    if (!isTextId && !isBinaryId && !isNativeUuid) {
-        throw new Error("Unexpected column type in activity plan ID metadata");
-    }
-
-    let characterDefinition = "";
-    if (isTextId) {
-        if (!planId.characterSet || !planId.collation) {
-            throw new Error("Activity plan text ID character metadata is missing");
-        }
-        assertSafeSqlName(planId.characterSet, "character set");
-        assertSafeSqlName(planId.collation, "collation");
-        characterDefinition = ` CHARACTER SET ${planId.characterSet} COLLATE ${planId.collation}`;
-    }
-
-    // MariaDB 10.7+ uses native UUID columns while older MariaDB/MySQL versions use text UUIDs.
-    // Foreign keys require the child to match the referenced column's exact storage definition.
+    const planId = await getMigrationColumnEncoding(queryRunner, PLAN_TABLE, 'id');
+    if (!planId) throw new Error('Activity plan ID metadata is missing');
+    const definition = migrationUuidStorageDefinition(planId, 'Activity plan');
+    // Keep the historical unconditional alignment and required child column.
     await queryRunner.query(`ALTER TABLE \`${TABLE}\`
-        MODIFY \`entity_id\` ${planId.columnType}${characterDefinition} NOT NULL`);
+        MODIFY \`entity_id\` ${definition} NOT NULL`);
 }
 
 export class AddActivityPlanStayRequirements1787688000000 implements MigrationInterface {
@@ -110,7 +68,7 @@ export class AddActivityPlanStayRequirements1787688000000 implements MigrationIn
             "NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)",
         );
 
-        const existingPlanForeignKeys: Array<{count: number | string}> = await queryRunner.query(`
+        const existingPlanForeignKeys: Array<MigrationCountRow> = await queryRunner.query(`
             SELECT COUNT(*) AS count
             FROM information_schema.KEY_COLUMN_USAGE
             WHERE TABLE_SCHEMA = DATABASE()

@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import type {ActivityTextFieldsProps} from '../../../types/FrontendActivityTypes';
+import type {components} from '../../../types/api/v1';
 import {fieldAttributes as textFields} from '../../../../.generated/api/v1/browser/validateActivityTextFieldInput.mjs';
 import {computed, ref} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useFrontend} from '../../app/context';
 import {useCommand} from '../../composables/command';
 import {useActivityApi} from './api';
@@ -14,7 +15,7 @@ import StatusNotice from '../../components/StatusNotice.vue';
 
 // Shared text is plan data. Its dialog draft survives refreshes independently
 // from schedule filters, and only a confirmed save releases its entered values.
-const props = defineProps<{planId: string; fields: components['schemas']['ActivityTextField'][]; manage: boolean; disabled?: boolean; refresh(): Promise<void>}>();
+const props = defineProps<ActivityTextFieldsProps>();
 const context = useFrontend();
 const {messages} = context;
 const api = useActivityApi(context);

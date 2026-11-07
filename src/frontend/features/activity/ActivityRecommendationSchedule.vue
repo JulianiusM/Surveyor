@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import type {
+    ActivityRecommendationScheduleProps,
+    ActivityRecommendationScheduleEmits,
+    ActivityRecommendationDraftRow
+} from '../../../types/FrontendActivityRecommendationTypes';
 import RichMessage from '../../components/RichMessage.vue';
-import type {components} from '../../../types/api/v1';
-import type {ActivityRecommendationDraftRow} from '../../../types/FrontendActivityRecommendationTypes';
 import {useFrontend} from '../../app/context';
 import {activityDateLabel, activityDayLabel, activityParticipantName, activityWarningLabel} from './presentation';
 import {recommendationPartners, recommendationWarnings} from './recommendationDraft';
@@ -10,10 +13,8 @@ import StatusNotice from '../../components/StatusNotice.vue';
 
 // The schedule is presentation over an admitted server snapshot and local review.
 // It owns neither commands nor authority; the containing workspace freezes editing.
-const props = defineProps<{view: components['schemas']['ActivityView']; workspace: components['schemas']['ActivityRecommendations'];
-    rows: ActivityRecommendationDraftRow[]; warnings: components['schemas']['ActivityRecommendationPreview']['warnings']; disabled: boolean}>();
-const emit = defineEmits<{status: [row: ActivityRecommendationDraftRow, status: 'PENDING' | 'APPROVED' | 'REJECTED'];
-    remove: [row: ActivityRecommendationDraftRow]; add: [slotId: string]; unassign: [slotId: string, profileId: string]}>();
+const props = defineProps<ActivityRecommendationScheduleProps>();
+const emit = defineEmits<ActivityRecommendationScheduleEmits>();
 const {messages} = useFrontend();
 const legend = [
     {label: 'confirmed', detail: 'existing', color: 'bg-success'}, {label: 'pending', detail: 'new', color: 'bg-warning'},

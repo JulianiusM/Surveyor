@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type {UserOrGuestKey} from '../../types/UtilTypes';
 import {MigrationInterface, QueryRunner} from 'typeorm';
 import {
     addColumnIfNotExists,
@@ -33,32 +34,7 @@ import {
     tableExists
 } from '../modules/database/utils/migration-helper';
 import type {MigrationColumnStorage} from '../../types/MigrationTypes';
-
-interface ForeignKeyDef {
-    table: string;
-    name: string;
-    definition: string;
-}
-
-interface IndexDef {
-    table: string;
-    name: string;
-    columns: string;
-    unique: boolean;
-}
-
-interface RelationMapping {
-    table: string;
-    profile?: { oldUser?: string; oldGuest?: string; };
-    entity?: { old: string; type: string; };
-    item?: { old: string; type: string; };
-}
-
-interface ProfileOwnershipMigrationPlan {
-    table: string;
-    kind: 'profile' | 'user';
-    protectedForeignKeys: readonly string[];
-}
+import type {ForeignKeyDef, IndexDef, RelationMapping, ProfileOwnershipMigrationPlan, ProfileMigrationObjectName, ProfileMigrationTextEncoding, ProfileMigrationColumnPrecision} from '../../types/MigrationTypes';
 
 export class AddProfiles1785610467095 implements MigrationInterface {
     name = 'AddProfiles1785610467095';
@@ -82,7 +58,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
     /** Preserve every actual automatic-update column during a migration backfill. */
     private async timestampAssignments(queryRunner: QueryRunner, table: string, alias = '', assigned: string[] = []): Promise<string> {
         // Explicit self-assignment prevents MariaDB ON UPDATE from replacing historical audit time.
-        const columns: {name: string}[] = await queryRunner.query(`SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
+        const columns: ProfileMigrationObjectName[] = await queryRunner.query(`SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND LOWER(EXTRA) LIKE '%on update%'`, [table]);
         const prefix = alias ? `${alias}.` : '';
         return columns.filter(column => !assigned.includes(column.name))
@@ -94,19 +70,19 @@ export class AddProfiles1785610467095 implements MigrationInterface {
         const [existing] = await queryRunner.query(`SELECT t.TABLE_COLLATION AS collation, c.CHARACTER_SET_NAME AS charset
             FROM information_schema.TABLES t JOIN information_schema.COLLATIONS c ON c.COLLATION_NAME = t.TABLE_COLLATION
             WHERE t.TABLE_SCHEMA = DATABASE() AND t.TABLE_NAME = ?`, [table]);
-        if (existing) return existing as {charset: string; collation: string};
+        if (existing) return existing as ProfileMigrationTextEncoding;
         // Only a not-yet-created profiles table inherits DATABASE defaults.
         if (allowCreation && table === 'profiles') {
             const [defaults] = await queryRunner.query(`SELECT DEFAULT_CHARACTER_SET_NAME AS charset, DEFAULT_COLLATION_NAME AS collation
                 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = DATABASE()`);
-            if (defaults) return defaults as {charset: string; collation: string};
+            if (defaults) return defaults as ProfileMigrationTextEncoding;
         }
         throw new Error(`Profile migration refused: missing ${table} character storage`);
     }
 
     /** Prove a legacy account reference and its unique existing or planned profile. */
     private async identityProjection(queryRunner: QueryRunner, table: string, column: string,
-        account: 'user' | 'guest', hasProfiles: boolean): Promise<string> {
+        account: UserOrGuestKey, hasProfiles: boolean): Promise<string> {
         if (!await this.populated(queryRunner, table, column)) return 'NULL';
         const source = `${account}s`;
         // A populated legacy ID must already match its actual account storage; no cast may invent a match.
@@ -322,7 +298,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
     /** Refuse audit-time coercion or precision loss before retiring the legacy tracking column. */
     private async preflightTracking(queryRunner: QueryRunner): Promise<void> {
         if (!await columnExists(queryRunner, 'activity_assignments', 'updatedAt')) return;
-        const columns: {name: string; type: string; precision: number | null}[] = await queryRunner.query(`SELECT COLUMN_NAME AS name,
+        const columns: ProfileMigrationColumnPrecision[] = await queryRunner.query(`SELECT COLUMN_NAME AS name,
             DATA_TYPE AS type, DATETIME_PRECISION AS precision FROM information_schema.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'activity_assignments' AND COLUMN_NAME IN ('updatedAt', 'updated_at')`);
         const source = columns.find(column => column.name === 'updatedAt');

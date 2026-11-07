@@ -1,4 +1,9 @@
 
+import type {PackingManagementApiRemovalsPathPersisted, PackingManagementApiCasesValueSaved} from '../../src/types/TestFrontendTypes';
+import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import type {components} from '../../src/types/api/v1';
+import type {SessionLike} from '../../src/types/PermissionTypes';
+import type {EntityMutationOutcome} from '../../src/types/EntityPropertyTypes';
 import {readEventLinkSelection} from '../../src/backend/modules/event/linkage';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import fs from 'node:fs';
@@ -6,7 +11,6 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
-import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
@@ -21,9 +25,6 @@ import {randomUUID} from 'node:crypto';
 import {QueryFailedError, type EntityManager} from 'typeorm';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {DEFAULT_PERM, PERM} from '../../src/backend/modules/lib/permissions';
-import type {components} from '../../src/types/api/v1';
-import type {SessionLike} from '../../src/types/PermissionTypes';
-import type {EntityMutationOutcome} from '../../src/types/EntityPropertyTypes';
 import {createApiRequest} from '../factories/apiActionFactory';
 import {createEventActivityPlan, createIntegrationEvent, createPackingListWithItem, createSurveyWithCombinations, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
@@ -391,7 +392,7 @@ describe('complete versioned packing management', () => {
         const rejectedPath = 'uploads/rejected-packing-header.png';
         await packingService.updateHeaderImage(id, oldPath);
         const baseline = await packing.readPackingSettings(id, actor(owner));
-        const removals: {path: string; persisted: string | null | undefined}[] = [];
+        const removals: PackingManagementApiRemovalsPathPersisted[] = [];
         const observations: Promise<void>[] = [];
 
         // File unlink is the true external side effect. Keep the controller,
@@ -455,7 +456,7 @@ describe('complete versioned packing management', () => {
 
     it('preserves native and versioned capacity inputs through strict MariaDB rounding and rollback', async () => {
         const id = await fixture();
-        const cases: {value: number | string | null; saved?: number | null}[] = [
+        const cases: PackingManagementApiCasesValueSaved[] = [
             {value: '0', saved: 0}, {value: '-1', saved: -1}, {value: null, saved: null},
             {value: ''}, {value: 'not-a-number'},
             {value: '1.5', saved: 2}, {value: '-1.5', saved: -2},

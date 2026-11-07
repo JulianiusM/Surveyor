@@ -1,13 +1,17 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestFrontendActivityDetailStatus} from '../../src/types/TestFrontendTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {DOMWrapper, mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {defineComponent, type Component} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
-import type {components} from '../../src/types/api/v1';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import {activityKeys} from '../../src/frontend/app/queryKeys';
 import ActivityPage from '../../src/frontend/features/activity/ActivityPage.vue';
@@ -15,10 +19,16 @@ import ActivityCreatePage from '../../src/frontend/features/activity/ActivityCre
 import {activityDateLabel, activityDayLabel, activityCreationWeeks, activityParticipantName} from '../../src/frontend/features/activity/presentation';
 import {createTranslator} from '../../src/common/localization/translator';
 
+beforeAll(() => prepareFrontendInputContracts([
+    'getActivityPlan',
+    'previewActivityAssignment',
+    'setActivityAssignment',
+]));
+
 const planId = '11111111-1111-4111-8111-111111111111';
 const slotId = '22222222-2222-4222-8222-222222222222';
 const otherId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', context: 'activity-ui-context-1234567890', csrfToken: 'activity-ui-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility}, activeProfile: {id: otherId, name: 'Participant'},
     profiles: [{id: otherId, name: 'Participant'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
@@ -43,7 +53,7 @@ const view: components['schemas']['ActivityView'] = {
     capabilities: {editTitle: true, editDescription: true, editDates: true, addSlot: true, reorderSlots: true,
         manageSettings: false, manageRequirements: true, manageRecommendations: false, exportSchedule: true, duplicate: true, remove: true, roleCreationAdmission: true, rulesWorkspace: false},
 };
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -61,8 +71,8 @@ function json(value: unknown, status = 200): Response {
 
 /** Mount production components and generated transport; only HTTP delivery is
  * substituted. Persistence and native/built parity have their own integration layers. */
-async function mounted(component: Component, handler: (request: Request) => Promise<Response>,
-    path = `/activity/${planId}`, stubs: Record<string, boolean> = {}, detailStatus: 'success' | 'error' = 'success') {
+async function mounted(component: Component, handler: TestValueCallback<Request, Promise<Response>>,
+    path = `/activity/${planId}`, stubs: Record<string, boolean> = {}, detailStatus: TestFrontendActivityDetailStatus = 'success') {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
     const context = createFrontendContext({session}, true, request);
     context.hydrated.value = true;
@@ -143,7 +153,7 @@ describe('Activity production frontend consumers', () => {
 
     it('refreshes a deleted slot after confirmation focus starts a session check', async () => {
         let current = {...view, slots: [slot]};
-        let finishSession!: (response: Response) => void;
+        let finishSession!: TestValueConsumer<Response>;
         const {wrapper, context, request} = await mounted(ActivityPage, async input => {
             if (new URL(input.url).pathname === '/api/v1/session')
                 return new Promise<Response>(resolve => { finishSession = resolve; });
@@ -220,7 +230,7 @@ describe('Activity production frontend consumers', () => {
             detail: 'Wait before reading this activity again.', requestId: 'activity-cold-retry'};
         let unavailable = true;
         let holdRecovery = true;
-        let finishRecovery: ((response: Response) => void) | undefined;
+        let finishRecovery: (TestValueConsumer<Response>) | undefined;
         let current = structuredClone(view);
         const {wrapper, request, router} = await mounted(ActivityPage, async function readActivity() {
             if (unavailable) return new Response(JSON.stringify(issue), {status,
@@ -749,7 +759,7 @@ describe('Activity production frontend consumers', () => {
     });
 
     it('retains the failed role-creation suggestion focus without marking slot Save pending or changing its styling', async () => {
-        let settle!: (response: Response) => void;
+        let settle!: TestValueConsumer<Response>;
         const {wrapper, request} = await mounted(ActivityPage, async input => {
             if (input.method === 'GET') return json(view);
             return new Promise<Response>(resolve => { settle = resolve; });
@@ -994,7 +1004,7 @@ describe('Activity production frontend consumers', () => {
     });
 
     it('freezes injected root fields while the shared creation command is pending', async () => {
-        let settle: ((response: Response) => void) | undefined;
+        let settle: (TestValueConsumer<Response>) | undefined;
         const {wrapper} = await mounted(ActivityCreatePage, async request => {
             if (request.method === 'POST') return new Promise<Response>(resolve => { settle = resolve; });
             return new URL(request.url).pathname.endsWith('/events') ? json({items: [], nextCursor: null, previousCursor: null})

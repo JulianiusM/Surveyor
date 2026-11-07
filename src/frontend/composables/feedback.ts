@@ -1,13 +1,20 @@
-import {computed, onBeforeUnmount, onMounted, onUpdated, ref, shallowReactive, shallowRef, toRaw, watch} from 'vue';
+import type {
+    FrontendNoticeLifetime as NoticeLifetime,
+    FrontendNoticePresentationSource,
+    FrontendReadFailureDescriptor,
+    FrontendFeedbackKind,
+    FrontendFeedbackLifetime,
+    FrontendReadErrorGetter
+} from '../../types/FrontendFeedbackTypes';
 import type {ComputedRef, InjectionKey, Ref} from 'vue';
-import {useFrontend, canRetryRead} from '../app/context';
-import {ApiFailure, InvalidInputError} from '../app/transport';
 import type {LocalizationContext, MessageKey} from '../../types/LocalizationTypes';
 import type {components} from '../../types/api/v1';
-import type {FrontendContext, FrontendPlainMessageKey, FrontendProblemPresentation} from '../../types/FrontendUiTypes';
+import type {FrontendContext, FrontendPlainMessageKey, FrontendProblemPresentation, FrontendValueGetter, FrontendVoidCallback} from '../../types/FrontendUiTypes';
+import {computed, onBeforeUnmount, onMounted, onUpdated, ref, shallowReactive, shallowRef, toRaw, watch} from 'vue';
+import {useFrontend, canRetryRead} from '../app/context';
+import {ApiFailure, InvalidInputError} from '../app/transport';
 import {validateProblem} from '../../../.generated/api/v1/browser/validateProblem.mjs';
 import {formatFieldDiagnostic, formatInputDiagnostic} from '../../common/localization/inputValidation';
-import type {FrontendNoticePresentationSource, FrontendReadFailureDescriptor} from '../../types/FrontendFeedbackTypes';
 
 // One shared lifetime governs transient receipts in the shell and its dialogs.
 const transientNoticeLifetimeMs = 10_000;
@@ -18,7 +25,7 @@ export const noticeTargetKey: InjectionKey<Readonly<Ref<HTMLElement | null>>> = 
 
 /** Make the shared server cooldown reactive even when a failed read has no polling observer.
  * The wakeup changes availability only; the caller owns explicit retry and request scope. */
-export function useReadRetry(error: () => Error | null) {
+export function useReadRetry(error: FrontendReadErrorGetter) {
     const deadlineReady = ref(canRetryRead(error()));
     const available = computed(() => deadlineReady.value && canRetryRead(error()));
     let mounted = false;
@@ -53,7 +60,7 @@ export function useReadRetry(error: () => Error | null) {
 /** Present the same server deadline that already controls the owning read's Retry.
  * The existing availability timer retires this projection at expiry; this helper
  * starts no timer, changes no error state and cannot initiate another request. */
-export function useReadRetryAt(error: () => Error | null, available: Readonly<Ref<boolean>>): ComputedRef<number | undefined> {
+export function useReadRetryAt(error: FrontendReadErrorGetter, available: Readonly<Ref<boolean>>): ComputedRef<number | undefined> {
     return computed(() => {
         const failure = error();
         return !available.value && failure instanceof ApiFailure && failure.retryAt !== null
@@ -70,13 +77,12 @@ export function isElementVisible(element: HTMLElement): boolean {
 /** Own the established transient-alert lifetime within the reactive renderer.
  * Hidden messages wait for disclosure, renewed receipts get a fresh interval, and
  * page-cache restoration restarts observation without accumulating timers/listeners. */
-export function useTransientNotice(element: Ref<HTMLElement | null>, transient: () => boolean,
-    renewal: () => unknown, dismiss: () => void): void {
+export function useTransientNotice(element: Ref<HTMLElement | null>, transient: FrontendValueGetter<boolean>,
+    renewal: FrontendValueGetter<unknown>, dismiss: FrontendVoidCallback): void {
     let mounted = false;
     let paused = false;
     let listening = false;
     let observer: MutationObserver | undefined;
-    type NoticeLifetime = {element: HTMLElement; renewal: unknown; timer?: ReturnType<typeof setTimeout>};
     let lifetime: NoticeLifetime | undefined;
 
     function stopObservation(): void {
@@ -215,7 +221,7 @@ export function useFeedbackError(presentation?: FrontendProblemPresentation) {
     });
     const transientError = ref(true);
     const errorRenewal = ref(0);
-    const feedbackKind = ref<'danger' | 'info' | 'success'>('danger');
+    const feedbackKind = ref<FrontendFeedbackKind>('danger');
 
     // Translate the retained semantic descriptor at render time. Locale changes
     // alter text only; setError remains the owner of a new feedback receipt and
@@ -230,7 +236,7 @@ export function useFeedbackError(presentation?: FrontendProblemPresentation) {
     });
     /** The operation owns error lifetime; read/uncertainty failures are durable,
      * while known command rejection remains transient. Placement belongs to the renderer. */
-    function setError(value: MessageKey | ApiFailure | InvalidInputError | null, lifetime: 'transient' | 'durable' = 'transient'): void {
+    function setError(value: MessageKey | ApiFailure | InvalidInputError | null, lifetime: FrontendFeedbackLifetime = 'transient'): void {
         descriptor.value = value;
         // Repeated validation/no-op feedback can have identical text. Its new
         // receipt still starts a complete dismissal interval.

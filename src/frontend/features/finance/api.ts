@@ -1,6 +1,6 @@
 import {createFeatureApiResolver} from '../../app/api';
 import type {components} from '../../../types/api/v1';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import type {FrontendRequestScope, FrontendUploadProgress} from '../../../types/FrontendUiTypes';
 import type {FrontendInputField} from '../../../types/FrontendFeedbackTypes';
 import type {FrontendApi} from '../../app/api';
 import {createMultipartForm, generatedInputError} from '../../app/transport';
@@ -109,7 +109,7 @@ export class FinanceApi {
 
     /** Record an organizer expense, preserving the distinction between absent optional proof and an uploaded file. */
     async record(eventId: string, poolId: string, input: components['schemas']['FinanceOrganizerInvoiceInput'], proof: File | null,
-        scope: FrontendRequestScope, progress: (loaded: number, total: number | null, complete?: boolean) => void) {
+        scope: FrontendRequestScope, progress: FrontendUploadProgress) {
         if (!validateFinanceOrganizerInvoiceInput(input)) throw generatedInputError(validateFinanceOrganizerInvoiceInput.errors, financeInputField);
         // Share serialization with participant invoices and image consumers;
         // this operation alone decides that its proof is optional.
@@ -221,7 +221,7 @@ export class FinanceApi {
     /** Submit the exact chosen proof once, retaining progress separately from
      * confirmation. File and draft lifetime remain with the participant form. */
     async submit(eventId: string, poolId: string, input: components['schemas']['FinanceInvoiceInput'], proof: File,
-        scope: FrontendRequestScope, progress: (loaded: number, total: number | null, complete?: boolean) => void) {
+        scope: FrontendRequestScope, progress: FrontendUploadProgress) {
         if (!validateFinanceInvoiceInput(input)) throw generatedInputError(validateFinanceInvoiceInput.errors, financeInputField);
         // Required participant proof retains its generated validation and draft
         // lifetime while sharing the existing multipart serialization owner.

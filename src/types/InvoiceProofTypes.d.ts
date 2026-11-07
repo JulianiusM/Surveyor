@@ -1,3 +1,4 @@
+import type path from 'node:path';
 import type {EntityManager} from 'typeorm';
 import type {InvoiceProofFile} from '../backend/modules/database/entities/event/InvoiceProofFile';
 import type {invoiceProofReconciliationActions} from '../backend/modules/invoice/requests';
@@ -35,3 +36,9 @@ export interface InvoiceProofReconciliationResult {
 }
 
 export type InvoiceProofReconciliationAction = (typeof invoiceProofReconciliationActions)[number];
+
+export type InvoiceProofPath = {path: string};
+
+export type InvoiceProofIdentity = {id: number; path: string};
+
+export type InvoiceProofOwnershipMode = 'automatic' | 'reconciliation';

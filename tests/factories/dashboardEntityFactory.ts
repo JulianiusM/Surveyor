@@ -1,19 +1,5 @@
-import type {Entity, EntityBase} from '../../src/types/UserTypes';
+import type {DashboardEntityCase} from '../../src/types/TestDomainTypes';
 import {createEntityBase, createExpectedEntity} from './entitiesFactory';
-
-export interface DashboardEntityInput {
-    surveys?: EntityBase[];
-    activityPlans?: EntityBase[];
-    packingLists?: EntityBase[];
-    driversLists?: EntityBase[];
-    events?: EntityBase[];
-}
-
-export interface DashboardEntityCase {
-    description: string;
-    dashboardEntities: DashboardEntityInput;
-    expectedEntities: Entity[];
-}
 
 export function createDashboardEntityCase(overrides: Partial<DashboardEntityCase> = {}): DashboardEntityCase {
     const survey = createEntityBase({

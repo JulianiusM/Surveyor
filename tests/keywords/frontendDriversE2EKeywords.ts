@@ -1,14 +1,14 @@
+import type {TestValueFactory, TestTitledIdentifierRow} from '../../src/types/TestTypes';
+import type {DriversAdministratorFixtureTarget} from '../../src/types/TestDomainTypes';
+import type {FrontendDriversE2EKeywordsSettingsSurface as SettingsSurface, FrontendDriversE2EKeywordsPresentation as Presentation} from '../../src/types/TestFrontendTypes';
+import type {components} from '../../src/types/api/v1';
 import {expect, type APIRequestContext, type Locator, type Page, type Request, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {writeFile} from 'node:fs/promises';
-import type {components} from '../../src/types/api/v1';
 import {createE2EDriversList} from '../factories/e2eCoreFactory';
 import {createResourceViaForm, readVisiblePresentation, expectUsableFrontendLayout} from './e2eCoreKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from './frontendEventE2EKeywords';
 import {waitForFrontendHydration} from './frontendDynamicKeywords';
-
-type SettingsSurface = 'General' | 'General with image controls' | 'Linked event' | 'Access' | 'Administrators' | 'Actions';
-type Presentation = Awaited<ReturnType<typeof readVisiblePresentation>>;
 
 /** Seed the persisted root and optional parent through current built commands. */
 export async function createDriversSettingsFixture(page: Page, attached = false) {
@@ -44,7 +44,7 @@ export async function openDriversSettingsForE2E(page: Page, path: string, field 
  * searches use the unique fixture title, preserving complete text/order/layout
  * comparison without unrelated first-page fixtures changing the result set. */
 export async function selectDriversSettingsSurface(dialog: Locator, page: Page, surface: SettingsSurface,
-    event: {id: string; title: string}): Promise<void> {
+    event: TestTitledIdentifierRow): Promise<void> {
     const tab = surface.startsWith('General') ? 'General' : surface === 'Administrators' ? 'Access' : surface;
     await dialog.getByRole('tab', {name: tab, exact: true}).click();
     if (surface === 'General with image controls') {
@@ -114,7 +114,7 @@ export async function readDriversSettingsForE2E(request: APIRequestContext, id: 
  * username selection is never assumed to identify the acting profile or every
  * profile of a shared account. Every write verifies its exact persisted target. */
 export async function exerciseDriversAdministratorForE2E(page: Page, id: string,
-    target: {username: string; profileId: string}): Promise<void> {
+    target: DriversAdministratorFixtureTarget): Promise<void> {
     const dialog = page.getByRole('dialog', {name: 'Entity settings', exact: true});
     await dialog.getByRole('tab', {name: 'Administrators', exact: true}).click();
     await dialog.getByRole('button', {name: 'Add', exact: true}).click();
@@ -159,7 +159,7 @@ export async function exerciseDriversAdministratorForE2E(page: Page, id: string,
  * execute once through the UI; there is no interception, substituted response
  * or automatic replay to manufacture a successful integrated workflow. */
 export async function observeDriversSettingsCommand(page: Page, id: string, suffix: string, method: string,
-    act: () => Promise<unknown>): Promise<void> {
+    act: TestValueFactory<Promise<unknown>>): Promise<void> {
     const path = `/api/v1/drivers-lists/${id}${suffix}`;
     const settingsPath = `/api/v1/drivers-lists/${id}/settings`;
     const subsequentReads = new WeakSet<Request>();

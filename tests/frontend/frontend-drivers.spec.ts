@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {defineComponent, type Component} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
-import type {components} from '../../src/types/api/v1';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import {driversKeys} from '../../src/frontend/app/queryKeys';
 import DriversPage from '../../src/frontend/features/drivers/DriversPage.vue';
@@ -16,10 +19,16 @@ import EntityAssignees from '../../src/frontend/components/EntityAssignees.vue';
 import EntityAssignmentActions from '../../src/frontend/components/EntityAssignmentActions.vue';
 import EntityListCreation from '../../src/frontend/components/EntityListCreation.vue';
 
+beforeAll(() => prepareFrontendInputContracts([
+    'getDriversDuplicate',
+    'getDriversCreateEntry',
+    'createDriversList',
+]));
+
 const listId = '11111111-1111-4111-8111-111111111111';
 const itemId = '22222222-2222-4222-8222-222222222222';
 const secondId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', context: 'drivers-ui-context-1234567890', csrfToken: 'drivers-ui-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility},
     activeProfile: {id: secondId, name: 'Offering profile'}, profiles: [{id: secondId, name: 'Offering profile'}],
@@ -37,7 +46,7 @@ const list: components['schemas']['DriversListView'] = {entityType: 'drivers', i
     currentEventUrl: null, archived: false, inheritedArchived: false, counters: {participants: 1, open: 2, empty: 1},
     capabilities: {editTitle: true, editDescription: true, selfAssign: true, addItem: true, reorder: true, manageSettings: true},
     items: [item, {...item, id: secondId, description: 'Return', position: 2, assignedCount: 0, assignees: []}]};
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -53,7 +62,7 @@ function json(value: unknown, status = 200): Response {
 
 /** Exercise real mounted feature controls, generated contracts and shared owners.
  * Only HTTP delivery is substituted; persistence is covered by Drivers integration. */
-async function mounted(component: Component, handler: (request: Request) => Promise<Response>,
+async function mounted(component: Component, handler: TestValueCallback<Request, Promise<Response>>,
     path = `/drivers/${listId}`) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
     const context = createFrontendContext({session}, true, request);
@@ -177,7 +186,7 @@ describe('Drivers production frontend consumers', () => {
     });
 
     it('keeps the initiating list control busy and focused when a blocked sibling emits another assignment', async () => {
-        let complete!: (response: Response) => void;
+        let complete!: TestValueConsumer<Response>;
         const {wrapper, request} = await mounted(DriversPage, async request => {
             if (request.method === 'PUT') return new Promise<Response>(resolve => {complete = resolve;});
             return json(list);
@@ -312,7 +321,7 @@ describe('Drivers production frontend consumers', () => {
     });
 
     it('keeps a pending or uncertain ride offer and never replays it during read recovery', async () => {
-        let reject!: (reason: Error) => void;
+        let reject!: TestValueConsumer<Error>;
         const {wrapper, request, context} = await mounted(DriversPage, async request => {
             if (request.method === 'POST') return new Promise<Response>((_resolve, failure) => {reject = failure;});
             return json(list);

@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, ref, watch} from 'vue';
-import {RouterLink, useRoute, useRouter} from 'vue-router';
+import type {AppHeaderEmits} from '../../types/FrontendComponentTypes';
+import type {FrontendRequestScope} from '../../types/FrontendUiTypes';
 import type {RouteLocationNormalized} from 'vue-router';
 import type {components} from '../../types/api/v1';
+import type {Locale} from '../../types/LocalizationTypes';
+import {computed, onBeforeUnmount, ref, watch} from 'vue';
+import {RouterLink, useRoute, useRouter} from 'vue-router';
 import {useActionState, useFrontend} from '../app/context';
 import {localeManifest} from '../../common/localization/translator';
 import {frontendOverviewPath, safeFrontendReturn} from '../../common/lib/frontendIdentity';
@@ -12,8 +15,6 @@ import {useCommand} from '../composables/command';
 import {useReadRetry} from '../composables/feedback';
 import {observePageNavigation} from '../composables/pageNavigation';
 import {usePendingFocus} from '../composables/pendingFocus';
-import type {FrontendRequestScope} from '../../types/FrontendUiTypes';
-import type {Locale} from '../../types/LocalizationTypes';
 import AppNavigationDropdown from './AppNavigationDropdown.vue';
 import ActionButton from './ActionButton.vue';
 import StatusNotice from './StatusNotice.vue';
@@ -21,7 +22,7 @@ import CommandFeedback from './CommandFeedback.vue';
 
 // All feature creation and identity destinations use the shared Vue router.
 // Their existing backend owners retain admission and business decisions.
-const emit = defineEmits<{localeError: []; localeRecovered: []}>();
+const emit = defineEmits<AppHeaderEmits>();
 const context = useFrontend();
 const {messages, session, locale, ready, hydrated} = context;
 const route = useRoute();

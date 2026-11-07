@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import {computed, nextTick, reactive, ref} from 'vue';
+import type {ActivitySlotEditorProps, ActivityRoleAssignmentsEmits, ActivitySlotDraft} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
-import type {ActivitySlotDraft} from '../../../types/FrontendActivityTypes';
+import {computed, nextTick, reactive, ref} from 'vue';
 import {useFrontend} from '../../app/context';
 import {useCommand} from '../../composables/command';
 import {usePendingFocus} from '../../composables/pendingFocus';
@@ -14,9 +14,8 @@ import StatusNotice from '../../components/StatusNotice.vue';
 
 // Mount one editor per deliberate opening. Polling changes current capabilities,
 // never the captured values, role selection or comparison baseline behind them.
-const props = defineProps<{planId: string; day: string; slot?: components['schemas']['ActivitySlotView'];
-    allRoles: components['schemas']['ActivityRole'][]; roleCreationAdmission: boolean; disabled?: boolean; refresh(): Promise<void>}>();
-const emit = defineEmits<{close: []}>();
+const props = defineProps<ActivitySlotEditorProps>();
+const emit = defineEmits<ActivityRoleAssignmentsEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useActivityApi(context);

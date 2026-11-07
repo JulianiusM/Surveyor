@@ -10,6 +10,7 @@ import App from './App.vue';
 import {mountPreservingDrafts} from './mountPreservingDrafts';
 import {createPageReadiness, pageReadinessKey} from '../composables/pageNavigation';
 import {frontendRoutes} from '../routes';
+import type {FrontendValueGetter, FrontendVoidCallback} from '../../types/FrontendUiTypes';
 
 /** Browsers report retired module URLs differently. Recognize their load failures
  * specifically, so an ordinary component bug does not suggest a release reload. */
@@ -19,7 +20,7 @@ function isRouteModuleLoadFailure(error: unknown): boolean {
 
 /** Server and browser construct the same component tree with separate application-owned state. */
 export function createFrontendApp(bootstrap: FrontendBootstrap, browser: boolean,
-    initialReloadGuard?: () => boolean) {
+    initialReloadGuard?: FrontendValueGetter<boolean>) {
     const context = createFrontendContext(bootstrap, browser, undefined, mayReloadAutomatically);
     // Register initial DOM protection before Router can start a failing import.
     // The browser entry releases it only after mounted draft restoration finishes.
@@ -121,7 +122,7 @@ export function createFrontendApp(bootstrap: FrontendBootstrap, browser: boolean
  * interval explicitly. It covers errors Vue reports through the initial mount
  * and first readiness render, not arbitrary later asynchronous feature work;
  * later feature/API failures keep their existing owners. */
-export async function initializeFrontendApp(application: ReturnType<typeof createFrontendApp>, container: Element): Promise<() => void> {
+export async function initializeFrontendApp(application: ReturnType<typeof createFrontendApp>, container: Element): Promise<FrontendVoidCallback> {
     const {app, context} = application;
     const previousErrorHandler = app.config.errorHandler;
     let failed = false;

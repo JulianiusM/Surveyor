@@ -1,12 +1,13 @@
 import type {
-    PermissionCapabilityId, PermissionPair, PermissionResourceType,
+    PermissionCapabilityId, PermissionPair, PermissionResourceType, PermissionResponsibility,
 } from '../../../types/PermissionPolicyTypes';
 import type {
     PermissionAudienceInitializer, PermissionCell, PermissionCreationDefaults, PermissionInheritanceDefaults,
     PermissionListPlanResourceType, PermissionPolicyDraft,
 } from '../../../types/PermissionDraftTypes';
-import {getPermissionCapabilities, isPermissionCapabilityApplicable} from './catalogue';
-import {PERMISSION_AUDIENCES, PERMISSION_RESPONSIBILITIES} from './values';
+import {getPermissionPairs, isPermissionPairApplicable} from './catalogue';
+import {PERMISSION_AUDIENCES} from './values';
+import {isMandatoryPermissionPair} from './resolution';
 
 // This explicit snapshot implements the current D1 coordinator direction and MG01–MG03's
 // finite common coverage. Reading future catalogue entries must not expand these choices.
@@ -16,6 +17,10 @@ const currentSharedCapabilities: readonly PermissionCapabilityId[] = [
     'assignments.others.manage', 'resource.title.edit', 'resource.description.edit', 'resource.header.edit',
     'resource.archive.manage', 'resource.duplicate', 'resource.export', 'connections.read', 'connections.manage',
 ];
+
+// These approved recipes select the original four independent cells only. A future
+// responsibility can be policy-valid without being silently added to old starters.
+const selectedStarterResponsibilities: readonly PermissionResponsibility[] = ['use', 'share', 'appoint', 'pass'];
 
 // These common Use starters have actual selected inputs on all three list/plan hosts.
 // Common policy validity alone does not select a starter for an unbound host operation.
@@ -64,6 +69,7 @@ function creationAllows(resourceType: PermissionResourceType): readonly Permissi
 
 /** Decide coverage from explicit approved starters, independently of broader shared validity. */
 function knownCreationStarter(resourceType: PermissionResourceType, pair: PermissionPair): boolean {
+    if (!selectedStarterResponsibilities.includes(pair.responsibility)) return false;
     if (resourceType === 'event') {
         return pair.responsibility === 'use' && (pair.capability === 'resource.header.edit'
             || pair.capability === 'connections.read' || pair.capability === 'connections.manage');
@@ -92,7 +98,7 @@ function knownCreationStarter(resourceType: PermissionResourceType, pair: Permis
  * so an omitted value cannot silently become Inherit. Existing roots are never reset here.
  */
 export function createPermissionCreationDefaults(resourceType: PermissionResourceType): PermissionCreationDefaults {
-    const capabilities = getPermissionCapabilities(resourceType);
+    const pairs = getPermissionPairs(resourceType);
     // A universal policy identity does not select new module-owned creation behavior.
     // Only the explicitly chosen recipes may initialize saved authority at creation.
     if (resourceType !== 'event' && !moduleCreationCapabilities[resourceType]) {
@@ -104,25 +110,17 @@ export function createPermissionCreationDefaults(resourceType: PermissionResourc
 
     // Record every unselected pair once, independently of its audience projection. Semantic
     // validity is not authority to initialize new shared cells by analogy with other hosts.
-    for (const capability of capabilities) {
-        for (const responsibility of PERMISSION_RESPONSIBILITIES) {
-            const pair = {capability, responsibility};
-            if (!knownCreationStarter(resourceType, pair)) unresolved.push(pair);
-        }
-    }
+    for (const pair of pairs) if (!knownCreationStarter(resourceType, pair)) unresolved.push({...pair});
 
     // Dense settled cells distinguish intentional Inherit from unresolved omissions.
     // Every returned array is fresh, so one feature-owned draft cannot alter another starter.
     for (const audience of PERMISSION_AUDIENCES) {
         const allowed = allowedByAudience.find(initializer => initializer.audience === audience)?.allowedCapabilities ?? [];
         const cells: PermissionCell[] = [];
-        for (const capability of capabilities) {
-            for (const responsibility of PERMISSION_RESPONSIBILITIES) {
-                const pair = {capability, responsibility};
-                if (!knownCreationStarter(resourceType, pair)) continue;
-                const value = responsibility === 'use' && allowed.includes(capability) ? 'allow' : 'inherit';
-                cells.push({...pair, value});
-            }
+        for (const pair of pairs) {
+            if (!knownCreationStarter(resourceType, pair)) continue;
+            const value = pair.responsibility === 'use' && allowed.includes(pair.capability) ? 'allow' : 'inherit';
+            cells.push({...pair, value});
         }
         policies.push({resourceType, target: {kind: 'audience', audience}, cells});
     }
@@ -144,19 +142,11 @@ export function createPermissionInheritanceDefaults(resourceType: PermissionList
 
     // Accept only exact same-identity pairs. Each responsibility is selected independently;
     // an evaluator still needs its current winning Event result and IH05 qualification.
-    for (const capability of currentSharedCapabilities) {
-        if (!isPermissionCapabilityApplicable(resourceType, capability)
-            || !isPermissionCapabilityApplicable('event', capability)) {
-            throw new RangeError('The inheritance starter contains an unsupported shared capability.');
-        }
-        for (const responsibility of PERMISSION_RESPONSIBILITIES) {
-            const pair = {capability, responsibility};
-            if (responsibility === 'use' && (capability === 'connections.read' || capability === 'connections.manage')) {
-                mandatoryPairs.push(pair);
-            } else {
-                optionalPairs.push(pair);
-            }
-        }
+    for (const pair of getPermissionPairs(resourceType)) {
+        if (!currentSharedCapabilities.includes(pair.capability) || !selectedStarterResponsibilities.includes(pair.responsibility)) continue;
+        if (!isPermissionPairApplicable('event', pair)) throw new RangeError('The inheritance starter contains an unsupported shared capability.');
+        if (isMandatoryPermissionPair(pair)) mandatoryPairs.push({...pair});
+        else optionalPairs.push({...pair});
     }
 
     // Required connection inputs remain separate positive-only floors. A local optional

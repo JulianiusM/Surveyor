@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import type {TestVoidCallback} from '../../src/types/TestTypes';
+import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it} from 'vitest';
 import {mount} from '@vue/test-utils';
@@ -6,7 +8,6 @@ import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeyw
 import {createSSRApp, h} from 'vue';
 import {renderToString} from 'vue/server-renderer';
 import I18NextVue from 'i18next-vue';
-import type {components} from '../../src/types/api/v1';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import RichMessage from '../../src/frontend/components/RichMessage.vue';
 import RichMessageHint from '../fixtures/RichMessageHint.vue';
@@ -15,7 +16,7 @@ const session: components['schemas']['SessionView'] = {kind: 'anonymous', contex
     deployment: {buildId: 'fixture', apiCompatibility}, activeProfile: null, profiles: [],
     loginUrl: '/users/login', logoutUrl: null, shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy',
         localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'}};
-const releases: Array<() => void> = [];
+const releases: Array<TestVoidCallback> = [];
 afterEach(() => { for (const release of releases.splice(0)) release(); });
 
 /** Use the real catalog, request-local context and selected Vue binding. */

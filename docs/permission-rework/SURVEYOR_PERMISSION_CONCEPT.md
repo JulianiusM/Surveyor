@@ -4,9 +4,9 @@ documentation-metadata
 audience: permission maintainers; implementation agents; concept reviewers
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-05
+last-verified: 2026-11-06
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: original consolidated synthesis adapted to explicit D1/D2/G1 approvals with inline policy storage and row-only tracking; no runtime conformance claimed
+verification-scope: approved C-series sparse-pair byte storage and UUID boundaries reconciled; no runtime or full MySQL acceptance inferred
 source-anchors: docs/permission-rework/concept-input/SURVEYOR_PERMISSION_CONCEPT_2026_10_27.txt; docs/permission-rework/concept-input/DECISIONS_2026_10_27.json; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/PROFILE.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md
 next-review: approved-foundation-implementation-or-new-maintainer-direction
 -->
@@ -14,6 +14,35 @@ next-review: approved-foundation-implementation-or-new-maintainer-direction
 27 October 2026 · Europe/Berlin · documentary recovery of the available evidence
 
 ## Status and authority
+
+**Approved amendment, 6 November 2026 (C1–C12, C9b/C10b):** the maintainer explicitly approves the fourteen
+individually explained repairs in the preceding final answer, under the
+[exact authorization](AUTHORIZATION.md#operative-amendment-c-series-repair-approval--2026-11-06). Sparse acceptance
+and link capability/responsibility keys use variable binary UTF-8 bytes while retaining their exact logical strings
+and existing 96/24 Unicode-character limits. The existing storage codec owns strict byte packing/unpacking and ORM
+mappings; raw projections use that same codec. No trimming, case folding, replacement-character decoding, role
+count ceiling or competing representation is introduced. Schema byte bounds are the existing limits multiplied by
+the maximum four UTF-8 bytes per Unicode code point; this does not change the logical identifier vocabulary.
+
+This storage choice is independent of canonical policy tuples and writer-produced variable compiled vectors.
+Catalogue additions/retirement do not recompile or rewrite unchanged policies, and reads never compile/store.
+MySQL is mandatory. Do not introduce database-specific workarounds, version/engine settings control or forced row
+format/page-size prerequisites. Preserve the established transaction/FK storage contract. Recreate the unpublished
+permission migration after model reconciliation, with semantic JSON guards accepting the database's correct actual
+representation without engine/version branching. C2 selects actual UUID values at the specified common boundaries,
+not a new numeric representation or stored-ID rewrite. The remaining approved workflow/SQL changes retain their
+separate scopes; concept reconciliation does not establish source conformance or performance acceptance.
+
+**Maintainer correction, 5 November 2026:** no fixed catalogue capacity, bulk rewrite of existing policies for
+catalogue additions, or four-responsibility ceiling is accepted. The original D2 approval concerned persisted
+bitmaps, not six SQL words or the subsequent full-catalogue encoding restriction. Those adaptation details are
+superseded by the [latest repair amendment](AUTHORIZATION.md#operative-amendment-reject-fixed-limits-and-repair-all-reviewed-findings--2026-11-05)
+through the compact, extensible replacement specified below. The four existing responsibilities retain their defined meanings;
+this correction does not invent the meaning or delegation relationship of an additional responsibility. Canonical
+storage and derived compilation remain independent choices. The retained D1 JSON choice is satisfied by compact
+self-contained tuples; no normalization reversal is required. The original fixed-width adaptation remains
+historical evidence and does not authorize its rejected limits. This returned model requires independent/root
+reconciliation before dependent source edits and makes no implementation-conformance claim.
 
 This is the current repository adaptation of the existing consolidated handover concept. It combines the detailed shared core with the finite module, default, migration and integration contracts. The exact original synthesis and decision index remain unchanged under [concept-input](concept-input/MANIFEST.json). This document is an adaptation of that synthesis, not a recovered lost original r51 file or a second permission model.
 
@@ -63,7 +92,7 @@ Actual resource ownership retains the protected owner authority already approved
 
 ### 2. Four independent responsibilities
 
-Each applicable capability has four independent responsibility values. This is one policy surface, not four unrelated engines or a hierarchy that automatically fills lower powers. [M §2.4; CSTATE D02-A, D02-B, D01-M]
+The current catalogue defines the following four independent responsibility meanings. This is one policy surface, not separate engines or a hierarchy that automatically fills lower powers. Responsibility definitions and their management relationships are catalogue metadata; each capability declares its supported pairs and permanent pair identities. The engine, storage and cache have no four-responsibility ceiling or fixed capability-by-role cross-product. Later definitions can add responsibilities without automatically granting them, enrolling them in saved selections, or changing the existing four meanings. The table retains the original current contract; extensibility follows the maintainer's 5 November correction. [M §2.4; CSTATE D02-A, D02-B, D01-M; repository repair direction, 2026-11-05]
 
 | Value being configured | Meaning of effective Allow | Management responsibility needed to change that value |
 |---|---|---|
@@ -78,7 +107,7 @@ Current inherited Use can satisfy the underlying Use requirement. Proposed grant
 
 For D01-M, current effective Use is the underlying capability's permission result in the authorized policy-administration context. A separate missing business Read can still make the corresponding business operation unavailable. It does not add unrelated business-content Read as a prerequisite to editing an otherwise authorized policy setting. AT02 expressly preserves D01-M policy administration, bounded initial-access link application and approved retained own-read contexts; none opens an otherwise prohibited business page or grants a missing Read. [H: CSTATE AT02 `preservedContexts`; M §2.7]
 
-D02-B was approved at the assistant's expressly delegated discretion and adopted at that exact scope. An authorized holder can deliberately pass Pass within the same or narrower current authority. Ordinary appointments omit it; omission does not erase an existing setting. There is no fifth responsibility, delegation-depth counter, issuer-chain dependency or automatic revocation cascade. Accepted independent personal settings survive the former issuer's later loss of authority. Live inherited sources continue to follow their own live relationships. The original D02 parent record must retain its historical directed-revision status. [REG D02; CSTATE D02-B; M §2.4]
+D02-B was approved at the assistant's expressly delegated discretion and adopted at that exact scope. An authorized holder can deliberately pass Pass within the same or narrower current authority. Ordinary appointments omit it; omission does not erase an existing setting. D02-B introduces no extra responsibility merely to pass Pass, delegation-depth counter, issuer-chain dependency or automatic revocation cascade; that bounded choice does not prohibit later explicitly defined catalogue responsibilities. Accepted independent personal settings survive the former issuer's later loss of authority. Live inherited sources continue to follow their own live relationships. The original D02 parent record must retain its historical directed-revision status. [REG D02; CSTATE D02-B; M §2.4; repository repair direction, 2026-11-05]
 
 ### 3. Trinary local values and effective results
 
@@ -246,11 +275,29 @@ Link issuer/grant/claim/budget checks and token delivery, including Copy transpo
 
 ### 10. Canonical policy storage, compiled reads and one query contract
 
-The logical structure retains the existing personal and fixed-audience SQL policy rows with unique resource/subject identities, and each resource-owned Group row with its stable identity, home and name. Approved D1 replaces only their scalar decision-child representation: each actual row directly stores one canonical ordered JSON list of finite capability/responsibility/Allow-or-Deny cells. Pairs are unique and Inherit is absence of that cell. Existing numeric or UUID IDs, subject uniqueness, FKs/actions, creator attribution, direct relationships and empty-policy lifetimes remain. No additional one-to-one payload/header row, duplicated identity pool or Cartesian collection of possible Profile/resource documents is created. Direct Group/Profile membership, current-association accepted pairs and link selections/current validity/budgets stay relational at their existing owners. [M §§2.15, 3.1; D1, 2026-11-05]
+**Required-field clarification, 6 November 2026:** the maintainer's explicit instruction applies to canonical
+JSON, layout and both compiled vectors on each real policy row, and to the personal policy's Profile subject:
+these storage fields are NOT NULL. Empty cells and empty vectors represent a valid empty policy. Atomic writers
+create no intermediate unprepared row. The earlier nullable implementation is not a separate approved optional
+lifetime. This correction preserves optional attribution and shared legacy bases. Nullable raw DTOs and defensive
+unavailable results remain required for missing joins, bounded projections and invalid evidence; they do not imply
+nullable storage columns. The original R2 base-reuse history remains recorded.
+
+**6 November 2026 reconciliation:** the latest direct [maintainer correction](AUTHORIZATION.md#operative-amendment-authority-audit-and-explicit-operating-constraints--2026-11-06)
+requires additions and removals without rewriting unchanged policies. One permanent allocation ledger retains
+retired identities and the historical bit extent; active fields are a separate eligibility view. Known retired
+canonical cells and matching derived bits remain preserved on actual writes, while effective masks and saved
+inheritance interpretation ignore those fields. Missing settings inherit with final default Deny; corrupt or
+unavailable source evidence still fails. Reads never compile or persist. Future physical-format migrations need
+their own decision, rather than inferred bulk-rebuild authority. The earlier physical text-key choice was still
+pending in this reconciliation; the subsequent C1 amendment above now selects its exact binary UTF-8 replacement.
+This earlier correction supplied no optional SQL or live-domain authority; the later C approvals govern individually.
+
+The logical structure retains the existing personal and fixed-audience SQL policy rows with unique resource/subject identities, and each resource-owned Group row with its stable identity, home and name. Approved D1 replaces only their scalar decision-child representation: each actual row directly stores canonical JSON with version 1 and a deterministic cells list of self-contained string tuples [capability identity, responsibility identity, explicit Allow/Deny]. Pairs are unique and ordered by their permanent pair identity; Inherit is absence. This removes repeated property names, not semantic identities. Internal object-cell DTOs are decoded views of that one authority, not another persisted canonical store. A catalogue-free storage codec owns mechanical tuple/byte packing; the permission feature still owns complete finite validation and compilation. Existing numeric or UUID IDs, subject uniqueness, FKs/actions, creator attribution, direct relationships and empty-policy lifetimes remain. No additional payload/header row, duplicated identity pool or Cartesian Profile/resource documents are created. Direct membership, acceptance and link selections stay relational. C1 replaces the earlier varchar(96)/varchar(24) physical key choice with varbinary(384)/varbinary(96), preserving exact UTF-8 strings, actual tuple keys/FKs/tracking and open responsibility declarations without role enums. The 96/24 limits remain logical identifier lengths, not capability/responsibility counts. No forced row format or page-size setting is required. The earlier DYNAMIC-table choice is superseded by C1's no-engine-control condition; the original representation remains recorded in the preceding amendment history. [M §§2.15, 3.1; D1/repair direction, 2026-11-05; C1, 2026-11-06]
 
 Canonical cells contain only the capability identity, independent responsibility and explicit value. The maintainer expressly rejects individual cell tracking. Keep only the SQL policy entry's existing automatic TypeORM creation/update timestamps: a policy edit updates that row's normal update timestamp. There are no cell creation/update timestamps, per-cell audit records, extra header tracking or substitute revision fields. The earlier proposal to carry legacy cell timestamps in JSON is superseded deliberately; conversion must not recreate that metadata in a hidden payload or ledger. Essential policy-row attribution and existing business/relationship metadata are not removed. Ordinary row timestamps describe row writes, not a permission revision or conflict history. [D1 qualification, 2026-11-05]
 
-Approved D2 places disjoint fixed-position Allow and Deny vectors and an encoding/catalogue-layout identifier directly on the same policy row. Inherit sets neither bit. Runtime vectors consist of unsigned 32-bit words; the current 184 global catalogue pairs require six words for each value. The initial SQL representation uses separately selectable unsigned 32-bit word fields so getters and relational predicates need not fetch or parse canonical JSON. The layout identifier describes immutable encoding compatibility, not a changing resource permission counter or host registry. Physical word-width/schema-shape changes require matching entities and new migrations; encoding/catalogue-generation changes require the appropriate writer-owned validated rebuild before that generation is served. Adopting another root or changing an operation binding does not by itself require unrelated schema changes. Newly introduced capabilities do not automatically enter saved optional inheritance selections. [D2, 2026-11-05]
+Approved D2 places disjoint Allow and Deny projections and an encoding identifier directly on the same policy row. The repair uses two separately selectable variable-length binary columns, with unsigned 32-bit logical words encoded little-endian and trailing zero bytes omitted. Empty buffers represent empty decisions; null evidence is unavailable. Missing suffix bytes or words mean zero/Inherit. Permanent pair IDs are explicit catalogue metadata, never capability-object order, a current role count, or an automatically regenerated cross-product. Assigned meanings are never renumbered or reused; supported-pair lookup governs validation, compilation, drafts and SQL. The stored format identifier changes only for an actual encoding change, not for catalogue additions, new roots or operation bindings. Thus adding pairs needs neither schema fields nor a bulk rewrite of unchanged policies; old short vectors retain their meanings. Runtime catalogue identity remains independently in RAM cache keys. Unsupported formats, overlong frames, overlapping values and unsupported set bits are explicit source unavailability, never Inherit or ordinary Deny. Genuine encoding changes retain writer-owned validated rebuild requirements. Newly introduced pairs never enter saved optional selections automatically. [D2 and explicit repair direction, 2026-11-05]
 
 The permission feature validates the complete changed policy and compiles each distinct affected policy once after its authorized changes are known. Existing DBAL services persist canonical JSON and its derived words/layout atomically on the owning command manager. The canonical value is authoritative; compiled fields are a projection, not an independently editable or competing authority. Do not leave scalar decisions and JSON as two permanent canonical stores. Membership, registration, ownership, association and acceptance changes update their actual records without recompiling unrelated definitions or eagerly writing child/Profile effective documents. An Event policy edit compiles that policy once; a single policy edit does not rebuild a resource's complete corpus. Maintenance, import and migration writers follow the same contract.
 
@@ -260,13 +307,15 @@ The existing normal getter prepares the full actor/resource permission result fr
 
 The ordinary prepared-mask getter stays in the existing evaluator owner and reuses the same finite source/resolution algebra as detailed evaluation and SQL. It caches the complete boolean/mask result, not a fanout of winning-source objects or protected inspection data. Existing detailed single/batch evaluation contracts retain accurate full winners and remain fresh; policy previews and separately qualified protected explanations do not reuse the ordinary mask as provenance. Completeness of the getter's evidence does not require retaining its entire raw source package in each cached entry. There is no second permission engine.
 
+Every operational read enters that evaluator's single dispatcher and the generic cache boundary. Eligible ordinary checks reuse complete prepared masks; detailed, manager-bound, batch and collection modes select immediate fresh loading inside the same boundary. The feature composes service-managed reads and resolution. DBAL supplies facts and never calls back into the feature dispatcher or cache, preventing a dependency cycle. Mechanical codecs do not make permission decisions.
+
 One in-process TTL wrapper caches only complete successful prepared results. The ordinary single-resource admission/information path deliberately accepts short eventual consistency. A miss calls the normal getter and records its successful-return timestamp; each hit tests that fixed age and never renews the lease. A complete old Allow or Deny consequence can remain until expiry. A failed/incomplete fulfilled result is not a cacheable success, and loader errors retain the existing failure contract. Periodic cleanup only reclaims stale RAM. This is return-time residence, not a guarantee that a stalled query's underlying snapshot is younger than the TTL.
 
 Capture and detach caller inputs synchronously before the first asynchronous boundary. Construct the cache key and loader input from the same captured admitted identity and resource. Keys include the actual resource namespace/logical identity, actor/Profile, account branch, authorization/read context, completeness/disclosure mode and layout generation. Preserve existing UUID equivalence only for UUID identities and exact opaque identities. Cache values and source inputs are immutable; do not attach one mutable global actor or unnecessarily key full results by requested masks. Deferring a loader to a microtask does not authorize reading a subsequently mutated request under an earlier key.
 
 Every cached prepared result represents one coherent source snapshot. Do not combine an old policy with separately refreshed membership: an atomic transition from Allow/nonmember to Deny/member can otherwise manufacture an Allow that never existed. Do not start a new derived-mask TTL from already aged source data. There is no independent source/dependency cache, epoch, commit fence or writer invalidation in this design. Writers update affected database records and existing concurrency owners; they do not notify or traverse cached actors/children.
 
-The normal getter finishes its own committed snapshot before global insertion. Manager-bound reads, ambient writes and inherited old repeatable-read snapshots bypass global reuse; uncommitted values must not survive rollback. Existing database admission owns miss capacity. Equal pending keys coalesce, but cache bookkeeping saturation, an oversized value or accounting failure delegates/returns the normal successful load uncached and preserves its errors. The wrapper owns no SQL, database writes, permission compilation or new database-admission policy.
+The normal getter finishes its own committed snapshot before global insertion. Manager-bound reads, ambient writes and inherited old repeatable-read snapshots bypass global reuse; uncommitted values must not survive rollback. Existing database admission owns miss capacity. Equal pending keys coalesce before checking capacity; a new distinct key at pending saturation fails unavailable without starting untracked work. Oversized values or failed accounting prevent retention of a successful load without changing its service result. The generic cache owns RAM only and no scheduler; the existing shared job owner schedules its pure purge using settings. The wrapper owns no SQL, database writes, permission compilation or new database-admission policy. [Direct maintainer correction, 2026-11-06]
 
 All thresholds use the existing settings/declaration/CSV/environment path and remain configurable. Initial defaults are:
 

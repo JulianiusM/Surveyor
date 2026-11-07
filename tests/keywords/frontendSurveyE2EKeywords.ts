@@ -1,12 +1,15 @@
+import type {TestValueFactory} from '../../src/types/TestTypes';
+import type {FrontendSurveyE2EKeywordsCreateFrontendSurveyFixtureOptionsWide} from '../../src/types/TestFrontendTypes';
+import type {SurveyStickyParticipantExpectation} from '../../src/types/TestDomainTypes';
+import type {components} from '../../src/types/api/v1';
 import {expect, type APIRequestContext, type Locator, type Page, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
-import type {components} from '../../src/types/api/v1';
 import {createE2ELogin, createE2ESurvey} from '../factories/e2eCoreFactory';
 import {createResourceViaForm, loginForE2E, readVisiblePresentation, expectUsableFrontendLayout} from './e2eCoreKeywords';
 import {frontendEventHeaders} from './frontendEventE2EKeywords';
 
 /** Seed the shared controller through current built HTTP commands without intercepted delivery. */
-export async function createFrontendSurveyFixture(request: APIRequestContext, description = '', options: {wide?: boolean} = {}) {
+export async function createFrontendSurveyFixture(request: APIRequestContext, description = '', options: FrontendSurveyE2EKeywordsCreateFrontendSurveyFixtureOptionsWide = {}) {
     await loginForE2E(request, createE2ELogin());
     const input = createE2ESurvey();
     input.title = input.form.title = `P4 monthly survey ${randomUUID().slice(0, 8)}`;
@@ -37,7 +40,7 @@ export async function readSurveyForE2E(request: APIRequestContext, id: string): 
 /** Observe exactly one integrated command; a visible change alone cannot prove
  * its generated path/method or distinguish SPA delivery from a document POST. */
 export async function observeSurveyCommand(page: Page, id: string, suffix: string, method: string,
-    act: () => Promise<unknown>, status = 200): Promise<void> {
+    act: TestValueFactory<Promise<unknown>>, status = 200): Promise<void> {
     const response = page.waitForResponse(result => result.request().method() === method
         && new URL(result.url()).pathname === `/api/v1/surveys/${id}${suffix}`);
     await act();
@@ -190,7 +193,7 @@ export async function scrollSurveyTable(table: Locator) {
  * choice labels cannot paint and intercept clicks over that identity. */
 export async function expectSurveyStickyParticipantVisible(table: Locator): Promise<void> {
     const covered = await table.locator('tbody .sticky-col').evaluateAll(function inspectStickyNamePaint(cells) {
-        const covered: Array<{name: string; coveredBy: string}> = [];
+        const covered: Array<SurveyStickyParticipantExpectation> = [];
         for (const cell of cells) {
             const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
             let node: Node | null;

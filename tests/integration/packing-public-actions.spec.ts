@@ -1,3 +1,7 @@
+import type {TestPackingPublicActionsKind, PackingPublicActionsNormalizedDescription} from '../../src/types/TestDomainTypes';
+import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import type {ApiActor} from '../../src/types/ApiTypes';
+import type {SessionLike} from '../../src/types/PermissionTypes';
 import {insertListAssignment} from '../../src/backend/modules/database/services/ListService';
 import {normalizeListMetadataPatch} from '../../src/backend/controller/entityAdminController';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
@@ -10,11 +14,8 @@ import * as packingService from '../../src/backend/modules/database/services/Pac
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
-import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {DEFAULT_PERM, PERM} from '../../src/backend/modules/lib/permissions';
-import type {ApiActor} from '../../src/types/ApiTypes';
-import type {SessionLike} from '../../src/types/PermissionTypes';
 import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
 
@@ -22,7 +23,7 @@ let owner: Profile;
 let target: Profile;
 
 function profileActor(profile: Profile): SessionLike { return {profile, auth: {user: profile.user!}}; }
-function publicActor(kind: 'stored' | 'stateless' = 'stored'): ApiActor {
+function publicActor(kind: TestPackingPublicActionsKind = 'stored'): ApiActor {
     return {context: kind === 'stored' ? randomUUID() : null};
 }
 
@@ -299,7 +300,7 @@ describe('native-granted public Packing actions through versioned operations', (
         const updated = await packing.patchPackingDescription(id, {description: 'Reviewed public description'}, baseline.editToken, actor);
         expect(updated.description).toBe('Reviewed public description');
         await expect(packing.patchPackingDescription(id, {description: 'Stale'}, baseline.editToken, actor)).rejects.toMatchObject({status: 412});
-        const normalized = normalizeListMetadataPatch({description: ''}) as {description: null};
+        const normalized = normalizeListMetadataPatch({description: ''}) as PackingPublicActionsNormalizedDescription;
         await packing.patchPackingDescription(id, normalized, updated.editToken, actor);
         expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Private Packing title', description: null, eventId, archivedAt: null});
         await adminService.updatePerms('packing', id, {public: PERM.EDIT_META});

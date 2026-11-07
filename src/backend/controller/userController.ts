@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+import type {ProfileWorkflowWorkflowKind} from '../../types/IdentityPresentationTypes';
+import type {ProfileWorkflowNoticeKind} from '../../types/UserTypes';
+import type {RegistrationPreparation, IdentityCompletionPreparation, IdentityCompletionFallback, DocumentFeedbackPreparation, ProfileMigrationTokenPreparation} from '../../types/UserTypes';
 import {Request} from 'express';
 import type {EntityManager} from 'typeorm';
 import * as lifecycleService from '../modules/database/services/EntityLifecycleService';
@@ -33,7 +36,7 @@ import {APIError, ExpectedError, ValidationError} from '../modules/lib/errors';
 import {persistSession, readStoredSession, requireSessionProfileId, stageIdentitySession, writeStoredSession} from '../modules/lib/session';
 import {readFrontendSessionMetadata, rotateFrontendSessionContext, sameFrontendSessionIdentity} from '../modules/lib/frontendSession';
 import {safeFrontendReturn} from '../../common/lib/frontendIdentity';
-import type {AccountRegistrationTransactionOptions, RegistrationEmailDelivery, RegistrationReceipt, GuestRegistrationTransactionOptions, IdentityCompletionOptions, IdentityCompletionReceipt, IdentityLinkOptions, IdentityTransitionOptions, ProfileOwnerCleanup, ProfileWorkflowPreparation, ProviderLogoutOutcome} from '../../types/IdentityTypes';
+import type {AccountRegistrationTransactionOptions, RegistrationEmailDelivery, RegistrationReceipt, GuestRegistrationTransactionOptions, IdentityCompletionOptions, IdentityCompletionReceipt, IdentityLinkOptions, IdentityTransitionOptions, ProfileOwnerCleanup, ProfileWorkflowPreparation, ProviderLogoutOutcome, ProviderLogoutPresentation, ProfileDeactivationPresentation} from '../../types/IdentityTypes';
 import type {MessageKey} from '../../types/LocalizationTypes';
 import {ApiProblem} from '../modules/api/problem';
 import {buildGuestLink, ENTITIES, projectEntityCard, uuidKey} from '../modules/lib/util';
@@ -43,9 +46,10 @@ import type {Entity, GuestLinkData, OverviewCollection, OverviewQuery, OverviewR
 import type {ArchivePresentation, ArchiveReference, ArchiveSnapshotEntry, LockedArchiveContext, PersonalVisibility} from '../../types/ArchiveTypes';
 import type {SessionLike} from '../../types/PermissionTypes';
 import {archiveKey, isHiddenInOverview} from '../modules/archive/policy';
-import {evaluateEntities, entityPermissionKey, isCurrentOwner} from '../modules/permissionEngine';
+import {evaluateEntities, entityPermissionKey, isOwner} from '../modules/permissionEngine';
 import type {components, operations} from '../../types/api/v1';
 import type {ApiResponsePreparer} from '../../types/ApiTransportTypes';
+import type {OverviewNavigation, OverviewNavigationState, PreparedRegistration, OverviewVisibilityPatch} from '../../types/UserTypes';
 
 const CREATE_TEMPLATE = 'users/register';
 
@@ -207,8 +211,6 @@ const OVERVIEW_REGIONS: OverviewRegion[] = ['main', 'hidden'];
 
 // Navigation is request-local state. It is deliberately separate from the service query:
 // opening a hidden section neither changes membership nor saves a visibility preference.
-type OverviewNavigation = OverviewQuery & {open: boolean};
-type OverviewNavigationState = Record<string, OverviewNavigation>;
 
 function overviewKey(collection: OverviewCollection, region: OverviewRegion): string {
     return `${collection}_${region}`;
@@ -422,16 +424,16 @@ export async function readOverview(query: operations['getOverview']['parameters'
     if (query.eventId) navigation[`${prefix}event`] = query.eventId;
     const region = await getOverviewRegion(session, navigation);
     // All supported feature families use the same bounded card owner.
-    async function projectCard(card: Entity): Promise<components['schemas']['OverviewCard']> {
-        const owner = await isCurrentOwner(session, card.ownerId, undefined, 'unmatched');
+    function projectCard(card: Entity): components['schemas']['OverviewCard'] {
+        const owner = isOwner(session, card.ownerId);
         return projectEntityCard(card, owner, region.collection === 'owner');
     }
     return {collection: region.collection, region: region.region, q: region.q, type: region.type, availableTypes: region.availableTypes,
         page: region.page, childPage: region.childPage,
         eventId: region.eventId ?? null, pageSize: region.pageSize, totalEntities: region.totalEntities, hiddenEntities: region.hiddenEntities,
         regionEntities: region.regionEntities, matchingEntities: region.matchingEntities, totalCards: region.totalCards, totalChildren: region.totalChildren,
-        hasPrevious: Boolean(region.previousUrl), hasNext: Boolean(region.nextUrl), parent: region.parent ? await projectCard(region.parent) : null,
-        items: await Promise.all(region.items.map(projectCard))};
+        hasPrevious: Boolean(region.previousUrl), hasNext: Boolean(region.nextUrl), parent: region.parent ? projectCard(region.parent) : null,
+        items: region.items.map(projectCard)};
 }
 
 /**
@@ -460,7 +462,7 @@ export async function setPersonalVisibility<Result>(entityType: string, id: stri
     }
 
     // Unknown fields are rejected so a payload cannot select a different profile or write archive timestamps.
-    const visibilitySchema = Joi.object<{visibility: PersonalVisibility}>({
+    const visibilitySchema = Joi.object<OverviewVisibilityPatch>({
         visibility: Joi.string().valid('default', 'hidden', 'shown').required(),
     }).unknown(false);
     const preference = visibilitySchema.validate(body ?? {}, {abortEarly: false, convert: false});
@@ -663,9 +665,9 @@ export async function loginUserWithOidcCallback(req: Request) {
 }
 
 export function logoutUserOidc(session: Request['session']): Promise<string>;
-export function logoutUserOidc(session: Request['session'], presentation: 'outcome'): Promise<ProviderLogoutOutcome>;
+export function logoutUserOidc(session: Request['session'], presentation: ProviderLogoutPresentation): Promise<ProviderLogoutOutcome>;
 /** Coordinate local/provider logout; explicit outcome consumers distinguish only post-save provider failure. */
-export async function logoutUserOidc(session: Request['session'], presentation?: 'outcome'): Promise<string | ProviderLogoutOutcome> {
+export async function logoutUserOidc(session: Request['session'], presentation?: ProviderLogoutPresentation): Promise<string | ProviderLogoutOutcome> {
     // Provider-bearing account deletion keeps its current string/error contract.
     return presentation ? oidc.logout(session, presentation) : oidc.logout(session);
 }
@@ -765,19 +767,13 @@ export async function registerGuestWithSession<Result>(username: string, email: 
     return commitRegistration(req, options.context, createGuestRegistration, true);
 }
 
-/** Private preparation data stays in this owner; neither API DTOs nor SMTP details enter DBAL policy. */
-interface PreparedRegistration<Result> {
-    results: Record<RegistrationEmailDelivery, Result>;
-    emailReceipt: PreparedIdentityEmail | null;
-}
-
 /**
  * Share registration's captured-context admission, isolated staging and commit
  * finality. Feature callbacks own their records and response/mail preparation;
  * DBAL owns the session lock and transaction, while SMTP remains postcommit delivery.
  */
 async function commitRegistration<Result>(req: Request, context: string | null,
-    prepare: (manager: EntityManager, session: Request['session']) => Promise<PreparedRegistration<Result>>,
+    prepare: RegistrationPreparation<Result>,
     persistSessionState: boolean): Promise<RegistrationReceipt<Result>> {
     // The shared owner finishes all locked persistence before external mail can
     // run. Registration's variant selection is a delivery outcome only.
@@ -806,8 +802,8 @@ async function settleIdentityDelivery(receipt: PreparedIdentityEmail): Promise<b
  * the receipt, preventing Express autosave from leaking rolled-back state.
  */
 async function commitIdentityCompletion<Result>(req: Request, context: string | null,
-    prepare: (manager: EntityManager, session: Request['session']) => Promise<Result>,
-    persistSessionState: boolean, superseded?: () => Result): Promise<IdentityCompletionReceipt<Result>> {
+    prepare: IdentityCompletionPreparation<Result>,
+    persistSessionState: boolean, superseded?: IdentityCompletionFallback<Result>): Promise<IdentityCompletionReceipt<Result>> {
     const sessionId = req.sessionID;
 
     /** Feedback may be omitted, but its old request must never autosave over a newer identity. */
@@ -865,7 +861,7 @@ async function commitIdentityCompletion<Result>(req: Request, context: string | 
  * authority; both committed consumption and omission seal later response saves.
  */
 export async function completeDocumentFeedback<Result>(req: Request,
-    prepare: (session: Request['session']) => Result): Promise<Result | undefined> {
+    prepare: DocumentFeedbackPreparation<Result>): Promise<Result | undefined> {
     // For expiry feedback this is the completed logout's generation, rather than
     // the earlier captured actor. Nothing reloads or adopts another tab's actor.
     const context = readFrontendSessionMetadata(req.session, req.sessionID).context;
@@ -919,11 +915,11 @@ function profileOwnerCleanupMessage(cleanup: ProfileOwnerCleanup): string {
 }
 
 export function deactivateProfile(body: any, session: Request['session']): Promise<string>;
-export function deactivateProfile(body: any, session: Request['session'], presentation: 'facts'): Promise<ProfileOwnerCleanup>;
+export function deactivateProfile(body: any, session: Request['session'], presentation: ProfileDeactivationPresentation): Promise<ProfileOwnerCleanup>;
 /** Preserve confirmation, ownership removal and former-owner cleanup.
  * The optional API projection reports facts after the same completed sequence;
  * default callers retain their exact original string and trailing empty suffix. */
-export async function deactivateProfile(body: any, session: Request['session'], presentation?: 'facts'): Promise<string> {
+export async function deactivateProfile(body: any, session: Request['session'], presentation?: ProfileDeactivationPresentation): Promise<string> {
     // The feature owns confirmation, detach and cleanup; this controller selects presentation only.
     const cleanup = await identity.deactivateProfile(body, session);
     return presentation === 'facts' ? cleanup : `Profile successfully deactivated. ${profileOwnerCleanupMessage(cleanup)}`;
@@ -934,7 +930,7 @@ export async function deactivateProfile(body: any, session: Request['session'], 
  * active profile. The optional API guard rechecks the originally admitted context
  * after persistence reads; profile selection and diagnostics remain unchanged.
  */
-export async function changeActiveProfile(session: Request['session'], profileId?: string, beforeTransition?: () => Promise<void>,
+export async function changeActiveProfile(session: Request['session'], profileId?: string, beforeTransition?: NonNullable<IdentityTransitionOptions['beforeTransition']>,
     manager?: EntityManager) {
     const profile = await identity.selectAccountProfile(session, profileId, manager);
 
@@ -1056,7 +1052,7 @@ export function getProfileAdministrationEntry(session: SessionLike,
 
 /** Read-only workflow admission; selecting a page never issues or consumes its capability. */
 export function getProfileWorkflowEntry(session: SessionLike,
-    kind: 'token' | 'entry' | 'deactivate' | 'delete-account', returnTo?: unknown): components['schemas']['ProfileWorkflowEntry'] {
+    kind: ProfileWorkflowWorkflowKind, returnTo?: unknown): components['schemas']['ProfileWorkflowEntry'] {
     // Token issuance and account deletion retain guest support. Transfer and
     // deactivation remain full-account workflows, independently of page rendering.
     const view = kind === 'entry' || kind === 'deactivate' ? 'manage' : 'edit';
@@ -1072,10 +1068,10 @@ function requireProfileWorkflow(session: SessionLike, accountOnly: boolean): voi
 /** Issue once through the existing token owner; a lost result must never trigger automatic reissuance. */
 export function requestProfileMigrationToken(session: SessionLike): Promise<components['schemas']['ProfileMigrationToken']>;
 export function requestProfileMigrationToken<Result>(session: SessionLike,
-    prepareResult: (result: components['schemas']['ProfileMigrationToken']) => Result | Promise<Result>): Promise<Result>;
+    prepareResult: ProfileMigrationTokenPreparation<Result>): Promise<Result>;
 /** Coordinate captured admission and locked business issuance, including any precommit transport preparation. */
 export async function requestProfileMigrationToken<Result>(session: SessionLike,
-    prepareResult?: (result: components['schemas']['ProfileMigrationToken']) => Result | Promise<Result>): Promise<Result | components['schemas']['ProfileMigrationToken']> {
+    prepareResult?: ProfileMigrationTokenPreparation<Result>): Promise<Result | components['schemas']['ProfileMigrationToken']> {
     requireProfileWorkflow(session, false);
     try {
         return await identity.issueMigrationToken<Result | components['schemas']['ProfileMigrationToken']>(session, prepareResult ?? (result => result));
@@ -1110,7 +1106,7 @@ const profileWorkflowNoticeKeys = {
         'guest-deleted': 'profile.migrationCompletedGuestDeleted'},
     deactivation: {none: 'profile.deactivationCompleted', 'account-deleted': 'profile.deactivationCompletedAccountDeleted',
         'guest-deleted': 'profile.deactivationCompletedGuestDeleted'},
-} as const satisfies Record<'migration' | 'deactivation', Record<ProfileOwnerCleanup, MessageKey>>;
+} as const satisfies Record<ProfileWorkflowNoticeKind, Record<ProfileOwnerCleanup, MessageKey>>;
 
 export function executeIdentityProfileMigration(req: Request, token: string): Promise<components['schemas']['ProfileWorkflowCompletion']>;
 export function executeIdentityProfileMigration<Result>(req: Request, token: string, prepareResult: ProfileWorkflowPreparation<Result>): Promise<Result>;

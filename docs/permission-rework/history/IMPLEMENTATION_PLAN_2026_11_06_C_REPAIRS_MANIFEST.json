@@ -1,0 +1,54 @@
+{
+  "classification": "Historical pre-final C-repair review checkpoint; no new authority or acceptance",
+  "capturedAt": "2026-11-06T21:18:42.569Z",
+  "source": "docs/permission-rework/IMPLEMENTATION_PLAN.md",
+  "snapshot": "docs/permission-rework/history/IMPLEMENTATION_PLAN_2026_11_06_C_REPAIRS.txt",
+  "bytes": 33028,
+  "sha256": "ab70144da7a5955014c792deeda45c29f88525df954e9954a2938dd55f2a783f",
+  "sectionTitles": [
+    {
+      "line": 1,
+      "title": "# Permission rework implementation plan"
+    },
+    {
+      "line": 14,
+      "title": "## Approved C-series implementation — 2026-11-06"
+    },
+    {
+      "line": 68,
+      "title": "## Earlier replies and bounded correction — 2026-11-06 (historical checkpoint)"
+    },
+    {
+      "line": 94,
+      "title": "### Completed correction and limits at that historical checkpoint"
+    },
+    {
+      "line": 128,
+      "title": "## Prior authority audit — 2026-11-06"
+    },
+    {
+      "line": 151,
+      "title": "### Audit snapshot before the individual replies (historical)"
+    },
+    {
+      "line": 190,
+      "title": "## Prior repair direction and evidence"
+    },
+    {
+      "line": 208,
+      "title": "## Earlier independent repairs and evidence (historical checkpoint)"
+    },
+    {
+      "line": 241,
+      "title": "## Earlier model and verification (historical checkpoint)"
+    },
+    {
+      "line": 329,
+      "title": "## Current answers to the eight saved review questions"
+    },
+    {
+      "line": 345,
+      "title": "## Preserved later scope"
+    }
+  ]
+}

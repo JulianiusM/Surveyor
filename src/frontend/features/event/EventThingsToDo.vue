@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import type {EventThingsToDoProps, EventThingsToDoDeletingChildTypeId, EventThingsToDoPendingMenuTypeId, FrontendEventCard as Card, FrontendEventChildType as ChildType} from '../../../types/FrontendEventTypes';
+import type {FrontendEntityCardInteraction, FrontendRequestScope, FrontendAsyncOperation} from '../../../types/FrontendUiTypes';
 import {computed, reactive, ref, shallowRef, useId, watch} from 'vue';
 import {RouterLink} from 'vue-router';
-import type {components} from '../../../types/api/v1';
-import type {FrontendEntityCardInteraction, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {useActionState, useFrontend} from '../../app/context';
 import {eventKeys} from '../../app/queryKeys';
 import {useCommand} from '../../composables/command';
@@ -22,9 +22,7 @@ import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
 import StatusNotice from '../../components/StatusNotice.vue';
 import AppAccordionButton from '../../components/AppAccordionButton.vue';
 
-type Card = components['schemas']['EntityCard'];
-type ChildType = 'packing' | 'activity' | 'drivers';
-const props = withDefaults(defineProps<{eventId: string; admin?: boolean; active?: boolean}>(), {active: true});
+const props = withDefaults(defineProps<EventThingsToDoProps>(), {active: true});
 const context = useFrontend();
 const {messages} = context;
 const api = useEventApi(context);
@@ -42,10 +40,10 @@ const destination = useConfirmedNavigation();
 const removal = useEntityRemoval(command, destination);
 // The single child command blocks the section. A delete spinner belongs only
 // to the selected child, independently of shared lifecycle/dropdown commands.
-const deletingChild = ref<{type: ChildType; id: string} | null>(null);
+const deletingChild = ref<EventThingsToDoDeletingChildTypeId | null>(null);
 // Card menus dismiss after a gesture, while this same section command keeps
 // running. This selection carries no draft, authority or copied pending state.
-const pendingMenu = shallowRef<{type: Card['type']; id: string} | null>(null);
+const pendingMenu = shallowRef<EventThingsToDoPendingMenuTypeId | null>(null);
 const available = useActionState({eligible: mayUseThings,
     blocked: () => command.action.disabled.value || !!destination.target.value});
 const refreshAction = useActionState({eligible: () => section.readAction.isAvailable(),
@@ -144,7 +142,7 @@ async function automate(card: Card, paused: boolean): Promise<void> {
 
 /** Keep one selected child's trigger visible through the existing lifecycle
  * command. The section still owns admission, confirmation, refresh and outcome. */
-async function presentMenuCommand(card: Card, operation: () => Promise<unknown>): Promise<void> {
+async function presentMenuCommand(card: Card, operation: FrontendAsyncOperation): Promise<void> {
     await presentAction(pendingMenu, {type: card.type, id: card.id}, operation);
 }
 

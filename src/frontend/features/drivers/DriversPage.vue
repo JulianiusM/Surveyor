@@ -1,8 +1,7 @@
 <script setup lang="ts">
+import type {DriversApiItem as Item, FrontendListPendingControl, FrontendListQuickAddValues, DriversInlineField} from '../../../types/FrontendListTypes';
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
-import type {components} from '../../../types/api/v1';
-import type {FrontendListPendingControl, FrontendListQuickAddValues} from '../../../types/FrontendListTypes';
 import {useDriversApi} from './api';
 import {useFrontend} from '../../app/context';
 import {evictQueryFamilies, retireQueryFamily} from '../../app/queryCache';
@@ -26,7 +25,6 @@ import EntityListCounters from '../../components/EntityListCounters.vue';
 import RefreshButton from '../../components/RefreshButton.vue';
 import FormField from '../../components/FormField.vue';
 
-type Item = components['schemas']['DriversItemView'];
 const route = useRoute();
 const context = useFrontend();
 const api = useDriversApi(context);
@@ -122,7 +120,7 @@ function isFull(item: Item): boolean {
  * left to the shared server/SQL boundary instead of coerced by this component. */
 async function patch(
     item: Item,
-    field: 'description' | 'maxAssignees',
+    field: DriversInlineField,
     value: string,
     token: string,
 ): Promise<boolean> {

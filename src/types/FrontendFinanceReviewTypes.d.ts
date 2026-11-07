@@ -69,3 +69,169 @@ export interface FinanceInvoiceRowProps extends Omit<FinanceHistoryProps, 'invoi
     visible: boolean;
     recorderName: string;
 }
+
+export interface FrontendFinanceDraft {
+    poolId: () => string | undefined;
+    blocked: () => boolean;
+}
+
+export type FinanceGroup = components['schemas']['FinancePool']['coverageGroups'][number];
+
+export type FinanceInvoice = components['schemas']['FinanceInvoice'];
+
+export type FinanceShare = components['schemas']['FinanceShare'];
+
+export type FinanceAdjustmentsProps = {
+    eventId: string;
+    pool: components['schemas']['FinancePool'];
+    participants: NonNullable<components['schemas']['FinanceView']['participants']>;
+    open: boolean;
+    active: boolean;
+    refresh: () => Promise<void>;
+};
+
+export type FinanceAdjustmentsEmits = {close: []};
+
+export type FinanceAssignmentsDraftIdName = {id: string; name: string; email: string | null; selected: boolean; factor: string; exempt: boolean};
+
+export type FinanceBreakdownProps = {eventId: string; share: components['schemas']['FinanceShare']; admin: boolean};
+
+export type FinanceCalculationProps = {calculation: components['schemas']['FinanceCalculation']; showTitle?: boolean};
+
+export type FinanceCalculationReviewProps = {eventId: string; pool: components['schemas']['FinancePool']; open: boolean;
+savedShares: components['schemas']['FinanceShare'][];
+active: boolean; hasPendingEdits: () => boolean; refresh: () => Promise<void>};
+
+export type FinanceCalculationReviewEmits = {close: []; saved: [notice: FrontendPlainMessageKey]};
+
+export type FinanceCoverageProps = {groups: FinanceGroup[]; known: boolean; registrationId?: string | null; editable?: boolean; disabled?: boolean;
+needsRecalculation?: boolean};
+
+export type FinanceCoverageEmits = {edit: [payerId: string]};
+
+export type FinanceEnrollmentFieldsProps = {
+    assignAll: boolean;
+    isDefault: boolean;
+    subtractPersonalInvoices: boolean;
+    allId: string;
+    defaultId: string;
+    subtractId: string;
+    allName: string;
+    defaultName: string;
+    subtractName: string;
+    allLabel: string;
+    defaultLabel: string;
+    subtractLabel: string;
+    subtractClass?: string;
+};
+
+export type FinanceEnrollmentFieldsEmits = {
+    'update:assignAll': [value: boolean];
+    'update:isDefault': [value: boolean];
+    'update:subtractPersonalInvoices': [value: boolean];
+};
+
+export type FinanceHistoryEmits = {retract: [invoice: FinanceInvoice]; closeInvoice: [invoice: FinanceInvoice]; refresh: [];
+review: [invoice: FinanceInvoice, action: 'approve' | 'decline' | 'revise' | 'reject' | 'close']};
+
+export type FinanceInvoiceReviewProps = {owner?: FinanceInvoiceReviewOwner};
+
+export type FinanceInvoiceRowSlots = {review(props: FinanceInvoiceReviewSlot): unknown};
+
+export type FinanceInvoiceRowEmits = {retract: [invoice: FinanceInvoice]; closeInvoice: [invoice: FinanceInvoice];
+review: [invoice: FinanceInvoice, action: 'approve' | 'decline' | 'revise' | 'reject' | 'close']};
+
+export type FinanceLedgerFooterProps = {page: number; size: number; total: number; pages: number;
+invoices?: boolean; coverage?: boolean; refreshable?: boolean; refreshNeeded?: boolean; disabled?: boolean; pending?: boolean};
+
+export type FinanceLedgerFooterEmits = {previous: []; next: []; refresh: []};
+
+export type FinanceOrganizerInvoiceProps = {
+    eventId: string;
+    pool: components['schemas']['FinancePool'];
+    participants: NonNullable<components['schemas']['FinanceView']['participants']>;
+    invoices?: components['schemas']['FinanceInvoice'][];
+    open: boolean;
+    active: boolean;
+    refresh: () => Promise<void>;
+};
+
+export type FinanceOrganizerInvoiceEmits = {close: []; history: []};
+
+export type FinancePoolActionsProps = {eventId: string; pool: components['schemas']['FinancePool']; active: boolean; refresh: () => Promise<void>};
+
+export type FinancePoolActionsEmits = {edit: [kind: 'settings' | 'expense' | 'assignments' | 'adjustments' | 'takeovers']};
+
+export type FinancePoolEditorProps = {
+    eventId: string;
+    pool?: components['schemas']['FinancePool'];
+    participants: NonNullable<components['schemas']['FinanceView']['participants']>;
+    pools?: components['schemas']['FinancePool'][];
+    open: boolean;
+    active: boolean;
+    refresh: () => Promise<void>;
+};
+
+export type FinancePoolEditorEmits = {close: []; saved: []};
+
+export type FinancePoolOutputsProps = {eventId: string; pool: components['schemas']['FinancePool']; active: boolean;
+shares: components['schemas']['FinanceShare'][];
+hasPendingEdits: () => boolean; refresh: () => Promise<void>};
+
+export type FinancePoolOutputsEmits = {saved: [notice: FrontendPlainMessageKey]};
+
+export type FinanceSectionProps = {eventId: string; admin: boolean; enabled: boolean};
+
+export type FinanceSectionBreakdownRefresh = {refresh: () => Promise<void>};
+
+export type FinanceSectionEditorPoolIdKind = {poolId: string; kind: 'settings' | 'expense' | 'assignments' | 'adjustments' | 'takeovers'; payerId?: string};
+
+export type FinanceSectionReviewInvoiceAction = {invoice: FinanceInvoice; action: 'approve' | 'decline' | 'revise' | 'reject' | 'close'};
+
+export type FinanceSettlementProps = {
+    eventId: string;
+    share: components['schemas']['FinanceShare'];
+    currentShare?: components['schemas']['FinanceShare'];
+    open: boolean;
+    active: boolean;
+    refresh: () => Promise<void>;
+};
+
+export type FinanceSettlementEmits = {close: []; saved: [notice: FrontendPlainMessageKey]; pending: [pending: boolean]};
+
+export type FinanceSharesProps = {shares: FinanceShare[]; admin?: boolean; disabled?: boolean; readOnly?: boolean;
+settlement?: boolean; pendingShareId?: string | null; refreshVersion?: number; refreshing?: boolean;
+pools?: Pick<components['schemas']['FinancePool'], 'id' | 'description'>[]};
+
+export type FinanceSharesEmits = {inspect: [share: FinanceShare]; settle: [share: FinanceShare]; refresh: []};
+
+export type FinanceSubmissionProps = {eventId: string; pools: components['schemas']['FinancePool'][]; refresh: () => Promise<void>; active: boolean};
+
+export type FinanceSubmissionEmits = {history: []};
+
+export type FinanceTakeoversProps = {
+    eventId: string;
+    pool: components['schemas']['FinancePool'];
+    registrationId: string | null;
+    initialPayerId?: string;
+    admin: boolean;
+    open: boolean;
+    active: boolean;
+    refresh: () => Promise<void>;
+};
+
+export type FinanceTotalsProps = {pool: components['schemas']['FinancePool']};
+
+export type InvoiceReviewUseFinanceInvoiceReviewActionAmount = {action: 'approve'; amount: string; description: string};
+
+export type InvoiceReviewUseFinanceInvoiceReviewActionReason = {action: 'decline'; reason: string};
+
+/** Finance drafts and row presentation keep their own exact callback and action subsets. */
+
+export type FinanceDraftGuard = (poolId: string) => boolean;
+
+export type FinancePaginationRows<T> = () => readonly T[];
+
+export type FinanceInvoiceDecision = Extract<FinanceInvoiceReviewInput['action'], 'approve' | 'decline'>;
+
+export type FinancePoolOutputAction = 'calculation' | 'notify' | 'rollback';

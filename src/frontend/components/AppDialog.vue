@@ -1,31 +1,15 @@
 <script setup lang="ts">
+import type {AppDialogProps, AppDialogEmits} from '../../types/FrontendComponentTypes';
 import {DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogClose} from 'reka-ui';
 import {computed, inject, provide, ref, watch} from 'vue';
 import {useFrontend} from '../app/context';
 import {noticeTargetKey} from '../composables/feedback';
 
 const props = withDefaults(
-    defineProps<{
-        open: boolean;
-        id?: string;
-        title: string;
-        subtitle?: string;
-        pending?: boolean;
-        compact?: boolean;
-        // Feature dialogs preserve geometry/type without replacing this
-        // shared focus, pending-dismissal and portal owner. Defaults retain Settings.
-        standard?: boolean;
-        titleClass?: string;
-        titleIcon?: string;
-        closeClass?: string;
-        contentClass?: string;
-        footerClass?: string;
-        fullscreenOnSmall?: boolean;
-        initialFocus?: string;
-    }>(),
+    defineProps<AppDialogProps>(),
     {fullscreenOnSmall: true},
 );
-const emit = defineEmits<{close: []}>();
+const emit = defineEmits<AppDialogEmits>();
 const {messages} = useFrontend();
 // A modal owns a presentation host above its body, using the same notice renderer
 // and receipts as the page. Visible receipts reserve space above the scroll body.

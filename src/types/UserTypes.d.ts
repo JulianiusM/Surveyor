@@ -14,15 +14,102 @@
  * limitations under the License.
  */
 
+import type {SelectQueryBuilder, ObjectLiteral, QueryRunner, EntityManager} from 'typeorm';
+import type {EntityType} from './UtilTypes';
+import type {RegistrationEmailDelivery} from './IdentityTypes';
+import type {PreparedIdentityEmail} from './EmailTypes';
+import type {PersonalVisibility, ArchivePresentation, ArchiveSnapshotEntry} from './ArchiveTypes';
+import type {Request} from 'express';
+import type {components} from './api/v1';
+import type {Survey} from '../backend/modules/database/entities/surveys/Survey';
+import type {PackingList} from '../backend/modules/database/entities/packing/PackingList';
 import type {ActivityPlan} from '../backend/modules/database/entities/activity/ActivityPlan';
-import type {EntityManager} from 'typeorm';
 import type {DriversList} from '../backend/modules/database/entities/drivers/DriversList';
 import type {Event} from '../backend/modules/database/entities/event/Event';
-import type {PackingList} from '../backend/modules/database/entities/packing/PackingList';
-import type {Survey} from '../backend/modules/database/entities/surveys/Survey';
-import {Guest} from '../backend/modules/database/entities/user/Guest';
-import type {EntityType} from './UtilTypes';
-import type {ArchivePresentation, ArchiveSnapshotEntry, PersonalVisibility} from './ArchiveTypes';
+import type {Guest} from '../backend/modules/database/entities/user/Guest';
+import type {Session} from '../backend/modules/database/entities/session/Session';
+import type {Profile} from '../backend/modules/database/entities/user/Profile';
+
+/** Flat CTE ownership stays private: TypeORM does not support a builder containing nested CTEs. */
+export interface OverviewSource {
+    expressions: {
+        alias: string;
+        query: SelectQueryBuilder<ObjectLiteral> | string;
+    }[];
+    parameters: ObjectLiteral;
+}
+
+/** Persisted overrides exclude the absence/default state returned by overview reads. */
+export type StoredPersonalVisibility = 'HIDDEN' | 'SHOWN';
+
+export interface OverviewRootRow {
+    id: string;
+    type: EntityType;
+    eventId: string | null;
+    visibility: StoredPersonalVisibility | null;
+}
+
+export interface OverviewDisplayRow {
+    id: string;
+    title: string;
+    description: string | null;
+    headerImg: string | null;
+    ownerId: string;
+}
+
+export interface OverviewTypeCount {
+    type: EntityType;
+    overviewHidden: number | string;
+    total: number | string;
+}
+
+export interface OverviewChildCount {
+    eventId: string;
+    total: number | string;
+    matching: number | string;
+}
+
+export type ProfileIdentityRow = {
+    id: string;
+};
+
+export type OverviewPageCounts = {
+    matchingTotal: number | string;
+    cardTotal: number | string;
+};
+
+export type ProfileReferenceLockState = {
+    runner: QueryRunner;
+    facts: ReadonlyMap<string, ProfileReferenceFact>;
+};
+
+export type OverviewNavigation = OverviewQuery & {
+    open: boolean;
+};
+
+export type OverviewNavigationState = Record<string, OverviewNavigation>;
+
+/** Private controller preparation; neither API DTOs nor SMTP details enter DBAL policy. */
+export interface PreparedRegistration<Result> {
+    results: Record<RegistrationEmailDelivery, Result>;
+    emailReceipt: PreparedIdentityEmail | null;
+}
+
+export type OverviewVisibilityPatch = {
+    visibility: PersonalVisibility;
+};
+
+export type RegistrationPreparation<Result> = (manager: EntityManager, session: Request['session']) => Promise<PreparedRegistration<Result>>;
+
+export type IdentityCompletionPreparation<Result> = (manager: EntityManager, session: Request['session']) => Promise<Result>;
+
+export type IdentityCompletionFallback<Result> = () => Result;
+
+export type DocumentFeedbackPreparation<Result> = (session: Request['session']) => Result;
+
+export type ProfileMigrationTokenPreparation<Result> = (result: components['schemas']['ProfileMigrationToken']) => Result | Promise<Result>;
+
+export type ProfileWorkflowNoticeKind = 'migration' | 'deactivation';
 
 export type OidcClaims = {
     sub: string;
@@ -88,6 +175,7 @@ export type Entity = EntityBase & {
 }
 
 export type OverviewCollection = 'participant' | 'owner';
+
 export type OverviewRegion = 'main' | 'hidden';
 
 /** Personal placement remains distinct from the target's shared lifecycle and capabilities. */
@@ -176,3 +264,9 @@ export interface ProfileReferenceFact {
 
 /** Mechanical reference-scope failures are interpreted by the owning feature, not by DBAL. */
 export type ProfileReferenceScopeFailure = 'missing-profile' | 'unplanned-owner' | 'unplanned-profile' | 'ambiguous-profile' | 'ambiguous-owner';
+
+export type IdentitySessionAction<Result> = (manager: EntityManager, session: Session | null) => Promise<Result>;
+
+export type MigrationProfileAction<Result> = (manager: EntityManager, profile: Profile | null) => Promise<Result>;
+
+export type ProfileReferenceAction<Result> = (facts: readonly ProfileReferenceFact[]) => Promise<Result>;

@@ -71,7 +71,8 @@ export async function runInvoiceRetentionCleanup(now: Date = new Date()): Promis
 }
 
 /** Run startup cleanup and install the existing process-local hourly retention timer. */
-export const startInvoiceRetentionJob = createHourlyJob(runInvoiceRetentionCleanup, reportRetentionFailure);
+export const startInvoiceRetentionJob = createHourlyJob(runInvoiceRetentionCleanup, reportRetentionFailure,
+    () => settings.value.maintenanceJobIntervalMs);
 
 /** Preserve this job's catalog/log policy while the shared utility owns timers. */
 function reportRetentionFailure(error: unknown): void {

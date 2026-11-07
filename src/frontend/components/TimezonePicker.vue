@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type {TimezonePickerProps, AppTabListEmits} from '../../types/FrontendComponentTypes';
 import {computed, nextTick, onBeforeUnmount, ref} from 'vue';
 import {useFrontend} from '../app/context';
 import ActionButton from './ActionButton.vue';
@@ -8,9 +9,8 @@ import TimezoneOptions from './TimezoneOptions.vue';
 // Creation and property editing share the zone discovery and alias behavior.
 // The feature retains the submitted zone and local deadline; this picker stores
 // only disclosure/search state and never rewrites a deadline instant itself.
-const props = withDefaults(defineProps<{modelValue: string; id: string; disabled?: boolean; reference?: string | null;
-    mode?: 'inline' | 'modal'}>(), {mode: 'inline'});
-const emit = defineEmits<{'update:modelValue': [value: string]}>();
+const props = withDefaults(defineProps<TimezonePickerProps>(), {mode: 'inline'});
+const emit = defineEmits<AppTabListEmits>();
 const {messages} = useFrontend();
 const open = ref(false);
 const search = ref('');

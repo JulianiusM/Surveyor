@@ -1,5 +1,8 @@
-import {expect, test} from '@playwright/test';
+import type {FrontendEventOrganizerOrganizerFixtureIdTitle, FrontendEventOrganizerDietaryRead as DietaryRead} from '../../src/types/TestFrontendTypes';
 import type {Dialog, Locator, Page, Response, Route, TestInfo} from '@playwright/test';
+import type {components} from '../../src/types/api/v1';
+import type {Locale} from '../../src/types/LocalizationTypes';
+import {expect, test} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {createE2EActivityPlan, createE2EDriversList, createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
@@ -7,16 +10,10 @@ import {createResourceViaForm, expectUsableFrontendLayout, loginForE2E,
     projectCreationPermissionDisclosure, readControlContracts, readVisiblePresentation, updateEntityMetadataForE2E} from '../keywords/e2eCoreKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
-import type {components} from '../../src/types/api/v1';
 import {createTranslator} from '../../src/common/localization/translator';
-import type {Locale} from '../../src/types/LocalizationTypes';
 
 /** Test-local projection of the two real roster protocols. Choice order is
  * deliberately retained; the shared backend does not order dietary relations. */
-type DietaryRead = {
-    participants: {id: string; choices: string[]}[];
-    totals: {key: string; count: number}[];
-};
 
 /** Build attendance and three linked resources through actual native application
  * routes. The browser comparisons then read the same records in both frontends. */
@@ -42,7 +39,7 @@ async function organizerFixture(page: Page, children = false, dateWording = fals
         expect(saved.bindingDeadline).toBe('2030-05-31T10:34:00.000Z');
         expect(saved.registration?.arrivalDate).toBe('2030-06-01');
     }
-    const result = {event, children: [] as {id: string; title: string; path: string}[]};
+    const result = {event, children: [] as FrontendEventOrganizerOrganizerFixtureIdTitle[]};
     if (children) {
         // Activity dates and slots use the parent window; independent membership
         // and actual child ownership remain with each native creation operation.

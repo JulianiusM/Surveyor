@@ -1,3 +1,4 @@
+import type {InvoiceReviewApiOperation} from '../../../../types/InvoicePoolTypes';
 import {Router} from 'express';
 import * as invoiceController from '../../../controller/eventPoolController';
 
@@ -64,8 +65,7 @@ router.post('/pools/:poolId/invoices/organizer', asyncHandler(/** Admit organize
     }));
 
 /** Keep the shared JSON review transport uniform while explicit operation IDs retain their distinct generated contracts. */
-function registerInvoiceReview(path: string, operation: 'approveEventFinanceInvoice' | 'declineEventFinanceInvoice'
-    | 'closeEventOrganizerInvoice' | 'reviseEventFinanceInvoice' | 'rejectAcceptedEventFinanceInvoice',
+function registerInvoiceReview(path: string, operation: InvoiceReviewApiOperation,
     action: Parameters<typeof invoiceController.reviewEventFinanceInvoice>[3]): void {
     router.post(`/pools/:poolId/invoices/:invoiceId/${path}`, asyncHandler(async function reviewInvoice(req, res) {
         // Only retroactive review requires an invoice actor; existing initial review accepts the independent method grant.

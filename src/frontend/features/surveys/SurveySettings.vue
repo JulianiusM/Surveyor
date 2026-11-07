@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import {computed} from 'vue';
+import type {SurveySettingsProps} from '../../../types/FrontendSurveyTypes';
+import type {DriversSettingsEmits} from '../../../types/FrontendListTypes';
 import type {components} from '../../../types/api/v1';
 import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../../types/FrontendEntityMetadataTypes';
 import type {FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import {computed} from 'vue';
 import {useFrontend} from '../../app/context';
 import {surveyKeys} from '../../app/queryKeys';
 import {useSurveysApi} from './api';
@@ -11,8 +13,8 @@ import EntitySettingsDialog from '../../components/EntitySettingsDialog.vue';
 
 // Survey supplies its owner-only projection to the matching shared editors.
 // It has no parent event, permission matrix, administrators or automation panel.
-const props = defineProps<{surveyId: string; surveyTitle?: string}>();
-const emit = defineEmits<{close: []; saved: []; accessLost: []}>();
+const props = defineProps<SurveySettingsProps>();
+const emit = defineEmits<DriversSettingsEmits>();
 const context = useFrontend();
 const api = useSurveysApi(context);
 const key = computed(() => surveyKeys.settings(context.session.value?.context, props.surveyId));

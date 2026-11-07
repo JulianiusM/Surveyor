@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type {InvoiceRejectionStatus} from '../../../types/InvoicePoolTypes';
 import {invoiceText, invoiceRejectionCause} from './wording';
 import {createHash} from 'node:crypto';
 import type {EntityManager} from 'typeorm';
@@ -32,6 +33,7 @@ import {invoiceCents} from './validation';
 import {validateInvoiceFactor} from './distribution';
 import {collectSettledRegistrationIds, projectInvoiceShares} from './settlements';
 import {comparePoolTakeovers, invoiceAppliedTakeovers, invoiceHasAppliedTakeoverEvidence, invoiceSettledShareImpact} from './coverage';
+import type {CalculationRecords, InvoiceRollbackOutcome} from '../../../types/InvoicePoolTypes';
 
 /** Keep the caller's preview comparison before the locked write's own revision
  * check, preserving their separately authored conflict diagnostics. */
@@ -43,7 +45,7 @@ export function assertPoolPreviewRevision(pool: EventInvoicePool, expectedRevisi
 
 /** Recalculation requires a saved closed calculation. Early admission retains
  * its 400, while a changed locked snapshot retains its concurrent 409. */
-export function assertPoolRecalculationAllowed(pool: EventInvoicePool, status: 400 | 409 = 400): void {
+export function assertPoolRecalculationAllowed(pool: EventInvoicePool, status: InvoiceRejectionStatus = 400): void {
     if (pool.status !== 'CLOSED') {
         throw new APIError(invoiceText('onlyClosedPoolsCanBeRecalculated'), {}, status,
             {cause: invoiceRejectionCause('onlyClosedPoolsCanBeRecalculated', status)});
@@ -211,7 +213,7 @@ export async function commitPoolCalculation(poolId: string, _approvedInvoiceIds:
 
 /** Restore pool-local inputs without undoing attendance, invoice edits, or recorded settlements. */
 export async function restorePoolCalculationInputs(poolId: string, expectedRevision?: number,
-    management?: InvoiceManagementContext): Promise<{needsRecalculation: boolean; externalChanges: boolean}> {
+    management?: InvoiceManagementContext): Promise<InvoiceRollbackOutcome> {
     /** Evaluate this operation and apply its writes while the DBAL holds the pool’s root lock. */
     async function restoreLocked(manager: EntityManager, row: EventInvoicePool | null) {
         // The DBAL holds the root lock; decisions below use the current persisted pool state.
@@ -310,8 +312,6 @@ export async function recordShareSettlement(poolId: string, shareId: number, isP
     }
     await withInvoicePoolOperation(poolId, settleLocked, management);
 }
-
-type CalculationRecords = Awaited<ReturnType<typeof invoiceService.getCalculationRows>>;
 
 /** Hash only external attendance and counted invoice inputs in deterministic order. */
 function externalCalculationFingerprint(registrations: EventRegistration[], invoices: EventInvoice[]): string {

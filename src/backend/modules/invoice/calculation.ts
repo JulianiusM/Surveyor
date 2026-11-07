@@ -28,6 +28,7 @@ import {formatAmount, resolveInvoiceAmount, toAmount, acceptedInvoiceCosts, invo
 import {collectSettledRegistrationIds, projectInvoiceShares} from './settlements';
 import {invoiceCalculationLines, invoicePoolCalculation, invoicePayerCalculation, sumInvoiceAdjustments} from './presentation';
 import {explainInvoiceDistribution} from './distribution';
+import type {CalculationDto, InvoiceCalculationSurcharge, InvoicePayerCalculation, InvoiceIndividualCost} from '../../../types/InvoicePoolTypes';
 
 // Build the same gross shares for the read-only preview and the committed calculation.
 /** Build gross allocations and numeric provenance once for both preview and committed calculation. */
@@ -121,20 +122,9 @@ export function preparePoolCalculation(pool: EventInvoicePool, participants: Par
     return {pool, participants, sharePayloads, explanation, approvedInvoiceIds: approvedInvoices.map((invoice) => invoice.id)};
 }
 
-type CalculationDto = {
-    pool: EventInvoicePool,
-    targetRegistrations: EventRegistration[],
-    individualCosts: Map<number, { total: number, days?: number, factor?: number }>,
-    exemptIds: Set<number>,
-    surchargeMap: Map<number, { amount: number; note: string }[]>,
-    invoiceCreditMap: Map<number, number>,
-    takeoverMap: Map<number, number>,
-    participantMap: Map<string | number, ParticipantRow>
-}
-
 /** Group current members’ signed adjustments without moving their beneficiary attribution. */
 function bucketSurcharges(pool: EventInvoicePool, targetIds: Set<number>) {
-    const surchargeMap = new Map<number, { amount: number; note: string }[]>();
+    const surchargeMap = new Map<number, InvoiceCalculationSurcharge[]>();
     // Group signed adjustments only for current targets; a takeover later attributes the complete personal result.
     for (const surcharge of pool.surcharges || []) {
         if (!targetIds.has(surcharge.registrationId)) continue;
@@ -216,17 +206,10 @@ function calculateIndividualCosts(pool: EventInvoicePool, billableRegistrations:
 
 /** Combine each participant’s complete financial result into their assigned covering payer. */
 function calculatePayerShares(dto: CalculationDto) {
-    const payerShares = new Map<number, {
-        base: number;
-        surcharges: number;
-        invoiceCredits: number;
-        notes: string[];
-        beneficiaries: number[];
-        detailNotes: string[]
-    }>();
+    const payerShares = new Map<number, InvoicePayerCalculation>();
     // Calculate each person's components before combining them into the payer chosen by coverage.
     for (const registration of dto.targetRegistrations) {
-        const personalCost: { total?: number, days?: number, factor?: number } = dto.individualCosts.get(registration.id) || {};
+        const personalCost: InvoiceIndividualCost = dto.individualCosts.get(registration.id) || {};
         const baseShare = dto.exemptIds.has(registration.id) ? 0 : (personalCost.total || 0);
         const extras = dto.surchargeMap.get(registration.id) || [];
         const extraTotal = extras.reduce((sum, entry) => sum + entry.amount, 0);
@@ -266,18 +249,7 @@ function calculatePayerShares(dto: CalculationDto) {
 }
 
 /** Record base, factor, attendance, exemption, and coverage facts alongside allocated amounts. */
-function calculatePayerSharesInitialNotes(dto: CalculationDto, registration: EventRegistration, beneficiaryName: string | null, baseShare: number, personalCost: {
-    total?: number;
-    days?: number;
-    factor?: number;
-}, bucket: {
-    base: number;
-    surcharges: number;
-    invoiceCredits: number;
-    notes: string[];
-    beneficiaries: number[];
-    detailNotes: string[]
-}) {
+function calculatePayerSharesInitialNotes(dto: CalculationDto, registration: EventRegistration, beneficiaryName: string | null, baseShare: number, personalCost: InvoiceIndividualCost, bucket: InvoicePayerCalculation) {
     // Explain base allocation, non-default factors, exemption, and attendance as separate saved facts.
     const participantLabel = dto.participantMap.get(registration.id)?.name || invoiceText('participant', {id: registration.id});
     bucket.detailNotes.push(invoiceText('baseShareFor', {name: participantLabel, amount: formatAmount(baseShare)}));

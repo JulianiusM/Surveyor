@@ -33,13 +33,14 @@ import {addCombination, submitResponses} from '../modules/survey';
 import {requireApiProfileId} from '../modules/api/session';
 import {archiveKey} from '../modules/archive/policy';
 import {getHeaderImageVersion} from '../modules/lib/util';
-import {isCurrentOwner} from '../modules/permissionEngine';
+import {isOwner} from '../modules/permissionEngine';
 import type {SessionLike} from '../../types/PermissionTypes';
 import type {BasicEntityPropertyPatch} from '../../types/EntityPropertyTypes';
 import type {components} from '../../types/api/v1';
 import type {SurveyMutationPreparation, WeekDay, WeekInMonth} from '../../types/SurveyTypes';
 import type {EntityBase} from '../../types/UserTypes';
 import {surveyWeekdays, surveyOccurrences} from '../../common/generated/domainChoices';
+import type {SurveyCombinationInput, MonthlySurveyDay, SurveyConstraintError} from '../../types/SurveyServerTypes';
 
 const CREATE_TEMPLATE = 'surveyor/survey-create';
 
@@ -51,7 +52,7 @@ function isNumericOccurrence(value: string): boolean {
 
 /** Normalize legacy form combinations, validate the closed creation shape and
  * project its week values into the existing persisted nthWeek representation. */
-export function preprocessCreate(body: any): Partial<Survey> & { combinations: Partial<SurveyCombination>[] } {
+export function preprocessCreate(body: any): Partial<Survey> & SurveyCombinationInput {
     // The form parser can supply numeric-keyed objects. Missing input becomes
     // an empty set so the existing minimum-choice validator owns its rejection.
     let combos = body.combinations;
@@ -104,7 +105,7 @@ export function preprocessCreate(body: any): Partial<Survey> & { combinations: P
     // Stored nthWeek uses the declared string union. Convert numeric choices
     // once while preserving LAST and the validated combination order.
     const normalized: Partial<SurveyCombination>[] = value.combinations.map(
-        (c: { weekday: WeekDay; week: number | 'LAST' }) => ({
+        (c: MonthlySurveyDay) => ({
             weekday: c.weekday,
             nthWeek: (typeof c.week === 'number' ? String(c.week) : c.week) as WeekInMonth,
         })
@@ -120,7 +121,7 @@ export function preprocessCreate(body: any): Partial<Survey> & { combinations: P
 /** Persist the preprocessed standalone Survey and its recurring combinations together. */
 export async function createEntity(
     ownerId: string,
-    p: Partial<Survey> & { combinations: Partial<SurveyCombination>[] },
+    p: Partial<Survey> & SurveyCombinationInput,
 ) {
     // Translate the controller's nthWeek spelling into the existing DBAL input;
     // the service owns related inserts and no Event association is introduced here.
@@ -160,7 +161,7 @@ export async function deleteEntity(survey: Survey, session: SessionLike) {
             return stored.headerImg ?? undefined;
         }, undefined, async function admitCurrentSurvey(manager, current) {
             requireApiProfileId(session);
-            if (!await isCurrentOwner(session, current.ownerId, manager)) throw new ApiProblem('FORBIDDEN');
+            if (!isOwner(session, current.ownerId)) throw new ApiProblem('FORBIDDEN');
         });
 }
 
@@ -206,7 +207,7 @@ async function saveSurveyProperties(id: string, patch: BasicEntityPropertyPatch,
 /** Surveys deliberately use ownership, never a general administrator matrix. */
 async function requireSurveyOwner(survey: Pick<Survey, 'ownerId'>, session: SessionLike, manager?: EntityManager): Promise<void> {
     requireApiProfileId(session);
-    if (!await isCurrentOwner(session, survey.ownerId, manager, 'unmatched')) throw new ApiProblem('FORBIDDEN');
+    if (!isOwner(session, survey.ownerId)) throw new ApiProblem('FORBIDDEN');
 }
 
 /** Resolve a nullable DBAL read without exposing persistence details to callers. */
@@ -245,7 +246,7 @@ export async function readSurvey(id: string, session: SessionLike) {
         combinations: combinations.map(combination => ({id: String(combination.id), weekday: combination.weekday, nthWeek: combination.nthWeek})),
         responses: results, ownAnswers: results.find(response => response.profileId === profileId)?.answers ?? {},
         profileName: session.profile!.name ?? '',
-        capabilities: {manageSettings: await isCurrentOwner(session, survey.ownerId, undefined, 'unmatched'), addCombination: true, submitBallot: true},
+        capabilities: {manageSettings: isOwner(session, survey.ownerId), addCombination: true, submitBallot: true},
     };
     return {data, etag: entityTag('survey-view', {data, profileId})};
 }
@@ -354,7 +355,7 @@ export async function addSurveyCombination(id: string, body: components['schemas
         // exists; classify it without exposing driver text or adding a racy
         // precheck. Every other persistence failure retains normal uncertainty.
         if (failure instanceof QueryFailedError
-            && (failure.driverError as Error & {code?: string}).code === 'ER_DUP_ENTRY') {
+            && (failure.driverError as Error & SurveyConstraintError).code === 'ER_DUP_ENTRY') {
             throw new ApiProblem('SURVEY_COMBINATION_EXISTS');
         }
         throw failure;

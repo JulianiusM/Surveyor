@@ -1,3 +1,4 @@
+import type {InputDiagnosticTranslator} from '../../types/InputValidationTypes';
 import type {ErrorObject} from 'ajv';
 import type {FieldDiagnostic, InputDiagnostic, ScalarParameterResult} from '../../types/InputValidationTypes';
 import type {LocalizationContext, MessageKey} from '../../types/LocalizationTypes';
@@ -143,7 +144,7 @@ export function formatInputDiagnostic(messages: LocalizationContext, diagnostic:
     const {field, rule, limit, type} = diagnostic;
     // Labels must be complete plain messages. A future invalid identity falls
     // back to Form rather than exposing a key or unresolved catalog parameters.
-    const plain = messages.t as (key: MessageKey) => string;
+    const plain = messages.t as InputDiagnosticTranslator;
     let label = plain(isPlainMessageKey(field.label) ? field.label : 'validation.fields.request');
     if (field.row) {
         const row = plain(isPlainMessageKey(field.row.label) ? field.row.label : 'validation.entry');

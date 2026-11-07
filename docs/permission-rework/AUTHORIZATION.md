@@ -4,14 +4,231 @@ documentation-metadata
 audience: permission rework maintainers; AI coding agents
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-05
+last-verified: 2026-11-07
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: explicit concept-handoff and concise-plan preparation authority; pending independent persistence decisions and go-ahead distinguished from runtime authorization
+verification-scope: exact approved cohesion repair, three-attempt limit and interruption continuation recorded; narrow prior authority and original violations preserved
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/HANDOVER_AUDIT.md
-next-review: explicit-maintainer-resumption-or-source-change
+next-review: approved-C-repair-verification-and-independent-review
 -->
 
+## Operative amendment: cohesion, migration reuse and test workload repairs — 2026-11-07
+
+The maintainer explicitly directs implementing the immediately preceding six-part reviewed repair plan:
+reconcile the complete task-owned delta and evidence; consolidate declarations by semantic owner; centralize
+migration mechanics without changing frozen schema behavior; reduce duplicated test workload while preserving
+distinct requirements; restore ordinary integration budgets and localize justified preparation allowances; then
+perform focused verification and fresh independent/root review. The affected earlier cohesion/DRY acceptance
+is withdrawn; historical execution evidence and unrelated valid decisions retain their exact subjects.
+
+The maintainer specifically forbids alias exports: consumers import one shared declaration directly from its
+actual owner. Extend or compose existing contracts when adding fields instead of duplicating their smaller
+shapes. Appropriate declarations remain under `src/types/`, preserving private/server/browser/test boundaries.
+
+For the tests worked on in this repair, the maintainer expressly permits up to three attempts per test. This
+is a scoped allowance to diagnose, repair and retry those tests, not an instruction to enable runner-wide
+automatic retries, repeat passing suites or reuse the closed V1/V2 clocks. Record actual attempts together
+with the shared execution plan, investigate workload and controller bounds, and preserve failed/interrupted
+results. No later activation, installed-data operation, performance benchmark or unrelated design change follows.
+
+The maintainer subsequently directs: **“You were interrupted. Continue where you left off. Reset your timeout
+to account for this interruption.”** Root retains the original repair run identity, failed reports and per-test
+attempts. The observed resumption is 11:10:51 UTC on 7 November, with ten minutes for remaining preparation/review,
+execution stopping by 12:00:51 UTC and cleanup only until 12:02:51 UTC. The bounded continuation verifies the two
+failed MySQL encoding-group teardowns with one representative case each, then runs the originally selected,
+unrun MariaDB groups. Passing checks remain evidence at their actual scope. The exact interruption interval is
+unknown; these observed continuation bounds do not invent a pause timestamp or erase earlier consumed time.
+
+The permission schema remains one unpublished direct migration. Shared-helper reuse preserves distinct
+physical-column/new-schema rendering contracts, historical callers and all existing safety/refusal semantics.
+Older Activity migration cleanup retains migration identities and frozen behavior; no applied-history replay
+or indiscriminate migration merging is authorized.
+
+## Operative amendment: V2 bounded completion — 2026-11-07
+
+The maintainer replies **“V2 approved”** to the immediately preceding final answer. This permits the one diagnostic
+wording repair, review of the prepared launcher, one rerun of the failed tooling group, and the remaining MariaDB
+92-case historical file and Survey catalogue-growth proof. Reuse completed checks. Preserve the rejection condition,
+test assertion, existing process owner and disposable database harness; freeze changes before the final batch.
+
+The actual shared resumption starts at 08:27:18 UTC on 7 November. Preparation/review ends at 08:32:18 UTC; final
+execution stops by 09:12:18 UTC, with cleanup only until 09:14:18 UTC. These five/forty/two-minute bounds apply to
+every agent together. This is one continuation, with no automatic retries, permission redesign, performance
+optimization, MySQL rerun or full application-suite rerun. Earlier failures, closed clocks and the late unexecuted
+launcher draft remain preserved. This approval does not retrospectively validate those actions.
+
+## Operative amendment: explicit failed-run resumption — 2026-11-07
+
+The maintainer states: **“Now you have not finalized the failed verification run from before. I have already asked
+you to continue where you left off!”** This authorizes resuming the interrupted verification under the corrected
+shared-budget policy, rather than another policy-only response. It does not retrospectively authorize the earlier
+failed runs or a new application design. The root selected four focused tooling groups and the remaining MariaDB
+historical/growth checks, preserving completed MySQL and application evidence. The actual results and the late,
+unexecuted launcher draft are recorded in the current implementation plan and ignored run receipts. No further
+repair or retry is approved merely by that recorded failure; preserve the closed clock and ask for a bounded
+continuation where required by the policy.
+
+## Operative amendment: V1 verification extension — 2026-11-07
+
+The maintainer replies **“V1 approved.”** to the immediately preceding final answer's single bounded extension.
+This authorizes only the two new verification-admission regression groups, the current 92-case historical file
+on MariaDB, and its Survey catalogue-growth proof. A MariaDB-only ignored runner selection may reuse the reviewed
+ownership guards; its preparation and review count within the same allowance. No application, policy, checker or
+test-source edits, retries, MySQL reruns or full application-suite runs are included.
+
+The shared extension window is 23:03:48–23:18:48 UTC on 6 November (7 November local time), followed by at most
+two minutes for cleanup only. Preserve the original run identity, 22:47:58 start and 22:57:58 prior deadline;
+the interval awaiting approval grants no verification work. Every delegate shares this absolute stop. Stop and
+report on failure or expiry; this exception applies only to V1 and supplies no later standing exemption.
+
+## Operative amendment: C-series repair approval — 2026-11-06
+
+**Required-field correction under the maintainer's earlier explicit instruction:** the maintainer separately approves
+making genuinely required relations/fields non-nullable. Apply that direction to the canonical JSON, layout,
+Allow and Deny columns on each of the three new policy families, and the personal policy's Profile subject.
+The concept defines an empty policy as empty cells/vectors on its existing row; every approved production writer
+supplies the complete policy atomically. The personal subject is required and its deletion cascades the policy.
+The inherited nullable convention and interrupted/unprepared-row rationale establish no optional lifetime here.
+Keep the original R2 base-reuse history; this correction uses the actual required contract without changing shared
+legacy bases. Preserve optional attribution/owner links, nullable raw projections, defensive unavailability and
+controlled refusal/preservation of malformed legacy conversion evidence. Reconcile these constraints in the model
+before recreating the same unpublished migration; no installed data change or new migration stage follows.
+
+The maintainer explicitly approves C1–C12, C9b and C10b from the immediately preceding final answer. C1 adds the
+explicit condition that no database-specific workarounds or version/engine settings control may be introduced.
+MySQL remains mandatory, with no newly selected support floor. This resolves those particular pending decisions;
+it does not erase the original unauthorized actions, supply a performance target or authorize later-phase activation.
+
+| Request | Approved implementation scope |
+|---|---|
+| C1 | Exact acceptance/link capability and responsibility strings use variable binary UTF-8 keys, preserving existing logical strings and identifier limits. Extend the existing codec/TypeORM mappings; rebuild the unpublished migration after model reconciliation. MySQL JSON-metadata correctness is independently required. No engine/version workaround or settings control follows. |
+| C2 | Actual UUID values are required at new permission admission and common Root lookup/lock/FK-preparation boundaries. Use one shared UUID comparison; preserve physical FK keys and raw malformed/unknown-kind maintenance evidence without rewriting/deleting it. |
+| C3, C4 | Remove the collation-based candidate shortcut and empty recursive materialization branch. Preserve the tagged source graph, numeric-ID transport, source witnesses and held snapshots. These explicit removals supersede the earlier conditional U9/U12 retention choices only at these scopes. |
+| C5, C7, C8 | Restore the original Event roster/contact, local participation and overview/private-choice behavior; remove their additional namespace/projection proofs while preserving actual UUID comparison and independently approved operations. |
+| C6 | Create Events, lists, plans and Surveys with create-only INSERT and ordinary primary-key enforcement, without preliminary UUID namespace vacancy searches or a new retry protocol. |
+| C9, C10 | Retain genuine list/item shared-parent and Activity plan/slot/role/requirement containment checks. These are independent of Profile spelling/namespace qualification. |
+| C9b, C10b | Remove additional Packing/Drivers and Activity Profile qualification checks/searches and their mismatch/ambiguity failures; preserve physical FK values needed for writes and existing transaction stages. |
+| C11 | Remove additional finance attribution proofs and retraction Profile lookup. Compare the two existing retraction Profile UUID values through the shared owner; preserve ownership/state rules, amounts, nullable recorder fallback and U27. |
+| C12 | Restore broader live domain CRUD Root read/lock/preparation paths, preserving R6/R7 cleanup/current-root/normalized-write coordination and U25/U27 deadline/registration preparation and queries. C2 governs the common helpers' accepted ID format separately. |
+
+Precompiled fast reads, slower actual writes and independent catalogue growth remain mandatory. Catalogue additions
+or retirement must cause no unchanged-policy rewrite or read-time compilation/storage. Keep all authored contracts
+in their appropriate declaration files and use existing settings/jobs/service owners. A1 remains approved at its
+earlier exact batching scope; its adoption follows the settled source foundations. Verify selected changes on guarded
+disposable MySQL and MariaDB fixtures without installed conversion, cutover, deployment or routine benchmarks.
+
+## Operative amendment: individual replies, UUID values and legacy reference — 2026-11-06
+
+The maintainer answers the immediately preceding final answer's U1–U27, requires concrete before/after behavior
+rather than explanations of an approval toggle, and again forbids narrowing database support. These are the
+actual decisions at their stated scope; they do not erase the original unauthorized actions or reinstate earlier
+blanket acceptance.
+
+| Request | Actual reply and operative scope |
+|---|---|
+| U1 | Approved. Document the retained test setups, their reasoning and objective. This permits the specific disabled-login built-server E2E exception, not a general relaxation or replacement of authentication/middleware. |
+| U3, U4, U5 | Approved for the described shared fold, numeric duplicate keys and SQL word decoder. |
+| U9, U11, U12 | Approved with MySQL mandatory. No new database-version restriction follows. |
+| U10 | Approved. Retain the SQL-syntax template cache and place its bound through settings as described. The prior automatic rejection of exposing an unapproved cache no longer supplies a missing user decision; record the actual approval before implementation. |
+| U25, U26, U27 | Approved at the explained deadline-token, exact provider-text and registration-record scopes. |
+| U2 | Reiterates precompiled fast-read/slower-write requirements and catalogue independence, including planned twofold/threefold growth. Additions/removals must not cause recompilation of unchanged policies. Do not silently choose a new key grammar or physical encoding from those invariants. |
+| U14 | The maintainer does not want special work on the retiring legacy system; generated numeric IDs begin at one. This is not approval of the new zero-ID audience behavior. |
+| U15, U16 | The legacy permission system is a comparison reference until removal; modifying its behavior was not requested. Restore the changed legacy permission/admin/default/membership behavior while retaining actual approved new-state cleanup and normalized-write coordination. |
+| U6, U7, U8, U13, U18 | The maintainer requires UUID handling to reflect the same 128-bit value regardless of hexadecimal case, with a clear reason for each complication. Normalize real UUID values through existing shared owners; the unanswered shortcut/guard requests do not gain retention approval. |
+| U17, U19, U20, U21, U22, U23, U24 | The earlier explanations were insufficient. Explain actual comparisons, queries and user-visible effects with concrete source examples before interpreting an answer. User-to-many-Profiles was already established; extra identity scans do not implement that relationship. |
+
+The maintainer approves making genuinely required entity relations/fields non-nullable. Establish the actual
+business/lifecycle invariant and retained-data handling first: optional Profile owner links, detached Profiles
+and nullable historical attribution must not become required merely because a TypeScript property uses `!`.
+No installed data rewrite, fabricated replacement owner or blanket NOT NULL migration is authorized.
+
+UUID values may use canonical lowercase text in the application without changing their 128 bits. Native UUID
+storage and inherited text UUID columns are physical representations, not different identity definitions. Use
+the existing normalizer and one portable UUID comparison/key implementation; keep token/provider and symbolic
+permission identifiers as exact text. Preserve physical stored keys for actual FK writes without bulk rewriting
+installed IDs. Remove the extra legacy Profile-namespace lookups from owner grants/controls; retain the current
+held-root authorization callback in the approved cleanup transaction using the existing pure owner comparison.
+
+The final tentative preference to remove MariaDB optimizations must be reconciled with the same reply's explicit
+conditional U9/U12 approvals before undoing those selected mechanisms. It does not justify an engine/version
+floor, a new SQL driver path or unrelated domain repair. Complete independent U1 documentation, U10 settings,
+legacy-reference restoration and UUID-value corrections while remaining choices are clarified. All questions
+still belong in the final answer under both policies. No new performance benchmark or target-driven work follows.
+
+<a id="operative-amendment-authority-audit-and-explicit-operating-constraints--2026-11-06"></a>
+
+## Earlier amendment: authority audit and explicit operating constraints — 2026-11-06
+
+The maintainer challenges the previous acceptance and requires an audit of all permission changes in the recent
+commits and working tree against the exact decisions actually presented. Conceptual exploration, measurements,
+agent-authored approval summaries and performance targets do not authorize production adoption. Identify each
+unapproved retained choice and present a separately decidable retrospective retention or rejection request under
+both policies. Earlier review acceptance is withdrawn for the missed authority, portability and shared-owner
+boundaries; preserve its evidence and original scope rather than treating this amendment as retroactive approval.
+
+The maintainer explicitly approves **A1 — Batch ordinary cache misses** from the immediately preceding final
+answer. Its scope is eight closed batches of at most 128 ordinary misses for the same captured Profile, account
+kind and context, configurable admission bounds, at most 4,096 logically counted waiting misses and the existing
+two-second maximum wait with earliest-member deadlines. Preserve coherent service-owned snapshots, per-key
+validation/preparation, complete-result caching after commit, classified invalid-evidence isolation without
+infrastructure retry, and the existing fresh paths. The stated capacity, ordering and dense-memory consequences
+belong to this approval. It approves future adoption only; it does not approve previous neighboring changes or
+permit new optimization merely because a numeric target is unmet.
+
+The maintainer states that production uses MySQL and has not approved narrowing database support. Audit schema,
+runtime expressions and tests for engine assumptions; a MariaDB-only test or guide statement is not a production
+support decision. No installed database action is authorized. The authentication-disabled Playwright fixture and
+its runner require an explicit retrospective decision, including what they test and why they were introduced;
+their pre-existing conditionally skipped origin is not authority for retention or expanded E2E classification.
+
+The maintainer also explicitly requires the permission cache to reuse the application's existing job owner and
+settings module, calculate the full user/entity mask once, and reuse it for repeated or simultaneous ordinary
+lookups. Audit all permission settings, thresholds, duplicate implementations and leftovers. Catalogue additions
+must treat missing fields as Inherit with final default Deny; removed fields are ignored. Policy compilation and
+storage occur on actual writes, never a read-time version repair. Examine alternatives without treating exploration
+as implementation approval. Performance optimization now needs its own explicit decision every time; do not use
+vague targets as acceptance gates or run repeated performance verification as routine completion work.
+
+The current task includes the audit, concrete individual decision preparation and those explicitly directed
+ownership/settings/catalogue corrections whose approach introduces no unresolved policy or design choice. Stop
+dependent work where authority is unresolved. No P4+ activation, deployment, installed conversion, native-driver
+exception or blanket retention approval follows. Current findings belong in the existing central plan; every
+outstanding question must be presented completely in the final answer.
+
+<a id="operative-amendment-reject-fixed-limits-and-repair-all-reviewed-findings--2026-11-05"></a>
+
+## Earlier amendment: reject fixed limits and repair all reviewed findings — 2026-11-05
+
+The maintainer now directs fixing all reviewed problems under both policies. This expressly includes pre-existing
+declaration-placement violations, not only newly introduced ones; catalogue extension without bulk migration of
+existing policies; support for entities requiring more than four responsibilities; and one directional permission
+read path through the cache and service owners, without cycles. The pending permission-rework migrations are to
+be discarded and recreated from the settled model. The entire rework is unpublished; no installed migration
+history or installed database is authorized for mutation, and later route/UI activation remains outside this work.
+
+The retained D2 request actually presented to the maintainer approved derived Allow/Deny bitmaps and an
+encoding-layout identifier, independently of canonical storage. It did **not** specify six physical SQL words,
+a capacity ceiling, or a full-catalogue hash that requires every policy to be rewritten merely for an addition.
+Those later adaptation/implementation details cannot acquire approval from their inclusion in the concept.
+The earlier review's attribution of explicit approval to them is withdrawn. This correction preserves the actual
+D2 decision rather than retrospectively approving the faulty interpretation.
+
+D1 separately selected canonical JSON, qualified by inline real policy rows, row-only tracking and no extra
+payload/header. Persisted compilation does not require that canonical representation. The matched larger-space
+measurement is evidence requiring reassessment, not independent authority either to call storage efficient or
+to reverse D1. A matched prototype subsequently compared identical source and compiled payloads: compact,
+self-contained string tuples occupied 12.188 MiB versus 13.734 MiB for normalized string-key cells and 24.234 MiB
+for verbose JSON. Keep D1 and remove verbose encoding overhead; no normalization reversal is selected and the
+unsent reversal draft supplies neither a pending question nor approval. Permanent pair identities, short binary
+vectors and static encoding format implement the explicit extensibility correction without a new product rule.
+The returned concept/handoff must receive independent and root reconciliation before dependent schema work;
+prototype evidence does not accept the final ORM model, SQL parity or performance.
+Current fresh transaction, secret, batch, collection and disclosure contracts remain enforced inside the single
+read path; centralizing that path does not authorize stale write authority or private provenance from TTL hits.
+
 ## Operative amendment: D1/D2/G1 approval with row-only tracking — 2026-11-05
+
+This earlier approval retains its exact scope; the later repair amendment above supersedes the rejected encoding
+interpretation without changing this stable approval-reference anchor.
 
 The maintainer explicitly answers D1 approved, with individual cell tracking unnecessary, automatic TypeORM
 creation/update timestamps on the SQL entry only, and no unnecessary header overhead. D2 and G1 are approved.

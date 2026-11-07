@@ -1,6 +1,7 @@
 // Compiled by the foundation generation test. Negative assertions protect actual consumer declarations.
 import type {components} from '../../src/types/api/v1.js';
 import type {ApiResponseBody, ApiSuccessStatus} from '../../src/types/ApiTransportTypes.js';
+import type {PackingItemFullProblem} from '../../src/types/TestApiContractTypes.js';
 import {validatePackingListView} from '../../.generated/api/v1/browser.mjs';
 import {createTranslator} from '../../src/common/localization/translator.js';
 
@@ -22,10 +23,10 @@ void readStatus;
 void wrongReadStatus;
 void wrongResponse;
 
-const params: Extract<components['schemas']['Problem'], {code: 'PACKING_ITEM_FULL'}>['params'] = {itemId: 'uuid-at-runtime'};
+const params: PackingItemFullProblem['params'] = {itemId: 'uuid-at-runtime'};
 void params;
 // @ts-expect-error A capacity problem requires its machine context even when it is omitted from prose.
-const missingParams: Extract<components['schemas']['Problem'], {code: 'PACKING_ITEM_FULL'}>['params'] = {};
+const missingParams: PackingItemFullProblem['params'] = {};
 void missingParams;
 
 declare const received: unknown;

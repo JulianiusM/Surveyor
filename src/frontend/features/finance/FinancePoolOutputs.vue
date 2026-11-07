@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import {ref} from 'vue';
-import type {components} from '../../../types/api/v1';
+import type {FinancePoolOutputsProps, FinancePoolOutputsEmits, FinancePoolOutputAction} from '../../../types/FrontendFinanceReviewTypes';
 import type {FrontendPlainMessageKey} from '../../../types/FrontendUiTypes';
+import {ref} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand, useCommandReview} from '../../composables/command';
 import {useFinanceApi} from './api';
@@ -15,14 +15,12 @@ import StatusNotice from '../../components/StatusNotice.vue';
 
 // Financial review, deliberate mail delivery and local rollback have distinct
 // dialogs. Ordinary PDF links retain the existing authorized saved-ledger owner.
-const props = defineProps<{eventId: string; pool: components['schemas']['FinancePool']; active: boolean;
-    shares: components['schemas']['FinanceShare'][];
-    hasPendingEdits: () => boolean; refresh: () => Promise<void>}>();
-const emit = defineEmits<{saved: [notice: FrontendPlainMessageKey]}>();
+const props = defineProps<FinancePoolOutputsProps>();
+const emit = defineEmits<FinancePoolOutputsEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useFinanceApi(context);
-const selected = ref<'calculation' | 'notify' | 'rollback' | null>(null);
+const selected = ref<FinancePoolOutputAction | null>(null);
 const completed = ref(false);
 
 const notificationCount = ref<number | null>(null);

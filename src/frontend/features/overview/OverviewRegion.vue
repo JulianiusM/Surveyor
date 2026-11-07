@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import type {OverviewRegionEmits, OverviewRegionPendingRemovalTypeId, OverviewRegionPendingFocusKeyScope, OverviewRegionReturnPositionEventIdFilters, OverviewRegionLastConfirmedScopeData, OverviewRegionDeniedReadScopeError, OverviewRegionReadTargetSignal, OverviewQuery as Query, OverviewNavigationAction as NavigationAction, OverviewNavigationRead as NavigationRead, FrontendOverviewRegionProps} from '../../../types/FrontendOverviewTypes';
+import type {FrontendEntityCardInteraction, FrontendRequestScope, FrontendAsyncOperation} from '../../../types/FrontendUiTypes';
+import type {LocationQuery, NavigationFailure, RouteLocationNormalized} from 'vue-router';
+import type {components} from '../../../types/api/v1';
 import {parameterFieldAttributes} from '../../../../.generated/api/v1/policy.mjs';
 import {computed, nextTick, onBeforeUnmount, ref, shallowRef, toRaw, watch} from 'vue';
 import {isNavigationFailure, useRoute, useRouter} from 'vue-router';
-import type {LocationQuery, NavigationFailure, RouteLocationNormalized} from 'vue-router';
 import {useQuery} from '@tanstack/vue-query';
-import type {components, paths} from '../../../types/api/v1';
-import type {FrontendEntityCardInteraction, FrontendOverviewCountRead, FrontendOverviewRegionProps, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {overviewQueryParameters, useOverviewApi} from './api';
 import {usePackingApi} from '../packing/api';
 import {useEventApi} from '../event/api';
@@ -32,9 +33,10 @@ import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
 import AppNavigationDropdown from '../../components/AppNavigationDropdown.vue';
 import EntityCard from '../../components/EntityCard.vue';
 import OverviewItems from './OverviewItems.vue';
+import type {FrontendOverviewQueryField} from '../../../types/FrontendOverviewTypes';
 
 const props = withDefaults(defineProps<FrontendOverviewRegionProps>(), {active: true});
-const emit = defineEmits<{counts: [source: FrontendOverviewCountRead | null, scope: FrontendRequestScope]}>();
+const emit = defineEmits<OverviewRegionEmits>();
 const context = useFrontend();
 const api = useOverviewApi(context);
 const packingApi = usePackingApi(context);
@@ -48,10 +50,10 @@ const packingInteraction: FrontendEntityCardInteraction = {clientNavigation: tru
 const documentInteraction: FrontendEntityCardInteraction = {clientNavigation: false};
 // Typed identity is presentation only: different entity families may share a UUID.
 // The existing command remains the only request, authority and outcome owner.
-const pendingRemoval = shallowRef<{type: components['schemas']['EntityCard']['type']; id: string} | null>(null);
+const pendingRemoval = shallowRef<OverviewRegionPendingRemovalTypeId | null>(null);
 // Menu disclosure closes before its asynchronous command finishes. Keep only
 // the initiating card's identity; the existing command owns actual progress.
-const pendingMenu = shallowRef<{type: components['schemas']['EntityCard']['type']; id: string} | null>(null);
+const pendingMenu = shallowRef<OverviewRegionPendingRemovalTypeId | null>(null);
 
 function cardInteraction(card: components['schemas']['EntityCard']): FrontendEntityCardInteraction {
     const removePending = pendingRemoval.value?.type === card.type && pendingRemoval.value.id === card.id;
@@ -88,15 +90,6 @@ const title = computed(() =>
 );
 const prefix = computed(() => props.collection + '_' + props.region + '_');
 const regionId = computed(() => 'overview-' + props.collection + '-' + props.region);
-type Query = NonNullable<paths['/overview']['get']['parameters']['query']>;
-type NavigationAction = 'filter' | 'page' | 'expand' | 'back';
-interface NavigationRead {
-    parameters: Query;
-    scope: FrontendRequestScope;
-    generation: number;
-    action: NavigationAction;
-    history: 'push' | 'replace';
-}
 const pendingRead = shallowRef<NavigationRead | null>(null);
 // Ordinary reconciliation owns no command recovery lease. This initiating
 // presentation lifetime spans every existing family read without copying data.
@@ -104,14 +97,10 @@ const refreshingOverview = ref(false);
 const failedRead = shallowRef<NavigationRead | null>(null);
 const navigationError = shallowRef<Error | null>(null);
 let preparedRead: NavigationRead | undefined;
-let pendingFocus: {key: string; scope: FrontendRequestScope; action: NavigationAction} | undefined;
-let returnPosition: {eventId: string; filters: string; scrollY: number} | undefined;
-const lastConfirmed = shallowRef<{
-    scope: FrontendRequestScope;
-    data: components['schemas']['OverviewRegion'];
-    updatedAt: number;
-} | null>(null);
-const deniedRead = shallowRef<{scope: FrontendRequestScope; error: ApiFailure} | null>(null);
+let pendingFocus: OverviewRegionPendingFocusKeyScope | undefined;
+let returnPosition: OverviewRegionReturnPositionEventIdFilters | undefined;
+const lastConfirmed = shallowRef<OverviewRegionLastConfirmedScopeData | null>(null);
+const deniedRead = shallowRef<OverviewRegionDeniedReadScopeError | null>(null);
 
 function parameter(name: string, values = route.query): string | undefined {
     const value = values[prefix.value + name];
@@ -453,7 +442,7 @@ function retirePresentation(): void {
 
 /** Keep saved-link/new-tab semantics before the shared region navigation owns an ordinary click. */
 function followNavigation(event: MouseEvent, values: Record<string, string | undefined>,
-    history: 'push' | 'replace' = 'push', action: NavigationAction = 'filter'): void {
+    history: NavigationRead['history'] = 'push', action: NavigationAction = 'filter'): void {
     if (!isOrdinaryNavigation(event)) return;
     event.preventDefault();
     void navigate(values, history, action);
@@ -470,7 +459,7 @@ function filterKey(parameters: Query): string {
 
 /** Read the target first, then commit only this region's URL parameters. A failed Next
  * leaves its cards, focus and browser history unchanged; Retry retains the exact target. */
-async function navigate(values: Record<string, string | undefined>, history: 'push' | 'replace' = 'push',
+async function navigate(values: Record<string, string | undefined>, history: NavigationRead['history'] = 'push',
     action: NavigationAction = 'filter'): Promise<void> {
     if (!navigationAction.isAvailable()) return;
     const parameters = regionParameters(navigationQuery(values));
@@ -535,7 +524,7 @@ async function deliverNavigation(read: NavigationRead): Promise<void> {
         if (pendingRead.value === read) pendingRead.value = null;
     }
 
-    function readTarget({signal}: {signal: AbortSignal}): Promise<components['schemas']['OverviewRegion']> {
+    function readTarget({signal}: OverviewRegionReadTargetSignal): Promise<components['schemas']['OverviewRegion']> {
         return readRegion(read.parameters, read.scope, read.generation, signal);
     }
 }
@@ -603,7 +592,7 @@ async function restoreCommittedFocus(): Promise<void> {
 // GET search submits this region's controls, preserves other regions and the selected
 // event, and drops both old pagers. Navigation needs no server-held per-tab state.
 const searchQueryFields = computed(() => Object.entries(route.query).filter(([key, value]) => typeof value === 'string'
-    && !['q', 'type', 'page', 'childPage'].some(name => key === prefix.value + name)) as Array<[string, string]>);
+    && !['q', 'type', 'page', 'childPage'].some(name => key === prefix.value + name)) as Array<FrontendOverviewQueryField>);
 function pageHref(next: number): string {
     return navigationHref({[displayed.value?.parent ? 'childPage' : 'page']: String(next)});
 }
@@ -656,7 +645,7 @@ async function automate(card: components['schemas']['EntityCard'], paused: boole
 
 /** Retain only the initiating menu's presentation through its existing command
  * and follow-up reads. Confirmation, dispatch and failure remain with that owner. */
-async function presentMenuCommand(card: components['schemas']['EntityCard'], operation: () => Promise<unknown>): Promise<void> {
+async function presentMenuCommand(card: components['schemas']['EntityCard'], operation: FrontendAsyncOperation): Promise<void> {
     await presentAction(pendingMenu, {type: card.type, id: card.id}, operation);
 }
 

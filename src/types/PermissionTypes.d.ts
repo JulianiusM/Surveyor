@@ -14,17 +14,47 @@
  * limitations under the License.
  */
 
+import type {CombEntityType, EntityType, EntityItemType, PartialRecord} from './UtilTypes';
 import type {Request} from 'express';
-import type {EntityManager} from 'typeorm';
-import type {Event} from '../backend/modules/database/entities/event/Event';
-import type {EventRegistration} from '../backend/modules/database/entities/event/EventRegistration';
-import type {EntityAdminAssignment} from '../backend/modules/database/entities/permissions/EntityAdminAssignment';
-import type {EntityPermissions} from '../backend/modules/database/entities/permissions/EntityPermissions';
+import type {PERM} from '../backend/modules/lib/permissions';
+import type {User} from '../backend/modules/database/entities/user/User';
 import type {Guest} from '../backend/modules/database/entities/user/Guest';
 import type {Profile} from '../backend/modules/database/entities/user/Profile';
-import type {User} from '../backend/modules/database/entities/user/User';
-import type {PERM} from '../backend/modules/lib/permissions';
-import type {EntityItemType, EntityType, PartialRecord} from './UtilTypes';
+import type {EntityAdminAssignment} from '../backend/modules/database/entities/permissions/EntityAdminAssignment';
+import type {EntityPermissions} from '../backend/modules/database/entities/permissions/EntityPermissions';
+import type {EventRegistration} from '../backend/modules/database/entities/event/EventRegistration';
+import type {Event} from '../backend/modules/database/entities/event/Event';
+import type {EntityManager} from 'typeorm';
+import type {EntityPropertyField} from './EntityPropertyTypes';
+
+export type AdministratorProfileReference = {
+    id: string;
+    profileId: string;
+};
+
+/** Existing mask-based storage remains live until the permission cutover. */
+export interface LegacyPermissionTarget {
+    entityType: CombEntityType;
+    entityId: string;
+}
+
+export interface LegacyPermissionRow extends LegacyPermissionTarget {
+    audience: Audience;
+    perms: number;
+}
+
+export interface LegacyPermissionDefaults {
+    guest?: number;
+    participant?: number;
+    authenticated?: number;
+    public?: number;
+}
+
+export type ErrorAdapter = {
+    forbidden: () => never;
+};
+
+export type PermissionSubjectGetter = (req: Request) => Promise<Subject> | Subject;
 
 export type PermType = keyof typeof PERM;
 
@@ -49,8 +79,11 @@ export type EntityAdministratorOutcome = 'saved' | 'profile-missing' | 'mask-req
 export type EntityAdministratorGrantReview = (mask: number | null, exists: boolean) => void;
 
 export type GetResource = (req: Request) => any;
+
 export type GetAdditional = (req: Request) => any[];
+
 export type EntityGetter = (req: Request) => Promise<EntityDescriptor> | EntityDescriptor;
+
 export type ItemGetter = (req: Request) => Promise<ItemDescriptor[]> | ItemDescriptor[];
 
 export type ItemWithParentGetter = (req: Request) => Promise<ItemSubject> | ItemSubject;
@@ -173,3 +206,9 @@ export type PermView = {
     any: (...keys: (keyof typeof PERM)[]) => boolean;    // any on self
     bits: Record<string, boolean>;                       // quick flags
 };
+
+export type EntityAdministratorGrantReviewer = () => Promise<EntityAdministratorCommand | void>;
+
+export type EntityPropertyPermissionEntry = [EntityPropertyField, PermType];
+
+export type EntityAdministratorReviewOrder = 'profile-first' | 'review-first';

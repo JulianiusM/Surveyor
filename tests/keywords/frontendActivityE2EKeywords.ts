@@ -1,8 +1,9 @@
+import type {TestValueFactory} from '../../src/types/TestTypes';
+import type {components} from '../../src/types/api/v1';
+import type {Locale} from '../../src/types/LocalizationTypes';
 import {expect, type APIRequestContext, type Locator, type Page, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {writeFile} from 'node:fs/promises';
-import type {components} from '../../src/types/api/v1';
-import type {Locale} from '../../src/types/LocalizationTypes';
 import {createTranslator} from '../../src/common/localization/translator';
 import {createE2EActivityPlan, createE2ELogin} from '../factories/e2eCoreFactory';
 import {commandHeadersForE2E, createResourceViaForm, loginForE2E, projectCreationPermissionDisclosure, readVisiblePresentation, expectUsableFrontendLayout} from './e2eCoreKeywords';
@@ -45,7 +46,7 @@ export async function readActivitySettingsForE2E(request: APIRequestContext, pla
 /** Observe the real generated operation rather than inferring a write from a
  * refreshed card. Commands remain single attempts through integrated middleware. */
 export async function observeActivityCommand(page: Page, planId: string, suffix: string, method: string,
-    action: () => Promise<unknown>, status = 200): Promise<void> {
+    action: TestValueFactory<Promise<unknown>>, status = 200): Promise<void> {
     const response = page.waitForResponse(result => result.request().method() === method
         && new URL(result.url()).pathname === `/api/v1/activity-plans/${planId}${suffix}`);
     await action();

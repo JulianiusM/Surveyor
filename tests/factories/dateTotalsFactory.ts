@@ -1,14 +1,4 @@
-import type {buildDateTotals} from '../../src/backend/modules/lib/util';
-
-type RegistrationDateRange = Parameters<typeof buildDateTotals>[2][number];
-
-export interface DateTotalsCase {
-    description: string;
-    eventStart: string;
-    eventEnd: string;
-    registrations: RegistrationDateRange[];
-    expectedTotals: ReturnType<typeof buildDateTotals>;
-}
+import type {DateTotalsCase} from '../../src/types/TestDomainTypes';
 
 export function createDateTotalsCase(overrides: Partial<DateTotalsCase> = {}): DateTotalsCase {
     const baseCase: DateTotalsCase = {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type {ActivityWarningsProps, ActivityWarningsEmits} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
 import {useFrontend} from '../../app/context';
 import ActionButton from '../../components/ActionButton.vue';
@@ -7,8 +8,8 @@ import {activityWarningLabel} from './presentation';
 
 // Warnings are already permission-redacted by the server. Render user content
 // as text and never look up hidden sibling plans/slots from an identifier.
-const props = defineProps<{open: boolean; title: string; warnings: components['schemas']['ActivityWarning'][]; slots: components['schemas']['ActivitySlotView'][]; pending?: boolean; blocked?: boolean; confirmDisabled?: boolean; confirmLabel?: string}>();
-const emit = defineEmits<{close: []; confirm: []}>();
+const props = defineProps<ActivityWarningsProps>();
+const emit = defineEmits<ActivityWarningsEmits>();
 const {messages} = useFrontend();
 function description(warning: components['schemas']['ActivityWarning']): string {
     return activityWarningLabel(warning, props.slots, messages.value.t);

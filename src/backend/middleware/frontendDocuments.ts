@@ -1,5 +1,6 @@
 // Shared document admission and response preparation belong to middleware;
 // domain routers and composed entity middleware consume this same implementation.
+import type {NativeFlashReader, NativeFeedbackConsumer} from '../../types/FrontendServerTypes';
 import type {NextFunction, Request, Response} from 'express';
 import {response as expressResponse} from 'express';
 import {asyncHandler} from '../modules/lib/asyncHandler';
@@ -14,6 +15,7 @@ import {frontendIdentityFeedback, safeFrontendReturn} from '../../common/lib/fro
 import {readGuestLinkHandoff} from '../modules/lib/frontendSession';
 import {APIError, ExpectedError, ValidationError, errorCategory} from '../modules/lib/errors';
 import type {components} from '../../types/api/v1';
+import type {UnknownFlashMessage, RequestFlashState} from '../../types/FrontendServerTypes';
 
 /**
  * Validate the ordinary Express request session without replacing or saving it.
@@ -87,7 +89,7 @@ function prepareFrontendFeedback(req: Request, staged: Request['session'],
         for (const notice of notices) {
             if (typeof notice !== 'string') continue;
             try {
-                const value = JSON.parse(notice) as {kind?: unknown; messageKey?: unknown};
+                const value = JSON.parse(notice) as UnknownFlashMessage;
                 if (['info', 'error', 'success'].includes(String(value.kind)) && isPlainMessageKey(value.messageKey)) {
                     state.pageNotice = value as components['schemas']['EntryNotice'];
                 }
@@ -112,20 +114,20 @@ function prepareFrontendFeedback(req: Request, staged: Request['session'],
  * mutation on public first visits while preserving actual one-time consumption.
  */
 function readFrontendFlash(req: Request, channel: string, session = req.session): unknown[] {
-    const flash = (session as Request['session'] & {flash?: Record<string, unknown>}).flash;
+    const flash = (session as Request['session'] & RequestFlashState).flash;
     const values = flash?.[channel];
     if (!Array.isArray(values) || !values.length) return [];
 
     // The installed getter returns arrays although its declaration differs.
     // Keep the established library as the owner of consuming stored messages.
-    const readFlash: (this: Request, type: string) => unknown = req.flash;
+    const readFlash: NativeFlashReader = req.flash;
     const consumed = readFlash.call({session} as Request, channel);
     return Array.isArray(consumed) ? consumed : [];
 }
 
 /** Avoid the native getter's empty-state mutation while retaining existing nonempty channels. */
 function hasStoredFeedback(session: Request['session'], channels?: readonly string[]): boolean {
-    const flash = (session as Request['session'] & {flash?: Record<string, unknown>}).flash;
+    const flash = (session as Request['session'] & RequestFlashState).flash;
     if (!flash) return false;
     // Native rendering consumes every channel, including legacy ones. Vue only
     // consumes its three established channels and leaves unrelated feedback alone.
@@ -142,7 +144,7 @@ export async function renderNativeDocument(req: Request, res: Response, view: st
         const completed = await userController.completeDocumentFeedback(req, function consumeNativeFeedback(staged) {
             // Reuse connect-flash's complete getter on staged state, exactly as
             // express-flash did, so legacy channels retain their native rendering.
-            const consume: (this: Request) => Record<string, string[]> = req.flash;
+            const consume: NativeFeedbackConsumer = req.flash;
             return consume.call({session: staged} as Request);
         });
         messages = completed ?? {};

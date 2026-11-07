@@ -1,5 +1,12 @@
+import type {TestCredentialWorkflowExercise, TestE2eCoreKeywordsAccountContact, E2ELoginCredentials, E2eCoreKeywordsReadGuestRegistrationCountsForE2EGuestsProfiles, E2eCoreKeywordsReadAccountRegistrationCountsForE2EAccountsProfiles, E2EProfileWorkflowFixture} from '../../src/types/TestIdentityTypes';
+import type {TestValueCallback, TestNamedRow, TestIdentifierRow} from '../../src/types/TestTypes';
+import type {E2eCoreKeywordsUpdateEntityDefaultsForE2EEditToken} from '../../src/types/TestPermissionTypes';
+import type {E2eCoreKeywordsEntitySettingsHeadersForE2ESettingsToken} from '../../src/types/TestDomainTypes';
+import type {TestBuiltDatabaseExercise} from '../../src/types/TestMigrationTypes';
+import type {BrowserPresentationSelection} from '../../src/types/TestFrontendTypes';
+import type {E2eCoreKeywordsUpdateEntityEventForE2EDataEventIdExpectedEventId, CreatedResource, E2ECreateCase, E2ECreateForm} from '../../src/types/TestDomainTypes';
+import type {components} from '../../src/types/api/v1';
 import {expect, type APIRequestContext, type APIResponse, type Locator, type Page} from '@playwright/test';
-import type {E2ECreateCase, E2ECreateForm} from '../factories/e2eCoreFactory';
 import 'reflect-metadata';
 import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
@@ -8,15 +15,8 @@ import bcrypt from 'bcryptjs';
 import {DataSource, In} from 'typeorm';
 import {createE2EPasswordResetAccount} from '../factories/e2eCoreFactory';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import type {components} from '../../src/types/api/v1';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {waitForFrontendHydration} from './frontendDynamicKeywords';
-
-export interface CreatedResource {
-    title: string;
-    path: string;
-    id: string;
-}
 
 /** Read the browser's actual input contract for matching native/Vue controls.
  * Names and DOM wrappers identify implementations rather than user behavior;
@@ -189,7 +189,7 @@ export async function projectCreationPermissionDisclosure(surface: Locator, meas
 /** Playwright serializes this one self-contained browser inspector for both
  * public readers. Paint filtering, control meaning and text selection therefore
  * share one owner without importing application code or changing the document. */
-function inspectBrowserPresentation(roots: Element[], selection: {selectors: string[] | null; generatedToken: boolean}) {
+function inspectBrowserPresentation(roots: Element[], selection: BrowserPresentationSelection) {
     const root = roots[0] as HTMLElement | undefined;
     const origin = root?.getBoundingClientRect();
     const token = selection.generatedToken ? root?.querySelector('h3')?.textContent?.trim() : undefined;
@@ -394,7 +394,7 @@ export async function expectUsableFrontendLayout(surface: Locator): Promise<void
     expect(failures, 'Visible headings, labels and actions must remain reachable').toEqual([]);
 }
 
-export async function loginForE2E(request: APIRequestContext, credentials: {username: string; password: string}): Promise<void> {
+export async function loginForE2E(request: APIRequestContext, credentials: E2ELoginCredentials): Promise<void> {
     // Fixture setup uses the same protected JSON command as the production page.
     // Reading session admission supplies its current CSRF/context pair; writes are
     // single attempts, so an uncertain response never silently replays a command.
@@ -444,7 +444,7 @@ export async function updateEntityDefaultsForE2E(request: APIRequestContext, col
     const path = `/api/v1/${collection}/${id}/default-permissions`;
     const baseline = await request.get(path, {headers: await commandHeadersForE2E(request)});
     expect(baseline.status()).toBe(200);
-    const {editToken} = await baseline.json() as {editToken: string};
+    const {editToken} = await baseline.json() as E2eCoreKeywordsUpdateEntityDefaultsForE2EEditToken;
     const response = await request.put(path, {headers: {...await commandHeadersForE2E(request), 'If-Match': editToken}, data: defaults});
     expect(response.status(), await response.text()).toBe(200);
 }
@@ -459,7 +459,7 @@ export async function updateEntityDefaultKeysForE2E(request: APIRequestContext, 
 
 /** Link one fixture using its currently admitted parent/settings comparison. */
 export async function updateEntityEventForE2E(request: APIRequestContext, collection: string, id: string,
-    data: {eventId: string | null; expectedEventId: string | null}): Promise<void> {
+    data: E2eCoreKeywordsUpdateEntityEventForE2EDataEventIdExpectedEventId): Promise<void> {
     const response = await request.put(`/api/v1/${collection}/${id}/event`, {
         headers: await entitySettingsHeadersForE2E(request, collection, id), data,
     });
@@ -470,7 +470,7 @@ export async function updateEntityEventForE2E(request: APIRequestContext, collec
 export async function entitySettingsHeadersForE2E(request: APIRequestContext, collection: string, id: string): Promise<Record<string, string>> {
     const response = await request.get(`/api/v1/${collection}/${id}/settings`, {headers: await commandHeadersForE2E(request)});
     expect(response.status()).toBe(200);
-    const {settingsToken} = await response.json() as {settingsToken: string};
+    const {settingsToken} = await response.json() as E2eCoreKeywordsEntitySettingsHeadersForE2ESettingsToken;
     return {...await commandHeadersForE2E(request), 'If-Match': settingsToken};
 }
 
@@ -518,7 +518,7 @@ export async function updateEntityAdministratorForE2E(request: APIRequestContext
  * or deleting this fixture's records; dedicated credentials remain a setup responsibility.
  */
 export async function withPasswordResetAccountForE2E(
-    exercise: (username: string, password: string, token: string) => Promise<void>,
+    exercise: TestCredentialWorkflowExercise,
     existingPassword = 'Previous-password!A1',
 ): Promise<void> {
     /** Keep fixture insertion, exercise and exact-row cleanup inside the selected connection owner. */
@@ -552,18 +552,14 @@ export async function withPasswordResetAccountForE2E(
 }
 
 /** These handles identify only this workflow's disposable rows; no ORM owner escapes the fixture. */
-export interface E2EProfileWorkflowFixture {
-    account: {id: number; username: string; password: string; profileId: string};
-    guest: {id: string; username: string; profileId: string; loginPath: string};
-}
 
 /** Supply independent account/guest actors for destructive document and migration journeys.
  * Use the existing selected-database checks and built production metadata. Empty
  * account contact can be selected for direct account deletion, while the guest has
  * no contact. No provider credentials or externally deliverable mailbox is installed. */
 export async function withProfileWorkflowFixtureForE2E(
-    exercise: (fixture: E2EProfileWorkflowFixture) => Promise<void>,
-    accountContact: 'ordinary' | 'absent' = 'ordinary',
+    exercise: TestValueCallback<E2EProfileWorkflowFixture, Promise<void>>,
+    accountContact: TestE2eCoreKeywordsAccountContact = 'ordinary',
 ): Promise<void> {
     async function exerciseWorkflow(datasource: DataSource, requireBuilt: ReturnType<typeof createRequire>): Promise<void> {
         const {User} = requireBuilt('./dist/backend/modules/database/entities/user/User.js') as typeof import('../../src/backend/modules/database/entities/user/User');
@@ -627,7 +623,7 @@ export async function readProfileWorkflowFixtureForE2E(fixture: E2EProfileWorkfl
 /** Read only this test's unique guest/profile names through the built entity metadata.
  * Independent name counts also reveal a failed creation's orphan profile; no repository,
  * connection, persistence operation or cleanup capability escapes this keyword. */
-export async function readGuestRegistrationCountsForE2E(usernames: readonly string[]): Promise<{guests: number; profiles: number}> {
+export async function readGuestRegistrationCountsForE2E(usernames: readonly string[]): Promise<E2eCoreKeywordsReadGuestRegistrationCountsForE2EGuestsProfiles> {
     if (!usernames.length || usernames.some(username => !username)) throw new Error('Guest counts require explicit nonempty test names.');
 
     async function readCounts(datasource: DataSource, requireBuilt: ReturnType<typeof createRequire>) {
@@ -649,7 +645,7 @@ export async function readGuestRegistrationCountsForE2E(usernames: readonly stri
 /** Observe signup completeness without returning the account's activation secret or password hash.
  * Names belong to this test alone; independent profile counts also expose partial/orphan rows. */
 export async function readAccountRegistrationCountsForE2E(usernames: readonly string[]):
-    Promise<{accounts: number; profiles: number; activationReady: number}> {
+    Promise<E2eCoreKeywordsReadAccountRegistrationCountsForE2EAccountsProfiles> {
     if (!usernames.length || usernames.some(username => !username)) throw new Error('Account counts require explicit nonempty test names.');
 
     async function readCounts(datasource: DataSource, requireBuilt: ReturnType<typeof createRequire>) {
@@ -679,7 +675,7 @@ export async function readAccountRegistrationCountsForE2E(usernames: readonly st
  * Credential restrictions and database disposability belong to test setup: a fixture-only
  * grant inspection would run after ordinary E2E preparation has already reset the schema. */
 async function withBuiltE2EDatabase<Result>(
-    exercise: (datasource: DataSource, requireBuilt: ReturnType<typeof createRequire>) => Promise<Result>): Promise<Result> {
+    exercise: TestBuiltDatabaseExercise<Result>): Promise<Result> {
     const database = process.env.E2E_DB_NAME ?? '';
     if (!/e2e/i.test(database)) throw new Error('Refusing fixture access outside the selected E2E schema.');
 
@@ -695,7 +691,7 @@ async function withBuiltE2EDatabase<Result>(
     await datasource.initialize();
 
     try {
-        const [target] = await datasource.query('SELECT DATABASE() AS name') as {name: string}[];
+        const [target] = await datasource.query('SELECT DATABASE() AS name') as TestNamedRow[];
         if (target?.name !== database) throw new Error('Refusing an unexpected E2E fixture database.');
 
         // Each callback owns its isolated fixture writes/cleanup or bounded observation.
@@ -760,7 +756,7 @@ export async function createResourceViaForm(request: APIRequestContext, testCase
     const response = await request.post(`/api/v1/${collection}`, {headers: await commandHeadersForE2E(request),
         multipart: {data: JSON.stringify(fields)}});
     expect(response.status(), await response.text()).toBe(201);
-    const {id} = await response.json() as {id: string};
+    const {id} = await response.json() as TestIdentifierRow;
     expect(id, `${testCase.title} should have a persisted resource id`).toBeTruthy();
     return {title: testCase.title, path: `/${family}/${id}`, id};
 }

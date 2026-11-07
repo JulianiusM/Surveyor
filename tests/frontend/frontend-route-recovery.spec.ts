@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory} from '../../src/types/TestTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {createFrontendApp, initializeFrontendApp} from '../../src/frontend/app/createApp';
 import {render} from '../../src/frontend/app/entry-server';
-import type {components} from '../../src/types/api/v1';
 
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {kind: 'anonymous',
+const session: components['schemas']['SessionView'] & TestSessionProof = {kind: 'anonymous',
     deployment: {buildId: 'route-fixture', apiCompatibility},
     context: 'route-fixture-context', csrfToken: 'route-fixture-csrf', locale: 'en',
     activeProfile: null, profiles: [], loginUrl: '/users/login', logoutUrl: null,
@@ -37,7 +39,7 @@ beforeAll(async function prepareRouteComponents(): Promise<void> {
     ]);
 }, 30_000);
 
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();

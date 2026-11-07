@@ -1,12 +1,13 @@
-import {computed, getCurrentInstance, onBeforeUnmount, ref, shallowRef, toRaw, watch} from 'vue';
-import {isNavigationFailure, useRoute, useRouter} from 'vue-router';
+import type {PageEntryCreateConfirmedNavigationDestinationScope, PageEntryUsePageEntryEntry, PageEntryUsePageEntryContextEpoch, PageEntryReadCurrentEntrySignalQueryKey} from '../../types/FrontendEntityEntryTypes';
+import type {FrontendConfirmedNavigation, FrontendContext, FrontendIdentityConfirmation, FrontendPageEntryDenial, FrontendPageEntrySource, FrontendRequestScope, FrontendVoidCallback} from '../../types/FrontendUiTypes';
 import type {RouteLocationNormalized, Router} from 'vue-router';
-import {hashKey, useQuery} from '@tanstack/vue-query';
 import type {QueryCacheNotifyEvent} from '@tanstack/vue-query';
 import type {components} from '../../types/api/v1';
-import type {FrontendConfirmedNavigation, FrontendContext, FrontendIdentityConfirmation, FrontendPageEntryDenial, FrontendPageEntrySource, FrontendRequestScope} from '../../types/FrontendUiTypes';
 import type {MessageKey} from '../../types/LocalizationTypes';
 import type {EntityEntryRetirement, EntityEntryRetirementSource, EntityRouteIntent} from '../../types/FrontendEntityEntryTypes';
+import {computed, getCurrentInstance, onBeforeUnmount, ref, shallowRef, toRaw, watch} from 'vue';
+import {isNavigationFailure, useRoute, useRouter} from 'vue-router';
+import {hashKey, useQuery} from '@tanstack/vue-query';
 import {frontendDocumentUrl, safeFrontendReturn} from '../../common/lib/frontendIdentity';
 import {isPlainMessageKey} from '../../common/localization/translator';
 import {canRetryRead, useActionState, useFrontend} from '../app/context';
@@ -15,6 +16,7 @@ import {invalidateQueryFamilies, queryFamilyReadError, refetchFreshQueries, refe
 import {belongsToQueryFamily} from '../app/queryKeys';
 import {useReadRetry, useReadRetryAt} from './feedback';
 import {observePageNavigation} from './pageNavigation';
+import type {FrontendPageCompletion} from '../../types/FrontendTypes';
 
 /** Select matching list-entry denial dependencies from their actual key owners.
  * Missing resources additionally retire the other intent and future copies;
@@ -135,7 +137,7 @@ export async function navigatePageEntry(context: FrontendContext, router: Router
  * location. It remains application memory only; a fresh document follows GET admission.
  */
 export async function completePageEntry(context: FrontendContext, router: Router, destination: string,
-    messageKey: MessageKey, kind: 'success' | 'info',
+    messageKey: MessageKey, kind: FrontendPageCompletion['kind'],
     scope: FrontendRequestScope = context.capture(),
     origin: string = router.currentRoute.value.fullPath,
     navigation?: FrontendConfirmedNavigation): Promise<boolean> {
@@ -158,7 +160,7 @@ export async function completePageEntry(context: FrontendContext, router: Router
 
 // useFrontend returns a component-local translation binding around these same session refs.
 // Key by that request/application owner so two confirmed transitions cannot resume old navigation.
-const identityNavigations = new WeakMap<FrontendContext['session'], () => void>();
+const identityNavigations = new WeakMap<FrontendContext['session'], FrontendVoidCallback>();
 
 /** Resume only navigation after a confirmed identity command's bootstrap failed. The session
  * owner keeps any private result; this owner retains only its confirmed context and destination.
@@ -239,9 +241,7 @@ const confirmedNavigations = new WeakMap<FrontendContext['session'], ReturnType<
  * type must supply distinct stable logical identities to retain separate receipts.
  * Without a supplied identity, identifyOwner deliberately uses the component type. */
 function createConfirmedNavigation(context: FrontendContext, router: Router) {
-    const receipt = shallowRef<{destination: string; scope: FrontendRequestScope; origin: string;
-        notice: components['schemas']['EntryNotice'] | null; owner: unknown; refreshSession: boolean;
-        readFamilies: readonly (readonly unknown[])[]}>();
+    const receipt = shallowRef<PageEntryCreateConfirmedNavigationDestinationScope>();
     const pending = ref(false);
     // Query remains the only read/error owner. Cache events make that existing
     // state reactive for mounted Retry controls without copying projections or
@@ -509,7 +509,7 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
     }
 
     /** Track each mounted logical consumer so one instance cannot retire another's receipt. */
-    function retain(owner: unknown): () => void {
+    function retain(owner: unknown): FrontendVoidCallback {
         // Publish a fresh count map for reactive fallback delivery, retaining no form values.
         owners++;
         const counts = new Map(mountedOwners.value);
@@ -613,7 +613,7 @@ export function useConfirmedNavigation(identity?: string): FrontendConfirmedNavi
  * its generated payload, API read and query family. Scope, locale, route retirement, pending
  * lazy destinations and canonical redirects follow the same rules for every module.
  */
-export function usePageEntry<T extends {entry: components['schemas']['PageEntryOutcome']}>(source: FrontendPageEntrySource<T>) {
+export function usePageEntry<T extends PageEntryUsePageEntryEntry>(source: FrontendPageEntrySource<T>) {
     const context = useFrontend();
     const route = useRoute();
     const router = useRouter();
@@ -627,7 +627,7 @@ export function usePageEntry<T extends {entry: components['schemas']['PageEntryO
     // server-owned page outcome or message key. Retain either original descriptor
     // until a fresh admitted read restores this actor/resource's authority.
     const deniedEntry = shallowRef<FrontendPageEntryDenial | ApiFailure>();
-    const renderedScope = shallowRef<{context: string | null | undefined; epoch: number; route: string; updatedAt?: number}>();
+    const renderedScope = shallowRef<PageEntryUsePageEntryContextEpoch>();
     let followed: components['schemas']['PageEntryOutcome'] | undefined;
     const navigation = observePageNavigation(router);
     const queryKey = computed(() => [...source.key.value, {context: context.session.value?.context,
@@ -660,7 +660,7 @@ export function usePageEntry<T extends {entry: components['schemas']['PageEntryO
 
     /** A pending lazy destination retires the old page before currentRoute changes. A late
      * response must neither redirect the new visit nor restore another locale/resource's data. */
-    async function readCurrentEntry({signal, queryKey: capturedKey}: {signal: AbortSignal; queryKey: readonly unknown[]}): Promise<T> {
+    async function readCurrentEntry({signal, queryKey: capturedKey}: PageEntryReadCurrentEntrySignalQueryKey): Promise<T> {
         const expectedRoute = documentRoute.value;
         const scope = context.capture();
         const generation = admissionGeneration;

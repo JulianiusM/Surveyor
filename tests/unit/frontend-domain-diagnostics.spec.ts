@@ -1,13 +1,14 @@
+import type {TestValueFactory} from '../../src/types/TestTypes';
+import type {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {quickAddSlot, addActivityRole} from '../../src/backend/modules/activity/slots';
 import {describe, expect, it} from 'vitest';
 import {classifyArchiveCommandError} from '../../src/backend/modules/entityArchival';
-import type {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {APIError, ExpectedError} from '../../src/backend/modules/lib/errors';
 import {ApiProblem, classifyApiError, declaredApiProblem, validatedProblemBody} from '../../src/backend/modules/api/problem';
 
 /** These actual feature/controller checks reject before persistence. No datasource,
  * repository, transaction or business operation is replaced for these cases. */
-async function rejection(operation: () => Promise<unknown>): Promise<APIError> {
+async function rejection(operation: TestValueFactory<Promise<unknown>>): Promise<APIError> {
     try { await operation(); } catch (error) {
         expect(error).toBeInstanceOf(APIError);
         return error as APIError;

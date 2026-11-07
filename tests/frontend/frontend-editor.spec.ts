@@ -1,4 +1,9 @@
 // @vitest-environment happy-dom
+import type {TestFrontendEditorRepresentation} from '../../src/types/TestFrontendTypes';
+import type {TestValueCallback, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendAuthorizedImage} from '../../src/types/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
@@ -21,12 +26,10 @@ import {useAuthorizedImage} from '../../src/frontend/composables/authorizedImage
 import {FrontendApi} from '../../src/frontend/app/api';
 import {ApiFailure, ObsoleteRequestError, UnconfirmedResponseError} from '../../src/frontend/app/transport';
 import {PackingApi} from '../../src/frontend/features/packing/api';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendAuthorizedImage} from '../../src/types/FrontendUiTypes';
 
 const listId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {kind: 'account', deployment: {buildId: 'fixture', apiCompatibility}, context: 'component-context-1234567890',
+const session: components['schemas']['SessionView'] & TestSessionProof = {kind: 'account', deployment: {buildId: 'fixture', apiCompatibility}, context: 'component-context-1234567890',
     csrfToken: 'component-csrf-1234567890', locale: 'en', activeProfile: {id: profileId, name: 'Owner'},
     profiles: [{id: profileId, name: 'Owner'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
     shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true,
@@ -53,7 +56,7 @@ function json(value: unknown, status = 200): Response {
 
 /** These HTTP outcomes cannot establish read denial: each fails the shared wire
  * contract, despite using a status normally associated with loss of access. */
-function unusableRead(status: number, representation: 'html' | 'malformed' | 'mismatched'): Response {
+function unusableRead(status: number, representation: TestFrontendEditorRepresentation): Response {
     const headers = {'Content-Type': representation === 'html' ? 'text/html' : 'application/problem+json',
         'X-Surveyor-Context': session.context};
     if (representation === 'html') return new Response('<html>Proxy failed</html>', {status, headers});
@@ -175,7 +178,7 @@ describe('shared dialog focus', () => {
 
 /** Mount the real packing view with an HTTP-boundary fixture; state and rendering stay production code. */
 async function mountPackingView(view: components['schemas']['PackingListView'],
-    handler?: (request: Request) => Promise<Response>,
+    handler?: TestValueCallback<Request, Promise<Response>>,
     path = `/packing/${listId}`,
     locale: components['schemas']['SessionView']['locale'] = 'en') {
     const request = vi.fn(async function readPackingFixture(input: RequestInfo | URL) {
@@ -248,8 +251,8 @@ describe('mounted Packing Quick Add confirmation', () => {
 
     it.each(['pending', 'failed'] as const)('releases confirmed input once while session verification is %s',
         async function preservesConfirmedQuickAdd(bootstrapState) {
-            let finishBootstrap!: (response: Response) => void;
-            let rejectBootstrap!: (failure: Error) => void;
+            let finishBootstrap!: TestValueConsumer<Response>;
+            let rejectBootstrap!: TestValueConsumer<Error>;
             const bootstrap = new Promise<Response>(function holdBootstrap(resolve, reject) {
                 finishBootstrap = resolve;
                 rejectBootstrap = reject;
@@ -485,7 +488,7 @@ describe('mounted Packing header upload selection', () => {
     it.each(['healthy', 'failed'] as const)('clears confirmed bytes on the same input after a %s follow-up read',
         async function confirmedHeaderSelection(followUp) {
             let writes = 0;
-            let releaseUpload!: () => void;
+            let releaseUpload!: TestVoidCallback;
             const uploadResponse = new Promise<void>(function holdUploadResponse(resolve) { releaseUpload = resolve; });
             const headerSettings = {...settings, editableFields: [],
                 capabilities: {...settings.capabilities, editHeader: true}};
@@ -859,7 +862,7 @@ describe('mounted Packing checklist persistence', () => {
             setItem: vi.fn(function rejectForeignChecklistWrite(_key: string, _value: string): void { throw new Error('Fixture foreign write rejected'); }),
             removeItem: vi.fn()};
         const storageGetter = vi.spyOn(window, 'localStorage', 'get').mockReturnValue(storage as unknown as Storage);
-        let releaseOther!: (response: Response) => void;
+        let releaseOther!: TestValueConsumer<Response>;
         const mounted = await mountPackingView({...list, items: [item]}, async function readResource(request) {
             const resource = new URL(request.url).pathname.split('/').at(-1)!;
             if (resource === otherListId) return new Promise<Response>(function holdOtherList(resolve) { releaseOther = resolve; });
@@ -1198,7 +1201,7 @@ describe('packing presentation compatibility', () => {
         const version = ref<string | null>('v1');
         const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second');
         const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-        let releaseHeld!: (blob: Blob) => void;
+        let releaseHeld!: TestValueConsumer<Blob>;
         let reads = 0;
         const read = vi.fn(function readImage(_id: string, _scope: unknown, _signal: AbortSignal): Promise<Blob> {
             reads++;
@@ -1243,8 +1246,8 @@ describe('packing presentation compatibility', () => {
     it('waits for session admission before synchronous image resume and preserves admitted binary reads during bootstrap',
         async function preservesAdmittedImageRead() {
             const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-            let resolveFirst!: (value: Response) => void;
-            let resolveSecond!: (value: Response) => void;
+            let resolveFirst!: TestValueConsumer<Response>;
+            let resolveSecond!: TestValueConsumer<Response>;
             const first = new Promise<Response>(resolve => { resolveFirst = resolve; });
             const second = new Promise<Response>(resolve => { resolveSecond = resolve; });
             let sessions = 0;
@@ -1252,7 +1255,7 @@ describe('packing presentation compatibility', () => {
             const context = createFrontendContext({session}, true, request);
             vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:admitted-during-bootstrap');
             vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-            let resolveImage!: (value: Blob) => void;
+            let resolveImage!: TestValueConsumer<Blob>;
             let imageSignal: AbortSignal | undefined;
             const image = new Promise<Blob>(resolve => { resolveImage = resolve; });
             const read = vi.fn(function readAdmittedImage(_id: string, _scope: unknown, signal: AbortSignal): Promise<Blob> {
@@ -1451,8 +1454,8 @@ describe('packing presentation compatibility', () => {
         const context = createFrontendContext({session}, true);
         const version = ref('held-version');
         const enabled = ref(true);
-        let rejectHeld!: (failure: Error) => void;
-        let resolveHidden!: (blob: Blob) => void;
+        let rejectHeld!: TestValueConsumer<Error>;
+        let resolveHidden!: TestValueConsumer<Blob>;
         vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:current-version');
         vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
         const read = vi.fn(function readHeldImage(_id: string, _scope: unknown, _signal: AbortSignal): Promise<Blob> {
@@ -1678,7 +1681,7 @@ describe('authorized binary transport', () => {
     });
 
     it('retires an aborted binary response before its old Retry-After can block a newer image read', async () => {
-        let finishOldResponse!: (response: Response) => void;
+        let finishOldResponse!: TestValueConsumer<Response>;
         const oldResponse = new Promise<Response>(function holdOldHeader(resolve) { finishOldResponse = resolve; });
         const request = vi.fn(async function readHeldBinary(_input: RequestInfo | URL): Promise<Response> {
             if (request.mock.calls.length === 1) return oldResponse;
@@ -1717,7 +1720,7 @@ describe('authorized binary transport', () => {
 
 describe('packing editor ownership', () => {
     it('keeps the same focused dirty input mounted while a changed-locale list query is pending and resolves', async () => {
-        let releaseGermanList!: () => void;
+        let releaseGermanList!: TestVoidCallback;
         const germanList = new Promise<void>(resolve => { releaseGermanList = resolve; });
         const request = vi.fn(async (input: RequestInfo | URL) => {
             const captured = input as Request;

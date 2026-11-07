@@ -1,10 +1,14 @@
+import type {TestVoidCallback} from '../../src/types/TestTypes';
+import type {Request, Router} from 'express';
+import type {Event} from '../../src/backend/modules/database/entities/event/Event';
+import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import type {SessionLike} from '../../src/types/PermissionTypes';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import http from 'node:http';
 import express from 'express';
 import session from 'express-session';
-import type {Request, Router} from 'express';
 import * as invoices from '../../src/backend/controller/eventPoolController';
 
 import * as eventService from '../../src/backend/modules/database/services/EventService';
@@ -19,9 +23,6 @@ import {handleApiProblem} from '../../src/backend/modules/api/problem';
 import {createTranslator} from '../../src/common/localization/translator';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import mailer from '../../src/backend/modules/email';
-import type {Event} from '../../src/backend/modules/database/entities/event/Event';
-import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {SessionLike} from '../../src/types/PermissionTypes';
 import {createInvoiceSubmissionCase} from '../factories/invoiceFactory';
 import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
@@ -646,9 +647,9 @@ describe('versioned finance shared ownership and private saved projections', () 
         const address = server.address();
         if (!address || typeof address === 'string') throw new Error('Missing finance HTTP listener address');
         const origin = `http://127.0.0.1:${address.port}`;
-        let release!: () => void;
+        let release!: TestVoidCallback;
         const held = new Promise<void>(resolve => { release = resolve; });
-        let acquired!: () => void;
+        let acquired!: TestVoidCallback;
         const locked = new Promise<void>(resolve => { acquired = resolve; });
         let closing: Promise<void> | undefined;
         let submission: Promise<globalThis.Response> | undefined;

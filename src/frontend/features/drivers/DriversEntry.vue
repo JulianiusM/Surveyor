@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import {computed} from 'vue';
-import {useRoute} from 'vue-router';
+import type {DriversEntryDeniedQueriesEntryStatus} from '../../../types/FrontendListTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import type {EntityEntryRetirement} from '../../../types/FrontendEntityEntryTypes';
+import {computed} from 'vue';
+import {useRoute} from 'vue-router';
 import {useFrontend} from '../../app/context';
 import {entityEntryRetirement, resourceRouteIntent} from '../../composables/pageEntry';
 import {overviewKeys, driversKeys} from '../../app/queryKeys';
@@ -31,7 +32,7 @@ const initialEntry: components['schemas']['DriversResourceEntry'] | undefined = 
  * projections even when it unmounts the detail before that read can report its own failure.
  * Public guest admission has its own policy; a participant denial does not revoke it.
  * Copied duplicate drafts also remain independent of their source list's read authority. */
-function deniedQueries(entry: {readonly status: number}, scope: FrontendRequestScope): EntityEntryRetirement {
+function deniedQueries(entry: DriversEntryDeniedQueriesEntryStatus, scope: FrontendRequestScope): EntityEntryRetirement {
     return entityEntryRetirement({status: entry.status, actor: scope.context, resource: listId.value,
         intent: guestRoute.value ? 'guest' : 'detail', keys: driversKeys, additionalFamilies: [driversKeys.events(scope.context), overviewKeys.all(scope.context)]});
 }

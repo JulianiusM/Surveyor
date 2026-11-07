@@ -1,3 +1,4 @@
+import type {HelpPathRule} from '../../types/HelpTypes';
 import {resolveLocale} from '../localization/translator';
 import type {operations} from '../../types/api/v1';
 
@@ -36,7 +37,7 @@ export function localizedHelpUrl(href: string, locale: string): string {
 export function resolveContextualHelpUrl(requestPath: string, locale?: string): string {
     const pathname = requestPath.split(/[?#]/u, 1)[0].toLowerCase();
 
-    const rules: Array<[RegExp, string]> = [
+    const rules: Array<HelpPathRule> = [
         [/^\/users\/dashboard(?:\/|$)/u, '/help/dashboard'],
         [/^\/users\/(?:profile|account)(?:\/|$)/u, '/help/getting_started#understand-accounts-and-profiles'],
         [/^\/users(?:\/|$)/u, '/help/getting_started'],

@@ -1,5 +1,6 @@
-import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import type {ItemOwnerReferenceMigrationColumnStorageTypeCharset} from '../../src/types/TestMigrationTypes';
 import type {QueryRunner} from 'typeorm';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {AddItemOwners1785163809347} from '../../src/backend/migrations/1785163809347-AddItemOwners';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
@@ -30,8 +31,7 @@ async function columnStorage(table: string, column: string) {
         FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
         [table, column]);
     expect(rows).toHaveLength(1);
-    return rows[0] as {type: string; charset: string | null; collation: string | null;
-        nullable: string; defaultValue: string | null; extra: string};
+    return rows[0] as ItemOwnerReferenceMigrationColumnStorageTypeCharset;
 }
 
 describe('item-owner reference migration preserves data and physical identifier storage', () => {

@@ -7,10 +7,9 @@ import {
     createE2ELogin,
     createE2EPackingList,
     createE2ESurvey,
-    type E2ECreateCase,
-    type E2ECreateForm,
 } from '../factories/e2eCoreFactory';
-import {createResourceViaForm, expectCreatedResourceLoaded, loginForE2E, type CreatedResource} from '../keywords/e2eCoreKeywords';
+import type {E2ECreateCase, E2ECreateForm, CreatedResource} from '../../src/types/TestDomainTypes';
+import {createResourceViaForm, expectCreatedResourceLoaded, loginForE2E} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 
 // These smoke tests intentionally run serially because they build one authenticated user's

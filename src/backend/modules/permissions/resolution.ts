@@ -1,10 +1,14 @@
+import type {PermissionWinnerChoice, PermissionPairVisitor} from '../../../types/PermissionResolutionTypes';
 import type {PermissionAudience, PermissionPair, PermissionPairValidationOptions, PermissionPolicyTarget,
     PermissionRecipient, PermissionResourceType, PermissionSourcePosition} from '../../../types/PermissionPolicyTypes';
-import type {PermissionDecisionAlgebra, PermissionDecisionInput, PermissionEffectiveResolutionFacts, PermissionEventResolutionFacts,
-    PermissionLocalResolutionFacts, PermissionResolutionInputs, PermissionResolutionSlot, PermissionSourceSelector} from '../../../types/PermissionResolutionTypes';
-import {isUuidIdentity, sameUuid} from '../lib/util';
-import {isPermissionCapabilityApplicable} from './catalogue';
-import {PERMISSION_AUDIENCES, PERMISSION_RESPONSIBILITIES} from './values';
+import type {
+    PermissionDecisionAlgebra, PermissionDecisionInput, PermissionEffectiveResolutionFacts,
+    PermissionEventResolutionFacts, PermissionLocalResolutionFacts, PermissionResolutionInputs,
+    PermissionResolutionSlot, PermissionSourceSelector, PermissionEventResolution
+} from '../../../types/PermissionResolutionTypes';
+import {isUuidIdentity, sameUuid, uuidKey} from '../lib/util';
+import {getPermissionPairs, isPermissionPairApplicable, PERMISSION_CATALOGUE} from './catalogue';
+import {PERMISSION_AUDIENCES} from './values';
 
 export const PERMISSION_SOURCE_POSITIONS: readonly PermissionSourcePosition[] = Object.freeze([
     'everyone', 'profile', 'accountBranch', 'participant', 'group', 'personal',
@@ -78,19 +82,18 @@ export const PERMISSION_BOOLEAN_ALGEBRA: PermissionDecisionAlgebra<boolean> = Ob
     and: (left: boolean, right: boolean) => left && right,
     or: (left: boolean, right: boolean) => left || right,
     not: (value: boolean) => !value,
-    choose: (condition: boolean, whenTrue: boolean, whenFalse: boolean) => condition ? whenTrue : whenFalse,
 });
 
-/** Resolve the final Allow with a linear conditional fold over the same ordered inputs.
+/** Resolve the final Allow with a linear bitwise fold over the same ordered inputs.
  * Provenance selection remains separate so SQL need not expand every winning-source
  * expression merely to decide whether a resource belongs in a result set. */
 export function resolvePermissionAllow<T>(inputs: readonly PermissionDecisionInput<T>[], algebra: PermissionDecisionAlgebra<T>): T {
     let allowed = algebra.falseValue;
-    // Each more-specific explicit input replaces the previous result. Equal-origin
-    // conflicting groups still select Deny; absence preserves the lower decision.
+    // Each more-specific Allow sets its bit, and any Deny clears that bit afterwards.
+    // This preserves the lower decision for absence and lets equal-origin Deny win,
+    // without expanding a conditional's repeated inputs in the SQL algebra.
     for (const input of inputs) {
-        allowed = algebra.choose(algebra.or(input.allow, input.deny),
-            algebra.and(input.allow, algebra.not(input.deny)), allowed);
+        allowed = algebra.and(algebra.or(allowed, input.allow), algebra.not(input.deny));
     }
     return allowed;
 }
@@ -99,7 +102,7 @@ export function resolvePermissionAllow<T>(inputs: readonly PermissionDecisionInp
  * The caller retains that class's actual source identities; this is transient
  * provenance for IH05 and explanations, never a stored rank or authority hierarchy. */
 export function resolvePermissionWinner<T, Result>(inputs: readonly PermissionDecisionInput<T>[],
-    algebra: PermissionDecisionAlgebra<T>, chooseIndex: (condition: T, index: number, otherwise: Result) => Result,
+    algebra: PermissionDecisionAlgebra<T>, chooseIndex: PermissionWinnerChoice<T, Result>,
     empty: Result): Result {
     let winner = empty;
     // Higher explicit classes replace lower ones in the identical shared order
@@ -111,7 +114,7 @@ export function resolvePermissionWinner<T, Result>(inputs: readonly PermissionDe
 }
 
 /** Apply one shared fixed-audience qualification to a logical bit/word/SQL value. */
-function qualifiedSource<T>(value: T, qualification: 'always' | 'participant' | 'never', participant: T,
+function qualifiedSource<T>(value: T, qualification: PermissionSourceSelector['qualification'], participant: T,
     algebra: PermissionDecisionAlgebra<T>): T {
     if (qualification === 'never') return algebra.falseValue;
     return qualification === 'participant' ? algebra.and(participant, value) : value;
@@ -120,8 +123,8 @@ function qualifiedSource<T>(value: T, qualification: 'always' | 'participant' | 
 /** Resolve upstream values and winning classes before any child-inheritance qualification.
  * Source materialization selects the actual account branch; this shared owner applies live participation. */
 export function resolvePermissionEvent<T, Winner>(recipient: PermissionRecipient, facts: PermissionEventResolutionFacts<T>,
-    algebra: PermissionDecisionAlgebra<T>, chooseWinner: (condition: T, position: number, otherwise: Winner) => Winner,
-    empty: Winner): {allow: T; winner: Winner} {
+    algebra: PermissionDecisionAlgebra<T>, chooseWinner: PermissionWinnerChoice<T, Winner>,
+    empty: Winner): PermissionEventResolution<Winner, T> {
     const sources = permissionRecipientSources(recipient);
     const inputs = sources.map((source, position) => ({
         allow: qualifiedSource(facts.decisions[position]!.allow, source.qualification, facts.participant, algebra),
@@ -177,7 +180,8 @@ export function assertPermissionRecipient(recipient: PermissionRecipient): void 
 export function capturePermissionRecipient(recipient: PermissionRecipient): PermissionRecipient {
     const captured = {accountKind: recipient.accountKind, profileId: recipient.profileId} as PermissionRecipient;
     assertPermissionRecipient(captured);
-    return Object.freeze(captured);
+    if (captured.accountKind === 'anonymous') return Object.freeze(captured);
+    return Object.freeze({accountKind: captured.accountKind, profileId: uuidKey(captured.profileId)});
 }
 
 /** Validate a finite selection independently of current host-operation bindings. */
@@ -189,11 +193,11 @@ export function assertPermissionPairs(type: PermissionResourceType, pairs: reado
 /** Validate and synchronously consume each captured scalar pair once, without cloning a large request mask.
  * All consumers retain the same applicability, duplicate and runtime error rules. */
 export function visitPermissionPairs(type: PermissionResourceType, pairs: readonly PermissionPair[],
-    consume?: (capability: PermissionPair['capability'], responsibility: PermissionPair['responsibility']) => void,
+    consume?: PermissionPairVisitor,
     options: PermissionPairValidationOptions = {invalid: 'Invalid permission selection', repeated: 'Repeated permission selection'}): void {
-    const seen = new Set<string>();
+    const seen = new Set<number>();
     // Empty selections remain scoped to a real application root as well.
-    isPermissionCapabilityApplicable(type, 'resource.read');
+    getPermissionPairs(type);
     for (const pair of pairs) {
         // Reject missing runtime cells through the same guard while retaining each
         // caller's established error class, without copying the validation itself.
@@ -202,11 +206,12 @@ export function visitPermissionPairs(type: PermissionResourceType, pairs: readon
             throw new ErrorType(options.invalid);
         }
         const capability = pair.capability, responsibility = pair.responsibility;
-        if (!isPermissionCapabilityApplicable(type, capability)
-            || !PERMISSION_RESPONSIBILITIES.includes(responsibility)) {
+        if (!isPermissionPairApplicable(type, {capability, responsibility})) {
             throw new RangeError(options.invalid);
         }
-        const key = `${capability}:${responsibility}`;
+        // Applicability already proved this exact pair exists in the immutable catalogue.
+        // Its permanent identity avoids allocating a tuple string for every requested cell.
+        const key = PERMISSION_CATALOGUE.pair(capability, responsibility)!.id;
         if (seen.has(key)) throw new RangeError(options.repeated);
         seen.add(key);
         consume?.(capability, responsibility);

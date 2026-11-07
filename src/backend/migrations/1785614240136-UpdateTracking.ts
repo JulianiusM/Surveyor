@@ -16,6 +16,7 @@
 
 import {MigrationInterface, QueryRunner} from 'typeorm';
 import {addColumnIfNotExists, dropColumnIfExists} from '../modules/database/utils/migration-helper';
+import type {TrackingColumnDefinition, TrackingColumnReference} from '../../types/MigrationTypes';
 
 export class UpdateTracking1785614240136 implements MigrationInterface {
     name = 'UpdateTracking1785614240136'
@@ -24,7 +25,7 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
     public async up(queryRunner: QueryRunner): Promise<void> {
         // Install previously absent columns first, then apply the explicit historic
         // precision/default changes in their recorded DDL order.
-        const columnsToAdd: Array<{ table: string; column: string; params: string }> = [
+        const columnsToAdd: Array<TrackingColumnDefinition> = [
             {
                 table: 'event_registration_dietary',
                 column: 'created_at',
@@ -299,7 +300,7 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
             CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
         await queryRunner.query(`ALTER TABLE \`guests\`
             CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        const columnsToDrop: Array<{ table: string; column: string }> = [
+        const columnsToDrop: Array<TrackingColumnReference> = [
             {table: 'entity_permissions', column: 'updated_at'},
             {table: 'entity_permissions', column: 'created_at'},
             {table: 'event_pool_takeovers', column: 'updated_at'},

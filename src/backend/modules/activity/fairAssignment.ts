@@ -4,6 +4,7 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  */
 
+import type {FairAssignmentTargetScore, FairAssignmentMetric} from '../../../types/ActivityTypes';
 import {
     toAssignmentCandidate, collectAssignmentWarnings, findOverlapConflicts,
 } from './availability';
@@ -17,22 +18,7 @@ import type {RecommendationInput, AssignmentCandidate, AttendancePolicy, FairAss
 import type {ParticipantAttendance} from '../../../types/ActivityRequirementTypes';
 import {calculateRequirementsForParticipants, countInclusiveDays, hasCompleteStayRequirements, toParticipantKey} from '../../../common/activity/requirements';
 import {compareSlotsByDayAndTime} from './timebox';
-
-
-interface ParticipantState {
-    key: string;
-    participant: ParticipantAttendance;
-    required: number;
-    actualCount: number;
-    alternativeCount: number;
-}
-
-interface PendingAssignment {
-    slotId: string;
-    participantKey: string;
-    retained: boolean;
-    sourceSlotId?: string;
-}
+import type {ParticipantState, PendingAssignment, FairAssignmentChoice} from '../../../types/ActivityTypes';
 
 const MAX_REPAIR_DEPTH = 4;
 const MAX_REPAIR_NODES = 2_000;
@@ -528,16 +514,16 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
         const underserved = participants
             .filter((state) => deficit(state) > 0)
             .sort(nextParticipantOrder);
-        let choice: {state: ParticipantState; slot: FairAssignmentSlot} | undefined;
+        let choice: FairAssignmentChoice | undefined;
         for (const state of underserved) {
             const anchor = temporalTarget(state);
             let target: FairAssignmentSlot | undefined;
-            let targetScore: [number, number, number, number, number] | undefined;
+            let targetScore: FairAssignmentTargetScore | undefined;
             for (let slotIndex = 0; slotIndex < slots.length; slotIndex += 1) {
                 const slot = slots[slotIndex];
                 if (slotCount(slot.id) >= slotCapacity(slot.id) || !canTake(state, slot)) continue;
                 const distance = normalizedAttendanceMoment(context.plan, state.participant, toAssignmentCandidate(slot)) - anchor;
-                const score: [number, number, number, number, number] = [
+                const score: FairAssignmentTargetScore = [
                     baseSlotEligibilityCount.get(slot.id) ?? 0,
                     distance * distance,
                     -Number(retainedPairs.has(`${slot.id}:${state.key}`)),
@@ -575,7 +561,7 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
     }
 
     // Same-slot ownership swaps improve fairness while preserving every filled position.
-    const fairnessMetric = (): [number, number] => {
+    const fairnessMetric = (): FairAssignmentMetric => {
         const normalizedDeficits = participants.map((state) => state.required > 0
             ? deficit(state) / state.required
             : 0);
@@ -584,7 +570,7 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
             normalizedDeficits.reduce((total, value) => total + value * value, 0),
         ];
     };
-    const improvesFairness = (after: [number, number], before: [number, number]): boolean =>
+    const improvesFairness = (after: FairAssignmentMetric, before: FairAssignmentMetric): boolean =>
         after[0] < before[0] || (after[0] === before[0] && after[1] < before[1]);
     let fairnessMoves = 0;
     let fairnessImproved = true;

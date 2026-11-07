@@ -1,7 +1,8 @@
+import type {SessionRenewalResponseResponseBody} from '../../src/types/TestIdentityTypes';
+import type {SessionData} from 'express-session';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import express from 'express';
 import session from 'express-session';
-import type {SessionData} from 'express-session';
 import http from 'node:http';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
@@ -60,7 +61,7 @@ describe('ordinary Session renewal through the real store', () => {
         const fixture = await renewalFixture();
         const repository = AppDataSource.getRepository(Session);
         const runner = AppDataSource.createQueryRunner();
-        let response: Promise<{response: globalThis.Response; body: string}> | undefined;
+        let response: Promise<SessionRenewalResponseResponseBody> | undefined;
         try {
             // Leave the real stored session valid, but make advancement observable
             // without relying on millisecond differences between HTTP requests.

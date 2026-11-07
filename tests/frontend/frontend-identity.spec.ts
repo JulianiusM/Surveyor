@@ -1,4 +1,10 @@
 // @vitest-environment happy-dom
+import type {OverviewCollection, OverviewRegion} from '../../src/types/UserTypes';
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {FrontendRequestScope} from '../../src/types/FrontendUiTypes';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
@@ -14,19 +20,16 @@ import GuestEntryPage from '../../src/frontend/features/identity/GuestEntryPage.
 import {usePackingApi} from '../../src/frontend/features/packing/api';
 import {useFrontend} from '../../src/frontend/app/context';
 import {packingKeys} from '../../src/frontend/app/queryKeys';
-import type {FrontendRequestScope} from '../../src/types/FrontendUiTypes';
 import PackingHome from '../../src/frontend/features/overview/OverviewPage.vue';
 import AppHeader from '../../src/frontend/components/AppHeader.vue';
 import App from '../../src/frontend/app/App.vue';
 import {problemMessage} from '../../src/frontend/composables/feedback';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import {render} from '../../src/frontend/app/entry-server';
 import {frontendIdentityPageEntry} from '../../src/common/lib/frontendIdentity';
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const eventId = '22222222-2222-4222-8222-222222222222';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', deployment: {buildId: 'fixture', apiCompatibility}, context: 'identity-ui-context-1234567890', csrfToken: 'identity-ui-csrf-1234567890', locale: 'en',
     activeProfile: {id: profileId, name: 'Organizer'}, profiles: [{id: profileId, name: 'Organizer'}],
     loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'fixture', imprintUrl: '/imprint',
@@ -36,7 +39,7 @@ function json(value: unknown, status = 200, responseContext: components['schemas
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
             ...(responseContext === null ? {} : {'X-Surveyor-Context': responseContext})}});
 }
-const cleanups: (() => Promise<void>)[] = [];
+const cleanups: (TestValueFactory<Promise<void>>)[] = [];
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.restoreAllMocks();
@@ -60,7 +63,7 @@ const PackingGuestFixture = defineComponent({setup() {
     }});
 
 /** Real route reuse, commands and generated validators; only the HTTP boundary is replaced. */
-async function mounted(path: string, handler: (request: Request) => Promise<Response>,
+async function mounted(path: string, handler: TestValueCallback<Request, Promise<Response>>,
     bootstrap: Partial<FrontendBootstrap> = {}, useShell = false) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
     const context = createFrontendContext({session, ...bootstrap}, true, request);
@@ -114,7 +117,7 @@ async function mounted(path: string, handler: (request: Request) => Promise<Resp
 
 describe('identity forms and packing overview navigation', () => {
     it.each([false, true])('retains a rejected login field focus claim unless a later keyboard action cancels it (%s)', async cancelled => {
-        let finish!: (response: Response) => void;
+        let finish!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finish = resolve; });
         const {wrapper, request} = await mounted('/users/login', async () => held);
         const password = wrapper.get<HTMLInputElement>('#password');
@@ -225,7 +228,7 @@ describe('identity forms and packing overview navigation', () => {
     });
 
     it.each(['account', 'guest', 'header'] as const)('protects %s recovery through its held authoritative read without replay', async kind => {
-        let finishRead!: (response: Response) => void;
+        let finishRead!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finishRead = resolve; });
         let recovering = false;
         const path = kind === 'guest' ? `/packing/${eventId}/guest`
@@ -268,7 +271,7 @@ describe('identity forms and packing overview navigation', () => {
     });
 
     it('retires a guest recovery follow-up when its form unmounts before bootstrap completes', async () => {
-        let finishRead!: (response: Response) => void;
+        let finishRead!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finishRead = resolve; });
         let recovering = false;
         const {wrapper, request, unmount} = await mounted(`/packing/${eventId}/guest`, async req => {
@@ -293,7 +296,7 @@ describe('identity forms and packing overview navigation', () => {
     });
 
     it('blocks identity, route and browser departure while a header logout response is held', async () => {
-        let finishLogout!: (response: Response) => void;
+        let finishLogout!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finishLogout = resolve; });
         const anonymous: components['schemas']['SessionView'] = {...session, kind: 'anonymous',
             context: 'logout-anonymous-context-1234567890', activeProfile: null, profiles: [], logoutUrl: null};
@@ -499,7 +502,7 @@ describe('identity forms and packing overview navigation', () => {
     });
 
     it('retries only login delivery after confirmed activation when the login chunk fails', async () => {
-        let finishActivation!: (response: Response) => void;
+        let finishActivation!: TestValueConsumer<Response>;
         const response = new Promise<Response>(resolve => { finishActivation = resolve; });
         let activations = 0;
         const {wrapper, router, context} = await mounted('/users/activate/valid-token?next=%2Fusers%2Fdashboard', async request => {
@@ -1384,7 +1387,7 @@ describe('identity forms and packing overview navigation', () => {
     });
 
     it('requires an explicit guest recovery/new-identity choice before issuing either command', async () => {
-        let finishRecovery!: (response: Response) => void;
+        let finishRecovery!: TestValueConsumer<Response>;
         const heldRecovery = new Promise<Response>(resolve => { finishRecovery = resolve; });
         const {wrapper, request} = await mounted(`/packing/${eventId}/guest`, async req => {
             if (req.method === 'GET') return json({id: eventId, title: 'Guest fixture'});
@@ -1568,7 +1571,7 @@ describe('identity forms and packing overview navigation', () => {
     });
 
     it('renders guest choices and retains an editable draft while the independent entry read is pending', async () => {
-        let finishEntry!: (response: Response) => void;
+        let finishEntry!: TestValueConsumer<Response>;
         const entry = new Promise<Response>(resolve => { finishEntry = resolve; });
         const {wrapper} = await mounted(`/packing/${eventId}/guest`, async () => entry);
 
@@ -1590,7 +1593,7 @@ describe('identity forms and packing overview navigation', () => {
     });
 
     it('ignores a late positive reset check after the route changed to a denied token', async () => {
-        let resolveFirst!: (response: Response) => void;
+        let resolveFirst!: TestValueConsumer<Response>;
         const first = new Promise<Response>(resolve => { resolveFirst = resolve; });
         const {wrapper, router} = await mounted('/users/reset-password/first-token', async req => {
             if (new URL(req.url).searchParams.get('token') === 'first-token') return first;
@@ -1819,7 +1822,7 @@ describe('identity forms and packing overview navigation', () => {
         const {wrapper, router, request} = await mounted(`/users/dashboard?owner_hidden_q=equipment&owner_hidden_event=${eventId}`, async request => {
             const query = new URL(request.url).searchParams;
             const value: components['schemas']['OverviewRegion'] = {
-                collection: query.get('collection') as 'participant' | 'owner', region: query.get('region') as 'main' | 'hidden',
+                collection: query.get('collection') as OverviewCollection, region: query.get('region') as OverviewRegion,
                 q: query.get('q') ?? '', type: 'all', availableTypes: [],
                 page: 1, childPage: 1, eventId: query.get('eventId'), pageSize: 24,
                 totalEntities: 1, hiddenEntities: 1, regionEntities: 0, matchingEntities: 0, totalCards: 0,

@@ -1,15 +1,12 @@
+import type {PermissionReadAdmissionSuccess, PermissionReadAdmissionFailure, CapturedPermissionRead, PermissionReadCapture, PermissionReadBatchAdmission} from '../../../../types/PermissionSourceTypes';
+import type {DatabaseManagerAction} from '../../../../types/UtilTypes';
 import {CannotExecuteNotConnectedError, type EntityManager} from 'typeorm';
 import type {PermissionResourceReference} from '../../../../types/PermissionPolicyTypes';
-import type {PermissionSourceStorage, PermissionSourceInput, PermissionSourceInputReader, PermissionSourcePackage} from '../../../../types/PermissionSourceTypes';
 import type {PermissionCompiledSourceStorage} from '../../../../types/PermissionCompiledTypes';
-import {isUuidIdentity, uuidKey} from '../../lib/util';
+import {uuidKey} from '../../lib/util';
 import {AppDataSource} from '../dataSource';
-import {assertPermissionGroupIdentityScope, readPermissionInputsOnManager, readCompiledPermissionInputsOnManager} from './EntityAdminService';
-import {getEventParticipationQuery, getEventRegistrationSourceQuery} from './EventService';
-import {sqlTextBytes} from '../utils/textComparison';
+import {assertPermissionGroupIdentityScope, readCompiledPermissionInputsOnManager} from './EntityAdminService';
 import {normalizePermissionResource, PermissionStorageScopeError} from './PermissionStorageService';
-import {RootIdentityScopeError, rootIdentityWhere} from './EntityLifecycleService';
-import {getProfileIdentityQuery, ProfileReferenceScopeError} from './UserService';
 import settings from '../../settings';
 
 /** Capacity failure is unavailable authority evidence, never a recipient's permission Deny. */
@@ -22,34 +19,80 @@ export class PermissionReadAdmissionError extends Error {
 
 let activePermissionReads = 0;
 const waitingPermissionReads = new Set<PermissionReadTicket>();
+let waitingPermissionMembers = 0;
 
 /** One bounded admission lifetime; a queued timeout never owns a connection or a transaction. */
-class PermissionReadTicket {
+class PermissionReadTicket implements PermissionReadBatchAdmission {
     readonly ready: Promise<void>;
     readonly deadline = performance.now() + settings.value.permissionReadWaitMs;
-    private resolve!: () => void;
-    private reject!: (error: Error) => void;
+    private resolve!: PermissionReadAdmissionSuccess;
+    private reject!: PermissionReadAdmissionFailure;
     private timer?: ReturnType<typeof setTimeout>;
     private active = false;
     private released = false;
     private deferredRelease?: Promise<void>;
+    private readonly batch: boolean;
+    private closed: boolean;
+    private used = false;
+    private members = 1;
+    private waiting: boolean;
 
     /** Capture settlement before either starting immediately or joining the bounded FIFO queue. */
-    constructor(immediate: boolean) {
+    constructor(immediate: boolean, batch: boolean) {
+        this.batch = batch;
+        this.closed = !batch;
+        this.waiting = batch || !immediate;
+        if (this.waiting) waitingPermissionMembers++;
         this.ready = new Promise<void>((resolve, reject) => {
             this.resolve = resolve;
             this.reject = reject;
         });
-        if (immediate) this.start();
+        // Formation can expire before its owner closes the batch. Keep the original
+        // rejection observable to run(), without an unhandled internal promise.
+        void this.ready.catch(() => {});
+        if (immediate && !batch) this.start();
         else {
-            waitingPermissionReads.add(this);
+            if (!batch) waitingPermissionReads.add(this);
             this.timer = setTimeout(() => this.expire(), settings.value.permissionReadWaitMs);
+        }
+    }
+
+    /** Charge one forming member before the evaluator retains it; younger members inherit the first deadline. */
+    include(): void {
+        if (!this.batch || this.closed || this.released || this.members >= settings.value.permissionReadBatchSize) {
+            throw new PermissionReadAdmissionError();
+        }
+        if (performance.now() >= this.deadline) {
+            this.expire();
+            throw new PermissionReadAdmissionError();
+        }
+        if (waitingPermissionMembers >= settings.value.permissionReadQueueLimit) throw new PermissionReadAdmissionError();
+        this.members++;
+        waitingPermissionMembers++;
+    }
+
+    /** Close before joining the shared FIFO, then retain one slot through transaction completion or late cleanup. */
+    async run<T>(action: DatabaseManagerAction<T>): Promise<T> {
+        if (this.used) throw new Error('A permission read admission can execute only once');
+        this.used = true;
+        if (this.batch) {
+            this.closed = true;
+            if (!this.released) {
+                waitingPermissionReads.add(this);
+                startWaitingPermissionReads();
+            }
+        }
+        try {
+            await this.ready;
+            return await readAdmittedSnapshot(action, this);
+        } finally {
+            this.release();
         }
     }
 
     /** Transfer admission ownership from the queue to an executing snapshot without changing its deadline afterward. */
     start(): void {
-        if (this.released || this.active) return;
+        if (!this.closed || this.released || this.active) return;
         // Timer callbacks can be delayed by synchronous work. Expired queued
         // input must not enter the pool merely because capacity became free first.
         if (performance.now() >= this.deadline) {
@@ -58,6 +101,9 @@ class PermissionReadTicket {
         }
         waitingPermissionReads.delete(this);
         clearTimeout(this.timer);
+        // Fresh reads retain their original admission contract. Ordinary batches
+        // continue charging their logical members through connection acquisition.
+        if (!this.batch) this.clearWaitingMembers();
         this.active = true;
         activePermissionReads++;
         this.resolve();
@@ -67,8 +113,22 @@ class PermissionReadTicket {
     private expire(): void {
         if (this.released || this.active) return;
         waitingPermissionReads.delete(this);
+        clearTimeout(this.timer);
+        this.clearWaitingMembers();
         this.released = true;
         this.reject(new PermissionReadAdmissionError());
+    }
+
+    /** The connection is ready; these members now execute instead of consuming waiting capacity. */
+    beginSnapshot(): void {
+        this.clearWaitingMembers();
+    }
+
+    /** Release the logical charge exactly once, independently of the snapshot slot. */
+    private clearWaitingMembers(): void {
+        if (!this.waiting) return;
+        waitingPermissionMembers -= this.members;
+        this.waiting = false;
     }
 
     /** Retain this capacity slot until an already queued pool acquisition settles and releases its runner. */
@@ -90,54 +150,58 @@ class PermissionReadTicket {
         this.released = true;
         clearTimeout(this.timer);
         waitingPermissionReads.delete(this);
+        this.clearWaitingMembers();
         if (this.active) activePermissionReads--;
-        // Set iteration retains arrival order. No caller can bypass an already waiting request.
-        for (const ticket of waitingPermissionReads) {
-            if (activePermissionReads >= settings.value.permissionReadConcurrency) break;
-            ticket.start();
-        }
+        startWaitingPermissionReads();
+    }
+}
+
+/** Only closed work enters FIFO; forming groups cannot reserve a snapshot slot ahead of fresh callers. */
+function startWaitingPermissionReads(): void {
+    for (const ticket of waitingPermissionReads) {
+        if (activePermissionReads >= settings.value.permissionReadConcurrency) break;
+        ticket.start();
     }
 }
 
 /** Reserve capacity synchronously, before cloning a possibly large caller-owned selection. */
-function reservePermissionRead(): PermissionReadTicket {
+function reservePermissionRead(batch = false): PermissionReadTicket {
     const immediate = activePermissionReads < settings.value.permissionReadConcurrency && !waitingPermissionReads.size;
-    if (!immediate && waitingPermissionReads.size >= settings.value.permissionReadQueueLimit) {
+    if ((batch || !immediate) && waitingPermissionMembers >= settings.value.permissionReadQueueLimit) {
         throw new PermissionReadAdmissionError();
     }
-    return new PermissionReadTicket(immediate);
+    return new PermissionReadTicket(immediate, batch);
 }
 
-export function withPermissionReadSnapshot<T>(action: (manager: EntityManager) => Promise<T>): Promise<T>;
-export function withPermissionReadSnapshot<T, Input>(action: (manager: EntityManager, input: Input) => Promise<T>, capture: () => Input): Promise<T>;
+/** Reserve the first ordinary forming member; the evaluator must close it before requesting a snapshot. */
+export function reservePermissionReadBatch(): PermissionReadBatchAdmission {
+    if (!AppDataSource?.isInitialized) throw new CannotExecuteNotConnectedError();
+    return reservePermissionRead(true);
+}
+
+export function withPermissionReadSnapshot<T>(action: DatabaseManagerAction<T>): Promise<T>;
+export function withPermissionReadSnapshot<T, Input>(action: CapturedPermissionRead<T, Input>, capture: PermissionReadCapture<Input>): Promise<T>;
 
 /** Keep source queries on one admitted repeatable read, with optional synchronous input capture.
  * Admission is bounded before allocation; accepted input is captured before the first await.
  * Neither an admission timeout nor a later permission change cancels an executing transaction. */
-export async function withPermissionReadSnapshot<T, Input>(action: (manager: EntityManager, input: Input) => Promise<T>, capture?: () => Input): Promise<T> {
+export async function withPermissionReadSnapshot<T, Input>(action: CapturedPermissionRead<T, Input>, capture?: PermissionReadCapture<Input>): Promise<T> {
     // Report disconnected storage through the ORM's existing infrastructure error, before opening a snapshot.
     if (!AppDataSource?.isInitialized) throw new CannotExecuteNotConnectedError();
     const ticket = reservePermissionRead();
+    let input: Input;
     try {
-        let input: Input;
-        try {
-            input = capture?.() as Input;
-        } catch (error) {
-            // A pause can expire an immediate ticket before capture begins.
-            // Observe that rejection even when capture throws before the await;
-            // preserve the caller's original synchronous construction error.
-            void ticket.ready.catch(() => {});
-            throw error;
-        }
-        await ticket.ready;
-        return await readAdmittedSnapshot(manager => action(manager, input), ticket);
-    } finally {
+        input = capture?.() as Input;
+    } catch (error) {
+        // Capacity was reserved before cloning; capture failure owns no connection.
         ticket.release();
+        throw error;
     }
+    return ticket.run(manager => action(manager, input));
 }
 
 /** Acquire and release only after admission; connection failure cannot strand a later pool acquisition. */
-async function readAdmittedSnapshot<T>(action: (manager: EntityManager) => Promise<T>, ticket: PermissionReadTicket): Promise<T> {
+async function readAdmittedSnapshot<T>(action: DatabaseManagerAction<T>, ticket: PermissionReadTicket): Promise<T> {
     if (performance.now() >= ticket.deadline) throw new PermissionReadAdmissionError();
     const runner = AppDataSource.createQueryRunner();
     let connectionTimer: ReturnType<typeof setTimeout> | undefined;
@@ -173,6 +237,7 @@ async function readAdmittedSnapshot<T>(action: (manager: EntityManager) => Promi
         } finally {
             clearTimeout(connectionTimer);
         }
+        ticket.beginSnapshot();
         return await runner.manager.transaction('REPEATABLE READ', action);
     } finally {
         // The manager reuses this runner, so this owner releases it after both successful and failed snapshots.
@@ -185,112 +250,14 @@ function sourceKey(reference: PermissionResourceReference): string {
     return `${reference.resourceType}:${uuidKey(reference.resourceId)}`;
 }
 
-/** Read actual Event registrations in bounded batches; local assignments/ownership never create this audience. */
-async function readEventParticipation(manager: EntityManager, references: readonly PermissionResourceReference[],
-    profileId: string | null): Promise<Set<string>> {
-    const participants = new Set<string>();
-    if (!profileId) return participants;
-    // The same logical Event has one lookup scope whether requested directly,
-    // through a child or in another batch position. Preserve opaque IDs exactly.
-    const eventIds = [...new Set(references.map(reference => uuidKey(reference.resourceId)))];
-    // Transport pages cannot change completeness: a raw registration exact to
-    // another selected Event remains attributable even outside this SQL page.
-    const expected = new Set(eventIds);
-
-    // Reuse the Event owner's real registration predicate. Policy Participant is D03's Event audience,
-    // independent of the broader local-assignee populations used by overview and participant outputs.
-    for (let offset = 0; offset < eventIds.length; offset += 100) {
-        const batch = eventIds.slice(offset, offset + 100);
-        const registered = getEventRegistrationSourceQuery(profileId, manager, true);
-        const uuidIds = batch.filter(isUuidIdentity);
-        const uuidCandidates = uuidIds.length ? ` OR ${sqlTextBytes(`LOWER(${registered.alias}.event_id)`)} IN (:...permissionCanonicalSourceIds)` : '';
-        const identities = await registered.select(`${registered.alias}.profile_id`, 'profileId')
-            .addSelect(`${registered.alias}.event_id`, 'eventId')
-            .andWhere(`(${registered.alias}.event_id IN (:...permissionSourceIds)${uuidCandidates})`,
-                {permissionSourceIds: batch, permissionCanonicalSourceIds: uuidIds})
-            .getRawMany<{profileId: string; eventId: string}>();
-        // SQL FK/collation equality is not application UUID identity. Validate the
-        // selected physical evidence before the existing participation query can grant it.
-        if (identities.some(row => uuidKey(row.profileId) !== uuidKey(profileId) || !expected.has(uuidKey(row.eventId)))) {
-            throw new PermissionStorageScopeError();
-        }
-        const query = getEventParticipationQuery(profileId, manager);
-        const rows = await query.select(`${query.alias}.id`, 'id')
-            .andWhere(rootIdentityWhere(batch)).getRawMany<{id: string}>();
-        for (const row of rows) participants.add(sourceKey({resourceType: 'event', resourceId: row.id}));
-    }
-    return participants;
-}
-
-/**
- * Combine existing minimal policy/root reads with actual Event registration on one caller-owned snapshot.
- * This DBAL returns absence as facts, never as a permission decision, and performs no locking or writes.
- */
-async function readSourcePackages<Input extends PermissionSourceInput>(manager: EntityManager,
-    references: readonly PermissionResourceReference[], profileId: string | null, readInputs: PermissionSourceInputReader<Input>,
-    groupIds: (input: Input) => readonly string[]): Promise<readonly PermissionSourcePackage<Input>[]> {
-    // Establish the caller's snapshot contract before any identity or policy read.
-    if (!manager.queryRunner?.isTransactionActive) throw new Error('Permission source reads require a snapshot transaction');
-    if (!references.length) return [];
-    // P3 consumes a logical recipient identity. Distinct physical Profiles for
-    // that UUID are incomplete evidence even when one policy or owner would
-    // otherwise grant. This checks IDs only, not account/Guest eligibility, and
-    // deliberately introduces no missing-Profile requirement or namespace lock.
-    if (profileId && (await getProfileIdentityQuery(manager, profileId).limit(2).getRawMany()).length > 1) {
-        throw new ProfileReferenceScopeError('ambiguous-profile');
-    }
-    const inputs = await readInputs(manager, references, profileId);
-    // A nonnull relationship must name a requestable Event. Empty retained text
-    // keys are invalid evidence, not an absent association or infrastructure outage.
-    if (inputs.some(input => input.eventId === '')) throw new RootIdentityScopeError();
-    const eventReferences = [...new Map(inputs.filter(input => input.eventId !== null).map(input => {
-        const resource = {resourceType: 'event' as const, resourceId: input.eventId!};
-        return [sourceKey(resource), resource] as const;
-    })).values()];
-
-    // A requested Event is already complete evidence on this snapshot. Reuse it
-    // for its children rather than fetching the same root/policies a second time.
-    const eventById = new Map(inputs.filter(input => input.resource.resourceType === 'event')
-        .map(input => [sourceKey(input.resource), input]));
-    const missingEvents = eventReferences.filter(reference => !eventById.has(sourceKey(reference)));
-    const eventInputs = await readInputs(manager, missingEvents, profileId);
-    for (const input of eventInputs) eventById.set(sourceKey(input.resource), input);
-    // Local and inherited sources belong to one complete evaluation. A binary
-    // text Group key may have a case companion in the other source phase; do
-    // not let separate reads hide that ambiguous selected physical namespace.
-    assertPermissionGroupIdentityScope([...inputs, ...eventInputs].flatMap(input => [...groupIds(input)]));
-    const participantReferences = [...new Map([...eventReferences,
-        ...inputs.filter(input => input.resource.resourceType === 'event').map(input => input.resource)]
-        .map(reference => [sourceKey(reference), reference])).values()];
-    const participantKeys = await readEventParticipation(manager, participantReferences, profileId);
-
-    // Preserve absent Event facts so the feature can fail a dangling relationship rather than silently drop inheritance.
-    return inputs.map(input => ({input, participant: input.resource.resourceType === 'event'
-        ? participantKeys.has(sourceKey(input.resource))
-        : input.eventId !== null && participantKeys.has(sourceKey({resourceType: 'event', resourceId: input.eventId})),
-        eventSource: input.eventId ? {
-            input: eventById.get(sourceKey({resourceType: 'event', resourceId: input.eventId}))!,
-            participant: participantKeys.has(sourceKey({resourceType: 'event', resourceId: input.eventId})),
-        } : null,
-    }));
-}
-
-/** Read fresh canonical inspection inputs through the same complete local/Event/identity assembly owner. */
-export function readPermissionSources(manager: EntityManager, references: readonly PermissionResourceReference[],
-    profileId: string | null): Promise<readonly PermissionSourceStorage[]> {
-    return readSourcePackages(manager, references, profileId, readPermissionInputsOnManager,
-        input => input.groups.map(group => group.id));
-}
-
 /** Read only compiled policy words plus required live facts, on one caller-owned committed snapshot.
  * Canonical JSON and privileged editor/roster projections are not selected by this ordinary source path. */
 export async function readCompiledPermissionSources(manager: EntityManager, references: readonly PermissionResourceReference[],
-    profileId: string | null): Promise<readonly PermissionCompiledSourceStorage[]> {
+    profileId: string | null, maxCompiledBytes: number): Promise<readonly PermissionCompiledSourceStorage[]> {
     if (!manager.queryRunner?.isTransactionActive) throw new Error('Permission source reads require a snapshot transaction');
     if (!references.length) return [];
     const selected = [...new Map(references.map(normalizePermissionResource).map(reference => [sourceKey(reference), reference])).values()];
-    const read = await readCompiledPermissionInputsOnManager(manager, selected, profileId);
-    if (read.inputs.some(input => input.eventId === '')) throw new RootIdentityScopeError();
+    const read = await readCompiledPermissionInputsOnManager(manager, selected, profileId, maxCompiledBytes);
     const inputs = new Map(read.inputs.map(input => [sourceKey(input.resource), input]));
     // All actual local/associated sources and raw identity evidence came from the same
     // held snapshot. Transport chunks cannot split the selected Event or Group namespaces.

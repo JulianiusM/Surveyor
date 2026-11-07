@@ -15,26 +15,28 @@
  */
 
 // TypeORM-based implementation of the packing list module
+import type {PackingAssignmentAction, PackingSnapshotReader} from '../../../../types/PackingTypes';
 import {type EntityManager} from 'typeorm';
 import {assertListAssignmentRoot, deleteListMemberships, getLockedListAssignment} from './ListService';
 import type {BasicEntityPropertyPatch} from '../../../../types/EntityPropertyTypes';
-import {generateUniqueId, groupByUuid, sameUuid, UUID_IDENTITY_PATTERN, uuidKey} from '../../lib/util';
-import {sqlIdentityEqual} from '../utils/textComparison';
+import {generateUniqueId, groupByUuid, sameUuid, uuidKey} from '../../lib/util';
+import {sqlUuidEqual} from '../utils/textComparison';
 import {AppDataSource} from '../dataSource';
 import {PackingAssignment} from '../entities/packing/PackingAssignment';
 import {PackingItem} from '../entities/packing/PackingItem';
 import {PackingList} from '../entities/packing/PackingList';
 
 import * as entityAdminService from './EntityAdminService';
-import {assertRootIdentityVacant, preparedRootReference, resolveRootIdentityIds, RootIdentityScopeError} from './EntityLifecycleService';
-import {assertLoadedProfileReference, profileReference, profileReferencePredicate} from './UserService';
+import { preparedRootReference, RootIdentityScopeError } from './EntityLifecycleService';
+import { profileReference } from './UserService';
+import type {PackingAssignedCount} from '../../../../types/PackingTypes';
 
 // Packing Lists
-/** Create one explicit new identity; logical companions and native PK collisions cannot become updates. */
+/** Create an explicit Packing identity with native primary-key enforcement. */
 export async function createPackingList(listId: string, ownerId: string, title: string, desc: string, eventId?: string, headerImg?: string | null,) {
     const repo = AppDataSource.getRepository(PackingList);
     const id = uuidKey(listId);
-    await assertRootIdentityVacant(repo.manager, 'packing', id);
+
     const list = repo.create({
         id,
         owner: {id: ownerId},
@@ -64,9 +66,9 @@ export async function createPackingListTx(
         const listRepo = manager.getRepository(PackingList);
         const itemRepo = manager.getRepository(PackingItem);
 
-        // Refuse retained logical companions before inserting the root. An absent
-        // parent stays omitted rather than introducing a relation object.
-        await assertRootIdentityVacant(manager, 'packing', listId);
+        // Insert the root before its items. An absent parent stays omitted
+        // rather than introducing a relation object.
+
         const list = listRepo.create({
             id: listId,
             owner: {id: ownerId},
@@ -148,9 +150,8 @@ export function getPackingParticipationQuery(profileId: string, manager: EntityM
     return query
         .whereExists(manager.getRepository(PackingAssignment)
             .createQueryBuilder('ass')
-            .where(sqlIdentityEqual('ass.entity_id', 'list.id', ':localParticipationUuidPattern'))
-            .andWhere(profileReferencePredicate(manager, 'ass.profile_id', ':profileId', ':localParticipationUuidPattern'), {profileId})
-            .setParameter('localParticipationUuidPattern', UUID_IDENTITY_PATTERN)
+            .where(sqlUuidEqual('ass.entity_id', 'list.id'))
+            .andWhere(sqlUuidEqual('ass.profile_id', ':profileId'), {profileId})
         );
 }
 
@@ -217,7 +218,6 @@ export async function updatePackingItem(itemId: string, fields: Partial<PackingI
     return result.affected === 1;
 }
 
-
 /** Delete the selected item directly; existing foreign-key cascades handle its
  * assignments. Authorization and root relationship checks belong to the controller. */
 export async function deletePackingItem(itemId: string, manager: EntityManager = AppDataSource.manager) {
@@ -235,7 +235,7 @@ export async function reorderPackingItems(listId: string, orders: any[], manager
 }
 
 /** Read an admitted physical list's items and scoped assignment IDs for the existing detail/duplicate projections. */
-export async function getPackingItems(listId: string): Promise<(PackingItem & { assignedCount: number })[]> {
+export async function getPackingItems(listId: string): Promise<(PackingItem & PackingAssignedCount)[]> {
     const repo = AppDataSource.getRepository(PackingItem);
 
     // The Root was already loaded by the caller. Keep physical FK candidates
@@ -246,7 +246,6 @@ export async function getPackingItems(listId: string): Promise<(PackingItem & { 
         query.andWhere({entity: preparedRootReference(listId)})).getMany();
 
     return entities.map((item) => {
-        assertLoadedProfileReference(item.profileId, item.profile);
         const assignedCount = item.assignments?.length ?? 0;
 
         return {
@@ -289,7 +288,7 @@ export async function getLastPackingItemNumber(listId: string, manager: EntityMa
  */
 export async function withPackingAssignmentLock<T>(
     itemId: string, profileId: string,
-    action: (manager: EntityManager, item: PackingItem | null, existing: PackingAssignment | null, count: number) => Promise<T>,
+    action: PackingAssignmentAction<T>,
 ): Promise<T> {
     async function readLocked(manager: EntityManager): Promise<T> {
         // Packing items are never reparented. The initial discovery chooses only
@@ -310,7 +309,6 @@ export async function withPackingAssignmentLock<T>(
     return AppDataSource.transaction('READ COMMITTED', readLocked);
 }
 
-
 /** Remove all stored memberships for this item/profile and return the affected
  * count. Direct removal stays direct; locked v1 callers reuse their own manager. */
 export async function unassignPackingItem(itemId: string, profileId: string, manager: EntityManager = AppDataSource.manager,
@@ -325,7 +323,7 @@ export async function getPackingAssignments(listId: string, profileId: string) {
     // Restrict both ownership dimensions before projecting the matching IDs.
     const rows = await AppDataSource.getRepository(PackingAssignment).findBy({
         entity: preparedRootReference(listId), item: {entity: preparedRootReference(listId)},
-        profile: profileReference(AppDataSource.manager, profileId),
+        profile: profileReference(profileId),
     });
     return rows.map(r => r.itemId);
 }
@@ -341,7 +339,6 @@ export async function getPackingItemAssignees(listId: string) {
             profile: true
         }
     });
-    rows.forEach(row => assertLoadedProfileReference(row.profileId, row.profile));
     // Merge UUID aliases before projection, preserving every assignment and its stored references.
     const groups = groupByUuid(rows, row => row.itemId);
     return Object.fromEntries([...groups].map(([id, assignments]) => [id, assignments.map(assignment => ({
@@ -372,8 +369,6 @@ export async function togglePackingItemRequiredByAll(itemId: string, flag: boole
     await AppDataSource.getRepository(PackingItem).update(itemId, {requiredByAll: flag});
 }
 
-
-
 /** Persist only the normalized fields supplied by the controller in its existing transaction. */
 export async function updatePackingListProperties(id: string, patch: BasicEntityPropertyPatch, manager: EntityManager): Promise<void> {
     await manager.getRepository(PackingList).update(id, patch);
@@ -381,17 +376,11 @@ export async function updatePackingListProperties(id: string, patch: BasicEntity
 
 /** Read the root and parent through the caller's snapshot/transaction, without choosing an access policy. */
 export async function getPackingSnapshotRoot(manager: EntityManager, id: string): Promise<PackingList | null> {
-    const [physical] = await resolveRootIdentityIds(manager, 'packing', [id]);
-    // Qualify the existing physical relationship without making every Root
-    // lookup depend on parent eligibility. Parent-consuming projections obtain
-    // their scoped completeness proof through the generic lifecycle ID owner.
-    return physical ? manager.getRepository(PackingList).createQueryBuilder('list')
-        .leftJoinAndSelect('list.event', 'parent', sqlIdentityEqual('parent.id', 'list.event_id', ':packingParentUuidPattern'))
-        .where({id: physical}).setParameter('packingParentUuidPattern', UUID_IDENTITY_PATTERN).getOne() : null;
+    return manager.getRepository(PackingList).findOne({where: {id: preparedRootReference(id)}, relations: {event: true}});
 }
 
 /** Keep root, membership, ACL evaluation, items and assignment counts in one repeatable read snapshot. */
-export async function withPackingReadSnapshot<T>(id: string, read: (manager: EntityManager, list: PackingList | null) => Promise<T>): Promise<T> {
+export async function withPackingReadSnapshot<T>(id: string, read: PackingSnapshotReader<T>): Promise<T> {
     async function readSnapshot(manager: EntityManager): Promise<T> {
         return read(manager, await getPackingSnapshotRoot(manager, id));
     }
@@ -418,6 +407,5 @@ export async function getPackingSnapshotRows(manager: EntityManager, listId: str
     const assignments = await manager.getRepository(PackingAssignment).find({
         where: {entity: preparedRootReference(listId), item: {entity: preparedRootReference(listId)}}, relations: {profile: true}, order: {id: 'ASC'},
     });
-    assignments.forEach(row => assertLoadedProfileReference(row.profileId, row.profile));
     return {items, assignments};
 }

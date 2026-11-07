@@ -24,21 +24,41 @@ export type Settings = {
     dbPassword: string;
     dbPort: number;
     dbUser: string;
+    /** Cadence of the existing invoice, archival and permission-orphan maintenance jobs. */
+    maintenanceJobIntervalMs: number;
+    /** Maximum Root or Profile identities per shared DBAL lookup statement. */
+    identityLookupBatchSize: number;
     /** Maximum concurrent permission read snapshots; this does not resize the shared database pool. */
     permissionReadConcurrency: number;
-    /** Maximum waiting permission reads; zero rejects immediately when all read slots are occupied. */
+    /** Maximum ordinary misses for one captured recipient/context in a closed read batch. */
+    permissionReadBatchSize: number;
+    /** Logical waiting ordinary misses, including formation/acquisition; zero keeps immediate point reads. */
     permissionReadQueueLimit: number;
     /** Maximum queue and connection-acquisition wait in milliseconds, before the snapshot begins. */
     permissionReadWaitMs: number;
     /** Fixed ordinary prepared-policy residence from successful getter return, in milliseconds. */
     permissionPolicyCacheTtlMs: number;
-    /** Reclaim idle expired entries; hits enforce expiry independently of this process timer. */
+    /** Shared-job cadence for idle expired entries; hits enforce expiry independently. */
     permissionPolicyCacheCleanupIntervalMs: number;
     permissionPolicyCacheMaxEntries: number;
     /** Estimated retention includes hidden vectors/keys, rather than an exact JavaScript heap claim. */
     permissionPolicyCacheMaxBytes: number;
-    /** Tracked pending cache keys; saturation delegates to normal service admission uncached. */
+    /** Tracked pending cache keys; new distinct overflow is unavailable while existing keys coalesce. */
     permissionPolicyCacheMaxPendingLoads: number;
+    /** Estimated retained metadata per key, excluding its UTF-8 text and prepared value. */
+    permissionPolicyCacheEntryOverheadBytes: number;
+    /** Estimated prepared-mask metadata, excluding scalar text and numeric vector elements. */
+    permissionPolicyCachePreparedOverheadBytes: number;
+    /** Maximum reference/member/pair inputs per permission storage statement. */
+    permissionStorageBatchSize: number;
+    /** Maximum requested resources or source IDs per permission source statement. */
+    permissionSourceBatchSize: number;
+    /** Maximum retained generated point-read SQL templates per datasource, excluding request data. */
+    permissionSourceTemplateCacheMaxEntries: number;
+    /** Default page size for a complete permission-orphan maintenance pass. */
+    permissionCleanupBatchSize: number;
+    /** Largest explicit orphan-maintenance page size admitted by its storage reader. */
+    permissionCleanupMaxBatchSize: number;
     rootUrl: string;
     sessionSecret: string;
     smtpEmail: string;
@@ -97,3 +117,7 @@ export type Settings = {
     authGuestLookupClientLimit: number;
     authGuestLookupWindowMinutes: number;
 };
+
+export type SettingCoercion = (v: string) => any;
+
+export type SettingEnvironmentEntry = [string, keyof Settings];

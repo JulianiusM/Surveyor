@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
+import type {components} from '../../src/types/api/v1';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DOMWrapper} from '@vue/test-utils';
-import type {components} from '../../src/types/api/v1';
 import FinanceSettlement from '../../src/frontend/features/finance/FinanceSettlement.vue';
 import FinanceShares from '../../src/frontend/features/finance/FinanceShares.vue';
 import {ApiFailure} from '../../src/frontend/app/transport';
@@ -12,7 +13,7 @@ const poolId = '22222222-2222-4222-8222-222222222222';
 const saved: components['schemas']['FinanceShare'] = {id: '2', poolId, poolName: '<Saved pool>', payerName: '<Alice>',
     notes: [], needsRecalculation: true, amount: '30.00', status: 'due', statusLabel: 'Payment due', isPaid: false,
     caption: 'Amount to collect', settledShareNotice: null, coveredNames: [], coverageKnown: true};
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -73,7 +74,7 @@ describe('P9 signed saved-share settlement', () => {
     });
 
     it('locks pending confirmation and retains a completed save through a failed following read', async () => {
-        let deliver: ((response: Response) => void) | undefined;
+        let deliver: (TestValueConsumer<Response>) | undefined;
         const refresh = vi.fn(async () => {throw new Error('Saved read unavailable');});
         const mounted = await mountSettlement(saved, () => new Promise(resolve => {deliver = resolve;}), refresh);
         await mounted.dialog.get('[data-finance-confirm-settlement]').trigger('click'); await flushPromises();

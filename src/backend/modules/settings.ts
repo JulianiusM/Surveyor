@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type {SettingCoercion, SettingEnvironmentEntry} from '../../types/SettingsTypes';
 import type {Settings} from '../../types/SettingsTypes';
 
 
@@ -41,9 +42,13 @@ const defaults: Settings = {
     dbPassword: "password",
     dbName: "database",
 
+    maintenanceJobIntervalMs: 3600000,
+    identityLookupBatchSize: 100,
+
     // Bound dormant permission reads independently of the shared pool's other consumers.
     // These limits control admission, never permission semantics or transaction cancellation.
     permissionReadConcurrency: 8,
+    permissionReadBatchSize: 128,
     permissionReadQueueLimit: 4096,
     permissionReadWaitMs: 2000,
     // Ordinary complete prepared policies reuse one return-stamped lease, without writer invalidation.
@@ -52,6 +57,14 @@ const defaults: Settings = {
     permissionPolicyCacheMaxEntries: 4096,
     permissionPolicyCacheMaxBytes: 16777216,
     permissionPolicyCacheMaxPendingLoads: 4096,
+    permissionPolicyCacheEntryOverheadBytes: 128,
+    permissionPolicyCachePreparedOverheadBytes: 256,
+    // Transport and maintenance sizing affect work per statement, never policy meaning.
+    permissionStorageBatchSize: 100,
+    permissionSourceBatchSize: 100,
+    permissionSourceTemplateCacheMaxEntries: 20,
+    permissionCleanupBatchSize: 200,
+    permissionCleanupMaxBatchSize: 1000,
 
     smtpPool: true,
     smtpHost: "smtp.example.com",
@@ -126,7 +139,10 @@ const keyMap: Record<string, keyof Settings> = {
     DB_NAME: "dbName",
     DB_USER: "dbUser",
     DB_PASSWORD: "dbPassword",
+    MAINTENANCE_JOB_INTERVAL_MS: 'maintenanceJobIntervalMs',
+    IDENTITY_LOOKUP_BATCH_SIZE: 'identityLookupBatchSize',
     PERMISSION_READ_CONCURRENCY: 'permissionReadConcurrency',
+    PERMISSION_READ_BATCH_SIZE: 'permissionReadBatchSize',
     PERMISSION_READ_QUEUE_LIMIT: 'permissionReadQueueLimit',
     PERMISSION_READ_WAIT_MS: 'permissionReadWaitMs',
     PERMISSION_POLICY_CACHE_TTL_MS: 'permissionPolicyCacheTtlMs',
@@ -134,6 +150,13 @@ const keyMap: Record<string, keyof Settings> = {
     PERMISSION_POLICY_CACHE_MAX_ENTRIES: 'permissionPolicyCacheMaxEntries',
     PERMISSION_POLICY_CACHE_MAX_BYTES: 'permissionPolicyCacheMaxBytes',
     PERMISSION_POLICY_CACHE_MAX_PENDING_LOADS: 'permissionPolicyCacheMaxPendingLoads',
+    PERMISSION_POLICY_CACHE_ENTRY_OVERHEAD_BYTES: 'permissionPolicyCacheEntryOverheadBytes',
+    PERMISSION_POLICY_CACHE_PREPARED_OVERHEAD_BYTES: 'permissionPolicyCachePreparedOverheadBytes',
+    PERMISSION_STORAGE_BATCH_SIZE: 'permissionStorageBatchSize',
+    PERMISSION_SOURCE_BATCH_SIZE: 'permissionSourceBatchSize',
+    PERMISSION_SOURCE_TEMPLATE_CACHE_MAX_ENTRIES: 'permissionSourceTemplateCacheMaxEntries',
+    PERMISSION_CLEANUP_BATCH_SIZE: 'permissionCleanupBatchSize',
+    PERMISSION_CLEANUP_MAX_BATCH_SIZE: 'permissionCleanupMaxBatchSize',
     SMTP_POOL: "smtpPool",
     SMTP_HOST: "smtpHost",
     SMTP_PORT: "smtpPort",
@@ -182,11 +205,14 @@ const keyMap: Record<string, keyof Settings> = {
 };
 
 // per-field coercion
-const coerce: Partial<Record<keyof Settings, (v: string) => any>> = {
+const coerce: Partial<Record<keyof Settings, SettingCoercion>> = {
     dbPort: Number,
     smtpPort: Number,
     appPort: Number,
+    maintenanceJobIntervalMs: Number,
+    identityLookupBatchSize: Number,
     permissionReadConcurrency: Number,
+    permissionReadBatchSize: Number,
     permissionReadQueueLimit: Number,
     permissionReadWaitMs: Number,
     permissionPolicyCacheTtlMs: Number,
@@ -194,6 +220,13 @@ const coerce: Partial<Record<keyof Settings, (v: string) => any>> = {
     permissionPolicyCacheMaxEntries: Number,
     permissionPolicyCacheMaxBytes: Number,
     permissionPolicyCacheMaxPendingLoads: Number,
+    permissionPolicyCacheEntryOverheadBytes: Number,
+    permissionPolicyCachePreparedOverheadBytes: Number,
+    permissionStorageBatchSize: Number,
+    permissionSourceBatchSize: Number,
+    permissionSourceTemplateCacheMaxEntries: Number,
+    permissionCleanupBatchSize: Number,
+    permissionCleanupMaxBatchSize: Number,
     smtpPool: (v) => /^(1|true|yes|on)$/i.test(v),
     smtpSecure: (v) => /^(1|true|yes|on)$/i.test(v),
     localLoginEnabled: (v) => /^(1|true|yes|on)$/i.test(v),
@@ -232,6 +265,13 @@ function validateProductionBounds(target: Settings): void {
     // The existing settings map owns names and coercion; select these numeric
     // policies without another loader or a duplicate source of default values.
     for (const [environmentKey, settingsKey] of Object.entries(keyMap)) {
+        if (environmentKey === 'MAINTENANCE_JOB_INTERVAL_MS') {
+            const value = target[settingsKey];
+            if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > 2_147_483_647) {
+                throw new Error(`${environmentKey} must be a positive supported timer interval`);
+            }
+            continue;
+        }
         if (environmentKey.startsWith('PERMISSION_POLICY_CACHE_')) {
             const value = target[settingsKey];
             if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1
@@ -249,6 +289,13 @@ function validateProductionBounds(target: Settings): void {
             }
             continue;
         }
+        if (environmentKey.startsWith('PERMISSION_') || environmentKey === 'IDENTITY_LOOKUP_BATCH_SIZE') {
+            const value = target[settingsKey];
+            if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+                throw new Error(`${environmentKey} must be a positive safe operational bound`);
+            }
+            continue;
+        }
         if (!environmentKey.startsWith('AUTH_') && environmentKey !== 'ACTIVITY_MAX_DURATION_DAYS') continue;
         const value = target[settingsKey];
         if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
@@ -260,6 +307,9 @@ function validateProductionBounds(target: Settings): void {
             throw new Error(`${environmentKey} exceeds the supported timer window`);
         }
     }
+    if (target.permissionCleanupBatchSize > target.permissionCleanupMaxBatchSize) {
+        throw new Error('PERMISSION_CLEANUP_BATCH_SIZE must not exceed PERMISSION_CLEANUP_MAX_BATCH_SIZE');
+    }
 }
 
 // Apply environment variable overrides AFTER reading CSV.
@@ -269,7 +319,7 @@ function validateProductionBounds(target: Settings): void {
  * E2E values take precedence in that mode; the dedicated-database notice remains
  * advisory and never changes the selected database or supplied credentials. */
 function applyEnvOverrides(target: Settings): void {
-    const entries = Object.entries(keyMap) as [string, keyof Settings][];
+    const entries = Object.entries(keyMap) as SettingEnvironmentEntry[];
 
     for (const [csvKey, settingsKey] of entries) {
         // Prefer E2E_ prefixed variables when running in E2E mode

@@ -46,3 +46,38 @@ export interface ActivityManualRecommendation {
     sourceItemId: string;
     swapProfileId: string;
 }
+
+export type ActivityRecommendationWorkspace = components['schemas']['ActivityRecommendations'];
+
+export type ActivityRecommendationPreview = components['schemas']['ActivityRecommendationPreview'];
+
+export type ActivityRecommendationJob = components['schemas']['ActivityRecommendationJob'];
+
+export type ActivityRecommendationDraftInput = components['schemas']['ActivityRecommendationReview']['recommendations'][number];
+
+export type ActivityRecommendationEditorProps = {slotId: string; workspace: components['schemas']['ActivityRecommendations'];
+view: components['schemas']['ActivityView']; rows: ActivityRecommendationDraftRow[]; disabled: boolean;
+preview(rows: ActivityRecommendationRow[]): Promise<components['schemas']['ActivityWarning'][]>};
+
+export type ActivityRecommendationEditorEmits = {close: []; stage: [rows: ActivityRecommendationRow[]]};
+
+export type ActivityRecommendationsProps = {planId: string; view: components['schemas']['ActivityView'];
+assignmentMode?: components['schemas']['ActivityView']['assignmentMode']; disabled?: boolean};
+
+export type ActivityRecommendationsEmits = {changed: []; denied: []};
+
+export type ActivityRecommendationsJobIntervalQueryState = {state: {data?: ActivityRecommendationJob; error: Error | null}};
+
+export type ActivityRecommendationScheduleProps = {view: components['schemas']['ActivityView']; workspace: components['schemas']['ActivityRecommendations'];
+rows: ActivityRecommendationDraftRow[]; warnings: components['schemas']['ActivityRecommendationPreview']['warnings']; disabled: boolean};
+
+export type ActivityRecommendationScheduleEmits = {status: [row: ActivityRecommendationDraftRow, status: 'PENDING' | 'APPROVED' | 'REJECTED'];
+remove: [row: ActivityRecommendationDraftRow]; add: [slotId: string]; unassign: [slotId: string, profileId: string]};
+
+/** Local row keys and review statuses stay with the recommendation draft owner. */
+
+export type ActivityRecommendationKeyFactory = () => string;
+
+export type ActivityRecommendationStatus = Extract<ActivityRecommendationReviewAction, {kind: 'status'}>['status'];
+
+export type ActivityRecommendationPendingAction = 'reload' | 'generate' | 'save';

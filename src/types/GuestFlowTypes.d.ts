@@ -1,12 +1,16 @@
-import type {Request, Response} from 'express';
-import type {EntityManager} from 'typeorm';
-import type {components} from './api/v1';
+import type {EntityType} from './UtilTypes';
 import type {ApiOperationId, PreparedApiJsonResponse} from './ApiTransportTypes';
+import type {Request, Response} from 'express';
+import type {components, operations} from './api/v1';
+import type {EntityBase, EntityViewAdmission} from './UserTypes';
+import type {EntityManager} from 'typeorm';
+import type {SessionLike} from './PermissionTypes';
 import type {EventLinkOption} from './EventTypes';
 import type {FrontendBootstrap} from './FrontendTypes';
-import type {SessionLike} from './PermissionTypes';
-import type {EntityBase, EntityViewAdmission} from './UserTypes';
-import type {EntityType} from './UtilTypes';
+
+export type GuestFlowParsedInput<Type extends EntityType> = {
+    data: GuestFlowSchemas[Type]['input'];
+};
 
 /** The declared operation fixes the wire contract before a shared handler runs. */
 export interface GuestFlowResponse<Result> {
@@ -98,7 +102,7 @@ export interface GuestFlowConfig<Type extends EntityType, Root extends EntityBas
         location: boolean;
     };
     duplicate(id: string, actor: SessionLike, eventId?: unknown): Promise<GuestFlowSchemas[Type]['duplicate']>;
-    detail(id: string, actor: SessionLike, view?: 'detail' | 'admin', query?: Readonly<Record<string, unknown>>): Promise<{data: GuestFlowSchemas[Type]['detail']; etag?: string}>;
+    detail(id: string, actor: SessionLike, view?: EntityDetailView, query?: Readonly<Record<string, unknown>>): Promise<{data: GuestFlowSchemas[Type]['detail']; etag?: string}>;
     header(id: string, actor: SessionLike): Promise<string>;
     remove(id: string, actor: SessionLike, prepare: (result: components['schemas']['MutationResult']) => void): Promise<components['schemas']['MutationResult']>;
     deletion: {profile: boolean; receipt: 'before-command' | 'controller' | 'after-success'};
@@ -130,6 +134,10 @@ export interface GuestFlowConfig<Type extends EntityType, Root extends EntityBas
 export interface GuestFlow<Type extends EntityType, Root extends EntityBase> {
     config: GuestFlowConfig<Type, Root>;
     readCreateEntry(actor: SessionLike, returnTo?: unknown, eventId?: unknown): Promise<GuestFlowCreateEntry<GuestFlowSchemas[Type]['context']>>;
-    readResourceEntry(id: string, view: 'detail' | 'guest' | 'admin', actor: SessionLike, regToken?: string): Promise<GuestFlowResourceEntry>;
+    readResourceEntry(id: string, view: EntityRouteView, actor: SessionLike, regToken?: string): Promise<GuestFlowResourceEntry>;
     readGuestEntry(id: string): Promise<components['schemas']['GuestEntry']>;
 }
+
+export type EntityRouteView = operations['getEventResourceEntry']['parameters']['query']['view'];
+
+export type EntityDetailView = Exclude<EntityRouteView, 'guest'>;

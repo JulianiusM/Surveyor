@@ -5,25 +5,28 @@
  * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
  */
 
+import type {ArchiveTargetAction, ArchiveTransactionEntry} from '../../../../types/ArchiveTypes';
 import {EntityManager, EntityTarget, Equal, In, IsNull, LessThanOrEqual, MoreThan, Raw, Repository, type FindOptionsWhere, type ObjectLiteral, type SelectQueryBuilder} from 'typeorm';
 import type {ArchiveMetadataPatch, ArchiveReference, ArchiveSnapshotEntry, ArchiveTarget, LockedArchiveContext, LockedEventChildOperation, LockedRootOperation} from '../../../../types/ArchiveTypes';
 import type {EntityType} from '../../../../types/UtilTypes';
 import {archiveKey} from '../../archive/policy';
-import {isUuidIdentity, sameUuid, uuidKey, UUID_IDENTITY_PATTERN} from '../../lib/util';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../lib/util';
 import {AppDataSource} from '../dataSource';
+import settings from '../../settings';
 import {BaseEntity} from '../entities/abstract/BaseEntity';
 import {ActivityPlan} from '../entities/activity/ActivityPlan';
 import {DriversList} from '../entities/drivers/DriversList';
 import {Event} from '../entities/event/Event';
 import {PackingList} from '../entities/packing/PackingList';
 import {Survey} from '../entities/surveys/Survey';
-import {sqlIdentityEqual, sqlTextEqual, sqlUuidIdentityEqual} from '../utils/textComparison';
+import {sqlUuidEqual} from '../utils/textComparison';
+import type {RootLifecycleDescriptor, RootIdentityRow, RootEventReference, LockedRootReference, RootEndDateRow} from '../../../../types/ArchiveTypes';
 
 // This is the archive service's closed list of overview roots. The descriptor
 // records schema differences once: only linked roots have event_id, and only dated
 // roots have end_date/auto_archive_paused. Callers pass a type instead of choosing
 // tables or reproducing those differences. Domain deletion adapters use this same root owner.
-const roots: Record<EntityType, {entity: EntityTarget<BaseEntity>; linked: boolean; dated: boolean}> = {
+const roots: Record<EntityType, RootLifecycleDescriptor> = {
     event: {entity: Event, linked: false, dated: true},
     activity: {entity: ActivityPlan, linked: true, dated: true},
     packing: {entity: PackingList, linked: true, dated: false},
@@ -46,33 +49,25 @@ export function getRootRepository(manager: EntityManager, type: EntityType): Rep
 
 /** Read logical root existence without acquiring a lock or returning writable root facts. */
 export function rootIdentityExists(manager: EntityManager, ref: ArchiveReference): Promise<boolean> {
-    if (!ref || !Object.hasOwn(roots, ref.type) || typeof ref.id !== 'string' || !ref.id.length) {
-        throw new TypeError('A complete root identity is required');
+    if (!ref || !Object.hasOwn(roots, ref.type) || !isUuidIdentity(ref.id)) {
+        throw new TypeError('A complete Root UUID is required');
     }
-    // Retained text primary keys can spell a UUID differently from its canonical
-    // key. Opaque IDs keep exact text identity, including case and accents.
+    // Read the same UUID value on native and retained text storage without rewriting its physical key.
     return getRootRepository(manager, ref.type).existsBy(rootIdentityWhere([ref.id]));
-}
-
-/** Refuse logical identity collisions before an actual creator performs its create-only INSERT. */
-export async function assertRootIdentityVacant(manager: EntityManager, type: EntityType, id: string): Promise<void> {
-    // The generator supplies a candidate, not a uniqueness proof. Historical
-    // text keys can already contain another physical spelling of that UUID.
-    if (await rootIdentityExists(manager, {type, id})) throw new RootIdentityScopeError();
 }
 
 /** Lock only a caller-prepared physical root key, preserving current reads on an already pinned manager. */
 export async function lockRootIdentity(manager: EntityManager, ref: ArchiveReference): Promise<string | null> {
     if (!manager.queryRunner?.isTransactionActive) throw new Error('Root locking requires an active transaction');
-    if (!ref || !Object.hasOwn(roots, ref.type) || typeof ref.id !== 'string' || !ref.id.length) {
-        throw new TypeError('A complete physical root identity is required');
+    if (!ref || !Object.hasOwn(roots, ref.type) || !isUuidIdentity(ref.id)) {
+        throw new TypeError('A complete physical Root UUID is required');
     }
     // Never resolve through an ordinary read here: the manager may already have
     // an old RR snapshot. Explicit RC entries or pre-BEGIN discovery prepare keys.
     // Raw projection avoids relation hydration introducing an ordinary read
     // before a fresh RR caller has retained this exact key or its absence.
     const current = await getRootRepository(manager, ref.type).createQueryBuilder('root')
-        .select('root.id', 'id').where({id: Equal(ref.id)}).setLock('pessimistic_write').getRawOne<{id: string}>();
+        .select('root.id', 'id').where({id: Equal(ref.id)}).setLock('pessimistic_write').getRawOne<RootIdentityRow>();
     assertRootIdentityMatch(current?.id, ref);
     return current?.id ?? null;
 }
@@ -95,24 +90,24 @@ function assertRootIdentityMatch(id: string | undefined, ref: ArchiveReference):
 
 /** Bind a nonempty exact application-root scope for source queries without physical-collation aliases. */
 export function rootIdentityWhere(ids: readonly string[]): FindOptionsWhere<BaseEntity>[] {
-    if (!ids.length || ids.some(id => typeof id !== 'string' || !id.length)) throw new TypeError('Complete root identities are required');
+    if (!ids.length || ids.some(id => !isUuidIdentity(id))) throw new TypeError('Complete Root UUIDs are required');
     return [...new Set(ids.map(uuidKey))].map((id, index) => ({
-        id: Raw(alias => (isUuidIdentity(id) ? sqlUuidIdentityEqual : sqlTextEqual)(alias, `:rootIdentity${index}`), {[`rootIdentity${index}`]: id}),
+        id: Raw(alias => sqlUuidEqual(alias, `:rootIdentity${index}`), {[`rootIdentity${index}`]: id}),
     }));
 }
 
 /** Bind an actual prepared parent FK through native ORM predicates without accepting collation aliases. */
 export function preparedRootReference(id: string | readonly string[], namespace = 'preparedRoot') {
     const ids = typeof id === 'string' ? [id] : [...id];
-    if (ids.some(value => typeof value !== 'string' || !value.length)) throw new TypeError('A complete physical root identity is required');
+    if (ids.some(value => !isUuidIdentity(value))) throw new TypeError('Complete physical Root UUIDs are required');
     if (!/^[A-Za-z_]\w*(?![\s\S])/.test(namespace)) throw new TypeError('A valid private query namespace is required');
     // Callers already hold or loaded this physical Root key. The ordinary FK
     // candidate preserves native/binary index access; the shared logical guard
     // excludes accent and padding aliases on historical CI relationships.
     if (!ids.length) return Raw(() => '0');
     if (typeof id === 'string') {
-        return Raw(alias => `${alias} = :${namespace}Id AND ${sqlIdentityEqual(alias, `:${namespace}Id`, `:${namespace}UuidPattern`)}`,
-            {[`${namespace}Id`]: id, [`${namespace}UuidPattern`]: UUID_IDENTITY_PATTERN});
+        return Raw(alias => `${alias} = :${namespace}Id AND ${sqlUuidEqual(alias, `:${namespace}Id`)}`,
+            {[`${namespace}Id`]: id});
     }
     // Batched sibling/child scopes keep their original indexed IN candidate;
     // each prepared physical key still needs its own logical alias guard.
@@ -121,8 +116,8 @@ export function preparedRootReference(id: string | readonly string[], namespace 
     const keys = [...new Set(ids)];
     const parameters = Object.fromEntries(keys.map((key, index) => [`${namespace}${index}`, key]));
     return Raw(alias => `${alias} IN (:...${namespace}Ids) AND (`
-        + keys.map((_key, index) => sqlIdentityEqual(alias, `:${namespace}${index}`, `:${namespace}UuidPattern`)).join(' OR ') + ')',
-    {...parameters, [`${namespace}Ids`]: keys, [`${namespace}UuidPattern`]: UUID_IDENTITY_PATTERN});
+        + keys.map((_key, index) => sqlUuidEqual(alias, `:${namespace}${index}`)).join(' OR ') + ')',
+    {...parameters, [`${namespace}Ids`]: keys});
 }
 
 /** Resolve the actual source-owned Event relationship for shared lifecycle reads and writes. */
@@ -161,19 +156,13 @@ export function addOverviewArchiveProjection<T extends ObjectLiteral>(query: Sel
     const descriptor = getRootDescriptor(type);
     const alias = query.alias;
     if (descriptor.linked) {
-        // Keep every logical parent spelling visible before the overview's
-        // companion check; a physical FK match cannot select a text survivor.
-        query.leftJoin(Event, 'overviewArchiveParent', sqlIdentityEqual('overviewArchiveParent.id', `${alias}.event_id`, ':overviewArchiveUuidPattern'))
-            // Retain historical opaque relationship bytes and the actual parent
-            // spelling for the overview's scoped ambiguity check. Stored keys
-            // and the native bare-PK comparison branch remain intact.
+        // Compare parent UUID values through the common owner when projecting inherited archival state.
+        query.leftJoin(Event, 'overviewArchiveParent', sqlUuidEqual('overviewArchiveParent.id', `${alias}.event_id`))
+            // Retain the relationship's stored UUID spelling without rewriting its physical key.
             .addSelect(`CONVERT(${alias}.event_id USING utf8mb4) COLLATE utf8mb4_bin`, 'eventId')
-            .addSelect('CONVERT(overviewArchiveParent.id USING utf8mb4)', 'archiveParentId')
-            .addSelect(`(${alias}.archived_at IS NOT NULL OR overviewArchiveParent.archived_at IS NOT NULL)`, 'effectiveArchived')
-            .setParameter('overviewArchiveUuidPattern', UUID_IDENTITY_PATTERN);
+            .addSelect(`(${alias}.archived_at IS NOT NULL OR overviewArchiveParent.archived_at IS NOT NULL)`, 'effectiveArchived');
     } else {
         query.addSelect('NULL', 'eventId')
-            .addSelect('NULL', 'archiveParentId')
             .addSelect(`(${alias}.archived_at IS NOT NULL)`, 'effectiveArchived');
     }
 }
@@ -202,17 +191,18 @@ export class RootIdentityScopeError extends Error {
 
 /** Resolve only physical root keys on a plain snapshot, refusing singular logical ambiguity. */
 export async function resolveRootIdentityIds(manager: EntityManager, type: EntityType, ids: readonly string[]): Promise<readonly string[]> {
-    if (!Object.hasOwn(roots, type) || ids.some(id => typeof id !== 'string' || !id.length)) {
-        throw new TypeError('Complete root identities are required');
+    if (!Object.hasOwn(roots, type) || ids.some(id => !isUuidIdentity(id))) {
+        throw new TypeError('Complete Root UUIDs are required');
     }
     const keys = [...new Set(ids.map(uuidKey))];
     const targets = new Map<string, string>();
     // Keep source reads bounded and on the caller's snapshot. This operation
     // deliberately acquires no locks and cannot authorize a later write.
-    for (let offset = 0; offset < keys.length; offset += 100) {
-        const batch = keys.slice(offset, offset + 100);
+    const batchSize = settings.value.identityLookupBatchSize;
+    for (let offset = 0; offset < keys.length; offset += batchSize) {
+        const batch = keys.slice(offset, offset + batchSize);
         const rows = await getRootRepository(manager, type).createQueryBuilder('root').select('root.id', 'id')
-            .where(rootIdentityWhere(batch)).getRawMany<{id: string}>();
+            .where(rootIdentityWhere(batch)).getRawMany<RootIdentityRow>();
         for (const row of rows) {
             const key = uuidKey(row.id);
             // A binary text primary key may admit two different spellings of one
@@ -222,32 +212,6 @@ export async function resolveRootIdentityIds(manager: EntityManager, type: Entit
         }
     }
     return [...targets.values()];
-}
-
-/** Validate a consumed associated Root projection without requiring a nullable or missing parent to exist. */
-export async function assertAssociatedRootIdentity(type: EntityType,
-    reference: string | null | undefined, projectedId?: string | null, manager: EntityManager = AppDataSource.manager): Promise<void> {
-    // Only actual consumers request this proof. Title-only/method reads and
-    // header cleanup must not acquire a separate parent-validity requirement.
-    if (reference === null || reference === undefined) {
-        if (projectedId !== null && projectedId !== undefined) throw new RootIdentityScopeError();
-        return;
-    }
-    if (!reference || projectedId !== null && projectedId !== undefined && !sameUuid(reference, projectedId)) {
-        throw new RootIdentityScopeError();
-    }
-
-    // Complete logical resolution refuses binary UUID companions on this same
-    // supplied snapshot. A missing parent retains the established fallback.
-    const identities = await resolveRootIdentityIds(manager, type, [reference]);
-    if (!identities.length) {
-        // A qualified relation join intentionally omits a CI-expanded alias.
-        // Distinguish that malformed physical match from an actually missing
-        // parent using only its ID; never hydrate another domain projection.
-        const candidate = await getRootRepository(manager, type).createQueryBuilder('associatedRoot')
-            .select('associatedRoot.id', 'id').where({id: Equal(reference)}).getRawOne<{id: string}>();
-        assertRootIdentityMatch(candidate?.id, {type, id: reference});
-    }
 }
 
 async function loadArchiveTargets(manager: EntityManager, type: EntityType, ids: string[]): Promise<ArchiveTarget[]> {
@@ -266,6 +230,7 @@ async function loadArchiveTargets(manager: EntityManager, type: EntityType, ids:
 }
 
 export async function lockTarget(manager: EntityManager, ref: ArchiveReference): Promise<ArchiveTarget | null> {
+    if (!ref || !Object.hasOwn(roots, ref.type) || !isUuidIdentity(ref.id)) throw new TypeError('A complete Root UUID is required');
     // Called only inside a transaction. The row lock lasts through its write/commit;
     // ordinary UPDATE and DELETE statements on this root must wait for it as well.
     const target = await archiveTargetQuery(manager, ref.type)
@@ -287,9 +252,9 @@ export async function lockTarget(manager: EntityManager, ref: ArchiveReference):
  */
 export async function withLockedArchiveTarget<T>(
     ref: ArchiveReference,
-    action: (manager: EntityManager, context: LockedArchiveContext) => Promise<T>,
+    action: ArchiveTargetAction<T>,
     additionalEventIds: string[] = [],
-    enterTransaction?: (manager: EntityManager, acquireRootLocks: () => Promise<T>) => Promise<T>,
+    enterTransaction?: ArchiveTransactionEntry<T>,
 ): Promise<T> {
     /** Discover parents, lock them deterministically, then pass the locked root to policy. */
     async function lockAndRun(manager: EntityManager): Promise<T> {
@@ -333,7 +298,7 @@ export async function updateEventAssociation(manager: EntityManager, ref: Archiv
     if (!column) throw new Error('Resource has no Event relationship');
     const current = await getRootRepository(manager, ref.type).createQueryBuilder('root')
         .select(`root.${column}`, 'eventId').where({id: Equal(ref.id)}).setLock('pessimistic_write')
-        .getRawOne<{eventId: string | null}>();
+        .getRawOne<RootEventReference>();
     if (!current) throw new Error('Relationship root does not exist');
     // Preserve an unchanged relationship even for direct DBAL callers.
     if (current.eventId === eventId || sameUuid(current.eventId, eventId)) return;
@@ -355,7 +320,7 @@ export async function forEachLockedEventChild(manager: EntityManager, eventId: s
                 .where(`child.${manager.dataSource.driver.escape(eventColumn)} = :eventId`, {eventId})
                 .orderBy('child.id', 'ASC').limit(BATCH_SIZE);
             if (previous) query.andWhere({id: MoreThan(previous)});
-            const children = await query.getRawMany<{id: string}>();
+            const children = await query.getRawMany<RootIdentityRow>();
             if (!children.length) break;
 
             // Retain each primary-row lock through the caller's transaction. Discovery
@@ -405,7 +370,7 @@ export async function getArchiveSnapshot(refs: ArchiveReference[], manager?: Ent
             ids.add(ref.id);
         }
 
-        const targets = new Map<string, {ref: ArchiveReference; root: ArchiveTarget}>();
+        const targets = new Map<string, LockedRootReference>();
         // Phase 2: read each entity table once. The composite key keeps different
         // root types distinct without exposing their persistence model to callers.
         for (const [type, ids] of idsByType) {
@@ -462,7 +427,7 @@ export async function archiveExpiredEntities(cutoff: string, now: Date): Promise
     // predicate in the write so concurrent changes cannot satisfy an earlier stale read.
     let archived = 0;
     for (const type of ['event', 'activity'] as const) {
-        let previous: {id: string; endDate: string} | undefined;
+        let previous: RootEndDateRow | undefined;
         while (true) {
             const candidates = archiveTargetQuery(AppDataSource.manager, type)
                 .where({archivedAt: IsNull(), autoArchivePaused: Equal(false), endDate: LessThanOrEqual(cutoff)});

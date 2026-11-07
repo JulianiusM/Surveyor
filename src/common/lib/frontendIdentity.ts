@@ -1,10 +1,14 @@
+import type {IdentityPageRequestMethod} from '../../types/IdentityPresentationTypes';
+import type {
+    FrontendIdentityPasswordCriteriaLengthBytes,
+    IdentityProblemCode,
+    FrontendIdentityOperation,
+    IdentityLoginSettings
+} from '../../types/IdentityPresentationTypes';
 import type {MessageKey} from '../../types/LocalizationTypes';
 import type {components} from '../../types/api/v1';
-import type {FrontendIdentityOperation, IdentityLoginSettings} from '../../types/IdentityPresentationTypes';
 import {newPasswordPolicy} from '../generated/passwordPolicy';
 import {utf8ByteLength} from './utf8';
-
-type IdentityProblemCode = components['schemas']['Problem']['code'];
 
 /** Select the personal dashboard independently of the public landing route.
  * Navigation, identity fallbacks and confirmed removal delivery share this destination. */
@@ -23,7 +27,7 @@ export function frontendOverviewPageEntry(session: Pick<components['schemas']['S
 }
 
 /** Evaluate the authored new-password limits without altering the exact entered secret. */
-export function passwordCriteria(password: string): {length: boolean; bytes: boolean} {
+export function passwordCriteria(password: string): FrontendIdentityPasswordCriteriaLengthBytes {
     // String iteration counts Unicode code points; the same neutral UTF-8 byte
     // measurement is compiled into server/browser contract validators.
     return {length: Array.from(password).length >= newPasswordPolicy.minLength,
@@ -72,7 +76,7 @@ export function frontendIdentityProblemKey(operation: FrontendIdentityOperation,
  * credential commands still enforce their own server setting and retain authored API 403.
  */
 export function frontendIdentityPageEntry(operation: FrontendIdentityOperation, login: IdentityLoginSettings,
-    next?: unknown, method: 'GET' | 'POST' = 'GET'): components['schemas']['PageEntryOutcome'] {
+    next?: unknown, method: IdentityPageRequestMethod = 'GET'): components['schemas']['PageEntryOutcome'] {
     if (operation === 'oidc') {
         // Mounted navigation must enter the existing document handler. That handler
         // starts the provider directly; it never applies this application redirect again.

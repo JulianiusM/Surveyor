@@ -1,9 +1,10 @@
-import type {components} from './api/v1';
+import type {operations, components} from './api/v1';
 import type {FrontendRequestScope} from './FrontendUiTypes';
+import type {FrontendCommonPage} from './FrontendTypes';
 
 /** Resource intent comes from the admitted router record, independently of the
  * equivalent case/trailing-slash spelling used for the current URL. */
-export type EntityRouteIntent = 'detail' | 'guest' | 'admin';
+export type EntityRouteIntent = operations['getEventResourceEntry']['parameters']['query']['view'];
 
 /** Features select affected query families; the shared admission presentation owns
  * their cancellation/removal. Inactive copies can retire without discarding an
@@ -19,11 +20,11 @@ export interface EntityEntryRetirementSource {
     status: number;
     actor: string | null | undefined;
     resource: string;
-    intent: 'detail' | 'guest';
+    intent: operations['getPackingResourceEntry']['parameters']['query']['view'];
     keys: {
         detailFamily(actor: string | null | undefined, resource: string): readonly unknown[];
         editors(actor: string | null | undefined, resource: string): readonly unknown[];
-        entry(actor: string | null | undefined, resource: string, intent: 'detail' | 'guest'): readonly unknown[];
+        entry(actor: string | null | undefined, resource: string, intent: EntityEntryRetirementSource['intent']): readonly unknown[];
         guest(actor: string | null | undefined, resource: string): readonly unknown[];
         duplicate(actor: string | null | undefined, resource: string): readonly unknown[];
     };
@@ -38,3 +39,40 @@ export interface EntityEntryPageProps {
     read: (scope: FrontendRequestScope, signal: AbortSignal) => Promise<components['schemas']['EntityResourceEntry']>;
     deniedQueries: (entry: {readonly status: number}, scope: FrontendRequestScope) => EntityEntryRetirement;
 }
+
+export type EntityEntryPageRetireDeniedProjectionsEntryStatus = {readonly status: number};
+
+export type PageEntryCreateConfirmedNavigationDestinationScope = {
+    destination: string;
+    scope: FrontendRequestScope;
+    origin: string;
+    notice: components['schemas']['EntryNotice'] | null;
+    owner: unknown;
+    refreshSession: boolean;
+    readFamilies: readonly (readonly unknown[])[];
+};
+
+export type PageEntryUsePageEntryEntry = {
+    entry: components['schemas']['PageEntryOutcome'];
+};
+
+export type PageEntryUsePageEntryContextEpoch = {
+    context: string | null | undefined;
+    epoch: number;
+    route: string;
+    updatedAt?: number;
+};
+
+export type PageEntryReadCurrentEntrySignalQueryKey = {
+    signal: AbortSignal;
+    queryKey: readonly unknown[];
+};
+
+export type CommonPageProps = {
+    page?: FrontendCommonPage;
+};
+
+export type CommonPageResolvePresentationPageRenewal = {
+    page: FrontendCommonPage;
+    renewal: unknown;
+};

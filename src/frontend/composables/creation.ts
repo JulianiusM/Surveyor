@@ -1,6 +1,6 @@
 import {computed, ref} from 'vue';
 import {useRoute} from 'vue-router';
-import type {FrontendCreationCollector, FrontendCreationOptions} from '../../types/FrontendCreationTypes';
+import type {FrontendCreationCollector, FrontendCreationOptions, FrontendCreationAdmissionPurpose} from '../../types/FrontendCreationTypes';
 import {frontendDocumentUrl} from '../../common/lib/frontendIdentity';
 import {useActionState, useFrontend} from '../app/context';
 import {isReadDenial} from '../app/transport';
@@ -19,7 +19,7 @@ export function useCreationCommand<Result>(options: FrontendCreationOptions<Resu
     const admittingSubmission = ref(false);
     // Admission Retry and Create share their read fence, but only the initiating
     // action owns pending presentation. Create spans its admission/write handoff.
-    const submissionPurpose = ref<'submission' | 'recovery' | null>(null);
+    const submissionPurpose = ref<FrontendCreationAdmissionPurpose | null>(null);
     const leavingAfterSubmission = ref(false);
     const submissionAdmissionError = ref<Error | null>(null);
     const submissionAdmittedAt = ref<number>();
@@ -47,7 +47,7 @@ export function useCreationCommand<Result>(options: FrontendCreationOptions<Resu
 
     /** Recheck standalone creation admission independently of duplicate/read access.
      * Recovery reads preserve the draft and require a separate explicit submit. */
-    async function admitSubmission(purpose: 'submission' | 'recovery'): Promise<boolean> {
+    async function admitSubmission(purpose: FrontendCreationAdmissionPurpose): Promise<boolean> {
         if (!context.mayRead()) return false;
         const scope = context.capture();
         const expectedRoute = frontendDocumentUrl(route.fullPath);

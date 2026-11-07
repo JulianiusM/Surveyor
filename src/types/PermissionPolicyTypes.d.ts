@@ -1,20 +1,97 @@
-import type {PERMISSION_CAPABILITIES} from '../backend/modules/permissions/catalogue';
+import type {PermissionStoredPair} from './PermissionStorageTypes';
+import type {PERMISSION_IDENTIFIER_LIMITS} from '../common/lib/permissionIdentifiers';
 import type {EntityType} from './UtilTypes';
-import type {PERMISSION_AUDIENCES, PERMISSION_LOCAL_VALUES, PERMISSION_RESPONSIBILITIES} from '../backend/modules/permissions/values';
+import type {PERMISSION_CAPABILITIES} from '../backend/modules/permissions/catalogue';
+import type {PERMISSION_RESPONSIBILITY_DEFINITIONS, PERMISSION_LOCAL_VALUES, PERMISSION_AUDIENCES} from '../backend/modules/permissions/values';
+
+/** Responsibility meaning is authored data; management links never imply an automatic hierarchy or grants. */
+export interface PermissionCatalogueResponsibility<Responsibility extends string> {
+    readonly id: Responsibility;
+    readonly meaning: string;
+    readonly management: Responsibility;
+}
+
+/** A declared policy capability is independent of whether its host currently implements an operation. */
+export interface PermissionCatalogueCapability<Host extends string, Capability extends string> {
+    readonly id: Capability;
+    readonly owner: 'common' | Host;
+}
+
+/** IDs are permanent encoding positions. Removing, moving or reusing a published ID is not an addition. */
+export interface PermissionCataloguePair<Capability extends string, Responsibility extends string> {
+    readonly id: number;
+    readonly capability: Capability;
+    readonly responsibility: Responsibility;
+}
+
+/** One historical allocation remains recognized after its current field is retired. */
+export interface PermissionCataloguePairDeclaration extends PermissionCataloguePair<string, string> {
+    readonly retired?: true;
+}
+
+export interface PermissionCatalogueAllocation extends PermissionCataloguePair<string, string> {
+    readonly retired: boolean;
+}
+
+export type PermissionPairLedgerValue = number | {
+    readonly id: number;
+    readonly retired: true;
+};
+
+/** Each capability explicitly declares supported roles; an additional role does not create other pairs. */
+export type PermissionPairLedger<Capability extends string, Responsibility extends string> = Readonly<Record<Capability, Readonly<Partial<Record<Responsibility, PermissionPairLedgerValue>>>>>;
+
+export interface PermissionCatalogueDefinition<Host extends string, Capability extends string, Responsibility extends string> {
+    readonly hosts: readonly Host[];
+    readonly capabilities: readonly PermissionCatalogueCapability<Host, Capability>[];
+    readonly responsibilities: readonly PermissionCatalogueResponsibility<Responsibility>[];
+    readonly pairs: readonly PermissionCataloguePairDeclaration[];
+    /** Supply an earlier declaration when reviewing an additive amendment; no persistent revision is introduced. */
+    readonly previousPairs?: readonly PermissionCataloguePair<string, string>[];
+}
+
+/** Static immutable facts and lookups only; no plugin registration, actor facts or executable policy rules. */
+export interface PermissionCatalogue<Host extends string, Capability extends string, Responsibility extends string> {
+    readonly pairs: readonly PermissionCataloguePair<Capability, Responsibility>[];
+    readonly allocatedPairs: readonly PermissionCatalogueAllocation[];
+    readonly bitLength: number;
+    pair(capability: string, responsibility: string): PermissionCataloguePair<Capability, Responsibility> | undefined;
+    allocation(capability: string, responsibility: string): PermissionCatalogueAllocation | undefined;
+    pairsFor(host: Host): readonly PermissionCataloguePair<Capability, Responsibility>[];
+    capabilitiesFor(host: Host): readonly Capability[];
+    storedPairs(host: Host, pairs: readonly PermissionStoredPair[]): readonly PermissionCataloguePair<Capability, Responsibility>[];
+    management(responsibility: Responsibility): Responsibility;
+}
+
+/** Symbolic storage identity bounds are independent of catalogue cardinality and role meanings. */
+export type PermissionIdentifierKind = keyof typeof PERMISSION_IDENTIFIER_LIMITS;
 
 /** Shared policy identity follows the application's root identity, independently of host adoption.
  * Future root kinds extend EntityType once; items never become independent policy owners. */
 export type PermissionResourceType = EntityType;
+
 export type PermissionCapabilityId = keyof typeof PERMISSION_CAPABILITIES;
-export type PermissionResponsibility = typeof PERMISSION_RESPONSIBILITIES[number];
+
+export type PermissionResponsibility = keyof typeof PERMISSION_RESPONSIBILITY_DEFINITIONS;
+
+export type PermissionManagementResponsibility = typeof PERMISSION_RESPONSIBILITY_DEFINITIONS[PermissionResponsibility]['management'];
+
 export type PermissionLocalValue = typeof PERMISSION_LOCAL_VALUES[number];
+
 export type PermissionExplicitValue = Exclude<PermissionLocalValue, 'inherit'>;
+
 export type PermissionEffectiveValue = 'allow' | 'unavailable';
+
 export type PermissionAudience = typeof PERMISSION_AUDIENCES[number];
+
 export type PermissionContext = 'ordinary' | 'access' | 'connection' | 'retainedOwn' | 'sourceInspection' | 'initialClaim';
-export type PermissionReadCapabilityId = 'resource.read' | 'description.read' | 'participants.read'
-    | 'connections.read' | 'activity.sharedText.read' | 'event.attendance.read' | 'event.contacts.read'
-    | 'event.dietary.read';
+
+/** Resource admission bootstraps Read; all information prerequisites follow the catalogue's authored kind. */
+export type PermissionReadCapabilityId = 'resource.read' | {
+    [Capability in PermissionCapabilityId]: typeof PERMISSION_CAPABILITIES[Capability]['kind'] extends 'information'
+        ? Capability : never;
+}[PermissionCapabilityId];
+
 export type PermissionInformationProjection = 'description' | 'participants' | 'connections'
     | 'activitySharedText' | 'eventAttendance' | 'eventContacts' | 'eventDietary';
 
@@ -49,6 +126,22 @@ export interface PermissionCapabilityDefinition {
     readonly help: string;
     readonly operations: readonly PermissionOperationDefinition[];
 }
+
+/** Authoring preserves literal prerequisites before the catalogue-derived public Read identity is available.
+ * The existing public catalogue accessor checks every completed definition against that finite identity. */
+export type PermissionAuthoredReadRequirement<Read extends string> =
+    Omit<PermissionReadRequirement, 'capabilities'> & {readonly capabilities: readonly Read[]};
+
+export type PermissionAuthoredOperationDefinition<Read extends string> =
+    Omit<PermissionOperationDefinition, 'requiredReads'> & {
+        readonly requiredReads: readonly PermissionAuthoredReadRequirement<Read>[];
+    };
+
+export type PermissionAuthoredCapabilityDefinition<Kind extends PermissionCapabilityDefinition['kind'], Read extends string> =
+    Omit<PermissionCapabilityDefinition, 'kind' | 'operations'> & {
+        readonly kind: Kind;
+        readonly operations: readonly PermissionAuthoredOperationDefinition<Read>[];
+    };
 
 export interface PermissionPair {
     readonly capability: PermissionCapabilityId;
@@ -124,7 +217,7 @@ export interface PermissionEventSourceFacts {
 
 /** Absence and failure cannot share the same representation in later evaluators or query adapters. */
 export type PermissionSourceLoad = {readonly status: 'complete'; readonly facts: PermissionSourceFacts}
-    | {readonly status: 'failed'; readonly resource: PermissionResourceReference; readonly reason: 'unavailable' | 'incomplete'};
+    | {readonly status: 'failed'; readonly resource: PermissionResourceReference; readonly reason: PermissionReadFailureReason};
 
 export interface PermissionEvaluationRequest {
     readonly resource: PermissionResourceReference;
@@ -159,7 +252,7 @@ export interface PermissionOperationAvailability {
 }
 
 export type PermissionEvaluationResult = {readonly status: 'complete'; readonly results: readonly PermissionPairResult[]}
-    | {readonly status: 'failed'; readonly reason: 'unavailable' | 'incomplete'};
+    | {readonly status: 'failed'; readonly reason: PermissionReadFailureReason};
 
 export interface PermissionBatchEvaluationRequest {
     readonly recipient: PermissionRecipient;
@@ -173,7 +266,7 @@ export interface PermissionBatchEvaluationEntry {
 
 /** A failed source load is never returned as a successful empty batch selection. */
 export type PermissionBatchEvaluationResult = {readonly status: 'complete'; readonly entries: readonly PermissionBatchEvaluationEntry[]}
-    | {readonly status: 'failed'; readonly resource: PermissionResourceReference; readonly reason: 'unavailable' | 'incomplete'};
+    | {readonly status: 'failed'; readonly resource: PermissionResourceReference; readonly reason: PermissionReadFailureReason};
 
 /** Relational selection requires all requested pairs before matching, counts and pagination. */
 export interface PermissionQuerySelection {
@@ -185,7 +278,7 @@ export interface PermissionQuerySelection {
 
 export interface PermissionCellEditability extends PermissionPair {
     readonly editable: boolean;
-    readonly requiredManagement: Exclude<PermissionResponsibility, 'use'>;
+    readonly requiredManagement: PermissionManagementResponsibility;
     readonly reason: 'owner' | 'authorized' | 'unsupported' | 'missingUse' | 'missingManagement';
 }
 
@@ -207,3 +300,5 @@ export interface PermissionProposedPolicyChange {
     readonly target: PermissionPolicyTarget;
     readonly changes: readonly PermissionProposedDecisionChange[];
 }
+
+export type PermissionReadFailureReason = 'incomplete' | 'unavailable';

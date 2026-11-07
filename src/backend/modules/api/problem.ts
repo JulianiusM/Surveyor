@@ -1,3 +1,4 @@
+import type {ProblemMessageTranslator} from '../../../types/ApiTypes';
 import {randomUUID} from 'node:crypto';
 import type {ErrorRequestHandler} from 'express';
 import type {components} from '../../../types/api/v1';
@@ -7,6 +8,7 @@ import {createTranslator} from '../../../common/localization/translator';
 import {requestLocale} from '../lib/http';
 import {apiContract, contractValidator, problemContract} from './contracts';
 import {formatFieldDiagnostic} from '../../../common/localization/inputValidation';
+import type {ApiObjectSchemaFragment} from '../../../types/ApiTypes';
 
 /** Stable machine errors classify shared controller errors at the API boundary. */
 export class ApiProblem extends APIError {
@@ -25,7 +27,7 @@ export class ApiProblem extends APIError {
 
 /** Only contract-owned keys/parameters reach the translator; response validation verifies their exact union. */
 function translateProblem(key: string, params: unknown, locale: string): string {
-    const translator = createTranslator(locale).t as (messageKey: string, values: unknown) => string;
+    const translator = createTranslator(locale).t as ProblemMessageTranslator;
     return translator(key, params);
 }
 
@@ -47,7 +49,7 @@ export function declaredApiProblem(error: unknown, allowControllerStatusOverride
     const declaration = apiContract.problems.find(candidate => candidate.code === error.cause
         && (candidate.status === status || allowControllerStatusOverride && error instanceof APIError
             && candidate.controllerStatusOverride === true));
-    const parameters = declaration?.paramsSchema as {type?: unknown; additionalProperties?: unknown; maxProperties?: unknown} | undefined;
+    const parameters = declaration?.paramsSchema as ApiObjectSchemaFragment | undefined;
     if (!declaration || parameters?.type !== 'object' || parameters.additionalProperties !== false || parameters.maxProperties !== 0) return null;
 
     return new ApiProblem(...[declaration.code, {}] as ApiProblemArguments);

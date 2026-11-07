@@ -1,7 +1,6 @@
 import type {ComputedRef, Ref} from 'vue';
+import type {FrontendRequestScope, FrontendRead, FrontendPlainMessageKey, FrontendEventPickerSource, FrontendActionState} from './FrontendUiTypes';
 import type {useCommand} from '../frontend/composables/command';
-import type {FrontendRead, FrontendRequestScope} from './FrontendUiTypes';
-import type {FrontendEventPickerSource, FrontendPlainMessageKey} from './FrontendUiTypes';
 import type {components} from './api/v1';
 
 /** Features select their own operation and actor/resource query families. Shared
@@ -122,3 +121,108 @@ export interface FrontendListCreationSource<TCopy extends FrontendListCreationCo
     prepare(values: FrontendListCreationValues, image: File | null):
         {error: FrontendPlainMessageKey} | {operation(scope: FrontendRequestScope): Promise<components['schemas']['EntityCreationResult']>};
 }
+
+export type DriversApiList = components['schemas']['DriversListView'];
+
+export type DriversApiMetadata = components['schemas']['DriversMetadata'];
+
+export type DriversApiAssignment = components['schemas']['DriversAssignmentResult'];
+
+export type DriversApiItem = components['schemas']['DriversItemView'];
+
+export type PackingApiList = components['schemas']['PackingListView'];
+
+export type PackingApiMetadata = components['schemas']['PackingMetadata'];
+
+export type PackingApiAssignment = components['schemas']['ListAssignmentResult'];
+
+export type PackingApiItem = components['schemas']['PackingItemView'];
+
+export type DriversEntryDeniedQueriesEntryStatus = {readonly status: number};
+
+export type DriversSettingsProps = {listId: string; listTitle?: string; metadataAvailable?: boolean};
+
+export type DriversSettingsEmits = {close: []; saved: []; accessLost: []};
+
+export type PackingPageFreshItemTitle = {title: string};
+
+/** The two list features retain their distinct inline-edit field subsets. */
+
+export type PackingInlineField = keyof Pick<PackingApiItem, 'title' | 'description' | 'maxAssignees'>;
+
+export type DriversInlineField = keyof Pick<DriversApiItem, 'description' | 'maxAssignees'>;
+
+export type EntityAssigneesProps = {
+    assignees: {
+        name: string;
+        assignmentId: string | null;
+    }[];
+    removable: boolean;
+    disabled: boolean;
+    pendingAssignmentId?: string | null;
+    removeLabel: string;
+};
+
+export type EntityAssigneesEmits = {
+    remove: [
+        id: string
+    ];
+};
+
+export type EntityAssignmentActionsProps = {
+    available: boolean;
+    assigned: boolean;
+    full: boolean;
+    disabled: boolean;
+    pending?: boolean;
+    everyone?: string;
+    assignLabel: string;
+    removeLabel: string;
+    fullLabel: string;
+};
+
+export type EntityAssignmentActionsEmits = {
+    toggle: [
+    ];
+};
+
+export type EntityListCountersProps = {
+    participants: number;
+    items: number;
+    open: number;
+    empty: number;
+    participantsLabel: string;
+    itemsLabel: string;
+    openLabel: string;
+    emptyLabel: string;
+};
+
+export type EntityQuickAddProps = {
+    description: string;
+    capacity: FrontendListQuickAddValues['maxAssignees'];
+    disabled: boolean;
+    pending?: boolean;
+    hintClass?: string;
+};
+
+export type EntityQuickAddEmits = {
+    'update:description': [
+        value: string
+    ];
+    'update:capacity': [
+        value: FrontendListQuickAddValues['maxAssignees']
+    ];
+    submit: [
+    ];
+};
+
+export type ListReorderUseListReorderIdToken = {
+    id: string;
+    token: string;
+    ids: string[];
+};
+
+export type ListReorderUseListReorderIdAfter = {
+    id: string;
+    after: boolean;
+};

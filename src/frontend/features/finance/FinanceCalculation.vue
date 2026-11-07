@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import type {components} from '../../../types/api/v1';
+import type {FinanceCalculationProps} from '../../../types/FrontendFinanceReviewTypes';
 
 // The existing presenter supplies every saved value, label and equation. This
 // escaped renderer is shared by pool examples and personal payer explanations.
-withDefaults(defineProps<{calculation: components['schemas']['FinanceCalculation']; showTitle?: boolean}>(), {showTitle: true});
+withDefaults(defineProps<FinanceCalculationProps>(), {showTitle: true});
 </script>
 
 <template>

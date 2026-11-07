@@ -1,6 +1,7 @@
+import type {FrontendApiProblemsRequestOptionsHeaderCookie, TestHttpResponseDefinition} from '../../src/types/TestFrontendTypes';
+import type {NextFunction, Request, Response} from 'express';
 import {normalizeListMetadataPatch as normalizePackingMetadataPatch} from '../../src/backend/controller/entityAdminController';
 import {describe, expect, it} from 'vitest';
-import type {NextFunction, Request, Response} from 'express';
 import {ApiProblem, handleApiProblem} from '../../src/backend/modules/api/problem';
 import {requestLocale} from '../../src/backend/modules/lib/http';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
@@ -12,7 +13,7 @@ import {loginUserWithSession, registerUserWithSession, resetPasswordWithSession}
 import {validateApiInput} from '../../src/backend/modules/api/transport';
 
 /** Only request data used by the pure negotiation/error boundary is present; no application or database starts. */
-function request(options: {header?: string; cookie?: unknown; languages?: string[]; context?: string} = {}): Request {
+function request(options: FrontendApiProblemsRequestOptionsHeaderCookie = {}): Request {
     return {
         get: (name: string) => name === 'X-Surveyor-Locale' ? options.header : undefined,
         cookies: {surveyor_locale: options.cookie},
@@ -23,7 +24,7 @@ function request(options: {header?: string; cookie?: unknown; languages?: string
 
 /** Capture the actual middleware response without replacing its translator, classifier or generated validator. */
 function respond(error: unknown, req: Request) {
-    const result: {status?: number; type?: string; headers: Record<string, string>; body?: unknown} = {headers: {}};
+    const result: TestHttpResponseDefinition = {headers: {}};
     const response = {
         status(value: number) { result.status = value; return this; },
         type(value: string) { result.type = value; return this; },

@@ -1,11 +1,13 @@
-import {expect, type APIRequestContext} from '@playwright/test';
+import type {TestWorkflowHttpMethod} from '../../src/types/TestFrontendTypes';
+import type {FrontendFinanceE2EKeywordsSubmitFinanceInvoiceFixtureProofNameMimeType} from '../../src/types/TestInvoiceTypes';
 import type {components} from '../../src/types/api/v1';
+import {expect, type APIRequestContext} from '@playwright/test';
 import {commandHeadersForE2E} from './e2eCoreKeywords';
 
 /** Exercise an actual admitted API request with the actor's current session.
  * Fixture commands use the same context/CSRF boundary as browser commands and
  * preserve real response statuses, uploads and persisted business behavior. */
-export async function financeFixtureRequest(request: APIRequestContext, method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+export async function financeFixtureRequest(request: APIRequestContext, method: TestWorkflowHttpMethod,
     path: string, options: Parameters<APIRequestContext['fetch']>[1] = {}) {
     return request.fetch(path, {...options, method,
         headers: {...await commandHeadersForE2E(request), ...options.headers}});
@@ -28,7 +30,7 @@ export async function registerFinanceParticipantFixture(request: APIRequestConte
  * operation, retaining the original proof bytes and checking the real receipt. */
 export async function submitFinanceInvoiceFixture(request: APIRequestContext, path: string,
     input: components['schemas']['FinanceOrganizerInvoiceInput'],
-    proof?: {name: string; mimeType: string; buffer: Buffer}): Promise<void> {
+    proof?: FrontendFinanceE2EKeywordsSubmitFinanceInvoiceFixtureProofNameMimeType): Promise<void> {
     const response = await financeFixtureRequest(request, 'POST', path, {
         multipart: {data: JSON.stringify(input), ...(proof ? {proof} : {})},
     });

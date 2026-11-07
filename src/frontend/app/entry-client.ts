@@ -5,7 +5,7 @@ import {createFrontendApp, initializeFrontendApp} from './createApp';
 import {hasHydrationDrafts} from './mountPreservingDrafts';
 import {createTranslator, localeManifest} from '../../common/localization/translator';
 import type {Locale} from '../../types/LocalizationTypes';
-import type {FrontendContext} from '../../types/FrontendUiTypes';
+import type {FrontendContext, FrontendVoidCallback} from '../../types/FrontendUiTypes';
 // Client loading and SSR links consume one frontend-owned cascade composition.
 import '../styles/application.sass';
 
@@ -21,7 +21,7 @@ function updateDocumentLanguage(locale: Locale): void {
 /** Enable the shell's existing recovery control without replacing hydrated DOM.
  * The entry owns deliberate reload consent; independent startup attributes own
  * visibility, and the shell alone owns SSR/client markup and localized wording. */
-function showStartupRecovery(container: Element, recover: () => void): void {
+function showStartupRecovery(container: Element, recover: FrontendVoidCallback): void {
     // Static Help inputs and any partially mounted owners keep their original
     // nodes. Attach the guarded action before making that capability visible.
     const button = container.querySelector<HTMLButtonElement>('[data-frontend-startup-reload]');

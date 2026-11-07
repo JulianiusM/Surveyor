@@ -1,17 +1,9 @@
-import {nextTick} from 'vue';
+import type {HydrationOptionState, HydrationDraftField as DraftField, HydrationTextSelection as TextSelection, HydrationDraftState as DraftState, HydrationCapturedDraft as CapturedDraft} from '../../types/FrontendAppTypes';
 import type {App} from 'vue';
+import {nextTick} from 'vue';
 
 const textInputTypes = new Set(['text', 'search', 'email', 'password', 'tel', 'url']);
 const draftAttribute = 'data-hydration-draft';
-type DraftField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-type TextSelection = {start: number; end: number; direction: 'forward' | 'backward' | 'none'};
-type DraftState =
-    | {kind: 'value'; value: string; selection: TextSelection | null}
-    | {kind: 'checked'; checked: boolean; value: string}
-    | {kind: 'files'; files: FileList}
-    | {kind: 'selection'; multiple: boolean; options: {option: HTMLOptionElement; value: string; selected: boolean}[]};
-type CapturedDraft = {field: DraftField; inputType: string | null; marker: string | null;
-    id: string; name: string; state: DraftState};
 
 /** Disabled/read-only controls cannot author a draft, including a disabled ancestor fieldset. */
 function editable(field: DraftField): boolean {
@@ -56,7 +48,7 @@ function captureDraft(field: DraftField): CapturedDraft | undefined {
     return {field, inputType, marker, id: field.id, name: field.name, state};
 }
 
-function captureOption(option: HTMLOptionElement): {option: HTMLOptionElement; value: string; selected: boolean} {
+function captureOption(option: HTMLOptionElement): HydrationOptionState {
     return {option, value: option.value, selected: option.selected};
 }
 

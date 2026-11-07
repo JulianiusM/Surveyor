@@ -1,3 +1,4 @@
+import type {FreeTextLimitsItemsEntityItem} from '../../src/types/TestDomainTypes';
 import {Request} from 'express';
 import {randomUUID} from 'node:crypto';
 import {EntityTarget, ObjectLiteral} from 'typeorm';
@@ -55,7 +56,7 @@ describe('long free-text persistence and validation', () => {
         const [, driver] = await createDriversListWithItem(owner.id);
         const [, packing] = await createPackingListWithItem(owner.id);
         const [, combinations] = await createSurveyWithCombinations(owner.id);
-        const items: {entity: EntityTarget<ObjectLiteral>; item: {id: string | number; description?: string | null}}[] = [
+        const items: FreeTextLimitsItemsEntityItem[] = [
             {entity: ActivityRole, item: role},
             {entity: ActivitySlot, item: slot},
             {entity: DriversItem, item: driver},

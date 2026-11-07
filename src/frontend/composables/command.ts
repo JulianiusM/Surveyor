@@ -1,30 +1,19 @@
+import type {CommandUseDraftProtectionOrigin, FrontendDraftOwner as DraftOwner, FrontendRetainedCommand as RetainedCommand, FrontendCommandDraft, FrontendCommandFeedback, FrontendCommandOutcome, FrontendCommandReviewOptions, FrontendDraftState, FrontendPlainMessageKey, FrontendRecoveryRead, FrontendRequestScope, FrontendAsyncOperation, FrontendScopedOperation, FrontendValueGetter, FrontendVoidCallback} from '../../types/FrontendUiTypes';
+import type {FrontendCommandNotice as CommandNotice} from '../../types/FrontendFeedbackTypes';
+import type {NavigationFailure, RouteLocationNormalized} from 'vue-router';
+import type {FrontendCommandPresentation, FrontendReadNoticeKey} from '../../types/FrontendFeedbackTypes';
 import {computed, effectScope, inject, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch} from 'vue';
 import {useRouter} from 'vue-router';
-import type {NavigationFailure, RouteLocationNormalized} from 'vue-router';
 import {useActionState, useFrontend} from '../app/context';
 import {ApiFailure, InvalidInputError, ObsoleteRequestError} from '../app/transport';
-import type {FrontendCommandDraft, FrontendCommandFeedback, FrontendCommandOutcome, FrontendCommandReviewOptions, FrontendDraftState, FrontendPlainMessageKey,
-    FrontendRecoveryRead, FrontendRequestScope} from '../../types/FrontendUiTypes';
 import {useFeedbackError, useReadRetry} from './feedback';
 import {frontendDocumentUrl} from '../../common/lib/frontendIdentity';
-import type {FrontendCommandPresentation} from '../../types/FrontendFeedbackTypes';
 
 /** These collaborators are private to the mounted draft tree. No draft values or callbacks
  * enter server rendering data, query caches, browser storage or another application request. */
-interface DraftOwner {
-    register(read: () => FrontendDraftState): () => void;
-    prepareDeparture(): (() => void) | undefined;
-    retainCommand(read: () => FrontendDraftState, scope: FrontendRequestScope, onDeparture?: () => void): () => void;
-}
 
 /** Only command status survives a retired editor. Form values and edit authority stay with
  * their component; actor/visit scope prevents these leases from blocking a later identity. */
-interface RetainedCommand {
-    read: () => FrontendDraftState;
-    scope: FrontendRequestScope;
-    origin: string;
-    onDeparture?: () => void;
-}
 
 const draftOwnerKey = Symbol.for('surveyor.frontend.draft-owner');
 
@@ -32,11 +21,11 @@ const draftOwnerKey = Symbol.for('surveyor.frontend.draft-owner');
  * delivery. The command retains recovery/actor admission and each feature keeps
  * its exact draft, captured revision and release or close decision. */
 export function useCommandReview(command: Pick<ReturnType<typeof useCommand>, 'pending' | 'recovering' | 'reconcileSafely' | 'acknowledge'>,
-    readSaved: () => Promise<unknown>, options: FrontendCommandReviewOptions) {
+    readSaved: FrontendAsyncOperation, options: FrontendCommandReviewOptions) {
     const inspected = ref(false);
 
     /** Saved facts can explain uncertainty without proving which command saved. */
-    async function inspectWith(read: () => Promise<unknown>): Promise<void> {
+    async function inspectWith(read: FrontendAsyncOperation): Promise<void> {
         if (!options.eligible() || !await command.reconcileSafely(read)) return;
         inspected.value = true;
         await options.afterInspect?.(read);
@@ -54,12 +43,6 @@ export function useCommandReview(command: Pick<ReturnType<typeof useCommand>, 'p
 
 /** Each visible notice is its own receipt, including a repeated identical no-op.
  * No feature intent or translated text is inferred from another command's result. */
-interface CommandNotice {
-    key: FrontendPlainMessageKey;
-    kind: 'success' | 'warning';
-    transient: boolean;
-    readError?: Error;
-}
 
 /**
  * Compose mounted form state along the component tree. Only its root registers global
@@ -72,8 +55,8 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
     const router = useRouter();
     const parent = inject<DraftOwner | null>(draftOwnerKey, null);
     const ownerScope = context.capture();
-    const children = new Set<() => FrontendDraftState>();
-    const approvedDepartures = new Set<{origin: string}>();
+    const children = new Set<FrontendValueGetter<FrontendDraftState>>();
+    const approvedDepartures = new Set<CommandUseDraftProtectionOrigin>();
     const commands = new Set<RetainedCommand>();
     let mounted = true;
     let disposeRoot = () => {};
@@ -81,7 +64,7 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
 
     /** Attach a child's live draft state to this owner until that child unmounts.
      * Only its reader is retained; field values remain in the child component. */
-    function register(read: () => FrontendDraftState): () => void {
+    function register(read: FrontendValueGetter<FrontendDraftState>): FrontendVoidCallback {
         // Read current state at each departure decision instead of copying a
         // dirty/pending snapshot that could outlive the child's actual work.
         children.add(read);
@@ -137,7 +120,7 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
      * The caller retains this root lease through the write and first delivery attempt,
      * then releases it so later departures review current drafts. Pending work still
      * blocks departure; automatic reload never treats approval as a clean draft. */
-    function prepareDeparture(): (() => void) | undefined {
+    function prepareDeparture(): FrontendVoidCallback | undefined {
         if (parent) return parent.prepareDeparture();
         if (!mayLeave()) return;
         const departure = {origin: router.currentRoute.value.fullPath};
@@ -152,7 +135,7 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
     /** A command outlives a component when a denied read retires that component first.
      * Delegate its small status lease to the root, preserving one aggregated decision for
      * pending work and unknown results even after its ordinary child registration is gone. */
-    function retainCommand(read: () => FrontendDraftState, scope: FrontendRequestScope, onDeparture?: () => void): () => void {
+    function retainCommand(read: FrontendValueGetter<FrontendDraftState>, scope: FrontendRequestScope, onDeparture?: FrontendVoidCallback): FrontendVoidCallback {
         if (parent) return parent.retainCommand(read, scope, onDeparture);
         const command = {read, scope, onDeparture, origin: router.currentRoute.value.fullPath};
         commands.add(command);
@@ -265,7 +248,7 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
  * blocks further commands until an authoritative read reconciles a desired-state update, or
  * the user explicitly reviews an unknown creation. A confirmed write followed by a failed
  * refresh remains a saved write, not a reason to submit again. */
-export function useCommand(refresh: () => Promise<unknown>, requireUnknownReview = false, draft?: FrontendCommandDraft) {
+export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview = false, draft?: FrontendCommandDraft) {
     const context = useFrontend();
     const router = useRouter();
     const pending = ref(false);
@@ -297,7 +280,7 @@ export function useCommand(refresh: () => Promise<unknown>, requireUnknownReview
     const unknownMessage = draft?.unknownMessage ?? 'draft.leaveUnknown';
     const externalBusy = draft?.busy;
     let commandScope: FrontendRequestScope | undefined;
-    let releaseCommandProtection: (() => void) | undefined;
+    let releaseCommandProtection: FrontendVoidCallback | undefined;
     let mounted = true;
     onBeforeUnmount(() => { mounted = false; });
     const action = useActionState({eligible: ownsCommand, pending: () => pending.value,
@@ -511,7 +494,7 @@ export function useCommand(refresh: () => Promise<unknown>, requireUnknownReview
 
     /** Explain a failed read through this notice's existing immutable receipt.
      * Error identity joins presentation only; the query still owns its state. */
-    function setReadNotice(key: 'state.stale' | 'state.savedRefreshFailed', failure: unknown): void {
+    function setReadNotice(key: FrontendReadNoticeKey, failure: unknown): void {
         noticeReceipt.value = {key, kind: 'warning', transient: false,
             ...(failure instanceof Error ? {readError: failure} : {})};
     }
@@ -521,7 +504,7 @@ export function useCommand(refresh: () => Promise<unknown>, requireUnknownReview
      * a write; refresh failure cannot undo it, and unknown delivery never replays.
      * Return that confirmed result even when its follow-up remains stale. New
      * operations require a mounted owner; already admitted work can outlive it. */
-    async function run<T>(operation: (scope: FrontendRequestScope) => Promise<T>, refreshAfter = true,
+    async function run<T>(operation: FrontendScopedOperation<T>, refreshAfter = true,
         reviewUnknown = requireUnknownReview, feedback?: FrontendCommandFeedback): Promise<T | undefined> {
         // A delayed preflight can finish after admission retires its form. Reject
         // that new submission before capturing authority or retaining a status lease.

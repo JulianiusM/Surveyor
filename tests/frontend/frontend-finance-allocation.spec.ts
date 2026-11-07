@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
+import type {FrontendFinanceAllocationValidFormElement, FrontendFinanceAllocationWritesPathData} from '../../src/types/TestInvoiceTypes';
+import type {components} from '../../src/types/api/v1';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DOMWrapper} from '@vue/test-utils';
-import type {components} from '../../src/types/api/v1';
 import FinanceAssignments from '../../src/frontend/features/finance/FinanceAssignments.vue';
 import FinanceAdjustments from '../../src/frontend/features/finance/FinanceAdjustments.vue';
 import FinanceTakeovers from '../../src/frontend/features/finance/FinanceTakeovers.vue';
@@ -19,7 +21,7 @@ const pool: components['schemas']['FinancePool'] = {id: poolId, name: 'Saved poo
     settings: {distribution: 'EQUAL', subtractPersonalInvoices: true, sendCalculationEmails: false, roundUpShares: false},
     assignments: [{registrationId: '7', factor: '1.0000', isExempt: false}], registrationIds: ['7'], surcharges: [],
     coverageChoices: participants, currentCoverageGroups: []};
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '';
@@ -27,7 +29,7 @@ afterEach(async () => {
 
 /** Dialogs use their real portal and controls; only HTTP delivery is supplied. */
 function body(): DOMWrapper<Element> { return new DOMWrapper(document.body); }
-function valid(form: {element: Element}): void { vi.spyOn(form.element as HTMLFormElement, 'reportValidity').mockReturnValue(true); }
+function valid(form: FrontendFinanceAllocationValidFormElement): void { vi.spyOn(form.element as HTMLFormElement, 'reportValidity').mockReturnValue(true); }
 
 describe('P8 independently saved allocation inputs', () => {
     it('confirms submission access independently and submits the captured pool revision exactly once', async () => {
@@ -65,7 +67,7 @@ describe('P8 independently saved allocation inputs', () => {
     });
 
     it('holds submission confirmation while pending and retains its saved receipt after a failed following read', async () => {
-        let finish!: (response: Response) => void;
+        let finish!: TestValueConsumer<Response>;
         const refresh = vi.fn(async () => {throw new Error('Following read unavailable');});
         const mounted = await mountFrontendEvent(FinancePoolActions, () => new Promise(resolve => {finish = resolve;}),
             {eventId, pool: {...pool, status: 'ORGANIZER_ONLY'}, active: true, refresh});
@@ -216,7 +218,7 @@ describe('P8 independently saved allocation inputs', () => {
         const newcomer = {id: '11', name: 'New during editing', email: null};
         const later = {id: '12', name: 'New during saved read', email: null};
         const writes: unknown[] = [];
-        const refresh = vi.fn<() => Promise<void>>(async () => {
+        const refresh = vi.fn<TestValueFactory<Promise<void>>>(async () => {
             await mounted.wrapper.setProps({participants: [...participants, newcomer, later]});
         });
         const mounted = await mountFrontendEvent(FinanceAssignments, async request => {
@@ -289,7 +291,7 @@ describe('P8 independently saved allocation inputs', () => {
     });
 
     it('reviews one saved adjustment without replacing its additive fields and confirms only its captured ID', async () => {
-        let finish!: (response: Response) => void;
+        let finish!: TestValueConsumer<Response>;
         const refresh = vi.fn(async () => {throw new Error('Following read unavailable');});
         const mounted = await mountFrontendEvent(FinanceAdjustments, () => new Promise(resolve => {finish = resolve;}),
             {eventId, pool: {...pool, surcharges: [{id: '51', registrationId: '7', amount: '3.00', note: 'Saved adjustment',
@@ -357,7 +359,7 @@ describe('P8 independently saved allocation inputs', () => {
     });
 
     it('protects one held inspection of an uncertain removal before allowing another Refresh or Close', async () => {
-        let finishRead!: () => void;
+        let finishRead!: TestVoidCallback;
         const refresh = vi.fn(() => new Promise<void>(resolve => { finishRead = resolve; }));
         const mounted = await mountFrontendEvent(FinanceAdjustments, async request => {
             expect(new URL(request.url).pathname).toContain('/adjustments/51/remove');
@@ -399,7 +401,7 @@ describe('P8 independently saved allocation inputs', () => {
     });
 
     it('keeps participant coverage self-owned and blocks covered people or existing payers while retaining the confirmed selection', async () => {
-        const writes: Array<{path: string; data: unknown}> = [];
+        const writes: Array<FrontendFinanceAllocationWritesPathData> = [];
         const mounted = await mountFrontendEvent(FinanceTakeovers, async request => {
             writes.push({path: new URL(request.url).pathname, data: await request.json()}); return json({changed: true});
         }, {eventId, pool: {...pool, status: 'OPEN', currentCoverageGroups: [{payerId: '8', payerName: 'Second participant', beneficiaries: [{id: '9', name: 'Covered participant'}]}]},
@@ -429,7 +431,7 @@ describe('P8 independently saved allocation inputs', () => {
 
     it('requires protected fresh coverage before switching away from a confirmed payer whose saved read failed', async () => {
         const writes: unknown[] = [];
-        const refresh = vi.fn<() => Promise<void>>(async () => {throw new Error('Read unavailable');});
+        const refresh = vi.fn<TestValueFactory<Promise<void>>>(async () => {throw new Error('Read unavailable');});
         const mounted = await mountFrontendEvent(FinanceTakeovers, async request => {
             writes.push(await request.json()); return json({changed: true});
         }, {eventId, pool, registrationId: null, admin: true, initialPayerId: '7', open: true, active: true, refresh});
@@ -455,7 +457,7 @@ describe('P8 independently saved allocation inputs', () => {
         expect(surface.get<HTMLInputElement>('[data-finance-beneficiary="10"] input').element.checked).toBe(true);
         expect(writes).toHaveLength(1);
 
-        let finishRead!: () => void;
+        let finishRead!: TestVoidCallback;
         const heldRead = new Promise<void>(resolve => { finishRead = resolve; });
         refresh.mockImplementationOnce(async () => {
             await heldRead;

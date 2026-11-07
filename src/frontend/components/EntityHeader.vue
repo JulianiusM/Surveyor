@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import type {EntityHeaderEmits} from '../../types/FrontendComponentTypes';
+import type {FrontendRequestScope} from '../../types/FrontendUiTypes';
+import type {EntityHeaderProps} from '../../types/FrontendEntitySettingsTypes';
 import {computed, nextTick, onBeforeUnmount} from 'vue';
 import {RouterLink} from 'vue-router';
 import {hashKey} from '@tanstack/vue-query';
-import type {EntityHeaderProps} from '../../types/FrontendEntitySettingsTypes';
-import type {FrontendRequestScope} from '../../types/FrontendUiTypes';
 import {useFrontend} from '../app/context';
 import {observeQueryReads} from '../app/queryCache';
 import {useAuthorizedImage} from '../composables/authorizedImage';
@@ -14,7 +15,7 @@ import PageHeading from './PageHeading.vue';
 // capability. This owner shares the displayed layout and binary-image lifecycle;
 // neither a cached query nor a visible settings action grants server authority.
 const props = defineProps<EntityHeaderProps>();
-const emit = defineEmits<{settings: []}>();
+const emit = defineEmits<EntityHeaderEmits>();
 const context = useFrontend();
 const {messages} = context;
 const image = useAuthorizedImage(

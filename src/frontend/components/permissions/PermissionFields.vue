@@ -1,21 +1,14 @@
 <script setup lang="ts">
-import {computed} from 'vue';
-import type {components} from '../../../types/api/v1';
-import {permissionLabel} from '../../../common/localization/permissionLabels';
 import type {MessageKey} from '../../../types/LocalizationTypes';
+import type {PermissionFieldsProps, PermissionFieldsEmits, PermissionFieldsPermissionGroupsCategoryPermissions} from '../../../types/FrontendEntityAccessTypes';
+import type {components} from '../../../types/api/v1';
+import {computed} from 'vue';
+import {permissionLabel} from '../../../common/localization/permissionLabels';
 import {useFrontend} from '../../app/context';
 import ActionButton from '../ActionButton.vue';
 
-const props = defineProps<{
-    modelValue: number;
-    permissions: components['schemas']['PermissionDefinition'][];
-    presets: components['schemas']['PermissionPreset'][];
-    prefix: string;
-    disabled?: boolean;
-    /** Opt-in applies to local mask inputs, never preset/select-all action buttons. */
-    hydrationDraft?: boolean;
-}>();
-const emit = defineEmits<{'update:modelValue': [mask: number]}>();
+const props = defineProps<PermissionFieldsProps>();
+const emit = defineEmits<PermissionFieldsEmits>();
 const {messages} = useFrontend();
 const categories = ['ACCESS', 'EDIT', 'ITEM', 'MANAGE', 'DATA', 'OTHER'];
 const groups = computed(permissionGroups);
@@ -33,7 +26,7 @@ function permissionGroups() {
         grouped.get(category)!.push(permission);
     }
 
-    const result: {category: string; permissions: components['schemas']['PermissionDefinition'][]}[] = [];
+    const result: PermissionFieldsPermissionGroupsCategoryPermissions[] = [];
     for (const [category, permissions] of grouped) {
         if (permissions.length) result.push({category, permissions});
     }

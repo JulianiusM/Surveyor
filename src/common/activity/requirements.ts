@@ -15,20 +15,38 @@
  */
 
 import type {
-    RoundingMode, ParticipantAttendance, RequirementOverrideInput, RequirementOverrideLike,
-    RoleRequirementInput, RoleRequirementLike, StayRequirementInput, ParticipantRequirementResult,
-    ShiftSlot, ShiftParticipant, ShiftParticipantGroup, ShiftRequirementParticipantResult,
-    ShiftRequirementComputationResult, ParticipantRequirementSummary, RequirementCapacitySummary,
-    BaselineRequirementDiagnostics, BaselineRequirementComputationResult, RequirementCapacitySlot,
-    RequirementAnalysisInput, RequirementAnalysisResult,
-    HypotheticalRoleCoverageResult, RequirementPlanInput, BaselineSlotInput,
+    HypotheticalRoleCoverageOptions,
+    RoleCoverageAssignmentEdge,
+    ShiftRequirementCalculationOptions,
+    BaselineRequirementOptions,
+    RequirementDaysWindow as DaysWindow,
+    RequirementRolePosition as RolePosition,
+    RequirementFlowEdge as FlowEdge,
+    RequirementHeapEntry as HeapEntry,
+    RequirementCandidateEvaluation as CandidateEvaluation,
+    RoundingMode,
+    ParticipantAttendance,
+    RequirementOverrideInput,
+    RequirementOverrideLike,
+    RoleRequirementInput,
+    RoleRequirementLike,
+    StayRequirementInput,
+    ParticipantRequirementResult,
+    ShiftSlot,
+    ShiftParticipant,
+    ShiftParticipantGroup,
+    ShiftRequirementParticipantResult,
+    ShiftRequirementComputationResult,
+    ParticipantRequirementSummary,
+    RequirementCapacitySummary,
+    BaselineRequirementDiagnostics,
+    BaselineRequirementComputationResult,
+    RequirementCapacitySlot,
+    RequirementAnalysisInput,
+    RequirementAnalysisResult,
+    HypotheticalRoleCoverageResult,
+    RequirementPlanInput
 } from '../../types/ActivityRequirementTypes';
-
-interface DaysWindow {
-    start: string;
-    end: string;
-    days: number;
-}
 
 /** Count an inclusive civil-date interval without advancing past its endpoint.
  * Reversed intervals contribute no days; stepping retains its existing invalid-date failure. */
@@ -426,25 +444,6 @@ export function summarizeParticipantRequirements(
     });
 }
 
-interface RolePosition {
-    slotId: string | number;
-    day: string;
-    roleId: number;
-    ordinal: number;
-}
-
-interface FlowEdge {
-    to: number;
-    reverseIndex: number;
-    capacity: number;
-    cost: number;
-}
-
-interface HeapEntry {
-    node: number;
-    distance: number;
-}
-
 /** Insert a shortest-path candidate into the in-place minimum-distance heap. */
 function pushHeap(heap: HeapEntry[], entry: HeapEntry): void {
     heap.push(entry);
@@ -501,15 +500,7 @@ function isParticipantAvailableForRoleSlot(participant: ParticipantAttendance, p
  * optimized before saved requirement reduction, so every fillable role is treated
  * as filled while the largest possible amount of general demand is removed.
  */
-export function calculateHypotheticalRoleCoverage(options: {
-    plan: RequirementPlanInput;
-    participants: ParticipantAttendance[];
-    roleRequirements: RoleRequirementLike[];
-    overrides: RequirementOverrideLike[];
-    stayRequirements: StayRequirementInput[];
-    slots: RequirementCapacitySlot[];
-    baselineWeight?: (participant: ParticipantAttendance, roleId: number) => number;
-}): HypotheticalRoleCoverageResult {
+export function calculateHypotheticalRoleCoverage(options: HypotheticalRoleCoverageOptions): HypotheticalRoleCoverageResult {
     const positions: RolePosition[] = [];
     const roleCapacityConflicts: HypotheticalRoleCoverageResult["roleCapacityConflicts"] = [];
 
@@ -569,13 +560,7 @@ export function calculateHypotheticalRoleCoverage(options: {
     const positionOffset = participantOffset + participants.length;
     const sink = positionOffset + positions.length;
     const graph: FlowEdge[][] = Array.from({length: sink + 1}, () => []);
-    const matchEdges: Array<{
-        participantIndex: number;
-        positionIndex: number;
-        edge: FlowEdge;
-        requirementBefore: number;
-        requirementAfter: number;
-    }> = [];
+    const matchEdges: Array<RoleCoverageAssignmentEdge> = [];
     const maximumMatches = Math.min(participants.length, positions.length);
     const benefitMultiplier = (participants.length * positions.length + 1) * (maximumMatches + 1);
 
@@ -808,10 +793,7 @@ export function calculateRequirementAnalysis(input: RequirementAnalysisInput): R
 export function calculateShiftRequirementsForParticipants(
     slots: ShiftSlot[],
     participants: ShiftParticipant[],
-    options?: {
-        resolveFeasibleSlots?: (participant: ShiftParticipant) => Array<string | number>;
-        roundingMode?: RoundingMode
-    }
+    options?: ShiftRequirementCalculationOptions
 ): ShiftRequirementComputationResult {
     const roundingMode = options?.roundingMode ?? "CEIL";
     const resolveSlots = options?.resolveFeasibleSlots;
@@ -925,13 +907,7 @@ export function calculateShiftRequirementsForParticipants(
  * capacity, preserving fixed participant/role requirements and hypothetical open
  * role coverage. This pure calculation returns a duration table and diagnostics;
  * it never changes assignments, settings or persistence. */
-export function calculateBaselineRequirementForPlan(options: {
-    plan: Pick<RequirementPlanInput, "startDate" | "endDate" | "roundingMode">;
-    slots: BaselineSlotInput[];
-    participants: ParticipantAttendance[];
-    roleRequirements: RoleRequirementLike[];
-    overrides: RequirementOverrideLike[];
-}): BaselineRequirementComputationResult {
+export function calculateBaselineRequirementForPlan(options: BaselineRequirementOptions): BaselineRequirementComputationResult {
     // Capacity and attendance use the same inclusive civil-date window as the
     // saved requirement analysis. No transport or ORM entity is needed here.
     const planDays = countInclusiveDays(options.plan.startDate, options.plan.endDate);
@@ -967,11 +943,6 @@ export function calculateBaselineRequirementForPlan(options: {
         );
         return attendance && planDays > 0 ? attendance.days / planDays : 0;
     };
-    interface CandidateEvaluation {
-        baseline: number;
-        stayRequirements: StayRequirementInput[];
-        capacitySummary: RequirementCapacitySummary;
-    }
     // Candidate analysis includes override precedence and hypothetical role
     // coverage. Cache complete evaluations while searching the integer range.
     const candidateCache = new Map<number, CandidateEvaluation>();

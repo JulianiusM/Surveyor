@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import type {EventPickerProps, EventPickerEmits} from '../../types/FrontendComponentTypes';
+import type {EventPickerHistoryCursorNumber, EventPickerPendingActionKindGeneration, EventPickerCompletedReadGenerationDirection, EventPickerConfirmedPageFamilyResult, EventPickerOptions as Options, FrontendEventPickerOption, FrontendEventPickerQuery, FrontendEventPickerSelection, FrontendEventPickerNavigation, FrontendEventPickerPageDirection} from '../../types/FrontendUiTypes';
+import type {QueryFunctionContext} from '@tanstack/vue-query';
 import {computed, onBeforeUnmount, reactive, ref, shallowRef, watch} from 'vue';
 import {useQuery} from '@tanstack/vue-query';
-import type {QueryFunctionContext} from '@tanstack/vue-query';
-import type {FrontendEventPickerOption, FrontendEventPickerQuery, FrontendEventPickerSelection, FrontendEventPickerSource} from '../../types/FrontendUiTypes';
 import {useActionState, useFrontend, refreshInterval} from '../app/context';
 import {isReadDenial, ObsoleteRequestError} from '../app/transport';
 import {retireQueryFamily, useQueryAdmission} from '../app/queryCache';
@@ -13,25 +14,17 @@ import AppDialog from './AppDialog.vue';
 import LoadingSkeleton from './LoadingSkeleton.vue';
 import StatusNotice from './StatusNotice.vue';
 
-const props = withDefaults(defineProps<{
-    modelValue: string | null;
-    current?: FrontendEventPickerSelection | null;
-    source: FrontendEventPickerSource;
-    disabled?: boolean;
-    prefix: string;
-    inline?: boolean;
-    active?: boolean;
-}>(), {active: true});
-const emit = defineEmits<{'update:modelValue': [value: string | null]}>();
+const props = withDefaults(defineProps<EventPickerProps>(), {active: true});
+const emit = defineEmits<EventPickerEmits>();
 const context = useFrontend();
 const {messages} = context;
 const open = ref(false);
 // Cursor history describes confirmed visits only. A failed Next/Previous request keeps
 // this page and its history intact; Retry repeats the requested read, never a selection.
-const history = ref<{cursor: string | undefined; number: number}[]>([]);
+const history = ref<EventPickerHistoryCursorNumber[]>([]);
 const requestedCursor = ref<string>();
 const requestedPage = ref(1);
-const direction = ref<'reset' | 'next' | 'previous' | 'current'>('reset');
+const direction = ref<FrontendEventPickerNavigation>('reset');
 const shownPage = computed(() => history.value.at(-1)?.number ?? 1);
 const filters = reactive({q: '', from: '', to: '', period: 'all', archive: 'all', deadline: 'all'});
 const searchPending = ref(false);
@@ -41,26 +34,24 @@ const selected = ref<FrontendEventPickerSelection | null>(
     props.current ?? null,
 );
 const resolvedSelection = ref(props.current?.id === props.modelValue ? props.modelValue : null);
-type Query = FrontendEventPickerQuery;
-type Options = Awaited<ReturnType<FrontendEventPickerSource['search']>>;
 let readGeneration = 0;
 // Admission still blocks every paging action during discovery. Only an explicit
 // initiating control owns its spinner/focus; filters and polling claim none.
-const pendingAction = ref<{kind: 'next' | 'previous' | 'retry'; generation: number} | null>(null);
-let completedRead: {generation: number; direction: typeof direction.value; cursor: string | undefined; page: number} | undefined;
-const confirmedPage = shallowRef<{family: string; result: Options; updatedAt: number}>();
+const pendingAction = ref<EventPickerPendingActionKindGeneration | null>(null);
+let completedRead: EventPickerCompletedReadGenerationDirection | undefined;
+const confirmedPage = shallowRef<EventPickerConfirmedPageFamilyResult>();
 const invalidDates = computed(() => !!filters.from && !!filters.to && filters.from > filters.to);
 const filterKey = computed(() => JSON.stringify({...filters, q: search.value}));
 const family = computed(() => JSON.stringify([
     props.source.filterKey(context.session.value?.context, context.locale.value, filterKey.value), context.epoch.value,
 ]));
-const query = computed<Query>(() => ({
+const query = computed<FrontendEventPickerQuery>(() => ({
     q: search.value.trim() || undefined,
     from: filters.from || undefined,
     to: filters.to || undefined,
-    period: filters.period as Query['period'],
-    archive: filters.archive as Query['archive'],
-    deadline: filters.deadline as Query['deadline'],
+    period: filters.period as FrontendEventPickerQuery['period'],
+    archive: filters.archive as FrontendEventPickerQuery['archive'],
+    deadline: filters.deadline as FrontendEventPickerQuery['deadline'],
     selectedId: props.modelValue ?? undefined,
     cursor: requestedCursor.value,
 }));
@@ -266,7 +257,7 @@ function previous(): void {
 }
 
 /** Pagination starts a requested visit. History and page numbering commit only in receiveOptions. */
-function requestPage(nextDirection: 'next' | 'previous', cursor: string | undefined, number: number): void {
+function requestPage(nextDirection: FrontendEventPickerPageDirection, cursor: string | undefined, number: number): void {
     const previousKey = JSON.stringify(key.value);
     retireReads();
     pendingAction.value = {kind: nextDirection, generation: readGeneration};

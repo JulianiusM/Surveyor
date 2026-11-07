@@ -1,3 +1,5 @@
+import type {TestVoidCallback} from '../../src/types/TestTypes';
+import type {RecommendationInput} from '../../src/types/ActivityTypes';
 import {quickAddSlot, addActivityRole, assignActivityAssignmentRole} from '../../src/backend/modules/activity/slots';
 import {getAssignmentWarningPreview} from '../../src/backend/modules/activity/recommendations';
 import {applyRecommendations, getRecommendationWarningPreview} from '../../src/backend/modules/activity/recommendations';
@@ -16,7 +18,6 @@ import {ActivitySlot} from '../../src/backend/modules/database/entities/activity
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
-import type {RecommendationInput} from '../../src/types/ActivityTypes';
 import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
 import {createStayRequirementSchedule} from '../factories/activityRequirementFactory';
 import {createIntegrationEvent, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
@@ -254,8 +255,8 @@ describe('activity plan interlinking', () => {
         await requireOneShift(first.id);
         await assign(second.slot.id);
         const context = await buildPlanRecommendationContext(first.id);
-        let announceLocked!: () => void;
-        let releaseWrite!: () => void;
+        let announceLocked!: TestVoidCallback;
+        let releaseWrite!: TestVoidCallback;
         const locked = new Promise<void>(function captureLocked(resolve) { announceLocked = resolve; });
         const release = new Promise<void>(function captureRelease(resolve) { releaseWrite = resolve; });
         const changing = activityService.withActivityTransaction(async function changeSibling(manager) {

@@ -63,12 +63,292 @@ test('accepts declaration contracts and documented DBAL/short named selectors', 
     assert.match(result.report.manualReview.join(' '), /every maintainer question.*final answer.*outstanding requests.*in full/u);
 });
 
+test('admits a bounded verification batch with a shared clock and explicit tool limitations', t => {
+    const root = fixture(t);
+    const now = Date.now();
+    const plan = {schemaVersion: 1, runId: 'shared-request', rootTask: 'One maintainer request',
+        startedAt: new Date(now - 1000).toISOString(), deadlineAt: new Date(now + 60_000).toISOString(),
+        tier: 'focused', batch: 'changed-owner', commands: [{command: 'node focused-check.mjs', timeoutMs: 1000}]};
+    const file = path.join(root, 'verification.json');
+    write(root, 'verification.json', JSON.stringify(plan));
+    const result = run(root, ['--verification-plan', file]);
+    assert.equal(result.status, 0);
+    assert.equal(result.report.runId, plan.runId);
+    assert.equal(result.report.startedAt, plan.startedAt);
+    assert.equal(result.report.deadlineAt, plan.deadlineAt);
+    assert.deepEqual(result.report.commands, plan.commands);
+    assert.match(result.report.identity, /^[a-f0-9]{64}$/u);
+    assert.ok(result.report.remainingMs > plan.commands[0].timeoutMs);
+    assert.match(result.report.limitations.join(' '), /does not authenticate maintainer approval/u);
+    assert.match(result.report.limitations.join(' '), /No command is launched or cancelled/u);
+    const extended = {...plan, startedAt: new Date(now - 600_000).toISOString(), extension: {
+        maintainerResponse: 'For this request, run only node focused-check.mjs with 60 seconds added.',
+        approvedDeadlineAt: plan.deadlineAt, addedTimeMs: 60_000, approvedCommands: ['node focused-check.mjs'],
+    }};
+    write(root, 'verification.json', JSON.stringify(extended));
+    assert.equal(run(root, ['--verification-plan', file]).status, 0);
+    const final = {schemaVersion: 2, runId: plan.runId, rootTask: plan.rootTask,
+        startedAt: plan.startedAt, interactiveDeadlineAt: new Date(now + 599_000).toISOString(),
+        deadlineAt: new Date(now + 2_100_000).toISOString(), tier: 'final', batch: 'one-frozen-full-batch',
+        implementationFrozen: true, replanned: false, previousFullBatches: 0,
+        investigation: {evidence: 'Prior same-environment report: 30-minute suite with real schema setup; add two minutes margin and cleanup.',
+            estimateMs: 1_800_000, marginMs: 120_000, cleanupMs: 120_000},
+        commands: [{command: 'node known-long-suite.mjs', timeoutMs: 1_920_000, estimateMs: 1_800_000, marginMs: 120_000}]};
+    write(root, 'verification.json', JSON.stringify(final));
+    const admitted = run(root, ['--verification-plan', file]);
+    assert.equal(admitted.status, 0, admitted.stderr);
+    assert.equal(admitted.report.interactiveDeadlineAt, final.interactiveDeadlineAt);
+    assert.equal(admitted.report.deadlineAt, final.deadlineAt);
+    assert.equal(admitted.report.cleanupMs, 120_000);
+    assert.equal(admitted.report.waitingOnlyAfterInteractiveDeadline, true);
+    assert.deepEqual(admitted.report.investigation, final.investigation);
+});
+
+test('refuses expired, future-dated, overrun or unscoped verification admission inputs', t => {
+    const root = fixture(t);
+    const now = Date.now();
+    const plan = {schemaVersion: 1, runId: 'shared-request', rootTask: 'One maintainer request',
+        startedAt: new Date(now - 1000).toISOString(), deadlineAt: new Date(now + 60_000).toISOString(),
+        tier: 'focused', batch: 'changed-owner', commands: [{command: 'node focused-check.mjs', timeoutMs: 1000}]};
+    const file = path.join(root, 'verification.json');
+    const invalid = [
+        {...plan, startedAt: new Date(now - 20_000).toISOString(), deadlineAt: new Date(now - 1000).toISOString()},
+        {...plan, startedAt: new Date(now + 86_400_000).toISOString(), deadlineAt: new Date(now + 86_460_000).toISOString()},
+        {...plan, deadlineAt: new Date(now + 600_000).toISOString()},
+        {...plan, commands: [{command: 'node slow.mjs', timeoutMs: 90_000}]},
+        {...plan, commands: [{command: 'node one.mjs', timeoutMs: 40_000}, {command: 'node two.mjs', timeoutMs: 40_000}]},
+        {...plan, commands: []},
+        {...plan, batch: ''},
+        {...plan, startedAt: '2026-11-06T22:00:00+00:00'},
+        {...plan, startedAt: new Date(now - 600_000).toISOString(), extension: {
+            maintainerResponse: 'This response approves another command.', approvedDeadlineAt: plan.deadlineAt,
+            addedTimeMs: 60_000, approvedCommands: ['node another.mjs'],
+        }},
+    ];
+    for (const value of invalid) {
+        write(root, 'verification.json', JSON.stringify(value));
+        const result = run(root, ['--verification-plan', file]);
+        assert.equal(result.status, 2);
+        assert.match(result.stderr, /Verification|verification|extended clock/u);
+    }
+    write(root, 'verification.json', JSON.stringify(plan));
+    assert.equal(run(root, ['--verification-plan', file, '--all']).status, 2);
+    const final = {schemaVersion: 2, runId: plan.runId, rootTask: plan.rootTask,
+        startedAt: plan.startedAt, interactiveDeadlineAt: new Date(now + 599_000).toISOString(),
+        deadlineAt: new Date(now + 2_100_000).toISOString(), tier: 'final', batch: 'one-frozen-full-batch',
+        implementationFrozen: true, replanned: false, previousFullBatches: 0,
+        investigation: {evidence: 'Prior same-environment report and actual suite setup inventory.',
+            estimateMs: 1_800_000, marginMs: 120_000, cleanupMs: 120_000},
+        commands: [{command: 'node known-long-suite.mjs', timeoutMs: 1_920_000, estimateMs: 1_800_000, marginMs: 120_000}]};
+    const invalidFinals = [
+        {...final, implementationFrozen: false},
+        {...final, investigation: {...final.investigation, evidence: ''}},
+        {...final, commands: [{...final.commands[0], timeoutMs: 30_000}]},
+        {...final, interactiveDeadlineAt: new Date(now - 1).toISOString()},
+        {...final, deadlineAt: new Date(now - 1).toISOString()},
+        {...final, replanned: true},
+        {...final, previousFullBatches: 1},
+        {...final, tier: 'focused'},
+        {...final, deadlineAt: new Date(now + 2_000_000).toISOString()},
+        {...final, investigation: {...final.investigation, estimateMs: 1}},
+        {...final, investigation: {...final.investigation, cleanupMs: 120_001}},
+    ];
+    for (const value of invalidFinals) {
+        write(root, 'verification.json', JSON.stringify(value));
+        const result = run(root, ['--verification-plan', file]);
+        assert.equal(result.status, 2);
+        assert.match(result.stderr, /Verification|verification/u);
+    }
+});
+
 test('rejects executable files in src/types', t => {
     const root = fixture(t);
     write(root, 'src/types/Contract.ts', 'export interface Contract { id: string }');
     const result = run(root);
     assert.equal(result.status, 1);
     assert.ok(result.report.errors.some(error => error.rule === 'declaration-files'));
+});
+
+test('rejects type-only contracts outside declaration owners across source, Vue, tests and tooling', t => {
+    const root = fixture(t);
+    write(root, 'src/types/Contract.d.ts', 'export interface Contract { id: string }');
+    write(root, 'src/module.ts', 'type Hidden = { id: string };');
+    write(root, 'src/Component.vue', '<script setup lang="ts">\nconst props = defineProps<{id: string}>();\n</script>');
+    write(root, 'tests/fixture.spec.ts', 'interface Fixture { id: string }');
+    write(root, 'scripts/tool.ts', 'const rows: Array<{id: string}> = [];');
+    write(root, 'scripts/mapped.ts', 'const flags: {[Key in "ready"]: boolean} = {ready: true};');
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.deepEqual(result.report.errors.filter(error => error.rule === 'declaration-placement')
+        .map(error => error.file).sort(), ['scripts/mapped.ts', 'scripts/tool.ts', 'src/Component.vue', 'src/module.ts', 'tests/fixture.spec.ts']);
+});
+
+test('keeps runtime classes and values executable while importing their declaration contracts', t => {
+    const root = fixture(t);
+    write(root, 'src/types/Contract.d.ts', 'export interface Contract { id: string }');
+    write(root, 'src/module.ts', "import type {Contract} from './types/Contract';\n"
+        + 'export class RuntimeError extends Error {}\nexport const value: Contract = {id: "value"};');
+    assert.equal(run(root).status, 0);
+});
+
+test('rejects inline callable, constructor and tuple contracts without treating runtime functions as declarations', t => {
+    const root = fixture(t);
+    write(root, 'src/runtime.ts', 'export const value = 1;');
+    // A scoped changed-source review compares against HEAD; keep the selected
+    // runtime file committed while introducing violations elsewhere afterwards.
+    execFileSync('git', ['add', '.'], {cwd: root});
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic scoped baseline'], {cwd: root});
+    write(root, 'src/callbacks.ts', 'export function consume(callback: (id: string) => number, create: new () => object, rank: readonly [number, number]) { return rank; }');
+    write(root, 'src/View.vue', '<script setup lang="ts">\nconst complete = shallowRef<() => void>();\n</script>');
+    write(root, 'tests/fixture.cts', 'const record: [string, number] = ["fixture", 1];');
+    const result = run(root, ['--file', 'src/runtime.ts']);
+    assert.equal(result.status, 1, result.stderr);
+    const contracts = result.report.errors.filter(error => error.rule === 'declaration-placement');
+    assert.equal(contracts.filter(error => error.file === 'src/callbacks.ts').length, 3);
+    assert.equal(contracts.filter(error => error.file === 'src/View.vue').length, 1);
+    assert.equal(contracts.filter(error => error.file === 'tests/fixture.cts').length, 1);
+    assert.equal(contracts.length, 5);
+});
+
+test('accepts callable, constructor and tuple references while retaining runtime annotations', t => {
+    const root = fixture(t);
+    write(root, 'src/types/RuntimeContracts.d.ts', [
+        'export type Callback = (id: string) => number;',
+        'export type Constructor = new () => object;',
+        'export type Rank = readonly [number, number];',
+    ].join('\n'));
+    write(root, 'src/runtime.ts', "import type {Callback, Constructor, Rank} from './types/RuntimeContracts';\n"
+        + 'export function consume(callback: Callback, create: Constructor, rank: Rank, value: string | null) { return rank; }');
+    assert.equal(run(root).status, 0);
+});
+
+test('distinguishes new literal vocabularies from selectors over an existing declaration', t => {
+    const root = fixture(t);
+    write(root, 'src/types/Contract.d.ts', 'export type Variant = "detail" | "admin";\nexport interface Fields { id: string; title: string }');
+    write(root, 'src/valid.ts', "import type {Variant, Fields} from './types/Contract';\n"
+        + 'export function use(mode: Variant, data: Pick<Fields, "id" | "title">, flag: true | false, nullable: string | null) { return mode; }');
+    assert.equal(run(root).status, 0);
+    write(root, 'src/invalid.ts', 'export function use(mode: "detail" | "admin") { return mode as "detail" | "admin"; }');
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.equal(result.report.errors.filter(error => error.rule === 'declaration-placement').length, 2);
+});
+
+test('rejects mixed literal choices and sentinels even inside generic wrappers', t => {
+    const root = fixture(t);
+    write(root, 'src/types/Contract.d.ts', 'export type Variant = "detail" | "admin";');
+    write(root, 'src/mixed.ts', [
+        "import type {Variant} from './types/Contract';",
+        'export function optional(mode: "detail" | "admin" | undefined) { return mode; }',
+        'export function checkbox(value: boolean | "on" | "" | undefined) { return value; }',
+        'export function interval(value: number | false) { return value; }',
+        'export function nested(value: (Variant | ("detail" | "admin")) | null) { return value; }',
+        'export function array(value: Array<"detail" | "admin">) { return value; }',
+        'export function promise(value: Promise<"detail" | "admin">) { return value; }',
+        'export function record(value: Record<"detail" | "admin", number>) { return value; }',
+        'export function primitive(value: Extract<string, "detail" | "admin">) { return value; }',
+        'export function definition(value: Extract<"detail" | "admin", "detail">) { return value; }',
+    ].join('\n'));
+    write(root, 'src/View.vue', '<script setup lang="ts">\nconst interval = shallowRef<number | false>();\n</script>');
+    write(root, 'src/types/Fake.d.ts', 'export type Wrapper<T, Choice> = T | Choice;');
+    write(root, 'src/shadow.ts', 'import type {Wrapper as Extract} from "./types/Fake";\n'
+        + 'import type {Variant} from "./types/Contract";\n'
+        + 'export function value(input: Extract<Variant, "detail" | "admin">) { return input; }');
+    write(root, 'src/types/FakeDefault.d.ts', 'export default class Wrapper<T, Choice> { value: T | Choice }');
+    write(root, 'src/shadow-default.ts', 'import type Extract from "./types/FakeDefault";\n'
+        + 'import type {Variant} from "./types/Contract";\n'
+        + 'export function value(input: Extract<Variant, "detail" | "admin">) { return input; }');
+    write(root, 'src/shadow-namespace.ts', 'import type * as Pick from "./types/Fake";\n'
+        + 'import type {Variant} from "./types/Contract";\n'
+        + 'export function value(input: Pick.Wrapper<Variant, "detail" | "admin">) { return input; }');
+    write(root, 'src/shadow-local.ts', [
+        'import type {Variant} from "./types/Contract";',
+        'export function outer() {',
+        '    class Exclude<T, Choice> { value!: T | Choice; }',
+        '    function value(input: Exclude<Variant, "detail" | "admin">) { return input; }',
+        '    return value;',
+        '}',
+        'export function generic<Extract>(input: Extract<Variant, "detail" | "admin">) { return input; }',
+    ].join('\n'));
+    const result = run(root);
+    assert.equal(result.status, 1, result.stderr);
+    const contracts = result.report.errors.filter(error => error.rule === 'declaration-placement');
+    assert.deepEqual(contracts.filter(error => error.file === 'src/mixed.ts').map(error => error.line), [2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert.deepEqual(contracts.filter(error => error.file === 'src/View.vue').map(error => error.line), [2]);
+    assert.deepEqual(contracts.filter(error => error.file === 'src/shadow.ts').map(error => error.line), [3]);
+    assert.deepEqual(contracts.filter(error => error.file === 'src/shadow-default.ts').map(error => error.line), [3]);
+    assert.deepEqual(contracts.filter(error => error.file === 'src/shadow-namespace.ts').map(error => error.line), [3]);
+    assert.deepEqual(contracts.filter(error => error.file === 'src/shadow-local.ts').map(error => error.line), [4, 7]);
+    assert.equal(contracts.length, 15);
+});
+
+test('accepts named nullable vocabularies, primitive boolean compositions and actual selectors', t => {
+    const root = fixture(t);
+    write(root, 'src/types/Contract.d.ts', 'export type Variant = "detail" | "admin";\nexport interface Fields { id: string; title: string }');
+    write(root, 'src/types/UtilTypes.d.ts', 'export type WithRequired<T, K extends keyof T> = T & { [P in K]-?: T[P] };');
+    write(root, 'src/references.ts', [
+        "import type {Variant, Fields} from './types/Contract';",
+        "import type {WithRequired, WithRequired as RequiredFields} from './types/UtilTypes';",
+        'export function nullable(mode: Variant | null | undefined) { return mode; }',
+        'export function primitive(value: string | number | boolean | null | undefined) { return value; }',
+        'export function boolean(value: true | false | null | undefined) { return value; }',
+        'export function mixedBoolean(value: number | true | false) { return value; }',
+        'export function redundantBoolean(value: boolean | false | undefined) { return value; }',
+        'export function select(value: Pick<Fields, ("id" | "title")>) { return value; }',
+        'export function omit(value: Omit<Fields, "id" | "title">) { return value; }',
+        'export function extract(value: Extract<Variant, "detail" | "admin">) { return value; }',
+        'export function exclude(value: Exclude<Variant | undefined, "detail" | "admin">) { return value; }',
+        'export function wrapped(value: Array<Extract<Variant, "detail" | "admin">>) { return value; }',
+        'export function required(value: WithRequired<Partial<Fields>, "id" | "title">) { return value; }',
+        'export function requiredAlias(value: RequiredFields<Partial<Fields>, "id" | "title">) { return value; }',
+    ].join('\n'));
+    const result = run(root);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.report.errors, []);
+});
+
+test('finds a staged mixed sentinel after its worktree source is restored', t => {
+    const root = fixture(t);
+    const file = 'src/interval.ts';
+    const original = 'export const interval = 1000;\n';
+    write(root, file, original);
+    execFileSync('git', ['add', '.'], {cwd: root});
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic mixed sentinel baseline'], {cwd: root});
+    write(root, file, 'export const interval: number | false = 1000;\n');
+    execFileSync('git', ['add', file], {cwd: root});
+    write(root, file, original);
+    const result = run(root);
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(result.report.errors.map(error => ({file: error.file, line: error.line, rule: error.rule, snapshot: error.snapshot})),
+        [{file, line: 1, rule: 'declaration-placement', snapshot: 'index'}]);
+});
+
+test('rejects a declaration file placed outside its src/types owner', t => {
+    const root = fixture(t);
+    write(root, 'tests/Hidden.d.ts', 'export interface Hidden { id: string }');
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.equal(result.report.errors[0].rule, 'declaration-placement');
+    assert.equal(result.report.errors[0].file, 'tests/Hidden.d.ts');
+});
+
+test('rejects a staged tooling contract even after its worktree content is restored', t => {
+    const root = fixture(t);
+    const file = 'scripts/tool.ts';
+    const original = 'export const name = "fixture";\n';
+    write(root, file, original);
+    execFileSync('git', ['add', '.'], {cwd: root});
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic declaration baseline'], {cwd: root});
+    write(root, file, 'const hidden: new () => object = undefined!;\n' + original);
+    execFileSync('git', ['add', file], {cwd: root});
+    write(root, file, original);
+    const result = run(root, []);
+    assert.equal(result.status, 1);
+    assert.deepEqual(result.report.errors.map(error => ({file: error.file, rule: error.rule, snapshot: error.snapshot})),
+        [{file, rule: 'declaration-placement', snapshot: 'index'}]);
 });
 
 test('recognizes aliased, namespace, re-export and dynamic request dependencies in DBAL', t => {
@@ -132,8 +412,11 @@ test('recognizes typed manager, repository, runner and builder aliases without g
     ].join('\n'));
     const result = run(root);
     assert.equal(result.status, 1);
-    assert.deepEqual(result.report.errors.map(error => error.line), [3, 4, 5, 6, 7]);
-    assert.ok(result.report.errors.every(error => error.rule === 'runtime-dbal-owner'));
+    assert.deepEqual(result.report.errors.filter(error => error.rule === 'runtime-dbal-owner')
+        .map(error => error.line), [3, 4, 5, 6, 7]);
+    // These deliberate local aliases/shapes also exercise the independent placement rule.
+    assert.deepEqual(result.report.errors.filter(error => error.rule === 'declaration-placement')
+        .map(error => error.line), [2, 8]);
 });
 
 test('recognizes explicit namespace, literal require and ActiveRecord operations', t => {
@@ -155,8 +438,10 @@ test('recognizes explicit namespace, literal require and ActiveRecord operations
 
 test('does not infer Node loader identity from a locally shadowed require name', t => {
     const root = fixture(t);
+    write(root, 'src/types/ToolContract.d.ts', 'export type ModuleLoader = (name: string) => unknown;');
     write(root, 'src/backend/modules/feature.ts', [
-        'export function local(require: (name: string) => unknown) {',
+        "import type {ModuleLoader} from '../../types/ToolContract';",
+        'export function local(require: ModuleLoader) {',
         '    const records = require("typeorm");',
         '    return records.getRepository(User).find();',
         '}',
@@ -175,7 +460,10 @@ test('does not infer ORM receivers through locally shadowed generic utility name
         'export function local(value: Pick<EntityManager, "save">) { return value.save({}); }',
         'export function other(value: Readonly<EntityManager>) { return value.query("ordinary text"); }',
     ].join('\n'));
-    assert.equal(run(root).status, 0);
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.equal(result.report.errors.length, 2);
+    assert.ok(result.report.errors.every(error => error.rule === 'declaration-placement'));
 });
 
 test('recognizes TypeORM sql tags without treating unrelated tags or SQL contents as ownership evidence', t => {
@@ -294,7 +582,8 @@ test('a scoped review remains explicit and cannot skip global declaration/DBAL b
     write(root, 'src/backend/modules/database/services/OutsideService.ts', "import * as Errors from '../../lib/errors';");
     const blocked = run(root, args);
     assert.equal(blocked.status, 1);
-    assert.deepEqual(new Set(blocked.report.errors.map(error => error.rule)), new Set(['declaration-files', 'pure-dbal']));
+    assert.deepEqual(new Set(blocked.report.errors.map(error => error.rule)),
+        new Set(['declaration-files', 'declaration-placement', 'pure-dbal']));
 });
 
 test('default mode detects a removed contract comment but preserves untouched legacy methods', t => {

@@ -1,7 +1,8 @@
+import type {TestValueCallback} from '../../src/types/TestTypes';
+import type {Component} from 'vue';
 import {expect, vi} from 'vitest';
 import {flushPromises, mount} from '@vue/test-utils';
 import {defineComponent} from 'vue';
-import type {Component} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
@@ -24,7 +25,7 @@ export function frontendEventJson(value: unknown): Response {
 
 /** Mount the actual Event consumer with request-local identity, routing and query owners.
  * Only HTTP is supplied by the test; disposal retires all observers and held reads. */
-export async function mountFrontendEvent(component: Component, handler: (request: Request) => Promise<Response>,
+export async function mountFrontendEvent(component: Component, handler: TestValueCallback<Request, Promise<Response>>,
     props: Record<string, unknown>, path = `/event/${frontendEventId}`, withShell = false) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
     const context = createFrontendContext({session: createFrontendEventSession()}, true, request);

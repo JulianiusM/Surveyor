@@ -19,7 +19,7 @@ import type {RecommendationInput} from '../../../../types/ActivityTypes';
 import {AppDataSource} from '../dataSource';
 import {ActivityAssignmentRecommendation} from '../entities/activity/ActivityAssignmentRecommendation';
 import {preparedRootReference} from './EntityLifecycleService';
-import {assertLoadedProfileReference, resolveProfileReferenceIds} from './UserService';
+
 import {sameUuid} from '../../lib/util';
 
 /** Loaded recommendation relations must describe this row's own plan before maintenance consumes them. */
@@ -33,7 +33,6 @@ class ActivityRecommendationScopeError extends Error {
 /** Validate only already-loaded references, preserving missing/nullable relation fallbacks. */
 function assertRecommendationReferences(rows: readonly ActivityAssignmentRecommendation[]): void {
     for (const row of rows) {
-        assertLoadedProfileReference(row.profileId, row.profile);
         // Both endpoints belong to this recommendation's own plan, even when
         // a plural read deliberately includes other real sibling plans too.
         for (const [reference, slot] of [[row.itemId, row.item], [row.sourceItemId, row.sourceItem]] as const) {
@@ -71,42 +70,29 @@ export async function invalidateGeneratedRecommendations(manager: EntityManager,
     });
 }
 
-/** Materialize the complete prepared FK set before any replacement can remove saved history. */
-async function prepareRecommendations(planId: string, recommendations: readonly RecommendationInput[], manager: EntityManager) {
+/** Save caller-selected rows without interpreting manual, reviewed, or rejection-memory policy. */
+export async function saveRecommendations(
+    planId: string, recommendations: RecommendationInput[], manager: EntityManager = AppDataSource.manager,
+): Promise<void> {
     const repo = manager.getRepository(ActivityAssignmentRecommendation);
-    const profileIds = await resolveProfileReferenceIds(recommendations.map(rec => rec.profileId ?? ''), manager);
-    // Preserve supplied IDs and review/pairing values. Only Profile FK binding
-    // changes; normalization and business selection remain with the feature.
-    return recommendations.map((rec) => repo.create({
+    const rows = recommendations.map((rec) => repo.create({
         id: rec.id,
-        entity: {id: planId}, item: {id: rec.itemId}, profile: {id: profileIds.get(rec.profileId ?? '')!},
+        entity: {id: planId}, item: {id: rec.itemId}, profile: {id: rec.profileId ?? ''},
         status: rec.status ?? 'PENDING', operation: rec.operation ?? 'ASSIGN',
         sourceItem: rec.sourceItemId ? {id: rec.sourceItemId} : null,
         manual: Boolean(rec.manual), hidden: Boolean(rec.hidden),
         pairingKnown: rec.swapGroup !== undefined || rec.operation !== 'REASSIGN', swapGroup: rec.swapGroup ?? null,
     }));
-}
-
-/** Save caller-selected rows without interpreting manual, reviewed, or rejection-memory policy. */
-export async function saveRecommendations(
-    planId: string, recommendations: RecommendationInput[], manager: EntityManager = AppDataSource.manager,
-): Promise<void> {
-    const rows = await prepareRecommendations(planId, recommendations, manager);
-    if (rows.length) await manager.getRepository(ActivityAssignmentRecommendation).save(rows);
+    if (rows.length) await repo.save(rows);
 }
 
 /** Replace a validated snapshot atomically; reuse the controller transaction when supplied. */
 export async function replaceRecommendations(
     planId: string, recommendations: RecommendationInput[], manager?: EntityManager,
 ): Promise<void> {
-    /** Replace only this prepared plan's stored rows on the existing transaction. */
     async function replaceRows(transaction: EntityManager): Promise<void> {
-        const rows = await prepareRecommendations(planId, recommendations, transaction);
-        // A bad later Profile cannot erase earlier history or partially insert
-        // a replacement set. Reuse prepared rows without another identity read.
-        const repo = transaction.getRepository(ActivityAssignmentRecommendation);
-        await repo.delete({entity: preparedRootReference(planId)});
-        if (rows.length) await repo.save(rows);
+        await transaction.getRepository(ActivityAssignmentRecommendation).delete({entity: {id: planId}});
+        await saveRecommendations(planId, recommendations, transaction);
     }
     if (manager) await replaceRows(manager);
     else await AppDataSource.transaction(replaceRows);

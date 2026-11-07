@@ -11,7 +11,7 @@ import {archiveKey, automaticArchiveCutoff, isEffectivelyArchived, validateArchi
 import {ApiProblem, declaredApiProblem} from './api/problem';
 import {APIError} from './lib/errors';
 import {requireSessionProfileId} from './lib/session';
-import {entityPermissionKey, evaluateEntities, isCurrentOwner} from './permissionEngine';
+import {entityPermissionKey, evaluateEntities, isOwner} from './permissionEngine';
 import {sameUuid, uuidKey, createHourlyJob} from './lib/util';
 import * as lifecycleService from './database/services/EntityLifecycleService';
 import * as userService from './database/services/UserService';
@@ -20,6 +20,7 @@ import type {EntityDescriptor, PermView, SessionLike} from '../../types/Permissi
 import type {EntityMutationCompletion} from '../../types/EntityPropertyTypes';
 import type {Entity} from '../../types/UserTypes';
 import settings from './settings';
+import type {ArchiveAutomationPatch} from '../../types/ArchiveTypes';
 
 // These guards are local to this application process. Database eligibility checks
 // remain necessary because another process may run the same sweep concurrently.
@@ -58,7 +59,8 @@ function reportArchivalFailure(error: unknown): void {
 }
 
 /** The shared timer owns registration; this module retains sweep/overlap policy. */
-export const startEntityArchivalJob = createHourlyJob(runEntityArchival, reportArchivalFailure);
+export const startEntityArchivalJob = createHourlyJob(runEntityArchival, reportArchivalFailure,
+    () => settings.value.maintenanceJobIntervalMs);
 
 /** Interpret locking reads; the feature rejects deletion or a parent changed after discovery. */
 export function requireLockedArchiveRoot(context: LockedArchiveContext): ArchiveTarget {
@@ -93,13 +95,12 @@ export async function savePersonalVisibility(profileId: string, reference: Archi
  * the permission engine's effective EDIT_META grant, which already includes ownership.
  * Anonymous viewers may read an archival notice but must never receive management controls.
  */
-async function mayManageArchival(reference: ArchiveReference, state: ArchiveState, session: SessionLike,
-    permissions?: PermView, manager?: EntityManager): Promise<boolean> {
+function mayManageArchival(reference: ArchiveReference, state: ArchiveState, session: SessionLike, permissions?: PermView): boolean {
     if (!session.profile) {
         return false;
     }
     if (reference.type === 'survey') {
-        return isCurrentOwner(session, state.ownerId, manager, 'unmatched');
+        return isOwner(session, state.ownerId);
     }
     return permissions?.has('EDIT_META') ?? false;
 }
@@ -188,8 +189,8 @@ export async function getArchivePresentations(
             continue;
         }
         const stored = permissionTargets.get(key)!;
-        const canManage = await mayManageArchival(reference, state, session,
-            permissions.get(entityPermissionKey(stored.type, stored.id)), manager);
+        const canManage = mayManageArchival(reference, state, session,
+            permissions.get(entityPermissionKey(stored.type, stored.id)));
         // Keep authority distinct from currently available commands. An inherited archive
         // still allows a child to gain its own archive marker, but only restoring the parent
         // can remove inheritance. Automation controls exist only for independently dated roots.
@@ -250,7 +251,7 @@ async function requireArchiveManagement(reference: ArchiveReference, root: Archi
     const descriptors: EntityDescriptor[] = [{entityType: reference.type, entityId: root.id, ownerId: root.ownerId,
         eventId: reference.type === 'event' ? root.id : root.eventId}];
     const permissions = await evaluateEntities(descriptors, session, manager);
-    const allowed = reference.type === 'survey' ? await isCurrentOwner(session, root.ownerId, manager, 'unmatched')
+    const allowed = reference.type === 'survey' ? isOwner(session, root.ownerId)
         : permissions.get(entityPermissionKey(reference.type, root.id))?.has('EDIT_META');
     if (!allowed) throw new APIError('Not allowed to manage archival', {}, 403);
 }
@@ -343,7 +344,7 @@ export function setAutomaticArchival<Result>(reference: ArchiveReference, body: 
 export async function setAutomaticArchival<Result>(reference: ArchiveReference, body: unknown, session: SessionLike,
     completion?: EntityMutationCompletion<Result>): Promise<ArchivePresentation | undefined | Result> {
     // Admission and the schedule rule remain in their existing feature owner.
-    const schema = Joi.object<{paused: boolean}>({paused: Joi.boolean().required()}).unknown(false);
+    const schema = Joi.object<ArchiveAutomationPatch>({paused: Joi.boolean().required()}).unknown(false);
     const value = validateArchiveBody(schema, body);
     requireSessionProfileId(session);
     async function setPauseLocked(manager: EntityManager, context: LockedArchiveContext): Promise<Result | undefined> {

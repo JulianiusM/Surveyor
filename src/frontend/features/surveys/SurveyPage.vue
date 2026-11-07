@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import type {SurveyCombinationDraft} from '../../../types/FrontendSurveyTypes';
+import type {components} from '../../../types/api/v1';
+import type {SurveyAnswer} from '../../../types/SurveyTypes';
+import type {FrontendRead} from '../../../types/FrontendUiTypes';
 import {computed, onBeforeUnmount, reactive, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
-import type {components} from '../../../types/api/v1';
-import type {SurveyAnswer, WeekDay, WeekInMonth} from '../../../types/SurveyTypes';
-import type {FrontendRead} from '../../../types/FrontendUiTypes';
 import {useActionState, useFrontend} from '../../app/context';
 import {evictQueryFamilies, observeQueryReads, retireQueryFamily} from '../../app/queryCache';
 import {overviewKeys, surveyKeys} from '../../app/queryKeys';
@@ -22,6 +23,7 @@ import SurveyBallot from './SurveyBallot.vue';
 import SurveyResults from './SurveyResults.vue';
 import CombinationFields from './CombinationFields.vue';
 import SurveySettings from './SurveySettings.vue';
+import type {SurveyPendingAction} from '../../../types/FrontendSurveyTypes';
 
 const context = useFrontend();
 const {messages} = context;
@@ -32,10 +34,10 @@ const key = computed(() => surveyKeys.detail(context.session.value?.context, sur
 const editorOpen = ref(false);
 const answers = reactive<Record<string, Exclude<SurveyAnswer, null>>>({});
 const baseline = ref<Record<string, Exclude<SurveyAnswer, null>>>({});
-const combination = reactive<{weekday: WeekDay; nthWeek: WeekInMonth}>({weekday: 'MON', nthWeek: '1'});
+const combination = reactive<SurveyCombinationDraft>({weekday: 'MON', nthWeek: '1'});
 // Both forms share command protection, but only the deliberate initiating form
 // owns its pending spinner and temporary focus.
-const pendingControl = ref<'ballot' | 'combination' | null>(null);
+const pendingControl = ref<SurveyPendingAction | null>(null);
 const ballotDirty = computed(() => Object.keys(answers).some(id => answers[id] !== baseline.value[id]));
 const combinationDirty = computed(() => combination.weekday !== 'MON' || combination.nthWeek !== '1');
 const {list, data, denied, refresh: readFresh, isActive} = useListDetail({

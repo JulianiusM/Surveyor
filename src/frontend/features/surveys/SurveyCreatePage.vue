@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import type {SurveyCreationRow} from '../../../types/FrontendSurveyTypes';
+import type {SurveysCreation as Creation} from '../../../types/FrontendCreationTypes';
+import type {components} from '../../../types/api/v1';
+import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
-import type {components} from '../../../types/api/v1';
-import type {WeekDay, WeekInMonth} from '../../../types/SurveyTypes';
-import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {useFrontend} from '../../app/context';
 import {surveyKeys} from '../../app/queryKeys';
 import {useCreationCommand} from '../../composables/creation';
@@ -28,9 +29,8 @@ const {messages} = context;
 const api = useSurveysApi(context);
 const route = useRoute();
 const sourceId = computed(() => typeof route.params.surveyId === 'string' ? route.params.surveyId.toLowerCase() : null);
-type Creation = components['schemas']['SurveyCreateEntry'] & {values?: components['schemas']['SurveyDuplicate']; sourceId?: string | null};
 const fields = reactive({title: '', description: ''});
-const rows = ref<{key: number; weekday: WeekDay; nthWeek: WeekInMonth}[]>([]);
+const rows = ref<SurveyCreationRow[]>([]);
 let rowKey = 0;
 const baseline = ref<string | null>(null);
 const image = ref<File | null>(null);

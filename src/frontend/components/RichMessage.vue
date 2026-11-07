@@ -1,17 +1,18 @@
 <script setup lang="ts" generic="TKey extends RichMessageKey">
+import type {MessageNodes} from '../../types/LocalizationTypes';
+import type {RichMessageSlots, RichMessageProps} from '../../types/FrontendFeedbackTypes';
+import type {RichMessageKey} from '../../types/LocalizationTypes';
 import {computed} from 'vue';
-import type {VNode} from 'vue';
 import {TranslationComponent as I18next} from 'i18next-vue';
-import type {MessageNodes, MessageParameters, RichMessageKey} from '../../types/LocalizationTypes';
 import {assertRichMessageNodes} from '../../common/localization/translator';
 import {useFrontend} from '../app/context';
 
 // Catalog declarations own placement and names; features supply authored nodes.
 // Parameters remain required here, including an explicit empty object for a
 // node-only message. The shared translator checks their runtime scalar types.
-const props = defineProps<{message: TKey; parameters: MessageParameters[TKey]}>();
+const props = defineProps<RichMessageProps<TKey>>();
 const {messages} = useFrontend();
-const slots = defineSlots<{[TNode in MessageNodes[TKey]]: () => VNode[]}>();
+const slots = defineSlots<RichMessageSlots<TKey>>();
 const content = computed(() => messages.value.rich(props.message, props.parameters));
 
 /** Validate current slots on every render, including a changed dynamic caller.

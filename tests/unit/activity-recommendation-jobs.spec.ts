@@ -1,3 +1,4 @@
+import type {TestVoidCallback} from '../../src/types/TestTypes';
 import type {AutoAssignmentContext, RecommendationJobView} from '../../src/types/ActivityTypes';
 import {describe, expect, it, vi} from 'vitest';
 
@@ -124,8 +125,8 @@ describe('activity recommendation job coordination', () => {
     });
 
     it('invalidates running work and lets its replacement complete without clearing the new job', async () => {
-        let releaseCalculation!: () => void;
-        let startedCalculation!: () => void;
+        let releaseCalculation!: TestVoidCallback;
+        let startedCalculation!: TestVoidCallback;
         const started = new Promise<void>(function captureStarted(resolve) { startedCalculation = resolve; });
         const release = new Promise<void>(function captureRelease(resolve) { releaseCalculation = resolve; });
         let executions = 0;
@@ -170,8 +171,8 @@ describe('activity recommendation job coordination', () => {
     });
 
     it('revokes the persistence guard when a job is invalidated while waiting for its plan lock', async () => {
-        let reportWaiting!: () => void;
-        let releaseWrite!: () => void;
+        let reportWaiting!: TestVoidCallback;
+        let releaseWrite!: TestVoidCallback;
         const waiting = new Promise<void>(function captureWaiting(resolve) { reportWaiting = resolve; });
         const release = new Promise<void>(function captureRelease(resolve) { releaseWrite = resolve; });
         let checkedGuard = false;

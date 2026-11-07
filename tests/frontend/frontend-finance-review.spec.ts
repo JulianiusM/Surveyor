@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import {afterEach, describe, expect, it, vi} from 'vitest';
-import {DOMWrapper} from '@vue/test-utils';
+import type {TestValueFactory, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
 import type {Component} from 'vue';
 import type {components} from '../../src/types/api/v1';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {DOMWrapper} from '@vue/test-utils';
 import FinanceInvoiceReview from '../../src/frontend/features/finance/FinanceInvoiceReview.vue';
 import FinanceOrganizerInvoice from '../../src/frontend/features/finance/FinanceOrganizerInvoice.vue';
 import FinancePoolEditor from '../../src/frontend/features/finance/FinancePoolEditor.vue';
@@ -25,7 +26,7 @@ const invoice: components['schemas']['FinanceInvoice'] = {id: '12', poolId, pool
 const participants = [{id: '7', name: 'Alice', email: 'alice@example.test'}, {id: '8', name: 'Bob', email: null}];
 const snapshot: components['schemas']['FinanceView'] = {audience: 'organizer', registrationId: null,
     pools: [pool], participants, invoices: [invoice], shares: []};
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -246,7 +247,7 @@ describe('P8A organizer finance forms', () => {
     });
 
     it('retains a pending row owner across a saved status transition and keeps its completed failed-read receipt without enabling replay', async () => {
-        let finish!: (response: Response) => void;
+        let finish!: TestValueConsumer<Response>;
         const mounted = await mountFrontendEvent(FinanceHistory, () => new Promise<Response>(resolve => {finish = resolve;}), {
             eventId, pool, reviewComponent: FinanceInvoiceReview, invoices: [{...invoice, status: 'NEW'}], admin: true,
             refreshSaved: vi.fn(async () => {throw new Error('Saved read unavailable');}),
@@ -441,7 +442,7 @@ describe('P8A organizer finance forms', () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
         let reads = 0;
         let writes = 0;
-        let deliver: ((response: Response) => void) | undefined;
+        let deliver: (TestValueConsumer<Response>) | undefined;
         function limited(deadline = false): Response {
             return new Response(JSON.stringify({type: 'urn:surveyor:problem:rate-limited', status: 429,
                 title: 'Read limited', detail: 'Read limited', requestId: 'finance-read-recovery',
@@ -691,7 +692,7 @@ describe('P8A organizer finance forms', () => {
     });
 
     it('retains the mounted organizer File and draft while a new language is read, blocking commands until its current receipt arrives', async () => {
-        let finish: (() => void) | undefined;
+        let finish: (TestVoidCallback) | undefined;
         const mounted = await mountFrontendEvent(FinanceSection, async request => {
             if (new URL(request.url).pathname === '/api/v1/locale') return json({...createFrontendEventSession(), locale: 'de'});
             if (request.headers.get('X-Surveyor-Locale') === 'de') return new Promise<Response>(resolve => {finish = () => resolve(json(snapshot));});

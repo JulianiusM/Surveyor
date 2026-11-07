@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type {EntityEventEditorEmits} from '../../types/FrontendEntityDialogTypes';
 import type {EntityEventEditorProps} from '../../types/FrontendEntitySettingsTypes';
 import {useFrontend} from '../app/context';
 import ActionButton from './ActionButton.vue';
@@ -8,7 +9,7 @@ import StatusNotice from './StatusNotice.vue';
 // Relationship policy, confirmation, original/token capture and command recovery
 // stay in the feature. The repeated form receives their explicit state.
 defineProps<EntityEventEditorProps>();
-const emit = defineEmits<{'update:modelValue': [value: string | null]; review: []; save: [source: Event]}>();
+const emit = defineEmits<EntityEventEditorEmits>();
 const {messages} = useFrontend();
 
 /** Forward a deliberate picker choice without replacing the feature's original baseline. */

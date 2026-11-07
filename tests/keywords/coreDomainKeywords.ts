@@ -1,3 +1,5 @@
+import type {TestDriversListItemResult, TestPackingListItemResult, TestSurveyCombinationsResult} from '../../src/types/TestDomainTypes';
+import type {SurveyAnswer} from '../../src/types/SurveyTypes';
 import {Request} from 'express';
 import {randomUUID} from 'node:crypto';
 import * as activityController from '../../src/backend/controller/activityController';
@@ -96,7 +98,7 @@ export async function createEventActivityPlan(ownerId: string, eventId: string):
     return await activityController.createEntity(ownerId, plan);
 }
 
-export async function createDriversListWithItem(ownerId: string): Promise<[string, DriversItem]> {
+export async function createDriversListWithItem(ownerId: string): Promise<TestDriversListItemResult> {
     const list = driversController.preprocessCreate({title: 'Camp drivers', description: 'Shared rides'});
     const listId = await driversController.createEntity(ownerId, list);
     const persistedList = await driverService.getDriversListById(listId);
@@ -109,7 +111,7 @@ export async function createDriversListWithItem(ownerId: string): Promise<[strin
     return [listId, item];
 }
 
-export async function createPackingListWithItem(ownerId: string): Promise<[string, PackingItem]> {
+export async function createPackingListWithItem(ownerId: string): Promise<TestPackingListItemResult> {
     const itemInput = createPackingItemEntity({title: 'Group tent'});
     const list = packingController.preprocessCreate({
         title: 'Camp packing list',
@@ -121,7 +123,7 @@ export async function createPackingListWithItem(ownerId: string): Promise<[strin
     return [listId, item];
 }
 
-export async function createSurveyWithCombinations(ownerId: string): Promise<[string, SurveyCombination[]]> {
+export async function createSurveyWithCombinations(ownerId: string): Promise<TestSurveyCombinationsResult> {
     const survey = surveyController.preprocessCreate({
         title: 'Camp date survey',
         description: 'Choose dates',
@@ -167,7 +169,7 @@ export async function unassignPackingItem(itemId: string, profileId: string): Pr
 export async function submitSurveyResponses(
     surveyId: string,
     profile: Profile,
-    answers: Record<number, 'yes' | 'maybe' | 'no'>,
+    answers: Record<number, NonNullable<SurveyAnswer>>,
 ): Promise<void> {
     const survey = await surveyService.getSurveyById(surveyId);
     await submitResponses(survey!, {profile} as Request['session'], answers);

@@ -11,6 +11,7 @@ import {eventDietaryChoices, eventDietaryGroups} from '../../../common/generated
 import * as eventService from '../database/services/EventService';
 import {APIError} from '../lib/errors';
 import {isWithinWindow, normalizeToArray} from '../lib/util';
+import type {RegistrationLinkUseResult} from '../../../types/EventTypes';
 
 /** Validate and persist current-profile attendance against one locked Event context.
  * Root and pool coordination precede deadline-token locking. All decisions and
@@ -51,7 +52,7 @@ export async function registerAttendance(event: Event, body: any, session: Sessi
 
         // Date, dietary and new-attendee deadline rules remain independent. A
         // bypass token supplies deadline eligibility only, never a capacity override.
-        let bypass: {ok: boolean; linkId?: string} = {ok: false};
+        let bypass: RegistrationLinkUseResult = {ok: false};
         if (current.bindingDeadline && Date.parse(current.bindingDeadline) < Date.now()) {
             if (registration) {
                 if (!current.allowRegDateUpdatesAfterDeadline
@@ -196,7 +197,7 @@ function bypassStatus(link: EventRegBypassLink) {
 }
 
 /** Eligibility and display share this feature rule; the service only returns rows. */
-export async function canBypassDeadlineWithToken(eventId: string, token?: string | null, manager?: EntityManager): Promise<{ok: boolean; linkId?: string}> {
+export async function canBypassDeadlineWithToken(eventId: string, token?: string | null, manager?: EntityManager): Promise<RegistrationLinkUseResult> {
     if (!token) return {ok: false};
     const link = await eventService.getDeadlineBypassToken(eventId, token, manager);
     return link && bypassStatus(link) === 'active' ? {ok: true, linkId: link.id} : {ok: false};

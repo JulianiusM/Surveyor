@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import type {ActivityScheduleProps, ActivityScheduleEmits} from '../../../types/FrontendActivityTypes';
+import type {components} from '../../../types/api/v1';
 import {computed, ref, watch} from 'vue';
 import RichMessage from '../../components/RichMessage.vue';
-import type {components} from '../../../types/api/v1';
 import {useFrontend} from '../../app/context';
 import {useListReorder} from '../../composables/listReorder';
 import {activityDateLabel, activityDayLabel} from './presentation';
@@ -12,11 +13,8 @@ import InlineCell from '../../components/InlineCell.vue';
 
 // The schedule owns only its All/My/Open view and a captured drag gesture.
 // Commands, current authority and feature drafts remain with the containing page.
-const props = defineProps<{view: components['schemas']['ActivityView']; disabled?: boolean; pendingControl?: string | null;
-    patch(slot: components['schemas']['ActivitySlotView'], field: 'title' | 'description' | 'maxAssignees', value: string, token: string): Promise<boolean>;
-    reorder(order: components['schemas']['ActivityOrderInput']['order'], token: string): Promise<unknown>}>();
-const emit = defineEmits<{edit: [slot: components['schemas']['ActivitySlotView']]; add: [day: string]; remove: [slot: components['schemas']['ActivitySlotView']];
-    assign: [slot: components['schemas']['ActivitySlotView'], assigned: boolean, role?: string]; removeAssignment: [id: string]; roles: [slot: components['schemas']['ActivitySlotView']]; editing: [active: boolean]; denied: [source?: Event]; window: [start: string]}>();
+const props = defineProps<ActivityScheduleProps>();
+const emit = defineEmits<ActivityScheduleEmits>();
 const context = useFrontend();
 const {messages} = context;
 const filter = ref('all');

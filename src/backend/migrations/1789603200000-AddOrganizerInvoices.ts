@@ -8,7 +8,7 @@
 
 import {MigrationInterface, QueryRunner} from 'typeorm';
 import {addColumnIfNotExists, columnExists, createConstraint, dropColumnIfExists, dropFkConstraint,
-    migrationColumnDefinition, recordMigrationGeneratedColumn, tableExists} from '../modules/database/utils/migration-helper';
+    migrationColumnDefinition, migrationReferenceColumn, recordMigrationGeneratedColumn, tableExists} from '../modules/database/utils/migration-helper';
 
 const TABLE = "event_invoices";
 const RECORDER_COLUMN = "recorded_by_profile_id";
@@ -32,14 +32,7 @@ export class AddOrganizerInvoices1789603200000 implements MigrationInterface {
             // Match the referenced UUID column's exact storage and collation on existing installations.
             const profileId = (await queryRunner.getTable("profiles"))?.findColumnByName("id");
             if (!profileId) throw new Error("Cannot add organizer invoice attribution without profiles.id");
-            const recorder = profileId.clone();
-            recorder.name = RECORDER_COLUMN;
-            recorder.isPrimary = false;
-            recorder.isUnique = false;
-            recorder.isGenerated = false;
-            recorder.generationStrategy = undefined;
-            recorder.default = undefined;
-            recorder.isNullable = true;
+            const recorder = migrationReferenceColumn(profileId, RECORDER_COLUMN, true);
             await queryRunner.query(`ALTER TABLE \`${TABLE}\` ADD ${await migrationColumnDefinition(queryRunner, 'profiles', 'id', recorder)}`);
             // A historical generated expression retains the native ADD's
             // bookkeeping before a later constraint may refuse the migration.

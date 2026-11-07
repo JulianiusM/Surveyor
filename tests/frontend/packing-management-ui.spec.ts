@@ -1,6 +1,14 @@
 // @vitest-environment happy-dom
+import type {TestPackingManagementUiCode, TestPackingManagementUiOutcome, PackingManagementUiRefresh, PackingManagementUiWritesTokenBody, PackingManagementUiWritesPatchToken, PackingManagementUiWritesBodyToken, PackingManagementUiUploadsNameToken, PackingManagementUiSavedTokenName, PackingManagementUiSubmittedDataImage} from '../../src/types/TestDomainTypes';
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestLocaleProjection} from '../../src/types/TestFrontendTypes';
+import type {TestProfileDiscoveryOutcome, TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendContext, FrontendEventPickerSource} from '../../src/types/FrontendUiTypes';
+import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {defineComponent, nextTick, provide, reactive, ref, type Component} from 'vue';
@@ -21,17 +29,26 @@ import PackingCreatePage from '../../src/frontend/features/packing/PackingCreate
 import EventPicker from '../../src/frontend/components/EventPicker.vue';
 import OverviewCard from '../../src/frontend/components/EntityCard.vue';
 import OverviewRegion from '../../src/frontend/features/overview/OverviewRegion.vue';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendContext, FrontendEventPickerSource} from '../../src/types/FrontendUiTypes';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import {usePackingApi} from '../../src/frontend/features/packing/api';
 import {overviewKeys, packingKeys} from '../../src/frontend/app/queryKeys';
 import {ApiFailure} from '../../src/frontend/app/transport';
 
+beforeAll(() => prepareFrontendInputContracts([
+    'getPackingResourceEntry',
+    'getPackingList',
+    'getPackingMetadata',
+    'setLocale',
+    'getPackingCreateEntry',
+    'createPackingList',
+    'getPackingSettings',
+    'searchPackingProfiles',
+    'addPackingAdmin',
+]));
+
 const id = '11111111-1111-4111-8111-111111111111';
 const itemId = '22222222-2222-4222-8222-222222222222';
 const otherId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', deployment: {buildId: 'fixture', apiCompatibility}, context: 'packing-ui-context-1234567890', csrfToken: 'packing-ui-csrf-1234567890', locale: 'en',
     activeProfile: {id, name: 'Organizer'}, profiles: [{id, name: 'Organizer'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
     shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
@@ -59,16 +76,16 @@ const list: components['schemas']['PackingListView'] = {
 function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context, ETag: '"original"'}});
 }
-function problem(code: 'VALIDATION_FAILED' | 'PRECONDITION_FAILED' | 'FORBIDDEN' | 'NOT_FOUND', status: number): Response {
+function problem(code: TestPackingManagementUiCode, status: number): Response {
     return json({type: 'about:blank', title: 'Request failed', status, detail: 'Review the request.',
         requestId: 'packing-ui-problem', code, messageKey: 'api:errors.' + code, params: {}}, status);
 }
-const cleanups: (() => Promise<void>)[] = [];
+const cleanups: (TestValueFactory<Promise<void>>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = ''; });
 
 /** Only the HTTP boundary is replaced. Components, validators, commands and query state are real. */
-async function mounted(component: Component, props: Record<string, unknown> | ((context: FrontendContext) => Record<string, unknown>) = {},
-    handler: (request: Request) => Promise<Response> = async () => json(list),
+async function mounted(component: Component, props: Record<string, unknown> | (TestValueCallback<FrontendContext, Record<string, unknown>>) = {},
+    handler: TestValueCallback<Request, Promise<Response>> = async () => json(list),
     path = '/packing/' + id, initialSession = session,
     initial: Omit<FrontendBootstrap, 'session'> = {}, withShell = false) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
@@ -115,9 +132,9 @@ async function mounted(component: Component, props: Record<string, unknown> | ((
                         + '<slot name="navigation" /><slot /><slot name="footer" /></section>',
                 })},
         }});
+    cleanups.push(async () => { root.unmount(); stopInitialDocument(); await context.queryClient.cancelQueries(); context.queryClient.clear(); });
     await flushPromises();
     const wrapper = root.findComponent(component);
-    cleanups.push(async () => { root.unmount(); stopInitialDocument(); await context.queryClient.cancelQueries(); context.queryClient.clear(); });
     async function update(values: Record<string, unknown>) { Object.assign(componentProps, values); await nextTick(); }
     return {root, wrapper, context, router, request, update};
 }
@@ -130,7 +147,7 @@ function button(wrapper: Pick<ReturnType<typeof mount>, 'findAll'>, label: strin
 
 /** Hold only the network response; production query, draft and component owners remain real. */
 function deferredResponse() {
-    let resolveResponse!: (response: Response) => void;
+    let resolveResponse!: TestValueConsumer<Response>;
     const response = new Promise<Response>(function captureResponse(resolve) { resolveResponse = resolve; });
     return {response, resolve: resolveResponse};
 }
@@ -138,7 +155,7 @@ function deferredResponse() {
 /** Hold only the injected inline save result. The mounted editor still owns its
  * real draft, pending rendering, native events and shared focus lifetime. */
 function deferredInlineSave() {
-    let resolveSave!: (confirmed: boolean) => void;
+    let resolveSave!: TestValueConsumer<boolean>;
     const result = new Promise<boolean>(function captureSave(resolve) { resolveSave = resolve; });
     return {result, resolve: resolveSave};
 }
@@ -375,7 +392,7 @@ describe('packing authority across language refreshes', () => {
 
         async function readProjection(request: Request): Promise<Response> {
             if (new URL(request.url).pathname === '/api/v1/locale') {
-                const preference = await request.json() as {locale: string};
+                const preference = await request.json() as TestLocaleProjection;
                 return json({...session, locale: preference.locale});
             }
             if (holdReturningRead && request.headers.get('X-Surveyor-Locale') === 'en') return held.response;
@@ -573,7 +590,7 @@ describe('progressive packing loading', () => {
         vi.setSystemTime(new Date('2026-10-09T12:00:00Z'));
         vi.stubGlobal('confirm', () => false);
         const held = deferredResponse();
-        let outcome: 'success' | 'denied' | 'cooldown' | 'held' = 'success';
+        let outcome: TestPackingManagementUiOutcome = 'success';
         let reads = 0;
         let writes = 0;
         const {wrapper, context} = await mounted(PackingPage, current => {
@@ -1559,7 +1576,7 @@ describe('metadata conflict acknowledgement', () => {
         readFails = true;
         // Settings invokes this exposed read operation; an admitted clean editor
         // does not display a separate recovery button until a read needs one.
-        await (wrapper.vm as unknown as {refresh(): Promise<void>}).refresh();
+        await (wrapper.vm as unknown as PackingManagementUiRefresh).refresh();
         await flushPromises();
         expect(wrapper.text()).toContain(context.messages.value.t('state.stale'));
         await vi.advanceTimersByTimeAsync(11_000);
@@ -1772,7 +1789,7 @@ describe('metadata conflict acknowledgement', () => {
             currentEventId: null, archived: false, inheritedArchived: false};
         const remote = {...baseline, values: {title: 'Remote title',
                 description: 'Remote description'}};
-        const writes: {token: string | null; body: unknown}[] = [];
+        const writes: PackingManagementUiWritesTokenBody[] = [];
         const {wrapper, context} = await mounted(MetadataFields, {listId: id}, async request => {
             if (request.method === 'PATCH') writes.push({token: request.headers.get('If-Match'), body: await request.json()});
             return json(baseline);
@@ -2046,7 +2063,7 @@ describe('packing command forms', () => {
         let projection: components['schemas']['ListSettings'] = {...settings,
             capabilities: {...settings.capabilities, managePermissions: true},
             access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}, {key: 'EDIT_DESCRIPTION', bit: 2}], presets: []}};
-        const writes: {patch: components['schemas']['PermissionDefaultsPatch']; token: string | null}[] = [];
+        const writes: PackingManagementUiWritesPatchToken[] = [];
 
         const {wrapper, context} = await mounted(PackingSettings, {listId: id}, async function updateAudiences(request) {
             if (request.method === 'GET') return json(projection);
@@ -2181,7 +2198,7 @@ describe('packing command forms', () => {
             access: {defaults, admins: [{profileId: otherId, name: 'Delegate', isGuest: false,
                     mask: 0, editToken: '"edit-admin-original"'}], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
         let failRead = false;
-        const writes: {body: unknown; token: string | null}[] = [];
+        const writes: PackingManagementUiWritesBodyToken[] = [];
         const {wrapper, context} = await mounted(PackingSettings, context => {
             context.queryClient.setDefaultOptions({queries: {retry: false}});
             return {listId: id};
@@ -2263,7 +2280,7 @@ describe('packing command forms', () => {
         let projection: components['schemas']['ListSettings'] = {...settings,
             capabilities: {...settings.capabilities, managePermissions: true},
             access: {defaults, admins: [], permissions: [{key: 'EDIT_TITLE', bit: 1}], presets: []}};
-        const writes: {patch: components['schemas']['PermissionDefaultsPatch']; token: string | null}[] = [];
+        const writes: PackingManagementUiWritesPatchToken[] = [];
         const {wrapper} = await mounted(PackingSettings, {listId: id}, async function saveAudiences(request) {
             if (request.method === 'GET') return json(projection);
             const patch = await request.json() as components['schemas']['PermissionDefaultsPatch'];
@@ -2597,7 +2614,7 @@ describe('packing command forms', () => {
     });
 
     it('retains pending command guards when an earlier denied read closes its editor', async () => {
-        let finishDelete!: (response: Response) => void;
+        let finishDelete!: TestValueConsumer<Response>;
         const response = new Promise<Response>(resolve => { finishDelete = resolve; });
         let deleting = false;
         const projection = {...settings, capabilities: {...settings.capabilities, remove: true}};
@@ -3213,7 +3230,7 @@ describe('packing command forms', () => {
     it('sends the drag-start ordering token even when a refresh arrives during the drag', async () => {
         const second = {...item, id: otherId, title: 'Stove', position: 1};
         const current = {...list, items: [item, second]};
-        let received: {token: string | null; body: unknown} | undefined;
+        let received: PackingManagementUiWritesTokenBody | undefined;
         const {wrapper, context} = await mounted(PackingPage, {}, async request => {
             if (request.method === 'PUT') { received = {token: request.headers.get('If-Match'), body: await request.json()}; return problem('PRECONDITION_FAILED', 412); }
             return json(current);
@@ -3319,7 +3336,7 @@ describe('packing command forms', () => {
         vi.stubGlobal('confirm', vi.fn(() => true));
         let projection = {...settings, headerUrl: '/packing/' + id + '/header', headerVersion: 'chosen-header',
             capabilities: {...settings.capabilities, editHeader: true, duplicate: true}};
-        const uploads: {name: string; token: string | null}[] = [];
+        const uploads: PackingManagementUiUploadsNameToken[] = [];
         const {wrapper, context, request} = await mounted(PackingSettings, {listId: id},
             async function headerAuthority(request): Promise<Response> {
                 if (request.method === 'PUT') {
@@ -3369,7 +3386,7 @@ describe('packing command forms', () => {
 
     it('retains a chosen file on refresh and requires review before uploading with a new token', async () => {
         let projection = {...settings, capabilities: {...settings.capabilities, editHeader: true}};
-        let saved: {token: string | null; name: string} | undefined;
+        let saved: PackingManagementUiSavedTokenName | undefined;
         const {wrapper, context} = await mounted(PackingSettings, {listId: id}, async request => {
             if (request.method === 'PUT') {
                 saved = {token: request.headers.get('If-Match'), name: ((await request.formData()).get('image') as File).name};
@@ -3465,7 +3482,7 @@ describe('packing command forms', () => {
         const projection = {...settings, capabilities: {...settings.capabilities, managePermissions: true},
             access: {defaults, admins: [], permissions: [], presets: []}};
         const delegate = {profileId: otherId, name: 'Private Delegate', username: 'delegate@example.test', isGuest: false};
-        let outcome: 'success' | 'cooldown' | 'denied' = 'success';
+        let outcome: TestProfileDiscoveryOutcome = 'success';
         let profileReads = 0;
         let writes = 0;
         const {wrapper, context} = await mounted(PackingSettings, {listId: id}, async function readProfiles(request) {
@@ -3787,7 +3804,7 @@ describe('packing command forms', () => {
 
     it('retires denied creation definitions while keeping the local draft and selected file for fresh restoration', async () => {
         let denied = false;
-        let submitted: {data: components['schemas']['PackingCreateInput']; image: string; bytes: string} | undefined;
+        let submitted: PackingManagementUiSubmittedDataImage | undefined;
         const selectedEvent: components['schemas']['EventPickerOption'] = {id: itemId, title: 'Private associated camp',
             startDate: '2026-10-09T12:00:00Z', endDate: '2026-10-10T12:00:00Z', archived: false,
             description: null, deadlinePassed: false};
@@ -4470,7 +4487,7 @@ describe('event picker parity', () => {
     }, 10_000);
 
     it.each(['locale', 'actor'] as const)('ignores a late response belonging to the previous %s', async change => {
-        let finish!: (value: components['schemas']['EventPickerOptions']) => void;
+        let finish!: TestValueConsumer<components['schemas']['EventPickerOptions']>;
         const prior = new Promise<components['schemas']['EventPickerOptions']>(resolve => { finish = resolve; });
         const search = vi.fn(async (_query: Parameters<FrontendEventPickerSource['search']>[0], scope) =>
             scope.locale === 'en' && scope.context === session.context

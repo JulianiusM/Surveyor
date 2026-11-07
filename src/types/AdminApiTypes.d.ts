@@ -1,6 +1,6 @@
 import type {Request} from 'express';
 import type {operations} from './api/v1';
-import type {ApiResponseBody} from './ApiTransportTypes';
+import type {ApiResponseBody, ApiSuccessStatus} from './ApiTransportTypes';
 import type {SessionLike} from './PermissionTypes';
 import type {EntityType} from './UtilTypes';
 
@@ -38,7 +38,7 @@ export interface AdminApiOperations {
 }
 
 export type AdminApiOperation = AdminApiOperations[EntityType][keyof AdminApiOperations[EntityType]];
-export type AdminApiResult<Operation extends AdminApiOperation> = ApiResponseBody<Operation, 200>;
+export type AdminApiResult<Operation extends AdminApiOperation> = ApiResponseBody<Operation, Extract<ApiSuccessStatus<Operation>, 200>>;
 export type AdminApiBody<Operation extends AdminApiOperation> = operations[Operation] extends {requestBody: {content: infer Content}}
     ? Content[keyof Content] : undefined;
 

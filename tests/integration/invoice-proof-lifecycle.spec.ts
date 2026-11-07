@@ -1,3 +1,7 @@
+import type {TestVoidCallback} from '../../src/types/TestTypes';
+import type {Request} from 'express';
+import type {EntitySubscriberInterface, InsertEvent} from 'typeorm';
+import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import 'reflect-metadata';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -5,13 +9,10 @@ import path from 'node:path';
 import {createHash, randomUUID} from 'node:crypto';
 import http from 'node:http';
 import express from 'express';
-import type {Request} from 'express';
-import type {EntitySubscriberInterface, InsertEvent} from 'typeorm';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {InvoiceProofFile} from '../../src/backend/modules/database/entities/event/InvoiceProofFile';
 import {EventInvoice} from '../../src/backend/modules/database/entities/event/EventInvoice';
-import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {AddInvoiceProofFiles1793059200000} from '../../src/backend/migrations/1793059200000-AddInvoiceProofFiles';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
@@ -94,7 +95,7 @@ async function savedProof(title = 'Saved proof') {
 /** A barrier subscriber delays only the real ORM acknowledgement after its INSERT.
  * It does not replace repositories, metadata, SQL or the production lifecycle. */
 function deferred() {
-    let resolve!: () => void;
+    let resolve!: TestVoidCallback;
     const promise = new Promise<void>(done => { resolve = done; });
     return {promise, resolve};
 }

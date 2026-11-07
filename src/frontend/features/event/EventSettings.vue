@@ -1,16 +1,17 @@
 <script setup lang="ts">
+import type {EventSettingsProps, EventMetadataFieldsEmits} from '../../../types/FrontendEventTypes';
+import type {EntityAutomationLabels} from '../../../types/FrontendEntityDialogTypes';
 import {computed} from 'vue';
 import {useFrontend} from '../../app/context';
 import {eventKeys} from '../../app/queryKeys';
-import type {EntityAutomationLabels} from '../../../types/FrontendEntityDialogTypes';
 import {useEventApi} from './api';
 import MetadataFields from './EventMetadataFields.vue';
 import EntitySettingsDialog from '../../components/EntitySettingsDialog.vue';
 
 // The feature supplies generated operation selection, actual metadata fields and
 // scoped cache families. The shared dialog owns all matching root-settings flows.
-const props = defineProps<{eventId: string; eventTitle?: string; metadataAvailable?: boolean}>();
-const emit = defineEmits<{close: []; saved: []; accessLost: []}>();
+const props = defineProps<EventSettingsProps>();
+const emit = defineEmits<EventMetadataFieldsEmits>();
 const context = useFrontend();
 const api = useEventApi(context);
 const key = computed(() => eventKeys.settings(context.session.value?.context, props.eventId));

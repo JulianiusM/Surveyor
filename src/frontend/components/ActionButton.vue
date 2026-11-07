@@ -1,13 +1,12 @@
 <script setup lang="ts">
+import type {ActionButtonProps} from '../../types/FrontendComponentTypes';
 import {ref} from 'vue';
 import {useActionState} from '../app/context';
 import {usePendingFocus} from '../composables/pendingFocus';
-import type {FrontendActionState} from '../../types/FrontendUiTypes';
 
 // Specialized list-group actions retain their caller-owned appearance, while
 // this same button owns initialization, pending and transient focus behavior.
-const props = withDefaults(defineProps<{state?: FrontendActionState; pending?: boolean; disabled?: boolean; showSpinner?: boolean; unstyled?: boolean;
-    variant?: string; type?: 'button' | 'submit'}>(),
+const props = withDefaults(defineProps<ActionButtonProps>(),
     {pending: false, disabled: false, showSpinner: true, unstyled: false, variant: 'primary', type: 'button'});
 // Render actual disabled controls until their JS handlers have initialized. HTML
 // navigation and Help GET submission retain their own ordinary anchors/buttons.

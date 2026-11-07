@@ -1,3 +1,4 @@
+import type {FrontendListCreationSource, FrontendListCreationCopy} from './FrontendListTypes';
 import type {Component} from 'vue';
 import type {components} from './api/v1';
 import type {EntityAccessOperations} from './FrontendEntityAccessTypes';
@@ -72,3 +73,19 @@ export interface EntitySettingsDialogProps {
     linkedEventArchiveHint?: string;
     exportLink?: {url: string; label: string};
 }
+
+export type EntityEventEditorEmits = {'update:modelValue': [value: string | null]; review: []; save: [source: Event]};
+
+export type EntityHeaderEditorEmits = {choose: [file: File | null]; review: []; upload: [source: Event]; remove: [source: Event]};
+
+export type EntityLifecycleActionsEmits = {archive: [restore: boolean, source: Event]; remove: [source: Event]; automate: [paused: boolean, source: Event]};
+
+export type EntityListCreationProps<TCopy extends FrontendListCreationCopy> = {icon: string; heading: FrontendPlainMessageKey; documentTitle?: FrontendPlainMessageKey; headerLabel: FrontendPlainMessageKey; notFound: FrontendPlainMessageKey;
+created: FrontendPlainMessageKey; leaveUnknown: FrontendPlainMessageKey; creationUnknown: FrontendPlainMessageKey;
+submitLabel?: FrontendPlainMessageKey; fullWidthSubmit?: boolean; resourceParam?: string;
+descriptionName?: string; headerName?: string;
+source: FrontendListCreationSource<TCopy>};
+
+/** Only the initiating Settings gesture owns this local pending marker. */
+
+export type EntitySettingsPendingAction = 'upload' | 'removeImage' | 'event' | 'archive' | 'automation' | 'remove';

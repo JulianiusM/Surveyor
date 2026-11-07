@@ -1,12 +1,4 @@
-import type {coerceLimit} from '../../src/backend/modules/lib/util';
-
-export interface QueryLimitCase {
-    description: string;
-    input: Parameters<typeof coerceLimit>[0];
-    defaultLimit?: Parameters<typeof coerceLimit>[1];
-    maxLimit?: Parameters<typeof coerceLimit>[2];
-    expectedLimit: ReturnType<typeof coerceLimit>;
-}
+import type {QueryLimitCase} from '../../src/types/TestDomainTypes';
 
 export function createQueryLimitCase(overrides: Partial<QueryLimitCase> = {}): QueryLimitCase {
     const baseCase: QueryLimitCase = {

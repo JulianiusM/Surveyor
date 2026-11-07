@@ -1,4 +1,10 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/TestTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {FrontendContentLoadingMountedSkeletonPropsPage, FrontendContentLoadingHelp as Help, FrontendContentLoadingRegion as Region} from '../../src/types/TestFrontendTypes';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+import type {FrontendLoadingSkeleton} from '../../src/types/FrontendUiTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
@@ -11,9 +17,6 @@ import {render} from '../../src/frontend/app/entry-server';
 import LoadingSkeleton from '../../src/frontend/components/LoadingSkeleton.vue';
 import HelpPage from '../../src/frontend/features/help/HelpPage.vue';
 import OverviewPage from '../../src/frontend/features/overview/OverviewPage.vue';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
-import type {FrontendLoadingSkeleton} from '../../src/types/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 
 // These real lazy-route modules are dependencies of the SSR assertions below.
@@ -30,11 +33,9 @@ import '../../src/frontend/features/identity/IdentityPage.vue';
 import '../../src/frontend/features/identity/ProfileAdministrationPage.vue';
 import '../../src/frontend/features/identity/ProfileWorkflowPage.vue';
 
-type Help = components['schemas']['HelpPageData'];
-type Region = components['schemas']['OverviewRegion'];
 const profileId = '11111111-1111-4111-8111-111111111111';
 const cardId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', context: 'content-loading-context-1234567890', csrfToken: 'content-loading-csrf-1234567890',
     deployment: {buildId: 'fixture', apiCompatibility}, locale: 'en',
     activeProfile: {id: profileId, name: 'Organizer'}, profiles: [{id: profileId, name: 'Organizer'}],
@@ -50,7 +51,7 @@ const card: components['schemas']['OverviewCard'] = {
 const problem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Rejected', status: 400,
     code: 'VALIDATION_FAILED', detail: 'Review the request.', requestId: 'content-loading-rejection',
     messageKey: 'api:errors.VALIDATION_FAILED', params: {}};
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -66,7 +67,7 @@ function json(value: unknown, status = 200): Response {
 }
 
 function deferred<T>() {
-    let resolve!: (value: T) => void;
+    let resolve!: TestValueConsumer<T>;
     const promise = new Promise<T>(finish => { resolve = finish; });
     return {promise, resolve};
 }
@@ -85,7 +86,7 @@ function region(collection: Region['collection'], items: Region['items'] = [], h
 }
 
 /** Keep real pages, query scheduling, scoped transport, validators and router reuse. Only HTTP is replaced. */
-async function mounted(path: string, handler: (request: Request) => Promise<Response>,
+async function mounted(path: string, handler: TestValueCallback<Request, Promise<Response>>,
     bootstrap: Partial<FrontendBootstrap> = {}) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
     const context = createFrontendContext({session, ...bootstrap}, true, request);
@@ -112,7 +113,7 @@ async function mounted(path: string, handler: (request: Request) => Promise<Resp
 }
 
 /** Geometry stays decorative without mounting feature reads or synthetic controls. */
-function mountedSkeleton(props: FrontendLoadingSkeleton & {page?: boolean}) {
+function mountedSkeleton(props: FrontendLoadingSkeleton & FrontendContentLoadingMountedSkeletonPropsPage) {
     const context = createFrontendContext({session}, false);
     const wrapper = mount(LoadingSkeleton, {props, global: {
             plugins: [[I18NextVue, {i18next: context.i18next}]],

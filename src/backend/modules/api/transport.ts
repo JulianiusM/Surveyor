@@ -1,3 +1,5 @@
+import type {ApiParameterDiagnosticCode} from '../../../types/ApiTransportTypes';
+import type {ApiBodyNormalizer, ApiJsonPreparation, ApiCapturedExecution} from '../../../types/ApiTransportTypes';
 import type {Request, RequestHandler, Response} from 'express';
 import fs from 'node:fs/promises';
 import {createHash} from 'node:crypto';
@@ -11,6 +13,7 @@ import {decodeScalarParameter, fieldDiagnostic} from '../../../common/localizati
 import {resolveStoredFile} from '../lib/fileCommons';
 import {UploadRejectionError} from '../lib/errors';
 import {MulterError} from 'multer';
+import type {ApiParameterGroups, ApiSchemaType, ApiComparisonContext, ApiFieldComparisonContext, ApiUntrustedComparisonContext} from '../../../types/ApiTransportTypes';
 
 /** Await the caller's uploader without changing its filename, byte or type policy.
  * Parser diagnostics stay private; routes retain admission and upload cleanup. */
@@ -72,7 +75,7 @@ function scalarParameter(value: unknown, type: unknown, pointer: string): unknow
 
 /** Decode declared scalar path/query/header values without transforming JSON body arrays.
  * Unknown parameter names remain present for the generated closed-schema validator to reject. */
-export function decodeApiParameters(operationId: ApiOperationId, input: {path: object; query: object; header: object}) {
+export function decodeApiParameters(operationId: ApiOperationId, input: ApiParameterGroups) {
     // Work on transport copies: request values and later body normalization retain
     // their own owners, while undeclared names still reach structural validation.
     const decoded: Record<string, Record<string, unknown>> = {path: {...input.path}, query: {...input.query}, header: {...input.header}};
@@ -82,7 +85,7 @@ export function decodeApiParameters(operationId: ApiOperationId, input: {path: o
     for (const parameter of operationContract(operationId).parameters) {
         const value = decoded[parameter.in]?.[parameter.name];
         if (value === undefined) continue;
-        const schema = parameter.schema as {type?: string};
+        const schema = parameter.schema as ApiSchemaType;
         decoded[parameter.in]![parameter.name] = scalarParameter(value, schema.type, '/' + parameter.in + '/' + parameter.name);
     }
     return decoded;
@@ -111,7 +114,7 @@ function validationProblem(errors: readonly ErrorObject[] | null | undefined): A
         const diagnostic = fieldDiagnostic(error);
         return {
             pointer: pointer.slice(0, 512),
-            code: ['required', 'type', 'format'].includes(error.keyword) ? error.keyword as 'required' | 'type' | 'format'
+            code: ['required', 'type', 'format'].includes(error.keyword) ? error.keyword as ApiParameterDiagnosticCode
                 : error.keyword === 'additionalProperties' ? 'unknown' : 'invalid',
             ...(diagnostic ? {diagnostic} : {}),
         };
@@ -120,7 +123,7 @@ function validationProblem(errors: readonly ErrorObject[] | null | undefined): A
 }
 
 /** Decode declared parameters before validating the operation's media type and closed body shape. */
-export function validateOperationRequest(req: Request, operationId: ApiOperationId, normalizeBody?: (body: unknown) => unknown): void {
+export function validateOperationRequest(req: Request, operationId: ApiOperationId, normalizeBody?: ApiBodyNormalizer): void {
     const operation = operationContract(operationId);
     const header: Record<string, string> = {};
     // Context/CSRF/preconditions have dedicated admission owners; the generated
@@ -179,8 +182,8 @@ export function prepareValidatedJson<Operation extends ApiOperationId, Status ex
 /** Capture a command's receipt at its existing callback boundary, then await completion once.
  * The caller owns when preparation runs and how the completed result is delivered;
  * this helper adds no transaction, admission, replay or missing-callback rejection. */
-export async function executePreparedJson<Data, Result>(prepare: (data: Data) => PreparedApiJsonResponse,
-    execute: (capture: (data: Data) => void) => Promise<Result>): Promise<PreparedApiCommand<Result>> {
+export async function executePreparedJson<Data, Result>(prepare: ApiJsonPreparation<Data>,
+    execute: ApiCapturedExecution<Data, Result>): Promise<PreparedApiCommand<Result>> {
     let prepared: PreparedApiJsonResponse | undefined;
     /** Preserve every preparation call, including its failure and last-receipt semantics. */
     function capture(data: Data): void { prepared = prepare(data); }
@@ -269,7 +272,7 @@ export function entityTag(scope: string, value: unknown): string {
  * Preserve profile and frontend-context comparison scopes without creating an
  * anonymous identity. Current grants remain mandatory for public baselines.
  */
-export function comparisonActor(session: SessionLike): string | {context: string} | null {
+export function comparisonActor(session: SessionLike): string | ApiComparisonContext | null {
     if (session.profile?.id) return session.profile.id;
     if ('context' in session && typeof session.context === 'string' && session.context) {
         return {context: session.context};
@@ -300,7 +303,7 @@ export function requireFieldComparison(expected: string | undefined, current: st
     if (!expected) throw new ApiProblem('PRECONDITION_REQUIRED');
 
     /** Decode only the bounded generated envelope and its private hash shape. */
-    function decode(token: string): {context: string; fields: Record<string, string>} | null {
+    function decode(token: string): ApiFieldComparisonContext | null {
         // Validate before allocating decoded bytes; request and response bounds
         // come from the same authored contract rather than a second limit.
         if (!contractValidator('FieldComparisonToken')(token)) return null;
@@ -308,7 +311,7 @@ export function requireFieldComparison(expected: string | undefined, current: st
         try {
             const value = JSON.parse(Buffer.from(token.slice(6, -1), 'base64url').toString('utf8')) as unknown;
             if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-            const data = value as {context?: unknown; fields?: unknown};
+            const data = value as ApiUntrustedComparisonContext;
             if (typeof data.context !== 'string' || !data.fields || typeof data.fields !== 'object' || Array.isArray(data.fields)) return null;
             const hashes = data.fields as Record<string, unknown>;
             if (!Object.values(hashes).every(hash => typeof hash === 'string' && /^"field-[A-Za-z0-9_-]{43}"$/.test(hash))) return null;

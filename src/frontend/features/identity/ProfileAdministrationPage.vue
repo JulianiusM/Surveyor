@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch} from 'vue';
-import {RouterLink, useRoute, useRouter} from 'vue-router';
-import {useQuery} from '@tanstack/vue-query';
+import type {
+    ProfileAdministrationPageRetireEntryProjection_entryStatus,
+    ProfileAdministrationProfile as Profile,
+    ProfileAdministrationProjection as Projection,
+    FrontendProfileAdministrationView
+} from '../../../types/IdentityPresentationTypes';
 import type {QueryFunctionContext} from '@tanstack/vue-query';
 import type {components} from '../../../types/api/v1';
 import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import {computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch} from 'vue';
+import {RouterLink, useRoute, useRouter} from 'vue-router';
+import {useQuery} from '@tanstack/vue-query';
 import {useActionState, useFrontend, refreshInterval} from '../../app/context';
 import {isReadDenial} from '../../app/transport';
 import {evictQueryFamilies, refetchFreshQuery, retireQueryFamily, useQueryAdmission} from '../../app/queryCache';
@@ -25,15 +31,13 @@ import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
 import RefreshButton from '../../components/RefreshButton.vue';
 import PageHeading from '../../components/PageHeading.vue';
 
-type Profile = components['schemas']['ProfileSettings'];
-type Projection = Profile | components['schemas']['ProfileManagement'];
 const context = useFrontend();
 const {messages} = context;
 const route = useRoute();
 const router = useRouter();
 const api = new IdentityAdministrationApi(context.api);
 const completion = useConfirmedNavigation();
-const mode = computed(() => route.meta.profileMode as 'edit' | 'manage' | 'create');
+const mode = computed(() => route.meta.profileMode as FrontendProfileAdministrationView);
 const fields = reactive({name: '', isDefault: false});
 const baseline = shallowRef<Profile | null>(null);
 const finished = ref(false);
@@ -104,7 +108,7 @@ async function readEntry(scope: FrontendRequestScope, signal: AbortSignal) {
 }
 
 /** Admission denial removes all private administration snapshots for this actor, not the entry receipt. */
-async function retireEntryProjection(_entry: {readonly status: number}, scope: FrontendRequestScope): Promise<void> {
+async function retireEntryProjection(_entry: ProfileAdministrationPageRetireEntryProjection_entryStatus, scope: FrontendRequestScope): Promise<void> {
     // Private queries may have been cached by another administration visit. Retire
     // them without canceling the read that owns this new admission decision.
     fields.name = '';

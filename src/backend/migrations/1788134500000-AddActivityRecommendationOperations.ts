@@ -11,6 +11,9 @@ import {
     dropColumnIfExists,
     dropFkConstraint,
     dropFkConstraintIfExists,
+    getMigrationColumnEncoding,
+    migrationUuidStorageDefinition,
+    sameMigrationColumnStorage,
     tableExists,
 } from '../modules/database/utils/migration-helper';
 
@@ -18,72 +21,16 @@ const TABLE = "activity_assignment_recommendations";
 const SOURCE_FK = "fk_activity_recommendation_source_item";
 const SLOT_TABLE = "activity_slots";
 
-interface IdColumnMetadata {
-    columnType: string;
-    characterSet: string | null;
-    collation: string | null;
-}
-
-/** Validate character metadata before it is interpolated as a SQL identifier. */
-function assertSafeSqlName(value: string, label: string): void {
-    // Reject punctuation because character set/collation names are not bind values.
-    if (!/^[a-zA-Z0-9_]+$/.test(value)) {
-        throw new Error(`Unexpected ${label} in activity slot ID metadata`);
-    }
-}
-
 /** Match the optional source-slot column to the referenced slot's exact UUID storage. */
 async function alignSourceItemIdWithActivitySlot(queryRunner: QueryRunner): Promise<void> {
-    // MariaDB may represent UUIDs as native, binary or text columns. Read the actual
-    // referenced definition instead of assuming the initial varchar placeholder.
-    const columns: IdColumnMetadata[] = await queryRunner.query(`
-        SELECT COLUMN_TYPE AS columnType,
-               CHARACTER_SET_NAME AS characterSet,
-               COLLATION_NAME AS collation
-        FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE()
-          AND TABLE_NAME = ?
-          AND COLUMN_NAME = 'id'
-    `, [SLOT_TABLE]);
-    const slotId = columns[0];
-    if (!slotId) throw new Error("Activity slot ID metadata is missing");
-
-    const isTextId = /^(?:var)?char\([1-9][0-9]*\)$/i.test(slotId.columnType);
-    const isBinaryId = /^(?:var)?binary\([1-9][0-9]*\)$/i.test(slotId.columnType);
-    const isNativeUuid = /^uuid$/i.test(slotId.columnType);
-    if (!isTextId && !isBinaryId && !isNativeUuid) {
-        throw new Error("Unexpected column type in activity slot ID metadata");
-    }
-
-    let characterDefinition = "";
-    if (isTextId) {
-        if (!slotId.characterSet || !slotId.collation) {
-            throw new Error("Activity slot text ID character metadata is missing");
-        }
-        assertSafeSqlName(slotId.characterSet, "character set");
-        assertSafeSqlName(slotId.collation, "collation");
-        characterDefinition = ` CHARACTER SET ${slotId.characterSet} COLLATE ${slotId.collation}`;
-    }
-
-    // Avoid DDL when type, character set and collation already match the slot key.
-    const sourceColumns: IdColumnMetadata[] = await queryRunner.query(`
-        SELECT COLUMN_TYPE AS columnType,
-               CHARACTER_SET_NAME AS characterSet,
-               COLLATION_NAME AS collation
-        FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE()
-          AND TABLE_NAME = ?
-          AND COLUMN_NAME = 'source_item_id'
-    `, [TABLE]);
-    const sourceItemId = sourceColumns[0];
-    const storageMatches = sourceItemId
-        && sourceItemId.columnType.toLowerCase() === slotId.columnType.toLowerCase()
-        && (sourceItemId.characterSet ?? "").toLowerCase() === (slotId.characterSet ?? "").toLowerCase()
-        && (sourceItemId.collation ?? "").toLowerCase() === (slotId.collation ?? "").toLowerCase();
-    if (storageMatches) return;
-
+    const slotId = await getMigrationColumnEncoding(queryRunner, SLOT_TABLE, 'id');
+    if (!slotId) throw new Error('Activity slot ID metadata is missing');
+    const definition = migrationUuidStorageDefinition(slotId, 'Activity slot');
+    // Preserve the existing no-DDL path for already matching physical metadata.
+    const sourceItemId = await getMigrationColumnEncoding(queryRunner, TABLE, 'source_item_id');
+    if (sourceItemId && sameMigrationColumnStorage(sourceItemId, slotId, true)) return;
     await queryRunner.query(`ALTER TABLE \`${TABLE}\`
-        MODIFY \`source_item_id\` ${slotId.columnType}${characterDefinition} NULL`);
+        MODIFY \`source_item_id\` ${definition} NULL`);
 }
 
 export class AddActivityRecommendationOperations1788134500000 implements MigrationInterface {

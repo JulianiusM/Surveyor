@@ -1,3 +1,4 @@
+import type {TestValueFactory} from '../../src/types/TestTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -10,7 +11,7 @@ import {handleGenericError} from '../../src/backend/middleware/genericErrorHandl
 import {createTranslator} from '../../src/common/localization/translator';
 import settings from '../../src/backend/modules/settings';
 
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async function disposeApiRoutingFixtures(): Promise<void> {
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();

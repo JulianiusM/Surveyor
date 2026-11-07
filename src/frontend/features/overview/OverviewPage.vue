@@ -1,18 +1,20 @@
 <script setup lang="ts">
+import type {OverviewPageCollectionCountsTotalHidden, OverviewRegion as Region, FrontendOverviewCountRead} from '../../../types/FrontendOverviewTypes';
+import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import type {LocationQuery} from 'vue-router';
+import type {components} from '../../../types/api/v1';
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {RouterLink, useRoute, useRouter} from 'vue-router';
-import type {LocationQuery} from 'vue-router';
 import {useFrontend} from '../../app/context';
 import {usePageTitle} from '../../composables/pageTitle';
 import {isOrdinaryNavigation, navigatePageEntry} from '../../composables/pageEntry';
-import type {components} from '../../../types/api/v1';
-import type {FrontendOverviewCountRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {overviewKeys} from '../../app/queryKeys';
 import {overviewQueryParameters} from './api';
 import {frontendOverviewPath, frontendOverviewPageEntry} from '../../../common/lib/frontendIdentity';
 import OverviewRegion from './OverviewRegion.vue';
 import AppAccordionButton from '../../components/AppAccordionButton.vue';
 import RefreshButton from '../../components/RefreshButton.vue';
+
 const context = useFrontend();
 const {messages} = context;
 const route = useRoute();
@@ -35,7 +37,6 @@ async function followAdmission(outcome: components['schemas']['PageEntryOutcome'
 usePageTitle(() => messages.value.t('overview.documentTitle'), true);
 const hidden = ref<Record<string, boolean>>({});
 const open = ref<Record<string, boolean>>({participant: true, owner: true});
-type Region = components['schemas']['OverviewRegion'];
 // Retain only admission receipts. Numeric membership remains owned by QueryClient,
 // so denial/eviction cannot leave a second server snapshot alive in the parent.
 const countSources = ref<Partial<Record<Region['collection'], Partial<Record<Region['region'], FrontendOverviewCountRead>>>>>({});
@@ -71,10 +72,10 @@ function seedInitialCounts(): void {
 /** Derive each collection from its newest still-admitted region receipt. Temporary
  * errors retain readable cached data; denial or eviction removes that source. An
  * independently admitted sibling remains usable, while missing authority stays unknown. */
-function collectionCounts(): Partial<Record<Region['collection'], {total: number; hidden: number}>> {
+function collectionCounts(): Partial<Record<Region['collection'], OverviewPageCollectionCountsTotalHidden>> {
     // Cache notifications make the otherwise nonreactive QueryClient lookup observable.
     void cacheRevision.value;
-    const result: Partial<Record<Region['collection'], {total: number; hidden: number}>> = {};
+    const result: Partial<Record<Region['collection'], OverviewPageCollectionCountsTotalHidden>> = {};
     for (const collection of ['participant', 'owner'] as const) {
         let newest: FrontendOverviewCountRead | undefined;
         let projection: Region | undefined;

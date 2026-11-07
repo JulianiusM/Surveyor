@@ -43,3 +43,7 @@ export interface EntityHeaderUpdateConfig {
     admitUpload(id: string, actor: SessionLike): Promise<unknown>;
     command: EntityHeaderCommand;
 }
+
+export type EntityHeaderPathReader = (id: string, session: SessionLike) => Promise<string>;
+
+export type EntityHeaderCommitCallback = () => void;

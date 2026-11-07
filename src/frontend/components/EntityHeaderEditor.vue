@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type {EntityHeaderEditorEmits} from '../../types/FrontendEntityDialogTypes';
 import type {EntityHeaderEditorProps} from '../../types/FrontendEntitySettingsTypes';
 import {useFrontend} from '../app/context';
 import FileField from './FileField.vue';
@@ -8,7 +9,7 @@ import StatusNotice from './StatusNotice.vue';
 // The feature supplies admitted presentation and retains the selected file/token.
 // This shared panel owns layout, DOM hooks and interaction events only.
 defineProps<EntityHeaderEditorProps>();
-const emit = defineEmits<{choose: [file: File | null]; review: []; upload: [source: Event]; remove: [source: Event]}>();
+const emit = defineEmits<EntityHeaderEditorEmits>();
 const {messages} = useFrontend();
 </script>
 

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type {RecommendationReferenceMode} from '../../../types/ActivityTypes';
 import type {
     SlotTimeboxCandidate, AttendanceCheck, AttendancePolicy, RecommendationWarningOptions,
     RecommendationInput, RecommendationWarningResult, AssignmentCandidate, AssignmentWarning,
@@ -161,7 +162,7 @@ export function toAssignmentCandidate(slot: Pick<AssignmentCandidate,
 }
 
 /** Supply recommendation defaults while preserving presented references; calculations explicitly request shared UUID keys. */
-export function normalizeRecommendationInput(input: RecommendationInput, referenceMode: 'preserve' | 'canonical' = 'preserve'): RecommendationInput {
+export function normalizeRecommendationInput(input: RecommendationInput, referenceMode: RecommendationReferenceMode = 'preserve'): RecommendationInput {
     const operation = input.operation ?? "ASSIGN";
     const sourceItemId = input.sourceItemId == null ? null : String(input.sourceItemId);
 

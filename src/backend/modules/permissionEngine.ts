@@ -15,6 +15,8 @@
  */
 
 // src/lib/permEngine.ts
+import type {EntityAdministratorReviewOrder} from '../../types/PermissionTypes';
+import type {EntityAdministratorGrantReviewer, EntityPropertyPermissionEntry} from '../../types/PermissionTypes';
 import type {EntityManager} from 'typeorm';
 import type {
     Audience,
@@ -42,7 +44,7 @@ import * as entityAdminService from './database/services/EntityAdminService';
 import * as userService from './database/services/UserService';
 import {isRegisteredForEvent} from './database/services/EventService';
 import {ALL_MASK, getInitialPerms, getPermMeta, getPresets, hasPerm, PERM, toMaskFromBodyValue} from './lib/permissions';
-import {isUuidIdentity, jsonReplacer, normalizeToArray, sameUuid, uuidKey} from './lib/util';
+import {jsonReplacer, normalizeToArray, sameUuid, uuidKey} from './lib/util';
 
 function keyUser(t: CombEntityType, id: string, profileId: string) {
     return `${t}:${uuidKey(id)}:${uuidKey(profileId)}`;
@@ -55,10 +57,9 @@ export function entityPermissionKey(t: CombEntityType, id: string): string {
 }
 
 /**
- * Compare already-qualified Profile spellings, whether account-owned or guest-owned.
- * This pure comparison cannot prove physical namespace singularity. Actual owner
- * grants and owner-only decisions use isCurrentOwner; deletion preflight may use
- * this comparison only when held current-owner admission independently follows.
+ * Ownership belongs to the active profile, whether it belongs to an account or a guest.
+ * Reuse this pure predicate for owner-only operations; an effective permission mask does
+ * not distinguish ownership from administrator grants and must not authorize deletion.
  */
 export function isOwner(
     session: SessionLike,
@@ -67,27 +68,11 @@ export function isOwner(
     return !!(session.profile && sameUuid(session.profile.id, ownerId));
 }
 
-/** Qualify an actual owner reference on its supplied source manager without changing general admission.
- * Exact actors retain their existing path. UUID-case fallback additionally
- * requires one actual Profile identity on this manager; it neither locks a
- * Profile namespace nor proves current Session control or ownership transfer. */
-export function isCurrentOwner(session: SessionLike, ownerId: string | null | undefined, manager?: EntityManager,
-    ambiguity: 'refuse' | 'unmatched' = 'refuse'): Promise<boolean> {
-    // Share the identity owner's ID-only proof rather than loading contact or
-    // owner facts after the Root lock. No User/Guest eligibility is introduced.
-    // Destructive admission retains typed refusal. Read/grant composition may
-    // leave ambiguous fallback unmatched and still use independent exact grants.
-    return userService.isSameProfileReference(manager, session.profile?.id, ownerId, ambiguity);
-}
-
 /** Share session-audience activation between ordinary evaluation and candidate discovery. */
 function activeAudiences(session: SessionLike): Exclude<Audience, 'participant'>[] {
     const audiences: Exclude<Audience, 'participant'>[] = ['public'];
-    // Numeric User zero is present under the identity owner's existing contract;
-    // an empty Guest string remains the historical absence sentinel.
-    const authenticated = session.profile?.user?.id != null;
-    if (authenticated) audiences.push('authenticated');
-    if (authenticated || session.profile?.guest?.id) audiences.push('guest');
+    if (session.profile?.user?.id) audiences.push('authenticated');
+    if (session.profile?.user?.id || session.profile?.guest?.id) audiences.push('guest');
     return audiences;
 }
 
@@ -113,7 +98,7 @@ async function computeMaskFor(
     manager?: EntityManager,
 ): Promise<number> {
     // 0) Owner ⇒ full mask
-    if (await isCurrentOwner(session, ownerId, manager, 'unmatched')) return ALL_MASK;
+    if (isOwner(session, ownerId)) return ALL_MASK;
 
     const profileId = session.profile?.id ?? null;
 
@@ -169,7 +154,7 @@ async function loadEventParticipantPerms(eventId: string | null | undefined, pro
     // A standalone subject has no event-derived participant audience. For linked
     // subjects, false is a complete cached membership result, not a cache miss.
     if (eventId) {
-        const key = eventId;
+        const key = uuidKey(eventId);
         let isPart: boolean | undefined = caches?.participant?.get(key);
         if (isPart === undefined) {
             // Use the shared membership owner, including its event-owner rule, in
@@ -283,7 +268,7 @@ export async function evaluateEntities(entities: EntityDescriptor[], session: Se
             caches.userPerms.set(keyUser(entity.entityType, entity.entityId, profileId), 0);
         }
         if (entity.eventId) {
-            caches.participant.set(entity.eventId, false);
+            caches.participant.set(uuidKey(entity.eventId), false);
         }
     }
     // Overlay only returned rows on the known-empty inputs. The service queries individual
@@ -296,25 +281,23 @@ export async function evaluateEntities(entities: EntityDescriptor[], session: Se
     for (const row of inputs.defaults) {
         caches.defaults.get(entityPermissionKey(row.entityType, row.entityId))![row.audience] = row.perms;
     }
-    // Event DBAL has already qualified these requested spellings. Preserve the
-    // keys so an exact fact cannot activate a different physical UUID companion.
-    // The participant grant still comes from this entity's own audience defaults.
+    // Registration rows contribute membership only. The participant grant itself still comes
+    // from each evaluated entity's audience defaults, including when multiple children share an event.
     for (const row of inputs.registrations) {
-        caches.participant.set(row.event.id, true);
+        caches.participant.set(uuidKey(row.event.id), true);
     }
     // Ordinary event membership includes its owner without requiring a registration row.
     // Preserve that same rule in batches, especially when evaluating a separately owned
     // child whose participant audience is governed by this event.
     for (const event of inputs.ownedEvents) {
-        caches.participant.set(event.id, true);
+        caches.participant.set(uuidKey(event.id), true);
     }
 
-    // Grant inputs are populated once. Any case-different owner proof still uses
-    // this same source manager, including its uncommitted Profile namespace.
-    // Ownership and all grant-combination behavior stay in one place.
+    // With every input populated, the ordinary evaluator now consumes these caches without
+    // per-card permission queries. Ownership and all grant-combination behavior stay in one place.
     const views = new Map<string, PermView>();
     for (const entity of unique) {
-        const view = await evaluateSubject({kind: 'entity', entity}, session, caches, manager);
+        const view = await evaluateSubject({kind: 'entity', entity}, session, caches);
         views.set(entityPermissionKey(entity.entityType, entity.entityId), view);
     }
     return views;
@@ -421,7 +404,7 @@ export async function saveDefaultPermsFromBody(
     const src = (body?.[fieldBase]) ? body[fieldBase] : {};
 
     // Build the upsert payload; undefined means "leave as-is"
-    const partial: { [K in Audience]?: number } = {};
+    const partial: PermData = {};
 
     for (const aud of audiences) {
         const raw = src?.[aud];
@@ -457,12 +440,11 @@ export async function saveDefaultPermsFromBody(
 export async function applyEntityAdministrator(
     entityType: CombEntityType, entityId: string, profileId: string,
     command: EntityAdministratorCommand, manager?: EntityManager,
-    reviewCurrentGrant?: () => Promise<EntityAdministratorCommand | void>,
+    reviewCurrentGrant?: EntityAdministratorGrantReviewer,
 ): Promise<EntityAdministratorOutcome> {
     // Both adapters retain profile-first diagnostics. The optional review callback
     // runs only after this evidence and inside the supplied caller transaction.
-    if (!isUuidIdentity(profileId)) return 'profile-missing';
-    const [profile] = await userService.getProfileReferences(manager, [profileId]);
+    const profile = await userService.getProfileById(profileId, manager);
     if (!profile) return 'profile-missing';
 
     const approved = await reviewCurrentGrant?.() ?? command;
@@ -495,7 +477,7 @@ export async function saveReviewedEntityDefaults(type: EntityType, id: string, d
  * The adapter compares its token; this owner selects add/update/removal and outcomes. */
 export async function saveReviewedEntityAdministrator(type: EntityType, id: string, profileId: string,
     mask: number | null, session: SessionLike, reviewCurrentGrant: EntityAdministratorGrantReview,
-    manager?: EntityManager, reviewOrder: 'profile-first' | 'review-first' = 'profile-first') {
+    manager?: EntityManager, reviewOrder: EntityAdministratorReviewOrder = 'profile-first') {
     let previousMask: number | null = null;
     /** Read and compare the existing row before choosing the normalized business command. */
     async function reviewGrant(): Promise<EntityAdministratorCommand> {
@@ -567,8 +549,8 @@ export function entityPropertyPermission(type: EntityType, field: EntityProperty
 }
 
 /** Return fresh field/grant tuples for authorized presentation without exposing mutable grant tables. */
-export function entityPropertyFields(type: EntityType): readonly (readonly [EntityPropertyField, PermType])[] {
-    return Object.entries(propertyPermissions(type)) as [EntityPropertyField, PermType][];
+export function entityPropertyFields(type: EntityType): readonly Readonly<EntityPropertyPermissionEntry>[] {
+    return Object.entries(propertyPermissions(type)) as EntityPropertyPermissionEntry[];
 }
 
 /** Reject forbidden and unsupported fields before any feature persistence can run. */

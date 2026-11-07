@@ -1,21 +1,14 @@
 <script setup lang="ts">
+import type {AudiencePermissionsProps, AudiencePermissionsEmits} from '../../../types/FrontendEntityAccessTypes';
 import {ref} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useFrontend} from '../../app/context';
 import AppAccordionButton from '../AppAccordionButton.vue';
 import AudiencePermissions from './AudiencePermissions.vue';
 
 // Matching creation and duplicate forms share this compact disclosure only.
 // Their existing form owners retain all masks, defaults and submission decisions.
-defineProps<{
-    modelValue: components['schemas']['PermissionDefaults'];
-    permissions: components['schemas']['PermissionDefinition'][];
-    presets: components['schemas']['PermissionPreset'][];
-    prefix: string;
-    disabled?: boolean;
-    hydrationDraft?: boolean;
-}>();
-const emit = defineEmits<{'update:modelValue': [value: components['schemas']['PermissionDefaults']]}>();
+defineProps<AudiencePermissionsProps>();
+const emit = defineEmits<AudiencePermissionsEmits>();
 const {messages} = useFrontend();
 const expanded = ref(false);
 </script>

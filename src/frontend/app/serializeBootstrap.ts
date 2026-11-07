@@ -1,3 +1,4 @@
+import type {FrontendBootstrapValidators} from '../../types/FrontendAppTypes';
 import type {FrontendBootstrap, PackingPageError} from '../../types/FrontendTypes';
 import {validateSessionView} from '../../../.generated/api/v1/browser/validateSessionView.mjs';
 import {validateProblem} from '../../../.generated/api/v1/browser/validateProblem.mjs';
@@ -41,7 +42,7 @@ const bootstrapValidators = {
     personalLink: validateString,
     overview: validateOverview,
     initialUrl: validateString,
-} satisfies {[Field in keyof FrontendBootstrap]-?: (value: unknown) => boolean | Promise<boolean>};
+} satisfies FrontendBootstrapValidators;
 
 /** Validate the complete wire object before it enters reactive application state. Unknown
  * fields fail closed, and feature validators load only when their initial data is present. */

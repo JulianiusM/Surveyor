@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {defineComponent, type Component} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
-import type {components} from '../../src/types/api/v1';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import {surveyKeys} from '../../src/frontend/app/queryKeys';
 import SurveyPage from '../../src/frontend/features/surveys/SurveyPage.vue';
@@ -15,10 +18,17 @@ import SurveyCreatePage from '../../src/frontend/features/surveys/SurveyCreatePa
 import {useSurveysApi} from '../../src/frontend/features/surveys/api';
 import {InvalidInputError} from '../../src/frontend/app/transport';
 
+beforeAll(() => prepareFrontendInputContracts([
+    'getSurvey',
+    'submitSurveyBallot',
+    'getSurveyCreateEntry',
+    'createSurvey',
+]));
+
 const surveyId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
 const copyId = '33333333-3333-4333-8333-333333333333';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', context: 'surveys-ui-context-1234567890', csrfToken: 'surveys-ui-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility},
     activeProfile: {id: profileId, name: 'Survey participant'}, profiles: [{id: profileId, name: 'Survey participant'}],
@@ -31,7 +41,7 @@ const survey: components['schemas']['SurveyView'] = {
     combinations: [{id: '11', weekday: 'MON', nthWeek: '1'}, {id: '12', weekday: 'FRI', nthWeek: 'LAST'}],
     ownAnswers: {}, responses: [], capabilities: {manageSettings: false, addCombination: true, submitBallot: true},
 };
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -47,7 +57,7 @@ function json(value: unknown, status = 200): Response {
 
 /** Mount production components, query owners and generated transport. Only
  * HTTP delivery is replaced; the real database/API boundary has its own suite. */
-async function mounted(component: Component, handler: (request: Request) => Promise<Response>,
+async function mounted(component: Component, handler: TestValueCallback<Request, Promise<Response>>,
     path = `/survey/${surveyId}`) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
     const context = createFrontendContext({session}, true, request);
@@ -97,7 +107,7 @@ describe('Survey production frontend consumers', () => {
     });
 
     it.each(['ballot', 'combination'] as const)('marks only the initiating %s form pending while the shared command blocks both', async kind => {
-        let settle!: (response: Response) => void;
+        let settle!: TestValueConsumer<Response>;
         const {wrapper} = await mounted(SurveyPage, async request => {
             if (request.method === 'GET') return json(survey);
             return new Promise<Response>(resolve => { settle = resolve; });

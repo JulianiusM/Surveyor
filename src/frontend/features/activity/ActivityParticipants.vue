@@ -1,20 +1,19 @@
 <script setup lang="ts">
-import {computed, ref} from 'vue';
+import type {ActivityParticipantsProps, ActivityParticipantsFiltersValueLabel} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
-import type {FrontendPlainMessageKey} from '../../../types/FrontendUiTypes';
+import {computed, ref} from 'vue';
 import {useFrontend} from '../../app/context';
 import {activityDateLabel, activityParticipantName} from './presentation';
 import ActionButton from '../../components/ActionButton.vue';
 
 // Search/filter are local presentation only. The server has already admitted
 // every participant field, requirement target, role and attendance window.
-const props = withDefaults(defineProps<{participants: components['schemas']['ActivityParticipant'][]; assignmentMode: 'FREE' | 'REQUIRED';
-    id?: string; heading?: boolean; localizeAttendance?: boolean; requirementsAvailable?: boolean}>(),
+const props = withDefaults(defineProps<ActivityParticipantsProps>(),
     {id: 'participant-status-overview', heading: true, localizeAttendance: false, requirementsAvailable: true});
 const {messages} = useFrontend();
 const search = ref('');
 const filter = ref('all');
-const filters: {value: string; label: FrontendPlainMessageKey; color: string}[] = [
+const filters: ActivityParticipantsFiltersValueLabel[] = [
     {value: 'all', label: 'common.all', color: 'light'}, {value: 'assigned', label: 'activity.assigned', color: 'light'},
     {value: 'unassigned', label: 'activity.unassigned', color: 'light'}, {value: 'unstarted', label: 'activity.notStarted', color: 'danger'},
     {value: 'needs-more', label: 'activity.needsSlots', color: 'warning'}, {value: 'complete', label: 'activity.complete', color: 'success'},

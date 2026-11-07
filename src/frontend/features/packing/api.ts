@@ -1,8 +1,9 @@
-import {createFeatureApiResolver} from '../../app/api';
+import type {PackingApiList as List, PackingApiMetadata as Metadata, PackingApiAssignment as Assignment} from '../../../types/FrontendListTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendEventPickerQuery, FrontendEventPickerSource, FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import type {FrontendApi} from '../../app/api';
 import type {FrontendInputField} from '../../../types/FrontendFeedbackTypes';
+import {createFeatureApiResolver} from '../../app/api';
 import {packingKeys} from '../../app/queryKeys';
 import {createMultipartForm, generatedInputError} from '../../app/transport';
 import {validatePackingListView} from '../../../../.generated/api/v1/browser/validatePackingListView.mjs';
@@ -22,10 +23,7 @@ import {validateEntityAdministratorProfileOptions} from '../../../../.generated/
 import {validateGuestEntry} from '../../../../.generated/api/v1/browser/validateGuestEntry.mjs';
 import {validateEntityCreationEntry} from '../../../../.generated/api/v1/browser/validateEntityCreationEntry.mjs';
 import {validateEntityResourceEntry} from '../../../../.generated/api/v1/browser/validateEntityResourceEntry.mjs';
-
-type List = components['schemas']['PackingListView'];
-type Metadata = components['schemas']['PackingMetadata'];
-type Assignment = components['schemas']['ListAssignmentResult'];
+import type {EntityEntryRetirementSource} from '../../../types/FrontendEntityEntryTypes';
 
 /** Feature operations own their generated validators; transport and actor admission are shared. */
 export class PackingApi {
@@ -121,7 +119,7 @@ export class PackingApi {
 
     /** Detail and explicit guest routes deliberately have different admission. Never
      * infer either route from session presence or from permissions on the other projection. */
-    async resourceEntry(listId: string, view: 'detail' | 'guest', scope: FrontendRequestScope,
+    async resourceEntry(listId: string, view: EntityEntryRetirementSource['intent'], scope: FrontendRequestScope,
         signal?: AbortSignal): Promise<components['schemas']['EntityResourceEntry']> {
         const transport = this.transport;
         function readResourceEntry() {

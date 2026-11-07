@@ -1,3 +1,7 @@
+import type {TestPermissionPreparedEvaluationType} from '../../src/types/TestPermissionTypes';
+import type {PermissionPreparedResult} from '../../src/types/PermissionCompiledTypes';
+import type {PermissionContext, PermissionPair, PermissionRecipient, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
+import type {PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
 import {randomUUID} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -6,16 +10,15 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {readPermissionAccess, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionSourceService';
 import {checkPermissions, closePermissionPolicyCache, createPermissionCheck, evaluatePermissionBatch, evaluatePermissions,
-    getPermissionPolicyCacheStats, getPreparedPermissions} from '../../src/backend/modules/permissions/evaluator';
-import {preparedPermissionsAllow} from '../../src/backend/modules/permissions/compilation';
+    getPermissionPolicyCacheStats, getPreparedPermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
+import * as cacheBoundary from '../../src/backend/modules/permissions/cache';
+import {PERMISSION_WORD_COUNT, preparedPermissionsAllow} from '../../src/backend/modules/permissions/compilation';
+import * as physicalEncoding from '../../src/backend/modules/database/utils/permissionPolicyEncoding';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
-import type {PermissionPreparedResult} from '../../src/types/PermissionCompiledTypes';
-import type {PermissionContext, PermissionPair, PermissionRecipient, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
@@ -25,7 +28,7 @@ const read: PermissionPair = {capability: 'resource.read', responsibility: 'use'
 const description: PermissionPair = {capability: 'description.read', responsibility: 'use'};
 
 /** Create genuine roots independently of later route activation and creation-default conversion. */
-async function resource(type: 'packing' | 'event', ownerId: string, eventId?: string): Promise<PermissionResourceReference> {
+async function resource(type: TestPermissionPreparedEvaluationType, ownerId: string, eventId?: string): Promise<PermissionResourceReference> {
     const root = await getRootRepository(AppDataSource.manager, type).save({id: randomUUID(), owner: {id: ownerId},
         title: 'Prepared permission integration', startDate: '2027-06-01', endDate: '2027-06-03',
         ...(eventId ? {event: {id: eventId}} : {})});
@@ -49,7 +52,7 @@ describe('ordinary prepared permission evaluation', () => {
     let elapsed = 100;
     let original: Pick<typeof settings.value, 'permissionPolicyCacheTtlMs' | 'permissionPolicyCacheCleanupIntervalMs'
         | 'permissionPolicyCacheMaxEntries' | 'permissionPolicyCacheMaxBytes' | 'permissionPolicyCacheMaxPendingLoads'
-        | 'permissionReadConcurrency' | 'permissionReadQueueLimit' | 'permissionReadWaitMs'>;
+        | 'permissionReadConcurrency' | 'permissionReadQueueLimit' | 'permissionReadWaitMs' | 'permissionSourceBatchSize'>;
 
     beforeAll(async () => {
         await initializeIntegrationDatabase();
@@ -62,6 +65,7 @@ describe('ordinary prepared permission evaluation', () => {
             permissionReadConcurrency: settings.value.permissionReadConcurrency,
             permissionReadQueueLimit: settings.value.permissionReadQueueLimit,
             permissionReadWaitMs: settings.value.permissionReadWaitMs,
+            permissionSourceBatchSize: settings.value.permissionSourceBatchSize,
         };
     }, 300_000);
     beforeEach(() => {
@@ -77,6 +81,33 @@ describe('ordinary prepared permission evaluation', () => {
         vi.restoreAllMocks();
     });
     afterAll(closeIntegrationDatabase);
+
+    it('routes point, detailed and relational consumers through one cache boundary while fresh results ignore retained authority', async () => {
+        const owner = await persistIntegrationProfile();
+        const actor = await persistIntegrationProfile();
+        const root = await resource('packing', owner.id);
+        await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}]);
+        const request = {resource: root, recipient: {accountKind: 'fullAccount' as const, profileId: actor.id}, context: 'ordinary' as const};
+        const boundary = vi.spyOn(cacheBoundary, 'readPermissionCache');
+        const fixed = createPermissionCheck('packing', [read]);
+        expect(preparedPermissionsAllow(complete(await getPreparedPermissions(request)), [read])).toBe(true);
+        expect(await checkPermissions({...request, pairs: [read]})).toEqual({status: 'complete', allowed: true});
+        expect(await fixed(request)).toEqual({status: 'complete', allowed: true});
+        await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'deny'}]);
+        // A complete old ordinary result is permitted until TTL. Every other mode remains current.
+        expect(await fixed(request)).toEqual({status: 'complete', allowed: true});
+        expect(preparedPermissionsAllow(complete(await getPreparedPermissions({...request, context: 'sourceInspection'})), [read])).toBe(false);
+        expect(await evaluatePermissions({...request, pairs: [read]})).toMatchObject({status: 'complete', results: [{effectiveValue: 'unavailable'}]});
+        expect(await evaluatePermissionBatch({recipient: request.recipient, requests: [{...request, pairs: [read]}]}))
+            .toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: 'unavailable'}]}]});
+        expect(await withPermissionQuery({resourceType: 'packing', recipient: request.recipient, context: 'ordinary', requiredPairs: [read]},
+            scope => scope.where('authorizedRoot.id = :id', {id: root.resourceId}), query => query.getCount()))
+            .toEqual({status: 'complete', value: 0});
+        expect(boundary.mock.calls.map(([read]) => read.mode)).toEqual([
+            'ordinary', 'ordinary', 'ordinary', 'ordinary', 'fresh', 'fresh', 'fresh', 'fresh',
+        ]);
+        expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 1, loads: 1, hits: 3});
+    });
 
     it('loads one full mask without canonical JSON or writes, then answers different masks without SQL', async () => {
         const owner = await persistIntegrationProfile();
@@ -111,6 +142,173 @@ describe('ordinary prepared permission evaluation', () => {
             expect(queries).not.toHaveBeenCalled();
         } finally {
             queries.mockRestore();
+        }
+    });
+
+    it('loads distinct ordinary misses on one committed snapshot across transport chunks and concurrent writes', async () => {
+        const owner = await persistIntegrationProfile();
+        const actor = await persistIntegrationProfile();
+        const roots = await Promise.all(Array.from({length: 3}, () => resource('packing', owner.id)));
+        for (const root of roots) await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}]);
+        settings.value.permissionSourceBatchSize = 1;
+        const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: actor.id};
+        const queries = vi.spyOn(AppDataSource.logger, 'logQuery');
+        const isSourceRead = (sql: string) => /^\s*(SELECT|WITH)\b/i.test(sql)
+            && sql.includes('compiledPolicy') && sql.includes('permission_audience_policies');
+        const paused = pauseAfterQuery(isSourceRead);
+        const loads = roots.map(root => getPreparedPermissions({resource: root, recipient, context: 'ordinary'}));
+        const all = Promise.all(loads);
+        try {
+            await requireQueryAttempt(paused.reached, all);
+            // The first completed real SELECT establishes the reader's RR snapshot.
+            // Writers use separate real transactions while later transport chunks are paused.
+            for (const root of roots) await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'deny'}]);
+            paused.release();
+            const results = await all;
+            for (const result of results) expect(preparedPermissionsAllow(complete(result), [read])).toBe(true);
+            const sourceCalls = queries.mock.calls.filter(([sql]) => isSourceRead(sql));
+            expect(sourceCalls).toHaveLength(3);
+            const runners = new Set(sourceCalls.map(([, , runner]) => runner));
+            expect(runners.size).toBe(1);
+            const [runner] = runners;
+            const transactionSql = queries.mock.calls.filter(([, , selected]) => selected === runner).map(([sql]) => sql);
+            expect(transactionSql.filter(sql => /^START TRANSACTION$/i.test(sql))).toHaveLength(1);
+            expect(transactionSql.filter(sql => /^COMMIT$/i.test(sql))).toHaveLength(1);
+            expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 3, loads: 3});
+            queries.mockClear();
+            for (const root of roots) {
+                expect(await checkPermissions({resource: root, recipient, context: 'ordinary', pairs: [read]}))
+                    .toEqual({status: 'complete', allowed: true});
+            }
+            expect(queries).not.toHaveBeenCalled();
+            expect(preparedPermissionsAllow(complete(await getPreparedPermissions({resource: roots[0]!, recipient,
+                context: 'sourceInspection'})), [read])).toBe(false);
+        } finally {
+            paused.release();
+            await Promise.allSettled(loads);
+            paused.stop();
+            queries.mockRestore();
+        }
+    });
+
+    it('keeps zero-queue point admission and same-key coalescing without a formation buffer', async () => {
+        const owner = await persistIntegrationProfile();
+        const actor = await persistIntegrationProfile();
+        const root = await resource('packing', owner.id);
+        const other = await resource('packing', owner.id);
+        for (const reference of [root, other]) await policy(reference, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}]);
+        settings.value.permissionReadConcurrency = 1;
+        settings.value.permissionReadQueueLimit = 0;
+        const request = {resource: root, recipient: {accountKind: 'fullAccount' as const, profileId: actor.id}, context: 'ordinary' as const};
+        const paused = pauseAfterQuery(sql => /^\s*(SELECT|WITH)\b/i.test(sql) && sql.includes('compiledPolicy'));
+        const first = getPreparedPermissions(request);
+        const alias = getPreparedPermissions({...request, recipient: {...request.recipient, profileId: actor.id.toUpperCase()}});
+        try {
+            await requireQueryAttempt(paused.reached, Promise.all([first, alias]));
+            const runners = vi.spyOn(AppDataSource, 'createQueryRunner');
+            // pauseAfterQuery already owns this spy and its first real runner.
+            // Compare new calls instead of mistaking that retained history for an overflow acquisition.
+            const existingRunners = runners.mock.calls.length;
+            expect(await getPreparedPermissions({...request, resource: other})).toEqual({status: 'failed', reason: 'unavailable'});
+            expect(runners.mock.calls.length).toBe(existingRunners);
+            paused.release();
+            const [one, two] = await Promise.all([first, alias]);
+            expect(preparedPermissionsAllow(complete(one), [read])).toBe(true);
+            expect(two).toBe(one);
+            expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 1, coalesced: 1});
+            expect(preparedPermissionsAllow(complete(await getPreparedPermissions({...request, resource: other})), [read])).toBe(true);
+        } finally {
+            paused.release();
+            await Promise.allSettled([first, alias]);
+            paused.stop();
+        }
+    });
+
+    it('isolates malformed stored acceptance bytes on the shared snapshot and never retains the failed mask', async () => {
+        const owner = await persistIntegrationProfile();
+        const actor = await persistIntegrationProfile();
+        const roots = await Promise.all(Array.from({length: 3}, () => resource('packing', owner.id)));
+        for (const root of roots) await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}]);
+        const malformed = Buffer.from([0xc3, 0x28]);
+        const bad = roots[1]!;
+        // Bypass only the entity transformer to reproduce corrupt retained bytes.
+        // The actual ORM sends bound values; no service, query result or decoder is replaced.
+        await AppDataSource.createQueryBuilder().insert().into(PermissionAcceptance).values({
+            resourceType: bad.resourceType, resourceId: bad.resourceId,
+            capability: () => ':malformedCapability', responsibility: 'use',
+        }).setParameter('malformedCapability', malformed).updateEntity(false).execute();
+        const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: actor.id};
+        const queries = vi.spyOn(AppDataSource.logger, 'logQuery');
+        try {
+            const results = await Promise.all(roots.map(root => getPreparedPermissions({resource: root, recipient, context: 'ordinary'})));
+            expect(results[1]).toEqual({status: 'failed', reason: 'incomplete'});
+            expect(preparedPermissionsAllow(complete(results[0]!), [read])).toBe(true);
+            expect(preparedPermissionsAllow(complete(results[2]!), [read])).toBe(true);
+            const sourceCalls = queries.mock.calls.filter(([sql]) => /^\s*(SELECT|WITH)\b/i.test(sql)
+                && sql.includes('compiledPolicy') && sql.includes('permission_audience_policies'));
+            // One batch attempt plus three isolated reads all retain one actual snapshot.
+            expect(sourceCalls).toHaveLength(4);
+            expect(new Set(sourceCalls.map(([, , runner]) => runner)).size).toBe(1);
+            expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 2, loads: 3});
+            queries.mockClear();
+            expect(await checkPermissions({resource: roots[0]!, recipient, context: 'ordinary', pairs: [read]}))
+                .toEqual({status: 'complete', allowed: true});
+            expect(queries).not.toHaveBeenCalled();
+        } finally {
+            queries.mockRestore();
+            await AppDataSource.createQueryBuilder().delete().from(PermissionAcceptance)
+                .where('resource_type = :type AND resource_id = :id AND capability = :capability AND responsibility = :responsibility', {
+                    type: bad.resourceType, id: bad.resourceId, capability: malformed,
+                    responsibility: physicalEncoding.encodePermissionIdentifier('use', 'responsibility'),
+                }).execute();
+        }
+        const repaired = await getPreparedPermissions({resource: bad, recipient, context: 'ordinary'});
+        expect(preparedPermissionsAllow(complete(repaired), [read])).toBe(true);
+        expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 3, loads: 4});
+    });
+
+    it('counts a long Deny vector even when the complete Allow vector is empty', async () => {
+        const owner = await persistIntegrationProfile();
+        const actor = await persistIntegrationProfile();
+        const root = await resource('event', owner.id);
+        const finalPair: PermissionPair = {capability: 'event.attachments.read', responsibility: 'pass'};
+        await policy(root, {kind: 'audience', audience: 'everyone'}, [{...finalPair, value: 'deny'}]);
+        settings.value.permissionPolicyCacheMaxBytes = 700;
+        const request = {resource: root, recipient: {accountKind: 'fullAccount' as const, profileId: actor.id}, context: 'ordinary' as const};
+
+        // Deny has a high permanent ID and Allow has no bits. Both vectors still
+        // occupy the retained mask, so an oversized successful load stays uncached.
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const result = complete(await getPreparedPermissions(request));
+            expect(result.allowed).toHaveLength(0);
+            expect(result.explicitDeny).toHaveLength(6);
+            expect(preparedPermissionsAllow(result, [finalPair])).toBe(false);
+        }
+        expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 0, oversized: 2, loads: 2, hits: 0});
+    });
+
+    it('refuses an overlong physical vector before decoding it on every read mode', async () => {
+        const owner = await persistIntegrationProfile();
+        const root = await resource('event', owner.id);
+        const repository = AppDataSource.getRepository(PermissionAudiencePolicy);
+        const policy = await repository.save({...root, audience: 'everyone',
+            policyData: {...inlinePolicyData('event'), allow: Buffer.alloc(1_048_576)}});
+        const request = {resource: root, recipient: {accountKind: 'fullAccount' as const, profileId: owner.id},
+            context: 'ordinary' as const};
+        const decoder = vi.spyOn(physicalEncoding, 'decodePermissionWords');
+        try {
+            // The actual database contains the oversized value. Neither protected
+            // ownership nor a valid zero prefix makes incomplete evidence usable.
+            expect(await getPreparedPermissions(request)).toEqual({status: 'failed', reason: 'unavailable'});
+            expect(await evaluatePermissions({...request, pairs: [read]})).toEqual({status: 'failed', reason: 'unavailable'});
+            await expect(readPermissionAccess([root], PERMISSION_WORD_COUNT * 4)).rejects.toMatchObject({name: 'PermissionCompiledStorageError'});
+            expect(await withPermissionQuery({resourceType: 'event', recipient: request.recipient, context: 'ordinary', requiredPairs: [read]},
+                scope => scope.where('authorizedRoot.id = :id', {id: root.resourceId}), query => query.getCount()))
+                .toEqual({status: 'failed', reason: 'unavailable'});
+            expect(decoder.mock.calls.every(([value]) => !Buffer.isBuffer(value) || value.length <= PERMISSION_WORD_COUNT * 4)).toBe(true);
+        } finally {
+            decoder.mockRestore();
+            await repository.remove(policy);
         }
     });
 
@@ -178,38 +376,42 @@ describe('ordinary prepared permission evaluation', () => {
         }
     });
 
-    it('uses the normal getter when process-cache timer setup fails', async () => {
+    it('answers ordinary reads without creating a cache-owned scheduler', async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
         await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}]);
         const request = {resource: root, recipient: {accountKind: 'fullAccount' as const, profileId: actor.id},
             context: 'ordinary' as const, pairs: [read]};
-        const timer = vi.spyOn(globalThis, 'setInterval').mockImplementationOnce(() => { throw new Error('Cache timer unavailable'); });
+        const timer = vi.spyOn(globalThis, 'setInterval').mockImplementation(() => { throw new Error('Reads must not schedule cache cleanup'); });
         try {
             expect(await checkPermissions(request)).toEqual({status: 'complete', allowed: true});
-            expect(timer).toHaveBeenCalledTimes(1);
+            expect(await checkPermissions(request)).toEqual({status: 'complete', allowed: true});
+            expect(timer).not.toHaveBeenCalled();
+            expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 1, loads: 1, hits: 1});
         } finally {
             timer.mockRestore();
         }
-        expect(await checkPermissions(request)).toEqual({status: 'complete', allowed: true});
     });
 
-    it.each(['unprepared', 'absent'] as const)('does not retain fulfilled %s source failure after the writer repairs it', async failure => {
+    it.each(['invalid-frame', 'absent'] as const)('does not retain fulfilled %s source failure after the writer repairs it', async failure => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const root: PermissionResourceReference = failure === 'absent'
             ? {resourceType: 'packing', resourceId: randomUUID()} : await resource('packing', owner.id);
-        if (failure === 'unprepared') await AppDataSource.getRepository(PermissionAudiencePolicy).save({...root, audience: 'everyone'});
+        if (failure === 'invalid-frame') await AppDataSource.getRepository(PermissionAudiencePolicy).save({...root, audience: 'everyone',
+            policyData: {...inlinePolicyData('packing'), layout: 'unsupported-policy-format'}});
+        const beforeFailure = failure === 'invalid-frame'
+            ? await AppDataSource.getRepository(PermissionAudiencePolicy).findOneByOrFail({...root, audience: 'everyone'}) : null;
         const request = {resource: root, recipient: {accountKind: 'fullAccount' as const, profileId: actor.id}, context: 'ordinary' as const, pairs: [read]};
         expect(await checkPermissions(request)).toEqual({status: 'failed', reason: failure === 'absent' ? 'incomplete' : 'unavailable'});
+        if (beforeFailure) expect(await AppDataSource.getRepository(PermissionAudiencePolicy).findOneByOrFail({id: beforeFailure.id}))
+            .toEqual(beforeFailure);
         if (failure === 'absent') await getRootRepository(AppDataSource.manager, 'packing').insert({id: root.resourceId,
             owner: {id: owner.id}, title: 'Previously absent source'});
-        // Deliberate physical unprepared fixtures have no readable old frame; repairing
-        // them here uses actual writer output, without making a read perform the repair.
-        if (failure === 'unprepared') await AppDataSource.getRepository(PermissionAudiencePolicy).update({...root, audience: 'everyone'},
-            {policyData: inlinePolicyData('packing', [{...read, value: 'allow'}])});
-        else await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}]);
+        // The explicit feature writer repairs changed policy data and its projection.
+        // The failed read neither rewrites the bad frame nor retains failed authority.
+        await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}]);
         const queries = vi.spyOn(AppDataSource.logger, 'logQuery');
         try {
             expect(await checkPermissions(request)).toEqual({status: 'complete', allowed: true});

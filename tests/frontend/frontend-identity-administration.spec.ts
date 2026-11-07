@@ -1,6 +1,10 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {TestFrontendIdentityAdministrationStatus, TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {defineComponent} from 'vue';
@@ -11,11 +15,19 @@ import {createFrontendContext, observeInitialDocument, frontendContextKey} from 
 import ProfileAdministrationPage from '../../src/frontend/features/identity/ProfileAdministrationPage.vue';
 import App from '../../src/frontend/app/App.vue';
 import {identityAdministrationKeys} from '../../src/frontend/app/queryKeys';
-import type {components} from '../../src/types/api/v1';
+
+beforeAll(() => prepareFrontendInputContracts([
+    'getProfileAdministrationEntry',
+    'getIdentityProfiles',
+    'getIdentityProfile',
+    'createIdentityProfile',
+    'updateIdentityProfile',
+    'getSession',
+]));
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const otherId = '22222222-2222-4222-8222-222222222222';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', context: 'profile-administration-context-1234567890', csrfToken: 'profile-administration-csrf-1234567890',
     deployment: {buildId: 'fixture', apiCompatibility}, locale: 'en',
     activeProfile: {id: profileId, name: 'Original profile'}, profiles: [{id: profileId, name: 'Original profile'}],
@@ -23,7 +35,7 @@ const session: components['schemas']['SessionView'] & {context: string; csrfToke
         privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'},
 };
 const profile: components['schemas']['ProfileSettings'] = {id: profileId, name: 'Original profile', isDefault: true};
-const cleanups: (() => Promise<void>)[] = [];
+const cleanups: (TestValueFactory<Promise<void>>)[] = [];
 
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -38,7 +50,7 @@ function json(value: unknown, status = 200, responseContext = session.context): 
             'X-Surveyor-Context': responseContext}});
 }
 
-function rejected(status: 400 | 403): Response {
+function rejected(status: TestFrontendIdentityAdministrationStatus): Response {
     return new Response(JSON.stringify({type: 'about:blank', title: 'Request rejected', status,
         code: status === 400 ? 'VALIDATION_FAILED' : 'FORBIDDEN',
         messageKey: status === 400 ? 'api:errors.VALIDATION_FAILED' : 'api:errors.FORBIDDEN',
@@ -47,7 +59,7 @@ function rejected(status: 400 | 403): Response {
 }
 
 /** Actual mounted reads, generated validators and identity completion; only HTTP is substituted. */
-async function mounted(path: string, handler: (request: Request) => Promise<Response>,
+async function mounted(path: string, handler: TestValueCallback<Request, Promise<Response>>,
     entry: components['schemas']['PageEntryOutcome'] = {kind: 'render'}, initialSession = session,
     withShell = false) {
     const request = vi.fn(function deliverRequest(input: RequestInfo | URL): Promise<Response> {
@@ -288,8 +300,8 @@ describe('profile administration consumers', () => {
     });
 
     it('drains a session GET started before command confirmation and then requests fresh display data', async () => {
-        let resolveOld!: (response: Response) => void;
-        let resolveWrite!: (response: Response) => void;
+        let resolveOld!: TestValueConsumer<Response>;
+        let resolveWrite!: TestValueConsumer<Response>;
         const oldRead = new Promise<Response>(resolve => { resolveOld = resolve; });
         const write = new Promise<Response>(resolve => { resolveWrite = resolve; });
         let sessionReads = 0;

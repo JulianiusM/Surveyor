@@ -1,7 +1,6 @@
 import {Entity, PrimaryColumn} from 'typeorm';
 import type {EntityType} from '../../../../../types/UtilTypes';
-import type {PermissionCapabilityId, PermissionResponsibility} from '../../../../../types/PermissionPolicyTypes';
-import {PERMISSION_RESPONSIBILITIES} from '../../../permissions/values';
+import {PERMISSION_IDENTIFIER_BYTE_LIMITS, permissionIdentifierTransformer} from '../../utils/permissionPolicyEncoding';
 import {TrackedBase} from '../abstract/TrackedBase';
 
 /** Optional exact accepted pairs only; the mandatory positive connection floor is not a row. */
@@ -13,9 +12,9 @@ export class PermissionAcceptance extends TrackedBase {
     @PrimaryColumn('char', {name: 'resource_id', length: 36})
     resourceId!: string;
 
-    @PrimaryColumn('varchar', {length: 96, charset: 'utf8mb4', collation: 'utf8mb4_bin'})
-    capability!: PermissionCapabilityId;
+    @PrimaryColumn('varbinary', {length: PERMISSION_IDENTIFIER_BYTE_LIMITS.capability, transformer: permissionIdentifierTransformer('capability')})
+    capability!: string;
 
-    @PrimaryColumn('enum', {enum: [...PERMISSION_RESPONSIBILITIES]})
-    responsibility!: PermissionResponsibility;
+    @PrimaryColumn('varbinary', {length: PERMISSION_IDENTIFIER_BYTE_LIMITS.responsibility, transformer: permissionIdentifierTransformer('responsibility')})
+    responsibility!: string;
 }

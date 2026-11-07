@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import type {CommonPageProps, CommonPageResolvePresentationPageRenewal} from '../../../types/FrontendEntityEntryTypes';
 import {computed} from 'vue';
 import {useRoute} from 'vue-router';
-import type {FrontendCommonPage} from '../../../types/FrontendTypes';
 import {frontendDocumentUrl} from '../../../common/lib/frontendIdentity';
 import {isPlainMessageKey} from '../../../common/localization/translator';
 import {useFrontend} from '../../app/context';
@@ -9,7 +9,7 @@ import {usePageTitle} from '../../composables/pageTitle';
 import PageMessage from '../../components/PageMessage.vue';
 import StatusNotice from '../../components/StatusNotice.vue';
 
-const props = defineProps<{page?: FrontendCommonPage}>();
+const props = defineProps<CommonPageProps>();
 const context = useFrontend();
 const {messages} = context;
 const route = useRoute();
@@ -29,7 +29,7 @@ usePageTitle(title, true);
 /** Select only an admitted document or a current destination-owned completion.
  * Warm visits cannot reconstruct success, error text or stack traces from URL data;
  * an unsupported route remains a safe localized not-found presentation. */
-function resolvePresentation(): {page: FrontendCommonPage; renewal: unknown} {
+function resolvePresentation(): CommonPageResolvePresentationPageRenewal {
     // Explicit App outcomes and eligible initial documents already crossed their
     // server/browser boundary. Retired bootstrap data cannot authorize a later visit.
     if (props.page) return {page: props.page, renewal: props.page};

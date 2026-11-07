@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import type {FinanceSubmissionProps, FinanceSubmissionEmits} from '../../../types/FrontendFinanceReviewTypes';
 import {proofFileAccept} from '../../../common/lib/fileMedia';
 import {computed, onBeforeUnmount, reactive, ref, useId, watch} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand, useCommandReview} from '../../composables/command';
 import {useFinanceApi} from './api';
@@ -14,8 +14,8 @@ import StatusNotice from '../../components/StatusNotice.vue';
 
 // This draft belongs to one admitted participant/Event. Its exact File stays
 // mounted after rejection/uncertainty; only confirmed save or departure releases it.
-const props = defineProps<{eventId: string; pools: components['schemas']['FinancePool'][]; refresh: () => Promise<void>; active: boolean}>();
-const emit = defineEmits<{history: []}>();
+const props = defineProps<FinanceSubmissionProps>();
+const emit = defineEmits<FinanceSubmissionEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useFinanceApi(context);

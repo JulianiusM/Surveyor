@@ -1,10 +1,4 @@
-export interface PublicPageCase {
-    description: string;
-    path: string;
-    expectedStatus: number;
-    expectedText: string;
-    textMatch: 'contains' | 'exact';
-}
+import type {PublicPageCase} from '../../src/types/TestDomainTypes';
 
 export function createPublicPageCase(overrides: Partial<PublicPageCase> = {}): PublicPageCase {
     return {

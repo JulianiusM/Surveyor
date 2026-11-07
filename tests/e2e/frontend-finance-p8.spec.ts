@@ -1,7 +1,9 @@
+import type {TestPausedNetworkRequest} from '../../src/types/TestFrontendTypes';
+import type {FrontendFinanceP8ReviewInvoice as ReviewInvoice, FrontendFinanceP8ReviewScene as ReviewScene} from '../../src/types/TestInvoiceTypes';
+import type {components} from '../../src/types/api/v1';
 import {submitFinanceInvoiceFixture, financeFixtureRequest, createFinancePoolFixture, registerFinanceParticipantFixture} from '../keywords/frontendFinanceE2EKeywords';
 import {expect, test, type APIRequestContext, type Dialog, type Locator, type Page, type Request, type TestInfo} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
-import type {components} from '../../src/types/api/v1';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {dismissFrontendSuccessNotifications, expectUsableFrontendLayout, readSecondaryInstructionColors, readVisiblePresentation} from '../keywords/e2eCoreKeywords';
@@ -57,21 +59,8 @@ function proof(name = 'p8-receipt.pdf') {
     return {name, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nP8 original evidence\n%%EOF')};
 }
 
-type ReviewInvoice = components['schemas']['FinanceInvoice'];
-type ReviewAction = 'approve' | 'decline' | 'revise' | 'reject' | 'close';
-
 /** An explicit case describes the existing operation, rather than reconstructing
  * business eligibility or a second invoice state machine inside the comparator. */
-interface ReviewScene {
-    action: ReviewAction;
-    button: string;
-    originalDescription: string;
-    amount?: string;
-    description?: string;
-    reason?: string;
-    closedPool?: boolean;
-    status: ReviewInvoice['status'];
-}
 
 /** Establish a saved closed pool and settlement through admitted fixture
  * commands before exercising later invoice changes in the browser. */
@@ -872,7 +861,7 @@ test('protects a committed organizer expense after response loss until deliberat
     const interception = await context.newCDPSession(page);
     let pausedId: string | undefined;
     try {
-        const paused = new Promise<{requestId: string; responseStatusCode?: number}>(resolve => interception.once('Fetch.requestPaused', resolve));
+        const paused = new Promise<TestPausedNetworkRequest>(resolve => interception.once('Fetch.requestPaused', resolve));
         await interception.send('Fetch.enable', {patterns: [{urlPattern: new URL(endpoint, page.url()).href, requestStage: 'Response'}]});
         const submit = expense.getByRole('button', {name: 'Add expense', exact: true});
         await submit.click();

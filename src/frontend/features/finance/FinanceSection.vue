@@ -1,6 +1,14 @@
 <script setup lang="ts">
-import {computed, ref, useId, watch} from 'vue';
+import type {
+    FinanceSectionProps,
+    FinanceSectionBreakdownRefresh,
+    FinanceSectionEditorPoolIdKind,
+    FinanceSectionReviewInvoiceAction,
+    FinanceInvoice as Invoice,
+    FinanceShare as Share
+} from '../../../types/FrontendFinanceReviewTypes';
 import type {components} from '../../../types/api/v1';
+import {computed, ref, useId, watch} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
 import {eventKeys} from '../../app/queryKeys';
 import {evictQueryFamilies} from '../../app/queryCache';
@@ -33,11 +41,9 @@ import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
 import StatusNotice from '../../components/StatusNotice.vue';
 import RefreshButton from '../../components/RefreshButton.vue';
 
-type Invoice = components['schemas']['FinanceInvoice'];
-type Share = components['schemas']['FinanceShare'];
 // Event admission enables this independent private projection. Participant and
 // organizer reads never share a representation, even for an actor with both roles.
-const props = defineProps<{eventId: string; admin: boolean; enabled: boolean}>();
+const props = defineProps<FinanceSectionProps>();
 const context = useFrontend();
 const {messages, locale} = context;
 const api = useFinanceApi(context);
@@ -50,11 +56,11 @@ const openPools = ref(new Set<string>());
 // its existing ledger without copying query data or controlling ordinary clicks.
 const invoiceHistories = new Map<string, HTMLDetailsElement>();
 const selectedShareId = ref<string | null>(null);
-const breakdown = ref<{refresh: () => Promise<void>} | null>(null);
+const breakdown = ref<FinanceSectionBreakdownRefresh | null>(null);
 const retraction = ref<Invoice | null>(null);
 const creating = ref(false);
-const editor = ref<{poolId: string; kind: 'settings' | 'expense' | 'assignments' | 'adjustments' | 'takeovers'; payerId?: string} | null>(null);
-const review = ref<{invoice: Invoice; action: 'approve' | 'decline' | 'revise' | 'reject' | 'close'} | null>(null);
+const editor = ref<FinanceSectionEditorPoolIdKind | null>(null);
+const review = ref<FinanceSectionReviewInvoiceAction | null>(null);
 const settlement = ref<Share | null>(null);
 const settlementPending = ref(false);
 const refreshVersion = ref(0);
@@ -174,13 +180,13 @@ function beginRetraction(invoice: Invoice): void {
 }
 /** Select an admitted invoice for the shared review's single frozen capture.
  * Saved query objects are replaced, never edited by these dialog fields. */
-function beginReview(invoice: Invoice, action: 'approve' | 'decline' | 'revise' | 'reject' | 'close'): void {
+function beginReview(invoice: Invoice, action: FinanceSectionReviewInvoiceAction['action']): void {
     if (!props.admin || !available.isAvailable()) return;
     // Keep only the selected reference here. The mounted review freezes its
     // evidence/revision once and owns that capture through later saved reads.
     review.value = {invoice, action};
 }
-function editPool(poolId: string, kind: 'settings' | 'expense' | 'assignments' | 'adjustments' | 'takeovers'): void {
+function editPool(poolId: string, kind: FinanceSectionEditorPoolIdKind['kind']): void {
     if (props.admin && available.isAvailable()) editor.value = {poolId, kind};
 }
 function editCoverage(poolId: string, payerId: string): void {

@@ -16,6 +16,10 @@
 
 import type {MessageKey} from './LocalizationTypes';
 
+export type RetryAfterError = {
+    retryAfter: number;
+};
+
 export type Severity = 'error' | 'info' | 'warning';
 
 /** Optional catalog identity belongs to the error's actual business/presentation owner. */

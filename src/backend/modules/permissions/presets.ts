@@ -6,7 +6,7 @@ import type {
     PermissionBulkResult, PermissionCell, PermissionPolicyDraft, PermissionPolicyPatch,
     PermissionPresetResult, PermissionTaskPreset, PermissionTaskPresetId,
 } from '../../../types/PermissionDraftTypes';
-import {getPermissionCapabilities} from './catalogue';
+import {getPermissionPairs} from './catalogue';
 import {assertPermissionPairs, samePermissionPair, samePermissionPolicyTarget} from './resolution';
 import {PERMISSION_AUDIENCES, PERMISSION_RESPONSIBILITIES, PERMISSION_LOCAL_VALUES} from './values';
 import {isEntityType, sameUuid} from '../lib/util';
@@ -89,6 +89,7 @@ export function preparePermissionTaskPreset(draft: PermissionPolicyDraft, id: Pe
     assertPermissionPairs(draft.resourceType, editable, draftPairValidationOptions);
     const preset = getPermissionTaskPreset(draft.resourceType, id);
     const requested: PermissionPair[] = preset.capabilities.map(capability => ({capability, responsibility: 'use'}));
+    assertPermissionPairs(draft.resourceType, requested, draftPairValidationOptions);
 
     // A fixed task remains understandable even for a partial manager: expose every unavailable
     // declared cell and return no partial patch which could silently redefine the task.
@@ -116,8 +117,8 @@ export function preparePermissionBulkChange(draft: PermissionPolicyDraft, respon
 
     // Enumerate the complete applicable responsibility independently from what a view currently
     // renders. Only explicitly editable cells become changes; all others retain their values.
-    for (const capability of getPermissionCapabilities(draft.resourceType)) {
-        const pair = {capability, responsibility};
+    for (const pair of getPermissionPairs(draft.resourceType)) {
+        if (pair.responsibility !== responsibility) continue;
         if (editable.some(allowed => samePermissionPair(allowed, pair))) changes.push({...pair, value});
         else excluded.push(pair);
     }

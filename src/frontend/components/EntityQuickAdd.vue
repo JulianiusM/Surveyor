@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import {computed} from 'vue';
+import type {EntityQuickAddProps, EntityQuickAddEmits} from '../../types/FrontendListTypes';
 import type {FrontendListQuickAddValues} from '../../types/FrontendListTypes';
+import {computed} from 'vue';
 import {useFrontend} from '../app/context';
 import ActionButton from './ActionButton.vue';
 import FormField from './FormField.vue';
@@ -8,18 +9,8 @@ import FormField from './FormField.vue';
 // Matching list forms share their card, optional description and capacity controls.
 // The feature supplies its distinct title control and retains every draft value,
 // command, collected payload and confirmed/unknown reset decision.
-const props = withDefaults(defineProps<{
-    description: string;
-    capacity: FrontendListQuickAddValues['maxAssignees'];
-    disabled: boolean;
-    pending?: boolean;
-    hintClass?: string;
-}>(), {hintClass: 'text-info'});
-const emit = defineEmits<{
-    'update:description': [value: string];
-    'update:capacity': [value: FrontendListQuickAddValues['maxAssignees']];
-    submit: [];
-}>();
+const props = withDefaults(defineProps<EntityQuickAddProps>(), {hintClass: 'text-info'});
+const emit = defineEmits<EntityQuickAddEmits>();
 const {messages} = useFrontend();
 const capacityDraft = computed({get: readCapacity, set: updateCapacity});
 

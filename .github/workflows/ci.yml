@@ -228,6 +228,16 @@ jobs:
           # varying session/database pressure with half the runner's CPU count.
           npm run e2e -- --workers=2
 
+      - name: Run disabled-authentication built application coverage
+        # This opposite configuration needs its own sequential server/schema lifetime.
+        # Run after ordinary assertions fail too; successful build/browser setup is required.
+        if: ${{ !cancelled() && matrix.stage == 'browser' && steps.application-build.outcome == 'success' && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
+        env:
+          CI: true
+          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright-authentication-disabled.xml
+          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-authentication-disabled-report
+        run: npm run e2e:authentication-disabled
+
       - name: Upload test reports (always)
         if: always()
         uses: actions/upload-artifact@v4
@@ -237,8 +247,10 @@ jobs:
             artifacts/junit-vitest.xml
             artifacts/junit-playwright.xml
             artifacts/junit-playwright-frontend.xml
+            artifacts/junit-playwright-authentication-disabled.xml
             artifacts/playwright-report/
             artifacts/playwright-frontend-report/
+            artifacts/playwright-authentication-disabled-report/
             coverage/lcov.info
             coverage/coverage-final.json
             artifacts/vitest-blobs/
@@ -302,8 +314,10 @@ jobs:
             artifacts/junit-vitest.xml
             artifacts/junit-playwright.xml
             artifacts/junit-playwright-frontend.xml
+            artifacts/junit-playwright-authentication-disabled.xml
             artifacts/playwright-report/
             artifacts/playwright-frontend-report/
+            artifacts/playwright-authentication-disabled-report/
             coverage/lcov.info
             coverage/coverage-final.json
             artifacts/vitest-stages/
@@ -324,7 +338,7 @@ jobs:
         with:
           args: >
             -Dsonar.projectVersion=${{ steps.package.outputs.version }}
-            -Dsonar.junit.reportPaths=artifacts/junit-vitest.xml,artifacts/junit-playwright.xml
+            -Dsonar.junit.reportPaths=artifacts/junit-vitest.xml,artifacts/junit-playwright.xml,artifacts/junit-playwright-frontend.xml,artifacts/junit-playwright-authentication-disabled.xml
             -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

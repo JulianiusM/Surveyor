@@ -1,14 +1,17 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueCallback} from '../../src/types/TestTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
+import type {ActivityRecommendationDraftRow} from '../../src/types/FrontendActivityRecommendationTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {defineComponent, shallowRef} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
-import type {components} from '../../src/types/api/v1';
-import type {ActivityRecommendationDraftRow} from '../../src/types/FrontendActivityRecommendationTypes';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import {activityKeys} from '../../src/frontend/app/queryKeys';
 import ActivityRecommendations from '../../src/frontend/features/activity/ActivityRecommendations.vue';
@@ -18,6 +21,12 @@ import {manualRecommendationRows, pairRecommendationRows, reconcileRecommendatio
 import {buildRecommendationWarnings} from '../../src/backend/modules/activity/availability';
 import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
 
+beforeAll(() => prepareFrontendInputContracts([
+    'enterActivityRecommendations',
+    'getActivityRecommendations',
+    'previewActivityRecommendations',
+]));
+
 const planId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
 const slotId = '33333333-3333-4333-8333-333333333333';
@@ -25,7 +34,7 @@ const otherId = '44444444-4444-4444-8444-444444444444';
 const recommendationId = '55555555-5555-4555-8555-555555555555';
 const jobId = '66666666-6666-4666-8666-666666666666';
 const nextId = '77777777-7777-4777-8777-777777777777';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', context: 'activity-review-context-1234567890', csrfToken: 'activity-review-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility}, activeProfile: {id: profileId, name: 'Alex'},
     profiles: [{id: profileId, name: 'Alex'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
@@ -77,7 +86,7 @@ function domainJob(status: components['schemas']['ActivityRecommendationJob']['s
 function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context}});
 }
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.restoreAllMocks();
@@ -88,7 +97,7 @@ afterEach(async () => {
 
 /** Mount actual review, Query, command and generated transport owners. Only HTTP
  * delivery is substituted; persistence and built presentation have separate tests. */
-async function mounted(handler: (request: Request) => Promise<Response>) {
+async function mounted(handler: TestValueCallback<Request, Promise<Response>>) {
     const requests: Request[] = [];
     const context = createFrontendContext({session}, true, (input: RequestInfo | URL) => {
         requests.push(input as Request);

@@ -1,15 +1,18 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueCallback, TestVoidCallback} from '../../src/types/TestTypes';
+import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
+import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+import type {EntityMetadataEditorHandle} from '../../src/types/FrontendEntityMetadataTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {defineComponent, ref, type Component} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
-import type {components} from '../../src/types/api/v1';
-import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
-import type {EntityMetadataEditorHandle} from '../../src/types/FrontendEntityMetadataTypes';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import {eventKeys} from '../../src/frontend/app/queryKeys';
 import EventCreatePage from '../../src/frontend/features/event/EventCreatePage.vue';
@@ -17,9 +20,16 @@ import EventMetadataFields from '../../src/frontend/features/event/EventMetadata
 import EventEntry from '../../src/frontend/features/event/EventEntry.vue';
 import TimezonePicker from '../../src/frontend/components/TimezonePicker.vue';
 
+beforeAll(() => prepareFrontendInputContracts([
+    'getEventCreateEntry',
+    'createEvent',
+    'getEventMetadata',
+    'updateEventMetadata',
+]));
+
 const eventId = '11111111-1111-4111-8111-111111111111';
 const secondId = '22222222-2222-4222-8222-222222222222';
-const session: components['schemas']['SessionView'] & {context: string; csrfToken: string} = {
+const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', context: 'event-foundation-context-1234567890', csrfToken: 'event-foundation-csrf-1234567890', locale: 'en',
     deployment: {buildId: 'fixture', apiCompatibility},
     activeProfile: {id: eventId, name: 'Organizer'}, profiles: [{id: eventId, name: 'Organizer'}],
@@ -30,7 +40,7 @@ const defaults = {participant: 1, guest: 0, authenticated: 0, public: 0};
 const definitions: components['schemas']['EventCreateContext'] = {defaults, permissions: [{key: 'ACCESS_ITEMS', bit: 1}], presets: []};
 const copied: components['schemas']['EventCreateInput'] = {title: 'First copy', startDate: '2027-06-01', endDate: '2027-06-03',
     deadlineTz: 'Europe/Berlin', bindingDeadline: '', defaultPermissions: defaults};
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -45,7 +55,7 @@ function json(value: unknown, token = '"metadata-original"', status = 200): Resp
 
 /** Mount actual controls/adapters/drafts while substituting HTTP delivery only.
  * These frontend fixtures establish no persistence or complete-system result. */
-async function mounted(component: Component, handler: (request: Request) => Promise<Response>,
+async function mounted(component: Component, handler: TestValueCallback<Request, Promise<Response>>,
     path = '/event/create', props: Record<string, unknown> = {},
     initial: Omit<FrontendBootstrap, 'session'> = {}) {
     const request = vi.fn((input: RequestInfo | URL) => handler(input as Request));
@@ -95,7 +105,7 @@ describe('Event foundation production consumers', () => {
         const detail = `/event/${eventId}`;
         let missing = false;
         let holdAdmin = false;
-        let releaseAdmin: (() => void) | undefined;
+        let releaseAdmin: (TestVoidCallback) | undefined;
         const readIntents: string[] = [];
         const {wrapper, router, context} = await mounted(EventEntry, async request => {
             const url = new URL(request.url);
@@ -148,7 +158,7 @@ describe('Event foundation production consumers', () => {
     it.each(['0', '001.50', ''])('submits one admitted multipart creation with raw capacity %j, flags, masks and its selected file', async capacity => {
         const writes: components['schemas']['EventCreateInput'][] = [];
         let deliveredImage: FormDataEntryValue | null = null;
-        let finishCreation: (() => void) | undefined;
+        let finishCreation: (TestVoidCallback) | undefined;
         const {wrapper, request, router} = await mounted(EventCreatePage, async request => {
             if (request.method === 'GET') return readCreation(request);
             expect(new URL(request.url).pathname).toBe('/api/v1/events');

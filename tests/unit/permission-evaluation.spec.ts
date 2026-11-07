@@ -1,11 +1,21 @@
+import type {
+    PermissionExplicitValue,
+    PermissionAudience,
+    PermissionEvaluationRequest,
+    PermissionEventSourceFacts,
+    PermissionPair,
+    PermissionPolicyTarget,
+    PermissionRecipient,
+    PermissionSourceDecision,
+    PermissionSourceFacts,
+    PermissionSourceLoad
+} from '../../src/types/PermissionPolicyTypes';
+import type {PermissionSourceDisclosure} from '../../src/types/PermissionResolutionTypes';
 import {describe, expect, it} from 'vitest';
-import type {PermissionAudience, PermissionEvaluationRequest, PermissionEventSourceFacts, PermissionPair, PermissionPolicyTarget,
-    PermissionRecipient, PermissionSourceDecision, PermissionSourceFacts, PermissionSourceLoad} from '../../src/types/PermissionPolicyTypes';
 import {evaluatePermissionFacts, evaluatePermissionFactsBatch, explainPermissionResult} from '../../src/backend/modules/permissions/evaluation';
 import {PERMISSION_BOOLEAN_ALGEBRA, resolvePermissionAllow, resolvePermissionWinner} from '../../src/backend/modules/permissions/resolution';
 import {preparePermissionBulkChange} from '../../src/backend/modules/permissions/presets';
 import {createPermissionPolicyFixture} from '../factories/permissionPolicyFactory';
-import type {PermissionSourceDisclosure} from '../../src/types/PermissionResolutionTypes';
 
 const viewer = 'abcdef00-0000-4000-8000-000000000001';
 const other = '10000000-0000-4000-8000-000000000002';
@@ -21,7 +31,7 @@ function facts(patch: Partial<PermissionSourceFacts> = {}): PermissionSourceFact
         participant: false, personalHeaderExists: false, directGroupIds: [], decisions: [], eventSource: null, ...patch};
 }
 
-function cell(policy: PermissionPolicyTarget, value: 'allow' | 'deny', pair = read,
+function cell(policy: PermissionPolicyTarget, value: PermissionExplicitValue, pair = read,
     resource = facts().resource): PermissionSourceDecision {
     const position = policy.kind === 'personal' ? 'personal' : policy.kind === 'group' ? 'group'
         : policy.audience === 'guest' || policy.audience === 'fullAccount' ? 'accountBranch' : policy.audience;

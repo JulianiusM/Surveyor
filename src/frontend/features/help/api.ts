@@ -1,12 +1,10 @@
-import {createFeatureApiResolver} from '../../app/api';
-import type {components, operations} from '../../../types/api/v1';
+import type {HelpPageData as Help, FrontendHelpQuery as HelpQuery} from '../../../types/HelpTypes';
 import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import type {FrontendApi} from '../../app/api';
+import {createFeatureApiResolver} from '../../app/api';
 import {validateHelpPageData} from '../../../../.generated/api/v1/browser/validateHelpPageData.mjs';
 
-type Help = components['schemas']['HelpPageData'];
 // The authored operation remains the single owner of both accepted query fields.
-type HelpQuery = NonNullable<operations['getHelpPage']['parameters']['query']>;
 
 /** Feature operations own their generated validators; transport and actor admission are shared. */
 export class HelpApi {

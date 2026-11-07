@@ -1,14 +1,14 @@
 <script setup lang="ts">
+import type {EventSummaryProps} from '../../../types/FrontendEventTypes';
 import {computed, onBeforeUnmount, onMounted, ref} from 'vue';
 import {RouterLink} from 'vue-router';
-import type {components} from '../../../types/api/v1';
 import {useFrontend} from '../../app/context';
 import {formatEventCivilDate} from './presentation';
 import EntityDescription from '../../components/EntityDescription.vue';
 
 // Detail and organizer pages share the same bounded Event presentation. This
 // countdown changes display only; registration deadlines remain server-owned.
-const props = defineProps<{event: components['schemas']['EventView']; admin?: boolean}>();
+const props = defineProps<EventSummaryProps>();
 const {messages} = useFrontend();
 const now = ref(Date.now());
 let timer: ReturnType<typeof setInterval> | undefined;

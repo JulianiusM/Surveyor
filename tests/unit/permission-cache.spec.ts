@@ -1,35 +1,34 @@
-import {afterEach, describe, expect, it, vi} from 'vitest';
-import {createPermissionPolicyCache} from '../../src/backend/modules/permissions/cache';
+import type {TestValueConsumer, TestValueCallback} from '../../src/types/TestTypes';
+import type {PermissionCacheOpenedClose, PermissionCacheStoredDecisionMember} from '../../src/types/TestPermissionTypes';
 import type {PermissionPolicyCacheOptions, PermissionPolicyCacheSettings} from '../../src/types/PermissionCacheTypes';
+import type {PermissionCompiledSourceStorage} from '../../src/types/PermissionCompiledTypes';
+import type {PermissionPair, PermissionRecipient} from '../../src/types/PermissionPolicyTypes';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {createPermissionPolicyCache, PermissionPolicyCacheCapacityError, readPermissionCache} from '../../src/backend/modules/permissions/cache';
+import {compilePermissionPolicy, prepareCompiledPermissionMask, preparedPermissionsAllow} from '../../src/backend/modules/permissions/compilation';
 
-const opened: {close(): void}[] = [];
+const opened: PermissionCacheOpenedClose[] = [];
 const limits: PermissionPolicyCacheSettings = {
-    permissionPolicyCacheTtlMs: 1000, permissionPolicyCacheCleanupIntervalMs: 5000,
+    permissionPolicyCacheTtlMs: 1000, permissionPolicyCacheEntryOverheadBytes: 128,
     permissionPolicyCacheMaxEntries: 8, permissionPolicyCacheMaxBytes: 4096, permissionPolicyCacheMaxPendingLoads: 2,
 };
 
 /** Hold an ordinary getter without timers or external services. */
 function deferred<Value>() {
-    let resolve!: (value: Value) => void;
-    let reject!: (reason: unknown) => void;
+    let resolve!: TestValueConsumer<Value>;
+    let reject!: TestValueConsumer<unknown>;
     const promise = new Promise<Value>((accept, refuse) => { resolve = accept; reject = refuse; });
     return {promise, resolve, reject};
 }
 
-/** Exercise the production wrapper with one explicit monotonic clock and process timer. */
-function setup<Value>(load: (input: unknown) => Value | PromiseLike<Value>,
+/** Exercise timer-free retention with one explicit monotonic clock. */
+function setup<Value>(load: TestValueCallback<unknown, Value | PromiseLike<Value>>,
     extra: Partial<PermissionPolicyCacheOptions<unknown, Value>> = {}) {
     let clock = 0;
-    let tick = () => {};
-    const timer = {unref: vi.fn()};
-    const scheduler = {
-        setInterval: vi.fn((callback: () => void, _milliseconds: number) => { tick = callback; return timer; }),
-        clearInterval: vi.fn(),
-    };
     const cache = createPermissionPolicyCache({load, isCacheable: () => true, sizeOf: () => 16,
-        settings: {...limits}, now: () => clock, scheduler, ...extra});
+        settings: {...limits}, now: () => clock, ...extra});
     opened.push(cache);
-    return {cache, timer, scheduler, at: (value: number) => { clock = value; }, tick: () => tick()};
+    return {cache, at: (value: number) => { clock = value; }};
 }
 
 afterEach(() => {
@@ -37,6 +36,29 @@ afterEach(() => {
 });
 
 describe('ordinary complete policy TTL reuse', () => {
+    it('captures fresh loaders synchronously without coalescing or changing an ordinary cached result', async () => {
+        const f = setup(() => 'retained ordinary value');
+        await f.cache.get('scope', null);
+        let current = 'fresh original';
+        let calls = 0;
+        const load = () => { calls++; return Promise.resolve(current); };
+        const first = readPermissionCache({mode: 'fresh', load});
+        current = 'fresh changed';
+        const second = readPermissionCache({mode: 'fresh', load});
+        expect(calls).toBe(2);
+        expect(await first).toBe('fresh original');
+        expect(await second).toBe('fresh changed');
+        expect(await f.cache.get('scope', null)).toBe('retained ordinary value');
+        expect(f.cache.stats()).toMatchObject({entries: 1, loads: 1, hits: 1});
+    });
+
+    it('preserves fresh rejection identity and refuses untracked ordinary work when setup fails', async () => {
+        const failure = new Error('fresh loader failure');
+        await expect(readPermissionCache({mode: 'fresh', load: () => Promise.reject(failure)})).rejects.toBe(failure);
+        await expect(readPermissionCache({mode: 'ordinary', cache: () => { throw failure; },
+            key: 'scope', input: null})).rejects.toBe(failure);
+    });
+
     it.each([true, false])('keeps a complete %s result until absolute expiry without renewal', async allowed => {
         let stored = allowed;
         const f = setup(() => stored);
@@ -65,7 +87,7 @@ describe('ordinary complete policy TTL reuse', () => {
     });
 
     it('retains a coherent complete value instead of mixing old policy with newly changed membership', async () => {
-        let stored: Readonly<{decision: string; member: boolean}> = Object.freeze({decision: 'allow', member: false});
+        let stored: Readonly<PermissionCacheStoredDecisionMember> = Object.freeze({decision: 'allow', member: false});
         const f = setup(() => stored);
         const old = await f.cache.get('scope', null);
         stored = Object.freeze({decision: 'deny', member: true});
@@ -127,22 +149,52 @@ describe('ordinary complete policy TTL reuse', () => {
         for (const key of keys) expect(await f.cache.get(key, 'different input')).toBe(key);
         expect(f.cache.stats()).toMatchObject({loads: keys.length, hits: keys.length});
     });
+
+    it('calculates a complete actor/entity mask once for simultaneous and repeated different subsets', async () => {
+        const read: PermissionPair = {capability: 'resource.read', responsibility: 'use'};
+        const share: PermissionPair = {capability: 'resource.read', responsibility: 'share'};
+        const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: 'abcdef00-0000-4000-8000-000000000001'};
+        const source: PermissionCompiledSourceStorage = {participant: false, eventSource: null, input: {
+            resource: {resourceType: 'packing', resourceId: 'abcdef00-0000-4000-8000-000000000002'},
+            exists: true, ownerProfileId: 'abcdef00-0000-4000-8000-000000000003', eventId: null,
+            acceptedPairs: [], policies: [{target: {kind: 'audience', audience: 'everyone'},
+                compiled: compilePermissionPolicy('packing', [{...read, value: 'allow'}, {...share, value: 'deny'}]).compiled}],
+        }};
+        const held = deferred<void>();
+        const calculate = vi.fn(() => prepareCompiledPermissionMask(source, recipient));
+        const load = vi.fn(() => {
+            const policy = calculate();
+            return held.promise.then(() => policy);
+        });
+        const f = setup(load);
+        const first = f.cache.get('same-actor-and-entity', [read]);
+        const second = f.cache.get('same-actor-and-entity', [share]);
+        expect(load).toHaveBeenCalledOnce();
+        expect(calculate).toHaveBeenCalledOnce();
+        held.resolve();
+        const [one, two] = await Promise.all([first, second]);
+        expect(one).toBe(two);
+        expect(preparedPermissionsAllow(one, [read])).toBe(true);
+        expect(preparedPermissionsAllow(two, [share])).toBe(false);
+        const third = await f.cache.get('same-actor-and-entity', [read, share]);
+        expect(third).toBe(one);
+        expect(preparedPermissionsAllow(third, [read, share])).toBe(false);
+        expect(load).toHaveBeenCalledOnce();
+        expect(calculate).toHaveBeenCalledOnce();
+    });
 });
 
 describe('cache retention and normal-service boundaries', () => {
-    it('coalesces a held key but delegates distinct overflow keys to ordinary admission', async () => {
+    it('coalesces tracked keys at capacity and refuses distinct overflow without invoking its loader', async () => {
         const held = deferred<string>();
-        const failure = new Error('normal admission capacity');
-        const f = setup(input => {
-            if (input === 'held') return held.promise;
-            if (input === 'fail') throw failure;
-            return 'ordinary success';
-        }, {settings: {...limits, permissionPolicyCacheMaxPendingLoads: 1}});
+        const load = vi.fn(() => held.promise);
+        const f = setup(load, {settings: {...limits, permissionPolicyCacheMaxPendingLoads: 1}});
         const first = f.cache.get('held', 'held');
         const second = f.cache.get('held', 'held');
-        expect(await f.cache.get('overflow', null)).toBe('ordinary success');
-        await expect(f.cache.get('failed', 'fail')).rejects.toBe(failure);
-        expect(f.cache.stats()).toMatchObject({pendingLoads: 1, entries: 0, bypassed: 2, coalesced: 1});
+        await expect(f.cache.get('overflow', null)).rejects.toBeInstanceOf(PermissionPolicyCacheCapacityError);
+        await expect(f.cache.get('overflow', null)).rejects.toBeInstanceOf(PermissionPolicyCacheCapacityError);
+        expect(load).toHaveBeenCalledOnce();
+        expect(f.cache.stats()).toMatchObject({pendingLoads: 1, entries: 0, refused: 2, coalesced: 1});
         held.resolve('held value');
         expect(await Promise.all([first, second])).toEqual(['held value', 'held value']);
         expect(f.cache.stats().pendingLoads).toBe(0);
@@ -187,18 +239,14 @@ describe('cache retention and normal-service boundaries', () => {
         expect(g.cache.stats().accountingErrors).toBe(1);
     });
 
-    it('reclaims expired RAM on one unref timer while hit checks remain authoritative', async () => {
+    it('reclaims expired RAM only when its shared job calls purge, without loading or calculating', async () => {
         const f = setup(() => 'value');
         await f.cache.get('p', null);
-        expect(f.scheduler.setInterval).toHaveBeenCalledTimes(1);
-        expect(f.scheduler.setInterval).toHaveBeenCalledWith(expect.any(Function), 5000);
-        expect(f.timer.unref).toHaveBeenCalledOnce();
         f.at(1000);
         expect(f.cache.stats().entries).toBe(1);
-        f.tick();
+        expect(f.cache.purgeExpired()).toBe(1);
         expect(f.cache.stats()).toMatchObject({entries: 0, bytes: 0, loads: 1});
         f.cache.close(); f.cache.close();
-        expect(f.scheduler.clearInterval).toHaveBeenCalledTimes(1);
     });
 
     it('never retains results after close, including a pending service and reentrant weighing', async () => {
@@ -225,5 +273,23 @@ describe('cache retention and normal-service boundaries', () => {
         expect(await f.cache.get('p', null)).toBe(true);
         expect(f.cache.purgeExpired()).toBe(0);
         expect(f.cache.stats()).toMatchObject({entries: 0, accountingErrors: 2});
+    });
+
+    it('coalesces replacement loads when a failed clock prevents reusing a retained value', async () => {
+        let failedClock = false;
+        const held = deferred<boolean>();
+        const load = vi.fn().mockReturnValueOnce(true).mockReturnValue(held.promise);
+        const f = setup(load, {now: () => {
+            if (failedClock) throw new Error('clock failed');
+            return 0;
+        }});
+        expect(await f.cache.get('same-key', null)).toBe(true);
+        failedClock = true;
+        const first = f.cache.get('same-key', null);
+        const second = f.cache.get('same-key', null);
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(f.cache.stats()).toMatchObject({pendingLoads: 1, coalesced: 1, expired: 0});
+        held.resolve(false);
+        expect(await Promise.all([first, second])).toEqual([false, false]);
     });
 });

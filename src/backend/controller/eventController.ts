@@ -14,6 +14,10 @@
  * limitations under the License.
  */
 
+import type {SaveOpts} from '../../types/PermissionTypes';
+import type {EntityDetailView} from '../../types/GuestFlowTypes';
+import type {EventChildType} from '../../types/EventTypes';
+import type {EventManagementAction} from '../../types/EventTypes';
 import {
     readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline,
     updateEntityAdministrator, searchEntityProfiles, completeDefaults, defaultPermissionValues,
@@ -21,7 +25,7 @@ import {
 } from './entityAdminController';
 
 import {
-    eventMethodPermission, mayPerformEventMethod, assertEditableEntityFields, can, evaluateSubject, isOwner, isCurrentOwner,
+    eventMethodPermission, mayPerformEventMethod, assertEditableEntityFields, can, evaluateSubject, isOwner,
     saveDefaultPermsFromBody,
 } from '../modules/permissionEngine';
 import {registerAttendance as registerEventAttendance, cancelRegistration, updateRegistrationDates,
@@ -81,6 +85,7 @@ import type {ApiResponsePreparer} from '../../types/ApiTransportTypes';
 import type {EntityMutationOutcome} from '../../types/EntityPropertyTypes';
 import type {EntityBase} from '../../types/UserTypes';
 import {WithRequired} from '../../types/UtilTypes';
+import type {EventSettingsContext, EventDietaryExportData, PdfTableNode} from '../../types/EventTypes';
 
 // Template constant for create errors
 const CREATE_TEMPLATE = 'event/event-create';
@@ -179,7 +184,7 @@ export async function createEntity(ownerId: string, eventData: WithRequired<Part
 }
 
 // Direct and versioned creation both persist defaults after the Event commit.
-export async function afterCreateItems(id: string, data: any, inputFormat?: 'permissionKeys' | 'masks') {
+export async function afterCreateItems(id: string, data: any, inputFormat?: NonNullable<SaveOpts['inputFormat']>) {
     await saveDefaultPermsFromBody(ENTITIES.EVENT, id, data._body, {inputFormat});
 }
 
@@ -294,12 +299,12 @@ async function deleteEntity(event: Event, session: SessionLike) {
             await eventService.deleteEvent(current.id, manager);
             return stored.headerImg ?? undefined;
         }, undefined, async function admitCurrentEvent(manager, current) {
-            if (!await isCurrentOwner(session, current.ownerId, manager)) throw new ApiProblem('FORBIDDEN');
+            if (!isOwner(session, current.ownerId)) throw new ApiProblem('FORBIDDEN');
         });
 }
 
 /** Coordinate admitted attendance with its captured actor and explicit token context. */
-export async function registerAttendance(event: Event, body: any, req: {session: SessionLike; resource?: Record<string, unknown>}) {
+export async function registerAttendance(event: Event, body: any, req: EventSettingsContext) {
     const regToken = body.regToken ?? req.resource?.regToken ?? null;
     return registerEventAttendance(event, body, req.session, regToken);
 }
@@ -494,7 +499,7 @@ async function eventArchive(event: Event, session: SessionLike, manager: EntityM
 }
 
 /** Event detail deliberately omits other registrations, invoice data and management baselines. */
-export async function readEvent(id: string, session: SessionLike, view: 'detail' | 'admin' = 'detail'): Promise<components['schemas']['EventView']> {
+export async function readEvent(id: string, session: SessionLike, view: EntityDetailView = 'detail'): Promise<components['schemas']['EventView']> {
     requireSessionProfileId(session);
     return eventService.withEventReadSnapshot(id, async function readDetail(manager, row) {
         const event = requireEvent(row);
@@ -606,7 +611,7 @@ export async function patchEventMetadata<Result>(id: string, patch: components['
 
 /** Run only new adapter admission under the existing root lock; business operations retain their owners. */
 async function withEventManagement<T>(id: string, session: SessionLike,
-    operation: (manager: EntityManager, event: Event, permissions: PermView) => Promise<T>): Promise<T> {
+    operation: EventManagementAction<T>): Promise<T> {
     return eventService.withEventTransaction(async function manageEvent(manager, row) {
         const event = requireEvent(row);
         return operation(manager, event, await eventPermissions(event, session, manager));
@@ -736,7 +741,7 @@ export async function revokeEventRegistrationLink(id: string, linkId: string, se
 }
 
 /** Event cards share membership and archival decoration, without private Overview placement. */
-export async function readEventThingsToDo(id: string, session: SessionLike, view: 'detail' | 'admin' = 'detail'): Promise<components['schemas']['EventThingsToDo']> {
+export async function readEventThingsToDo(id: string, session: SessionLike, view: EntityDetailView = 'detail'): Promise<components['schemas']['EventThingsToDo']> {
     const event = await requireEventMethod(id, session, view === 'admin' ? 'admin' : 'items');
     const profileId = requireSessionProfileId(session);
     const registration = await eventService.getRegistrationFor(profileId, event.id);
@@ -748,8 +753,8 @@ export async function readEventThingsToDo(id: string, session: SessionLike, view
     ]);
     const related = convertToSingleList({activityPlans, packingLists, driversLists});
     const decorated = await getArchiveView({type: 'event', id: event.id}, related, session);
-    return {items: await Promise.all(decorated.relatedEntities.map(async card =>
-        projectEntityCard(card, await isCurrentOwner(session, card.ownerId, undefined, 'unmatched'), view === 'admin', true)))};
+    return {items: decorated.relatedEntities.map(card =>
+        projectEntityCard(card, isOwner(session, card.ownerId), view === 'admin', true))};
 }
 
 /**
@@ -757,8 +762,8 @@ export async function readEventThingsToDo(id: string, session: SessionLike, view
  * the command; the feature's existing deletion owner retains persistence/cascades.
  * This does not route permanent deletion through archival or promise a new relink lock.
  */
-export async function deleteEventChild(id: string, entityType: 'activity' | 'drivers' | 'packing', entityId: string,
-    session: SessionLike, view: 'detail' | 'admin' = 'detail'): Promise<components['schemas']['MutationResult']> {
+export async function deleteEventChild(id: string, entityType: EventChildType, entityId: string,
+    session: SessionLike, view: EntityDetailView = 'detail'): Promise<components['schemas']['MutationResult']> {
     const permitted = await readEventThingsToDo(id, session, view);
     if (!permitted.items.some(card => archiveKey(card) === archiveKey({type: entityType, id: entityId}))) throw new ApiProblem('NOT_FOUND');
 
@@ -801,8 +806,8 @@ export async function deleteEventChild(id: string, entityType: 'activity' | 'dri
 }
 
 /** Scoped child lifecycle commands keep relationship admission outside the shared archive policy. */
-export async function setEventChildArchived(id: string, entityType: 'activity' | 'drivers' | 'packing', entityId: string,
-    archived: boolean, session: SessionLike, view: 'detail' | 'admin' = 'detail') {
+export async function setEventChildArchived(id: string, entityType: EventChildType, entityId: string,
+    archived: boolean, session: SessionLike, view: EntityDetailView = 'detail') {
     const permitted = await readEventThingsToDo(id, session, view);
     // A URL cannot supply a foreign child. The shared lifecycle owner independently
     // rechecks current child ownership/grants and preserves inherited archive rules.
@@ -822,7 +827,7 @@ export async function setEventChildArchived(id: string, entityType: 'activity' |
 
 /** A preflight may become obsolete while waiting for the shared lifecycle lock. */
 async function requireEventChildScope(id: string, outcome: EntityMutationOutcome, session: SessionLike,
-    manager: EntityManager, view: 'detail' | 'admin'): Promise<void> {
+    manager: EntityManager, view: EntityDetailView): Promise<void> {
     if (!outcome.root.eventId || archiveKey({type: 'event', id: outcome.root.eventId}) !== archiveKey({type: 'event', id})) throw new ApiProblem('ENTITY_CONTEXT_CHANGED');
     const event = requireEvent(await eventService.getEventById(id, manager));
     const permissions = await eventPermissions(event, session, manager);
@@ -841,8 +846,8 @@ export async function setEventAutomaticArchival(id: string, body: components['sc
 }
 
 /** A scoped child URL never substitutes for shared scheduling ownership or current membership. */
-export async function setEventChildAutomaticArchival(id: string, entityType: 'activity' | 'drivers' | 'packing', entityId: string,
-    body: components['schemas']['EventAutomaticArchivalInput'], session: SessionLike, view: 'detail' | 'admin' = 'detail') {
+export async function setEventChildAutomaticArchival(id: string, entityType: EventChildType, entityId: string,
+    body: components['schemas']['EventAutomaticArchivalInput'], session: SessionLike, view: EntityDetailView = 'detail') {
     const permitted = await readEventThingsToDo(id, session, view);
     if (!permitted.items.some(card => archiveKey(card) === archiveKey({type: entityType, id: entityId}))) throw new ApiProblem('NOT_FOUND');
     /** Reject a relinked child inside the existing lifecycle transaction. */
@@ -1152,15 +1157,7 @@ function buildTotalsStack(values: Record<string, number>): Content {
 /** Assemble the authorized participant document with existing sections, table
  * and pagination. The caller-owned date totals receive the established Total row. */
 export function buildParticipantsPdfDefinition(
-    data: {
-        event: Event;
-        participants: ParticipantRow[];
-        totals: Record<string, number>;
-        dateTotals: Record<string, number>;
-        allergies: string[];
-        comments: string[];
-        generatedAt: string;
-    },
+    data: EventDietaryExportData,
 ): TDocumentDefinitions {
     // Retain the existing input update before composing the summary and table.
     data.dateTotals['Total'] = data.participants.length;
@@ -1176,9 +1173,7 @@ export function buildParticipantsPdfDefinition(
         {
             table: buildParticipantsTable(data.participants),
             layout: {
-                hLineWidth: (i: number, node: {
-                    table?: { body?: unknown[] }
-                }) => (i === 0 || i === 1 || i === (node.table?.body?.length || 0) ? 1 : 0.5),
+                hLineWidth: (i: number, node: PdfTableNode) => (i === 0 || i === 1 || i === (node.table?.body?.length || 0) ? 1 : 0.5),
                 vLineWidth: () => 0.5,
                 hLineColor: () => '#d1d5db',
                 vLineColor: () => '#d1d5db',
@@ -1223,15 +1218,7 @@ export function buildParticipantsPdfDefinition(
 }
 
 export function createParticipantsPdf(
-    data: {
-        event: Event;
-        participants: ParticipantRow[];
-        totals: Record<string, number>;
-        dateTotals: Record<string, number>;
-        allergies: string[];
-        comments: string[];
-        generatedAt: string;
-    },
+    data: EventDietaryExportData,
 ): TCreatedPdf {
     return pdfmake.createPdf(buildParticipantsPdfDefinition(data));
 }

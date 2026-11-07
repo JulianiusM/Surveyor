@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+import type {InvoiceReviewAction} from '../../types/InvoicePoolTypes';
+import type {SavedPoolNoticeReason} from '../../types/InvoicePoolTypes';
+import type {DeferredDatabaseAction} from '../../types/UtilTypes';
 import {Request} from 'express';
 import {isProofMimeType} from '../../common/lib/fileMedia';
 import path from 'node:path';
@@ -329,7 +332,7 @@ export async function admitEventFinanceOrganizer(eventId: string, session: Sessi
 }
 
 /** Map only an existing precommit conflict, retaining its definite rejection across the versioned boundary. */
-async function runFinanceOperation<T>(operation: () => Promise<T>): Promise<T> {
+async function runFinanceOperation<T>(operation: DeferredDatabaseAction<T>): Promise<T> {
     try {
         return await operation();
     } catch (error) {
@@ -367,7 +370,7 @@ export async function recordEventOrganizerInvoice(event: Event, poolId: string, 
 
 /** Dispatch one admitted invoice review to its existing owner, preserving evidence and revision requirements. */
 export async function reviewEventFinanceInvoice(eventId: string, poolId: string, invoiceId: string,
-    action: 'approve' | 'decline' | 'close' | 'revise' | 'reject', body: unknown, session: SessionLike): Promise<void> {
+    action: InvoiceReviewAction, body: unknown, session: SessionLike): Promise<void> {
     // Retroactive changes retain the actor requirement; initial review follows the independent method grant.
     const {event, permissions} = await admitFinanceManagement(eventId, session, action === 'revise' || action === 'reject');
     const actor = session as Request['session'];
@@ -760,7 +763,7 @@ export async function rollbackPoolChanges(event: Event, poolId: string, body: an
 
 /** Resolve saved share and contact data before requesting settlement notices. */
 export async function notifyPoolShares(event: Event, poolId: string, body: any = {}, session?: Request['session'],
-    reason: 'closed' | 'recalculated' | 'requested' = 'requested', excludedRegistrationIds: readonly number[] = [], management?: InvoiceManagementContext) {
+    reason: SavedPoolNoticeReason = 'requested', excludedRegistrationIds: readonly number[] = [], management?: InvoiceManagementContext) {
     const options = prepareCalculationOptions(body);
     return sendSavedPoolShareNotices(event, poolId, options.expectedRevision, session, reason, excludedRegistrationIds, management);
 }

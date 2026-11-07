@@ -19,6 +19,7 @@ import type {SessionLike} from '../../types/PermissionTypes';
 import type {SurveyAnswer, WeekDay, WeekInMonth} from '../../types/SurveyTypes';
 import * as surveyService from './database/services/SurveyService';
 import {ExpectedError} from './lib/errors';
+import type {SurveyAnswerRecord} from '../../types/SurveyServerTypes';
 
 /** Add one admitted recurring choice through its existing unique persistence constraint. */
 export async function addCombination(survey: Survey, weekday: WeekDay, nth: WeekInMonth) {
@@ -30,7 +31,7 @@ export async function addCombination(survey: Survey, weekday: WeekDay, nth: Week
  * sequence. Validation precedes deletion; this operation deliberately retains its
  * established non-atomic persistence rather than promise concurrent replacement. */
 export async function submitResponses(survey: Survey, session: SessionLike, body: any) {
-    const answers: { [p: string]: SurveyAnswer } = body;
+    const answers: SurveyAnswerRecord = body;
     if (session.profile) {
         const gid = session.profile.id;
         // Validate every submitted choice against this survey before deleting any

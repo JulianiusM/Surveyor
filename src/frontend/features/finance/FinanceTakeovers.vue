@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import {computed, ref, useId, watch} from 'vue';
+import type {FinanceTakeoversProps, FinanceAdjustmentsEmits} from '../../../types/FrontendFinanceReviewTypes';
 import type {components} from '../../../types/api/v1';
+import {computed, ref, useId, watch} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand} from '../../composables/command';
 import {useFinanceApi} from './api';
@@ -12,17 +13,8 @@ import StatusNotice from '../../components/StatusNotice.vue';
 
 // Both audiences share one chooser interaction. The server owns the admitted
 // roster and actual authority; personal callers can submit only their own payer.
-const props = defineProps<{
-    eventId: string;
-    pool: components['schemas']['FinancePool'];
-    registrationId: string | null;
-    initialPayerId?: string;
-    admin: boolean;
-    open: boolean;
-    active: boolean;
-    refresh: () => Promise<void>;
-}>();
-const emit = defineEmits<{close: []}>();
+const props = defineProps<FinanceTakeoversProps>();
+const emit = defineEmits<FinanceAdjustmentsEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useFinanceApi(context);

@@ -3,12 +3,11 @@ import type {MysqlDriver} from 'typeorm/driver/mysql/MysqlDriver';
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import settings from '../../src/backend/modules/settings';
 import {AppDataSource, initDataSource} from '../../src/backend/modules/database/dataSource';
-import {PermissionReadAdmissionError, withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionSourceService';
-import {evaluatePermissions} from '../../src/backend/modules/permissions/evaluator';
-import {withPermissionQuery} from '../../src/backend/modules/permissions/query';
+import {PermissionReadAdmissionError, reservePermissionReadBatch, withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionSourceService';
+import {evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
 import {closeIntegrationDatabase} from '../support/database';
 
-const original = {concurrency: 0, queue: 0, wait: 0};
+const original = {concurrency: 0, queue: 0, wait: 0, batchSize: 0};
 
 /** Exercise the actual shared snapshot/connection owner; no schema or repository result is substituted. */
 describe('bounded permission snapshot admission', () => {
@@ -18,11 +17,13 @@ describe('bounded permission snapshot admission', () => {
         original.concurrency = settings.value.permissionReadConcurrency;
         original.queue = settings.value.permissionReadQueueLimit;
         original.wait = settings.value.permissionReadWaitMs;
+        original.batchSize = settings.value.permissionReadBatchSize;
     });
     afterEach(() => {
         settings.value.permissionReadConcurrency = original.concurrency;
         settings.value.permissionReadQueueLimit = original.queue;
         settings.value.permissionReadWaitMs = original.wait;
+        settings.value.permissionReadBatchSize = original.batchSize;
     });
     afterAll(closeIntegrationDatabase);
 
@@ -132,6 +133,98 @@ describe('bounded permission snapshot admission', () => {
         }
         expect(invoked).toBe(false);
         settings.value.permissionReadWaitMs = 1000;
+        expect(await withPermissionReadSnapshot(async () => 'usable')).toBe('usable');
+    });
+
+    it('charges forming members before allocation and admits closed batches in closure order', async () => {
+        settings.value.permissionReadConcurrency = 1;
+        settings.value.permissionReadQueueLimit = 3;
+        settings.value.permissionReadBatchSize = 3;
+        settings.value.permissionReadWaitMs = 1000;
+        const runners = vi.spyOn(AppDataSource, 'createQueryRunner');
+        const older = reservePermissionReadBatch();
+        older.include();
+        const younger = reservePermissionReadBatch();
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const order: string[] = [];
+        let first: Promise<string> | undefined;
+        let second: Promise<string> | undefined;
+        try {
+            expect(() => older.include()).toThrow(PermissionReadAdmissionError);
+            expect(() => reservePermissionReadBatch()).toThrow(PermissionReadAdmissionError);
+            expect(runners).not.toHaveBeenCalled();
+            // Open formation owns no slot. A fresh operation can overtake it.
+            expect(await withPermissionReadSnapshot(async () => 'fresh')).toBe('fresh');
+            second = younger.run(async manager => {
+                expect(manager.queryRunner?.isTransactionActive).toBe(true);
+                order.push('younger closed first');
+                entered.resolve();
+                await release.promise;
+                return 'younger';
+            });
+            await entered.promise;
+            first = older.run(async manager => {
+                expect(manager.queryRunner?.isTransactionActive).toBe(true);
+                order.push('older closed second');
+                return 'older';
+            });
+            release.resolve();
+            expect(await Promise.all([first, second])).toEqual(['older', 'younger']);
+            expect(order).toEqual(['younger closed first', 'older closed second']);
+        } finally {
+            release.resolve();
+            await Promise.allSettled([first ?? older.run(async () => 'cleanup'), second ?? younger.run(async () => 'cleanup')]);
+            runners.mockRestore();
+        }
+    });
+
+    it('keeps every ordinary member charged through actual pool acquisition and releases late capacity', async () => {
+        settings.value.permissionReadConcurrency = 1;
+        settings.value.permissionReadQueueLimit = 2;
+        settings.value.permissionReadBatchSize = 2;
+        settings.value.permissionReadWaitMs = 30;
+        const capacity = (AppDataSource.driver as MysqlDriver).pool.config.connectionLimit;
+        const holders = Array.from({length: capacity}, () => AppDataSource.createQueryRunner());
+        let invoked = false;
+        try {
+            await Promise.all(holders.map(runner => runner.connect()));
+            const batch = reservePermissionReadBatch();
+            batch.include();
+            const blocked = batch.run(async () => { invoked = true; });
+            expect(() => reservePermissionReadBatch()).toThrow(PermissionReadAdmissionError);
+            await expect(blocked).rejects.toBeInstanceOf(PermissionReadAdmissionError);
+            // Timed-out pool acquisition retains its slot until that real connection is released.
+            await expect(withPermissionReadSnapshot(async () => { invoked = true; }))
+                .rejects.toBeInstanceOf(PermissionReadAdmissionError);
+        } finally {
+            await Promise.all(holders.map(runner => runner.release()));
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
+        expect(invoked).toBe(false);
+        settings.value.permissionReadWaitMs = 1000;
+        expect(await withPermissionReadSnapshot(async manager => manager.queryRunner?.isTransactionActive)).toBe(true);
+    });
+
+    it('retains the earliest forming deadline when a younger member joins', async () => {
+        settings.value.permissionReadConcurrency = 1;
+        settings.value.permissionReadQueueLimit = 2;
+        settings.value.permissionReadBatchSize = 2;
+        settings.value.permissionReadWaitMs = 1000;
+        let elapsed = 10;
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
+        const runners = vi.spyOn(AppDataSource, 'createQueryRunner');
+        const batch = reservePermissionReadBatch();
+        try {
+            elapsed = 1009;
+            batch.include();
+            elapsed = 1011;
+            await expect(batch.run(async () => 'must not execute')).rejects.toBeInstanceOf(PermissionReadAdmissionError);
+            expect(runners).not.toHaveBeenCalled();
+        } finally {
+            clock.mockRestore();
+            runners.mockRestore();
+        }
         expect(await withPermissionReadSnapshot(async () => 'usable')).toBe('usable');
     });
 });

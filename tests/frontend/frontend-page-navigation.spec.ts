@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type {TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
 import {describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {computed, defineComponent, ref} from 'vue';
@@ -69,8 +70,8 @@ describe('shared pending page navigation', () => {
     });
 
     it('keeps a newer lazy destination pending when an older import is cancelled', async () => {
-        let finishFirst!: (value: typeof page) => void;
-        let finishSecond!: (value: typeof page) => void;
+        let finishFirst!: TestValueConsumer<typeof page>;
+        let finishSecond!: TestValueConsumer<typeof page>;
         const firstModule = new Promise<typeof page>(resolve => { finishFirst = resolve; });
         const secondModule = new Promise<typeof page>(resolve => { finishSecond = resolve; });
         const router = createRouter({history: createMemoryHistory(), routes: [
@@ -115,7 +116,7 @@ describe('shared pending page navigation', () => {
         const all = observePageNavigation(router, {scope: 'all'});
         const document = observePageNavigation(router);
         const path = observePageNavigation(router, {scope: 'path'});
-        let release!: () => void;
+        let release!: TestVoidCallback;
         const stopDelivery = router.beforeResolve(() => new Promise<void>(resolve => { release = resolve; }));
         try {
             const transition = router.push(expected.target);

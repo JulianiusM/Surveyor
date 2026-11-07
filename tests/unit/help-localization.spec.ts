@@ -1,3 +1,4 @@
+import type {HelpLocalizationOriginalDefault} from '../../src/types/TestFrontendTypes';
 import path from 'node:path';
 import fs from 'node:fs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
@@ -32,7 +33,7 @@ vi.mock('node:fs', async importOriginal => {
 vi.mock('../../src/common/localization/generated/manifest.json', async importOriginal => {
     // Vitest exposes the JSON import as an ESM default; its shape still comes
     // directly from generated output rather than a handwritten catalog contract.
-    const original = await importOriginal<{default: typeof import('../../src/common/localization/generated/manifest.json')}>();
+    const original = await importOriginal<HelpLocalizationOriginalDefault>();
     return {default: {...original.default,
             locales: [...original.default.locales, {locale: 'nl', nativeName: 'Nederlands', direction: 'ltr'}],
             helpSources: {...original.default.helpSources, nl: 'nl'}}};

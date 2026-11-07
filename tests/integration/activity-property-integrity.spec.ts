@@ -1,3 +1,4 @@
+import type {TestVoidCallback} from '../../src/types/TestTypes';
 import {getRecommendations, applyRecommendations} from '../../src/backend/modules/activity/recommendations';
 import {buildPlanRecommendationContext, saveGeneratedRecommendations} from '../../src/backend/modules/activity/autoAssignment';
 
@@ -168,8 +169,8 @@ describe('activity property and relationship integrity', () => {
         const planId = await createEventActivityPlan(owner.id, oldEventId);
         const plan = (await activityService.getActivityPlanById(planId))!;
         const [slot] = await activityService.getActivitySlotsFlat(planId);
-        let releaseLink!: () => void;
-        let announceLocked!: () => void;
+        let releaseLink!: TestVoidCallback;
+        let announceLocked!: TestVoidCallback;
         const locked = new Promise<void>(function captureLocked(resolve) { announceLocked = resolve; });
         const release = new Promise<void>(function captureRelease(resolve) { releaseLink = resolve; });
         // Hold the same DBAL root lock as the production controller. The earlier relink case

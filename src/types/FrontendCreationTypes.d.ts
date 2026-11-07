@@ -1,5 +1,5 @@
+import type {FrontendRequestScope, FrontendPlainMessageKey, FrontendActionState} from './FrontendUiTypes';
 import type {components} from './api/v1';
-import type {FrontendActionState, FrontendPlainMessageKey, FrontendRequestScope} from './FrontendUiTypes';
 
 /** Creation features retain their fields and collection rules. This contract
  * supplies only admission, command delivery and the confirmed destination. */
@@ -34,3 +34,21 @@ export interface FrontendCreationAdmissionNoticesProps {
     read: FrontendCreationAdmissionNotice;
     submission: FrontendCreationAdmissionNotice;
 }
+
+export type EventCreation = components['schemas']['EventCreateEntry'] & {values?: components['schemas']['EventCreateInput']; sourceId?: string | null};
+
+export type PackingRow = Omit<components['schemas']['PackingDuplicateItem'], 'maxAssignees' | 'description'>
+    & {key: number; maxAssignees: string; description: string};
+
+export type SurveysCreation = components['schemas']['SurveyCreateEntry'] & {values?: components['schemas']['SurveyDuplicate']; sourceId?: string | null};
+
+/** Admission can qualify a new submission or an explicit recovery read, never replay it. */
+
+export type FrontendCreationAdmissionPurpose = 'submission' | 'recovery';
+
+export type CreationAdmissionNoticesEmits = {
+    retryRead: [
+    ];
+    retrySubmission: [
+    ];
+};

@@ -1,15 +1,21 @@
+import type {TestSqlQueryMatcher} from '../../src/types/TestMigrationTypes';
 import {vi} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
+
+/** Recognize shared-lock SQL emitted by the ORM; the observer never chooses its locking strategy. */
+export function isSharedLockQuery(query: string): boolean {
+    return query.includes('LOCK IN SHARE MODE') || query.includes('FOR SHARE');
+}
 
 /** Identify the unlocked minimal owner-fact discovery, independently of its predicate syntax.
  * ID-only case proofs and later locking re-reads are different stages. */
 export function isProfileReferenceDiscoveryQuery(query: string): boolean {
     return query.includes('FROM `profiles`') && query.includes(' AS `userId`') && query.includes(' AS `guestId`')
-        && !query.includes('FOR UPDATE') && !query.includes('LOCK IN SHARE MODE');
+        && !query.includes('FOR UPDATE') && !isSharedLockQuery(query);
 }
 
 /** Pause only after matching real SQL completes, retaining its connection/transaction and results. */
-export function pauseAfterQuery(matches: (query: string, parameters: readonly unknown[] | undefined) => boolean, count = 1) {
+export function pauseAfterQuery(matches: TestSqlQueryMatcher, count = 1) {
     const reached = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const realCreateRunner = AppDataSource.createQueryRunner.bind(AppDataSource);
@@ -32,7 +38,7 @@ export function pauseAfterQuery(matches: (query: string, parameters: readonly un
 }
 
 /** Observe an actual SQL attempt without replacing its query, result, repository or service. */
-export function observeQuery(matches: (query: string, parameters: readonly unknown[] | undefined) => boolean) {
+export function observeQuery(matches: TestSqlQueryMatcher) {
     const reached = Promise.withResolvers<void>();
     const realLogQuery = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
     const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, runner) => {

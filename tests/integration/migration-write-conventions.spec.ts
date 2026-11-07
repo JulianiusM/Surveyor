@@ -1,12 +1,14 @@
 import type {QueryRunner} from 'typeorm';
-import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AddCheckSlotRoleTrigger1752829591073} from '../../src/backend/migrations/1752829591073-AddCheckSlotRoleTrigger';
 import {AddHeaderImgs1783180919744} from '../../src/backend/migrations/1783180919744-AddHeaderImgs';
 import {AddDietaryComment1784007497812} from '../../src/backend/migrations/1784007497812-AddDietaryComment';
 import {AddNightBasedInvoiceDist1785039317554} from '../../src/backend/migrations/1785039317554-AddNightBasedInvoiceDist';
 import {UpdateTracking1785614240136} from '../../src/backend/migrations/1785614240136-UpdateTracking';
 import {AddRegistrationDeadlineSettings1786335515684} from '../../src/backend/migrations/1786335515684-AddRegistrationDeadlineSettings';
+import {AddActivityPlanStayRequirements1787688000000} from '../../src/backend/migrations/1787688000000-AddActivityPlanStayRequirements';
 import {AddInvoiceReviewHistory1787875200000} from '../../src/backend/migrations/1787875200000-AddInvoiceReviewHistory';
+import {AddActivityRecommendationOperations1788134500000} from '../../src/backend/migrations/1788134500000-AddActivityRecommendationOperations';
 import {AddOrganizerInvoices1789603200000} from '../../src/backend/migrations/1789603200000-AddOrganizerInvoices';
 import {AddEntityArchival1789862400000} from '../../src/backend/migrations/1789862400000-AddEntityArchival';
 import {AddInvoiceProofFiles1793059200000} from '../../src/backend/migrations/1793059200000-AddInvoiceProofFiles';
@@ -48,6 +50,78 @@ const profileStorage = [
 ];
 
 describe('uniform SQL migration writes retain their physical schema contracts', () => {
+    it.each(profileStorage.slice(0, 3).map(storage => storage.definition === 'uuid' ? {...storage, label: 'driver UUID'} : storage))
+    ('retains both Activity references through real transitions for $label', async ({definition, value}) => {
+        // These preceding schemas deliberately use actual native, text and binary
+        // storage rather than today's entity metadata or a mock of the shared helper.
+        let storage = definition;
+        if (definition === 'uuid') {
+            const uuidType = AppDataSource.driver.normalizeType({type: 'uuid'});
+            storage = uuidType === 'uuid' ? 'uuid' : 'varchar(36)';
+        }
+        await runner.query(`CREATE TABLE activity_plans (id ${storage} NOT NULL PRIMARY KEY, payload varchar(50)) ENGINE=InnoDB`);
+        await runner.query(`CREATE TABLE activity_slots (id ${storage} NOT NULL PRIMARY KEY, payload varchar(50)) ENGINE=InnoDB`);
+        await runner.query('CREATE TABLE activity_assignment_recommendations (id int PRIMARY KEY, payload varchar(50)) ENGINE=InnoDB');
+        await runner.query('INSERT INTO activity_plans VALUES (?, ?)', [value, 'retained plan']);
+        await runner.query('INSERT INTO activity_slots VALUES (?, ?)', [value, 'retained slot']);
+        await runner.query("INSERT INTO activity_assignment_recommendations VALUES (1, 'retained move'), (2, 'independent move')");
+        const stay = new AddActivityPlanStayRequirements1787688000000();
+        const operation = new AddActivityRecommendationOperations1788134500000();
+        await stay.up(runner);
+        await operation.up(runner);
+        for (const [table, column, parent, nullable] of [
+            ['activity_plan_stay_requirements', 'entity_id', 'activity_plans', 'NO'],
+            ['activity_assignment_recommendations', 'source_item_id', 'activity_slots', 'YES'],
+        ]) {
+            const actual = await physicalColumn(table!, column!);
+            const source = await physicalColumn(parent!, 'id');
+            expect({type: actual.type, charset: actual.charset, collation: actual.collation, nullable: actual.nullable})
+                .toEqual({type: source.type, charset: source.charset, collation: source.collation, nullable});
+        }
+        expect(await runner.query('SELECT id, operation, source_item_id, payload FROM activity_assignment_recommendations ORDER BY id'))
+            .toEqual([{id: 1, operation: 'ASSIGN', source_item_id: null, payload: 'retained move'},
+                {id: 2, operation: 'ASSIGN', source_item_id: null, payload: 'independent move'}]);
+        await runner.query('INSERT INTO activity_plan_stay_requirements (entity_id, stay_days, required_shifts) VALUES (?, 2, 1)', [value]);
+        await runner.query('UPDATE activity_assignment_recommendations SET source_item_id = ? WHERE id = 1', [value]);
+
+        // Retry must preserve populated compatible columns and avoid real ALTERs,
+        // including the recommendation aligner's historical already-equal path.
+        const installed = await snapshotMigrationDatabase(runner);
+        const statements = vi.spyOn(AppDataSource.logger, 'logQuery');
+        try {
+            await stay.up(runner);
+            await operation.up(runner);
+            expect(statements.mock.calls.filter(([sql]) => /^\s*ALTER\s+TABLE\b/iu.test(sql))).toEqual([]);
+        } finally { statements.mockRestore(); }
+        expect(await snapshotMigrationDatabase(runner)).toEqual(installed);
+
+        // Exercise actual key updates/deletions to prove the FK actions, rather
+        // than accepting only matching metadata or migration-created key names.
+        const replacement = Buffer.isBuffer(value) ? Buffer.from('ffeeddccbbaa99887766554433221100', 'hex')
+            : '22e45678-e89b-42d3-a456-426614174000';
+        await runner.query('UPDATE activity_plans SET id = ?', [replacement]);
+        await runner.query('UPDATE activity_slots SET id = ?', [replacement]);
+        expect(await runner.query('SELECT HEX(entity_id) AS bytes FROM activity_plan_stay_requirements'))
+            .toEqual(await runner.query('SELECT HEX(id) AS bytes FROM activity_plans'));
+        expect(await runner.query('SELECT HEX(source_item_id) AS bytes FROM activity_assignment_recommendations WHERE id = 1'))
+            .toEqual(await runner.query('SELECT HEX(id) AS bytes FROM activity_slots'));
+        await runner.query('DELETE FROM activity_plans');
+        await runner.query('DELETE FROM activity_slots');
+        expect(await runner.query('SELECT id FROM activity_plan_stay_requirements')).toEqual([]);
+        expect(await runner.query('SELECT id, payload FROM activity_assignment_recommendations')).toEqual([{id: 2, payload: 'independent move'}]);
+
+        await operation.down(runner);
+        await stay.down(runner);
+        expect(await runner.hasTable('activity_plan_stay_requirements')).toBe(false);
+        expect(await runner.hasColumn('activity_assignment_recommendations', 'source_item_id')).toBe(false);
+        expect(await runner.query('SELECT id, payload FROM activity_assignment_recommendations')).toEqual([{id: 2, payload: 'independent move'}]);
+        await stay.up(runner);
+        await operation.up(runner);
+        expect(await runner.hasTable('activity_plan_stay_requirements')).toBe(true);
+        expect(await runner.query('SELECT operation, source_item_id FROM activity_assignment_recommendations'))
+            .toEqual([{operation: 'ASSIGN', source_item_id: null}]);
+    }, 30_000); // Three real DDL phases and physical snapshots retain a scoped migration allowance.
+
     it.each(profileStorage)('retains Organizer attribution storage for $label and only changes registration nullability', async ({definition, value}) => {
         // The parent is historical SQL, deliberately independent of today's Profile entity.
         await runner.query(`CREATE TABLE profiles (id ${definition} NOT NULL PRIMARY KEY COMMENT 'Parent O''Brien \\path', payload varchar(50) NOT NULL)`);

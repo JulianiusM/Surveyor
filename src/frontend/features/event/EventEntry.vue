@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import {computed, ref, watch} from 'vue';
-import {useRoute} from 'vue-router';
+import type {EventEntryDeniedQueriesEntryStatus} from '../../../types/FrontendEventTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import type {EntityEntryRetirement} from '../../../types/FrontendEntityEntryTypes';
+import {computed, ref, watch} from 'vue';
+import {useRoute} from 'vue-router';
 import {useFrontend} from '../../app/context';
 import {resourceRouteIntent} from '../../composables/pageEntry';
 import {eventKeys} from '../../app/queryKeys';
@@ -37,7 +38,7 @@ const initialEntry = initialDocument?.eventEntry;
  * projections even when it unmounts the detail before that read can report its own failure.
  * Public guest admission has its own policy; a participant denial does not revoke it.
  * Copied duplicate drafts also remain independent of their source Event's read authority. */
-function deniedQueries(entry: {readonly status: number}, scope: FrontendRequestScope): EntityEntryRetirement {
+function deniedQueries(entry: EventEntryDeniedQueriesEntryStatus, scope: FrontendRequestScope): EntityEntryRetirement {
     return eventDeniedQueries(scope.context, eventId.value, intent.value, entry.status);
 }
 

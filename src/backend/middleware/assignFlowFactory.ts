@@ -5,6 +5,7 @@
  * You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 
+import type {ListAssignOperation, ListUnassignOperation} from '../../types/AssignmentFlowTypes';
 import type {Request, RequestHandler, Response, Router} from 'express';
 import type {AssignmentCommand, AssignmentInput, AssignmentOperation, AssignmentRoleRoute,
     AssignmentRoutePair, AssignmentRouteParameters, AssignmentResult} from '../../types/AssignmentFlowTypes';
@@ -17,8 +18,8 @@ import {asyncHandler} from '../modules/lib/asyncHandler';
  * Feature hooks keep their current locks, capacity policy and principal checks;
  * a route pair supplies only its URL, operation contracts and business calls.
  */
-export function attachAssignRoutes<Assign extends 'assignPackingItem' | 'assignDriversItem',
-    Unassign extends 'unassignPackingItem' | 'unassignDriversItem'>(router: Router,
+export function attachAssignRoutes<Assign extends ListAssignOperation,
+    Unassign extends ListUnassignOperation>(router: Router,
         configuration: AssignmentRoutePair<Assign, Unassign>): void {
     // PUT takes a place and DELETE releases it. Both retain the same configured
     // parameter names and admission while selecting distinct generated operations.

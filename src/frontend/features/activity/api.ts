@@ -1,8 +1,9 @@
-import {createFeatureApiResolver} from '../../app/api';
+import type {ActivityApiList as List, ActivityApiMetadata as Metadata} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendEventPickerQuery, FrontendEventPickerSource, FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import type {FrontendApi} from '../../app/api';
 import type {FrontendInputField} from '../../../types/FrontendFeedbackTypes';
+import {createFeatureApiResolver} from '../../app/api';
 import {activityKeys} from '../../app/queryKeys';
 import {createMultipartForm, generatedInputError} from '../../app/transport';
 import {validateActivityView} from '../../../../.generated/api/v1/browser/validateActivityView.mjs';
@@ -34,9 +35,8 @@ import {validateActivityRecommendationPreview} from '../../../../.generated/api/
 import {validateActivityRecommendationApplyResult} from '../../../../.generated/api/v1/browser/validateActivityRecommendationApplyResult.mjs';
 import {validateActivityRecommendationQueued} from '../../../../.generated/api/v1/browser/validateActivityRecommendationQueued.mjs';
 import {validateActivityRecommendationJobResult} from '../../../../.generated/api/v1/browser/validateActivityRecommendationJobResult.mjs';
-
-type List = components['schemas']['ActivityView'];
-type Metadata = components['schemas']['ActivityMetadata'];
+import type {RequirementPageSection} from '../../../types/ActivityRequirementTypes';
+import type {EntityEntryRetirementSource} from '../../../types/FrontendEntityEntryTypes';
 
 /** Feature operations own their generated validators; transport and actor admission are shared. */
 export class ActivityApi {
@@ -44,7 +44,7 @@ export class ActivityApi {
 
     /** Requirements are independently private; reads preserve cancellation and shared cooldowns. */
     async requirements(planId: string, scope: FrontendRequestScope, signal?: AbortSignal,
-        page = 1, section: 'stays' | 'roles' | 'overrides' = 'stays'): Promise<components['schemas']['ActivityRequirements']> {
+        page = 1, section: RequirementPageSection = 'stays'): Promise<components['schemas']['ActivityRequirements']> {
         const transport = this.transport;
         function readRequirements() {
             return transport.client.GET('/activity-plans/{planId}/requirements', {
@@ -299,7 +299,7 @@ export class ActivityApi {
 
     /** Detail and explicit guest routes deliberately have different admission. Never
      * infer either route from session presence or from permissions on the other projection. */
-    async resourceEntry(planId: string, view: 'detail' | 'guest', scope: FrontendRequestScope,
+    async resourceEntry(planId: string, view: EntityEntryRetirementSource['intent'], scope: FrontendRequestScope,
         signal?: AbortSignal): Promise<components['schemas']['ActivityResourceEntry']> {
         const transport = this.transport;
         function readResourceEntry() {

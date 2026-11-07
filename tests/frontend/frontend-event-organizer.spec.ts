@@ -1,5 +1,9 @@
 // @vitest-environment happy-dom
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import type {TestValueFactory, TestValueCallback, TestVoidCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {FrontendEventOrganizerWritesPathBody} from '../../src/types/TestFrontendTypes';
+import type {components} from '../../src/types/api/v1';
+import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
+import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {DOMWrapper, mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {defineComponent, ref, type Component} from 'vue';
@@ -20,7 +24,16 @@ import EventPage from '../../src/frontend/features/event/EventPage.vue';
 import {copyEventText} from '../../src/frontend/features/event/clipboard';
 import AppDialog from '../../src/frontend/components/AppDialog.vue';
 import EntityLifecycleActions from '../../src/frontend/components/EntityLifecycleActions.vue';
-import type {components} from '../../src/types/api/v1';
+
+beforeAll(() => prepareFrontendInputContracts([
+    'getEventThingsToDo',
+    'deleteEventChild',
+    'getEvent',
+    'getEventSettings',
+    'getEventParticipants',
+    'listEventRegistrationLinks',
+    'getEventOrganizerFinance',
+]));
 
 const childId = '22222222-2222-4222-8222-222222222222';
 const linkId = '33333333-3333-4333-8333-333333333333';
@@ -38,7 +51,7 @@ const card: components['schemas']['OverviewCard'] = {id: childId, type: 'activit
     eventContext: null, visibility: 'hidden', overviewHidden: true, archived: true, inheritedArchived: false,
     capabilities: {archive: false, restore: true, duplicate: false, remove: false}, children: null,
     automation: {paused: true, canManage: true}};
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 beforeEach(() => { vi.stubGlobal('confirm', vi.fn(() => true)); });
 
 afterEach(async () => {
@@ -58,7 +71,7 @@ function denied(): Response {
 
 /** Replace only HTTP delivery while mounting real generated adapters, query admission,
  * commands and dialogs; these client tests make no persistence/system-test claim. */
-async function mounted(component: Component, handler: (request: Request) => Promise<Response>, props: Record<string, unknown> = {}, withShell = false) {
+async function mounted(component: Component, handler: TestValueCallback<Request, Promise<Response>>, props: Record<string, unknown> = {}, withShell = false) {
     const mounted = await mountFrontendEvent(component, handler, {eventId, ...props}, undefined, withShell);
     cleanups.push(mounted.dispose);
     await vi.waitFor(() => expect(mounted.request).toHaveBeenCalled());
@@ -111,7 +124,7 @@ describe('Event organizer workflows', () => {
                 return {draft, eventId};
             }, template: '<input data-test="sibling-draft" v-model="draft" /><EventThingsToDo :event-id="eventId" admin />'});
         const owned = {...card, capabilities: {...card.capabilities, remove: true}};
-        let finishDelete: (() => void) | undefined;
+        let finishDelete: (TestVoidCallback) | undefined;
         const {wrapper, request, router, context} = await mounted(host, async req => {
             if (req.method === 'DELETE') {
                 expect(new URL(req.url).pathname).toBe(`/api/v1/events/${eventId}/things-to-do/activity/${childId}`);
@@ -213,7 +226,7 @@ describe('Event organizer workflows', () => {
                 plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}], [I18NextVue, {i18next: context.i18next}]],
                 provide: {[frontendContextKey as symbol]: context},
             }});
-        let releaseInvalidation: (() => void) | undefined;
+        let releaseInvalidation: (TestVoidCallback) | undefined;
         cleanups.push(async function disposeOrganizerJourney(): Promise<void> {
             releaseInvalidation?.();
             wrapper.unmount();
@@ -350,7 +363,7 @@ describe('Event organizer workflows', () => {
             props: {startDate: '2027-06-01', endDate: '2027-06-03'}},
         {name: 'link list', component: EventBypassLinks, value: {items: []}, props: {}},
     ])('distinguishes an unknown $name count from an admitted empty result and retires it on denial', async ({component, value, props}) => {
-        let finishRead: ((response: Response) => void) | undefined;
+        let finishRead: (TestValueConsumer<Response>) | undefined;
         let rejectRead = false;
         const result = await mountFrontendEvent(component, async () => rejectRead ? denied()
             : new Promise<Response>(resolve => {finishRead = resolve;}), {eventId, ...props});
@@ -513,7 +526,7 @@ describe('Event organizer workflows', () => {
     });
 
     it('preserves an organizer date draft through a fresh roster read and sends the captured registration once', async () => {
-        const writes: {path: string; body: unknown}[] = [];
+        const writes: FrontendEventOrganizerWritesPathBody[] = [];
         const {wrapper, context} = await mounted(EventParticipants, async request => {
             if (request.method === 'PATCH') { writes.push({path: new URL(request.url).pathname, body: await request.json()}); return json({changed: true}); }
             return json(roster);
@@ -665,7 +678,7 @@ describe('Event organizer workflows', () => {
     });
 
     it('shares ungrouped child cards while preserving native links, archive automation and local filters', async () => {
-        const writes: {path: string; body: unknown}[] = [];
+        const writes: FrontendEventOrganizerWritesPathBody[] = [];
         const {wrapper, request} = await mounted(EventThingsToDo, async req => {
             if (req.method === 'PUT') {writes.push({path: new URL(req.url).pathname, body: await req.json()}); return json({changed: true});}
             return json({items: [card]});

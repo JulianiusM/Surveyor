@@ -4,9 +4,9 @@ documentation-metadata
 audience: maintainers; developers; AI coding agents
 owner: project maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-07
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: universally applicable review and engineering rules; task-specific assumptions and authority relocated to corresponding optional profiles
+verification-scope: maintainer correction separates loop limits from investigated long final execution; shared budgets and truthful timeout outcomes retained
 source-anchors: AGENTS.md; docs/policies/DOCUMENTATION_POLICY.md; docs/policies/development-check.json; scripts/check-development-policy.mjs; scripts/tests/development-policy-check.test.mjs; docs/DEVELOPMENT.md; docs/ARCHITECTURE.md; docs/TESTING_GUIDE.md; docs/DATABASE.md; src/; tests/; package.json
 next-review: explicit-maintainer-policy-amendment
 -->
@@ -294,6 +294,19 @@ corresponding optional profile, never in these global rules.
 - Do not hand-edit or commit generated or ignored outputs; regenerate using repository scripts when needed. Never
   commit credentials, local environment files, uploads, reports or other ignored runtime state.
 
+### Declaration placement clarification (2026-11-05)
+
+The maintainer's explicit no-exception requirement covers declaration-only aliases, interfaces and structural,
+mapped, callable, constructor, tuple and finite-vocabulary contracts throughout authored application, test and tooling code,
+including pre-existing code. Place them
+in appropriate `.d.ts` owners under `src/types/`. Preserve private semantic ownership and feature, server, browser
+and test boundaries; moving a declaration does not make it a shared API. Executable classes, enums, constants and
+functions remain with their runtime owners. Contract references, primitive annotations and generic parameters
+remain at their use sites. This clarification extends the earlier shared-contract wording above; the user's
+explicit direction supplies its authority, not the checker or the completed relocation.
+Selecting keys or narrowing an existing named contract remains a reference composition. An inline finite choice
+definition is a contract; placing it inside a generic wrapper does not change its actual ownership.
+
 ## Test selection and evidence
 
 Use the cheapest stable layer that protects observable behavior; add another layer only when the risk crosses its
@@ -329,6 +342,73 @@ implementation rather than assuming they build assets, provide credentials or pr
 first, then broaden only as justified. Report changes, executed checks, findings and unavailable prerequisites;
 never claim an unrun check passed. Documentation reports remain optional and advisory under their policy.
 
+### Batched verification and a shared hard deadline (2026-11-06)
+
+**Maintainer correction (2026-11-07):** the earlier ten-minute limit included all test execution and caused a
+30-second controller timeout to end a useful verification attempt without a verdict. That interpretation is
+superseded. The purpose is to stop repeated investigation/fix/full-suite loops, while allowing necessary,
+investigated long-running verification to complete. This rule applies to every agent and resumed task.
+
+Use one shared run identity and two explicit bounds. The default **interactive allowance is ten minutes** for
+verification planning, investigation, edits, review and repeated focused work after entering verification.
+Start it no later than the first task-owned executable check, including diagnostics, typechecks and build checks.
+Root and delegates share the same consumed allowance; another agent, parallel branch, phase name, turn, batch,
+handoff or compaction cannot reset it. Divide oversized implementation into reviewable packages before this phase.
+
+A separately planned **final execution window** may be longer than ten minutes when the actual workload needs it.
+A naturally long test suite is not, by itself, a reason to request another approval or interrupt it. Before starting:
+
+1. Investigate the selected commands and their real work: fixture/database preparation, cold startup, child-process
+   count, reporting and cleanup. Use existing comparable reports and source evidence; do not run another large
+   suite merely to discover its duration. Record estimates, uncertainty and a reasonable margin.
+2. Batch related implementation/fixes and use the cheapest relevant checks first. Select affected integration
+   boundaries only when the risk requires them. Freeze implementation before the one final in-depth/broad batch.
+3. Record the exact final commands, dependencies, allowed concurrency, duration evidence, per-command estimates
+   and margins, absolute execution stop and cleanup allowance. The controller must cover the complete planned
+   workload, including setup and result collection. A small arbitrary outer timeout must not truncate it.
+   Tool response/yield intervals are not execution deadlines.
+4. Admit that final batch while interactive allowance remains. Once it starts, every agent waits or monitors its
+   declared progress; no implementation, review, hidden follow-on checks or parallel work may be excluded as
+   passive waiting. Charge any such work to the shared interactive allowance. Preserve the original start and
+   actual passive-execution interval rather than inventing a fresh clock afterward.
+
+Use one justified final batch at the end, not a large-suite run after every small fix. “One batch” means its
+recorded commands and child phases; it cannot conceal retries, new suites or repeated full runs. Reuse passing
+evidence for unchanged behavior and invalidate only affected evidence with its actual source/scope stated.
+Never disable, skip, weaken or relabel tests, or alter application/test-case budgets to satisfy an agent deadline.
+Verification time limits grant no permission-performance optimization authority.
+
+A controller timeout, unavailable report or interrupted process means **no verdict**, not an assertion failure.
+Investigate the existing output and controller/setup boundary before deciding whether a test failed or what
+needs repair. Do not retry automatically. Already-planned independent commands may continue within their original
+execution window after ownership/cleanup is proved; stop dependent commands when their prerequisites failed.
+Do not discard an entire useful batch merely because one orchestration step timed out. No command may overlap
+unconfirmed writers, and none may start after its admitted execution deadline.
+
+Before the final freeze, collect related failures and use only the remaining shared interactive allowance for
+one bounded focused repair/check batch. After an actual final-run failure, use existing reports and reserved time
+for source-only triage, then report the result; do not automatically reopen implementation or launch another test
+cycle. Any necessary follow-up repairs/checks need a bounded plan and approval when the recorded allowance or
+scope is exhausted. Passive final execution creates no fresh interactive allowance and never authorizes another
+automatic broad run. Preserve its actual interval and the previous consumed time in the closeout.
+
+The development checker's `--verification-plan` admission validates the declared shared clock, workload estimates
+and execution bounds. A long final window requires investigation evidence and frozen implementation; an expired
+planning window cannot authorize a new final batch. Existing closed plans stay closed. A tool report cannot
+authenticate approval/history, prove an estimate correct, supervise unrelated commands or replace actual process
+ownership. Root and every delegate remain responsible for real admission, progress, cancellation and cleanup.
+
+At the admitted execution stop, launch nothing further. Cancel owned overdue work safely, report interruption
+truthfully, and allow at most **two minutes solely for cancellation and cleanup**. Preserve resources if writer
+termination is unproved; report their ownership instead of deleting beneath live writers or waiting indefinitely.
+Report promptly after the legitimate long run finishes; the expired planning clock must not prevent reporting
+its result or performing its bounded cleanup.
+
+An extension is needed for additional investigation, repairs, retries or a changed/repeated final batch beyond
+these recorded allowances, not merely to wait for the first properly planned long run. Explicit maintainer
+approval must identify this run, the remaining commands/purpose, added allowance and absolute stop/cleanup bound.
+Present the complete request in the final answer under the existing question/change-explanation rules. Preserve
+old clocks, reports and actual approval provenance; the extension grants no standing exception to another run.
 ## Database and migration safety
 
 A persistent schema change requires the matching entity change and a reviewed migration for existing installations.
@@ -377,6 +457,9 @@ Use the following task procedure; a repeated statement that policies were follow
 6. Report actual findings, evidence, scope and limitations. Review the actual final answer for all outstanding
    questions and complete approval explanations under the question presentation rule. Resolve violations in owned
    changes or seek a direct decision there; do not declare an incomplete review or a skipped check successful.
+
+The shared interactive allowance above also bounds this enforcement procedure and its independent reviews.
+Required reviews/checks that do not fit remain explicitly incomplete; they cannot justify an endless closeout loop.
 
 ### Substantive independent review (2026-10-30)
 

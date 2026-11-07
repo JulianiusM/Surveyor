@@ -14,14 +14,59 @@
  * limitations under the License.
  */
 
-import {FindOperator} from 'typeorm';
+import type {EntityManager, FindOperator} from 'typeorm';
+import type {Request, Response, NextFunction} from 'express';
+import type path from 'node:path';
+
+/** A manager handoff conveys only the caller's existing database scope, without business authority. */
+export type DatabaseManagerAction<T> = (manager: EntityManager) => Promise<T>;
+
+/** Deferred work preserves the caller's established transaction or lock entry. */
+export type DeferredDatabaseAction<T> = () => Promise<T>;
+
+export type AsyncRequestCallback = (req: Request, res: Response, next: NextFunction) => any;
+
+export type AsyncParameterCallback = (req: Request, res: Response, next: NextFunction, id: any) => any;
+
+export type UrlSpan = {
+    start: number;
+    end: number;
+};
+
+export type MappedUrl = {
+    value: string;
+    source: UrlSpan[];
+    offset: number;
+};
+
+export type PdfPageMargins = [
+    number,
+    number,
+    number,
+    number
+];
+
+export type UtilityIdentityRow = {
+    id: string;
+};
+
+export type AttendanceDateRange = {
+    arrivalDate: string | null;
+    departureDate: string | null;
+};
 
 export type IdInput = string | number;
+
 export type Maybe<T> = T | null | undefined;
+
 export type PartialRecord<K extends PropertyKey, T> = { [P in K]?: T };
+
 export type UserKey = "user";
+
 export type GuestKey = "guest";
+
 export type WithRequired<T, K extends keyof T> = T & { [P in K]-?: T[P] };
+
 export type UserOrGuestKey = UserKey | GuestKey;
 
 /** Retained document parameter loaders preserve their existing resource shape. */
@@ -103,8 +148,29 @@ export type DualParty<L extends string, R extends string> =
     | { kind: R; id: Maybe<IdInput> };
 
 export type EntityType = "activity" | "drivers" | "packing" | "event" | "survey";
+
 export type EntityItemType = "activitySlot" | "driversItem" | "packingItem" | "eventRegistration" | "surveyItem";
+
 export type CombEntityType = EntityType | EntityItemType;
 
 /** Generic storage admission runs before disk bytes without owning persistence. */
 export type UploadFileAllocation = (request: import('express').Request, filePath: string) => Promise<void>;
+
+export type ImagePathUpdate<T extends void | ImageSwapReceipt> = (id: string, path?: string | null) => Promise<T>;
+
+export type HourlyJobTask = () => unknown | PromiseLike<unknown>;
+
+export type HourlyJobFailureReporter = (error: unknown) => void;
+
+/** Settings are initialized by startup before a job captures its process cadence. */
+export type HourlyJobInterval = () => number;
+
+export interface HourlyJobRun {
+    (): Promise<void>;
+    /** Stop this job's timer permanently; an already running task finishes normally. */
+    close(): void;
+}
+
+export type UuidIdentitySelector<Value> = (value: Value) => string;
+
+export type IgnoredOperation = () => any;

@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import type {FinanceAdjustmentsProps, FinanceAdjustmentsEmits, FinanceAdjustmentRemovalReview} from '../../../types/FrontendFinanceReviewTypes';
+import type {components} from '../../../types/api/v1';
 import {fieldAttributes as adjustmentFields} from '../../../../.generated/api/v1/browser/validateFinanceAdjustmentInput.mjs';
 import {computed, nextTick, reactive, shallowRef, useId} from 'vue';
-import type {components} from '../../../types/api/v1';
-import type {FinanceAdjustmentRemovalReview} from '../../../types/FrontendFinanceReviewTypes';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand, useCommandReview} from '../../composables/command';
 import {useFinanceApi} from './api';
@@ -16,15 +16,8 @@ import FormField from '../../components/FormField.vue';
 
 // The additive adjustment draft and saved removal commands have independent
 // receipts. A removal never submits or clears an unfinished adjustment.
-const props = defineProps<{
-    eventId: string;
-    pool: components['schemas']['FinancePool'];
-    participants: NonNullable<components['schemas']['FinanceView']['participants']>;
-    open: boolean;
-    active: boolean;
-    refresh: () => Promise<void>;
-}>();
-const emit = defineEmits<{close: []}>();
+const props = defineProps<FinanceAdjustmentsProps>();
+const emit = defineEmits<FinanceAdjustmentsEmits>();
 const context = useFrontend();
 const {messages, locale} = context;
 const api = useFinanceApi(context);

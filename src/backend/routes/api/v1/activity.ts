@@ -3,6 +3,8 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
+import type {ActivityMutationExecution} from '../../../../types/ActivityTypes';
+import type {RequirementPageSection} from '../../../../types/ActivityRequirementTypes';
 import {Router, type ErrorRequestHandler, type Request, type Response} from 'express';
 import * as activityApi from '../../../controller/activityController';
 import type {ActivitySimpleMutationOperation} from '../../../../types/ActivityV1Types';
@@ -28,7 +30,7 @@ router.use(createGuestFlowApiRouter(activityFlow));
  * Prepare their invariant receipt before invoking the business owner; delivery
  * performs no mutable-session admission, projection read or automatic replay. */
 async function sendActivityMutation(req: Request, res: Response, operation: ActivitySimpleMutationOperation,
-    execute: () => Promise<void>): Promise<void> {
+    execute: ActivityMutationExecution): Promise<void> {
     const prepared = prepareValidatedJson(req, operation, 200, {changed: true});
     await execute();
     sendPreparedJson(req, res, prepared);
@@ -249,7 +251,7 @@ router.get('/:planId/requirements', asyncHandler(async function getActivityRequi
     sendValidatedJson(req, res, 'getActivityRequirements', 200,
         await activityApi.readActivityRequirements(String(req.params.planId), actor,
             req.query.page === undefined ? 1 : Number(req.query.page),
-            req.query.section as 'stays' | 'roles' | 'overrides' | undefined));
+            req.query.section as RequirementPageSection | undefined));
 }));
 
 router.put('/:planId/requirements', asyncHandler(async function updateActivityRequirements(req, res) {

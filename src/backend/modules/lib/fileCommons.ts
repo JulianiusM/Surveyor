@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type {ImagePathUpdate} from '../../../types/UtilTypes';
 import multer from 'multer';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -79,7 +80,7 @@ export function prepareFileUploader(dir: string, allowImg: boolean = true, allow
  * A failed write removes the newly uploaded file through this same policy owner. */
 export async function performImageSwap<T extends void | ImageSwapReceipt>(
     entity: Pick<EntityBase, 'id' | 'headerImg'>,
-    updateFct: (id: string, path?: string | null) => Promise<T>,
+    updateFct: ImagePathUpdate<T>,
     file?: Express.Multer.File,
 ): Promise<T> {
     // Apply the existing upload-type policy before the persistence callback.

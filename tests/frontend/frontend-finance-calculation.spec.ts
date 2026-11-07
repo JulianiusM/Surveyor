@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
+import type {components} from '../../src/types/api/v1';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DOMWrapper} from '@vue/test-utils';
-import type {components} from '../../src/types/api/v1';
 import FinanceCalculationReview from '../../src/frontend/features/finance/FinanceCalculationReview.vue';
 import FinancePoolOutputs from '../../src/frontend/features/finance/FinancePoolOutputs.vue';
 import {frontendEventId as eventId} from '../factories/frontendEventFactory';
@@ -23,7 +24,7 @@ const preview: components['schemas']['FinancePreview'] = {revision: 7, roundUpSh
     totals: {invoiceAmount: '10.00', redistributedAmount: '0.00', distributableAmount: '10.00', allocatedBaseAmount: '10.00',
         roundingDifference: '0.00', adjustmentAmount: '0.00', grossAmount: '10.00', invoiceCreditAmount: '0.00',
         expectedNetAmount: '10.00', calculatedAmount: '10.00', paymentCreditAmount: '0.00', outstandingAmount: '10.00', creditAmount: '0.00'}};
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '';
@@ -103,7 +104,7 @@ describe('P9 saved calculation review', () => {
     });
 
     it('rejects a malformed revision and late reads after admission retirement', async () => {
-        let resolve: (response: Response) => void = () => {};
+        let resolve: TestValueConsumer<Response> = () => {};
         const mounted = await mountReview(() => new Promise<Response>(complete => {resolve = complete;}));
         await mounted.wrapper.setProps({active: false});
         resolve(json(preview)); await flushPromises();
@@ -124,7 +125,7 @@ describe('P9 saved calculation review', () => {
     });
 
     it('discards a retired-locale response before its foreign context can expire the current actor', async () => {
-        let resolve: (response: Response) => void = () => {};
+        let resolve: TestValueConsumer<Response> = () => {};
         const mounted = await mountReview(() => new Promise<Response>(complete => {resolve = complete;}));
         const actor = mounted.context.session.value?.context;
         mounted.context.locale.value = 'de'; await flushPromises();
@@ -138,7 +139,7 @@ describe('P9 saved calculation review', () => {
 
     it('keeps unknown calculation locked during saved inspection and never retries its write', async () => {
         let holdRefresh = false;
-        let finishRefresh: (() => void) | undefined;
+        let finishRefresh: (TestVoidCallback) | undefined;
         const refresh = vi.fn(async () => {
             if (holdRefresh) await new Promise<void>(resolve => {finishRefresh = resolve;});
         });
@@ -180,7 +181,7 @@ describe('P9 saved calculation review', () => {
 describe('P9 saved outputs and rollback', () => {
     it.each(['notify', 'rollback'] as const)('keeps local %s acknowledgement blocked without borrowing a repeated saved read', async operation => {
         let holdRefresh = false;
-        let finishRefresh: (() => void) | undefined;
+        let finishRefresh: (TestVoidCallback) | undefined;
         const refresh = vi.fn(async () => {
             if (holdRefresh) await new Promise<void>(resolve => {finishRefresh = resolve;});
         });

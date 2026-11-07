@@ -1,13 +1,14 @@
-import {computed, inject, onScopeDispose, ref, shallowRef, watch} from 'vue';
+import type {FrontendContextRouteScope} from '../../types/FrontendAppTypes';
+import type {FrontendActionInputs, FrontendActionState, FrontendContext, FrontendIdentityConfirmation, FrontendQueryRefreshInterval, FrontendRequestScope, FrontendValueGetter, FrontendVoidCallback} from '../../types/FrontendUiTypes';
 import type {InjectionKey, Ref} from 'vue';
-import {useTranslation} from 'i18next-vue';
-import {QueryClient} from '@tanstack/vue-query';
 import type {QueryCacheNotifyEvent} from '@tanstack/vue-query';
 import type {FrontendBootstrap} from '../../types/FrontendTypes';
-import type {FrontendActionInputs, FrontendActionState, FrontendContext, FrontendIdentityConfirmation, FrontendRequestScope} from '../../types/FrontendUiTypes';
 import type {Locale, MessageKey} from '../../types/LocalizationTypes';
 import type {components} from '../../types/api/v1';
 import type {RouteLocationNormalized, Router} from 'vue-router';
+import {computed, inject, onScopeDispose, ref, shallowRef, watch} from 'vue';
+import {useTranslation} from 'i18next-vue';
+import {QueryClient} from '@tanstack/vue-query';
 import {createLocalizationInstance, createTranslator, resolveLocale} from '../../common/localization/translator';
 import {FrontendApi} from './api';
 import {ApiFailure, isTerminalReadFailure, ObsoleteRequestError} from './transport';
@@ -73,7 +74,7 @@ function retryDelay(attempt: number): number {
 /** Request-local on the server, application-local in the browser; never a module singleton. */
 export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boolean,
     requestFetch?: typeof fetch,
-    mayReloadAutomatically: () => boolean = () => false): FrontendContext {
+    mayReloadAutomatically: FrontendValueGetter<boolean> = () => false): FrontendContext {
     const session = shallowRef(bootstrap.session);
     const epoch = ref(0);
     const locale = ref<Locale>(resolveLocale(bootstrap.session.locale));
@@ -142,15 +143,14 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
     let localeGeneration = 0;
     let channel: BroadcastChannel | undefined;
     let disposed = false;
-    const identityGuards = new Set<() => boolean>();
+    const identityGuards = new Set<FrontendValueGetter<boolean>>();
     // Admission keeps its query/denial descriptor. Context retains only a live
     // presentation predicate and its actor fence, shared by rendering and reload.
-    const pageOutcomes = shallowRef(new Set<{scope: FrontendRequestScope;
-        route: Readonly<Ref<string>>; isStatic: () => boolean}>());
+    const pageOutcomes = shallowRef(new Set<FrontendContextRouteScope>());
 
     /** Explicit cookie-changing controls must pass the same draft/pending checks as navigation.
      * External identity changes remain authoritative and clear the previous identity immediately. */
-    function registerIdentityGuard(guard: () => boolean): () => void {
+    function registerIdentityGuard(guard: FrontendValueGetter<boolean>): FrontendVoidCallback {
         identityGuards.add(guard);
         return () => { identityGuards.delete(guard); };
     }
@@ -188,7 +188,7 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
     /** Keep mounted presentation independent of retired bootstrap authority. An
      * admission owner supplies its current visit and releases this reference on
      * unmount; the captured actor prevents an old component classifying a new one. */
-    function registerPageOutcome(route: Readonly<Ref<string>>, isStatic: () => boolean): () => void {
+    function registerPageOutcome(route: Readonly<Ref<string>>, isStatic: FrontendValueGetter<boolean>): FrontendVoidCallback {
         const source = {scope: capture(), route, isStatic};
         // Publish registration reactively: a seeded denial can retire bootstrap
         // during setup, before the shell has observed this mounted owner once.
@@ -457,7 +457,7 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
     /** Install the browser's shared session/recovery lifetime after hydration.
      * SSR gets disposal only; browser disposal retires generations before releasing
      * listeners and caches, including statuses retained by unmounted editors. */
-    function start(): () => void {
+    function start(): FrontendVoidCallback {
         if (!browser) return () => {
             disposed = true;
             readsReady.value = false;
@@ -541,7 +541,7 @@ export function createFrontendContext(bootstrap: FrontendBootstrap, browser: boo
 /** Observe the actual router commitment, independently of which view happens to be mounted.
  * Server rendering and browser startup share this lifetime; failure and canceled guards do
  * not consume the initial document. The returned subscription belongs to that router. */
-export function observeInitialDocument(context: FrontendContext, router: Router): () => void {
+export function observeInitialDocument(context: FrontendContext, router: Router): FrontendVoidCallback {
     return router.afterEach(function retireCommittedDocument(to, _from, failure): void {
         if (!failure) context.retireInitialDocument(to.fullPath);
     });
@@ -549,7 +549,7 @@ export function observeInitialDocument(context: FrontendContext, router: Router)
 
 /** Keep ordinary visible read recovery within roughly one minute. Server-imposed Retry-After
  * remains authoritative, including a longer delay; no independent timer may bypass it. */
-export function refreshInterval(error: Error | null, failures: number, jitter: number): number | false {
+export function refreshInterval(error: Error | null, failures: number, jitter: number): FrontendQueryRefreshInterval {
     if (error instanceof ObsoleteRequestError) return false;
     if (error instanceof ApiFailure) {
         if (error.retryAt !== null) return Math.max(error.retryAt - Date.now(), 30_000);

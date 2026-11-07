@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import type {FinanceBreakdownProps, FinanceAdjustmentsEmits} from '../../../types/FrontendFinanceReviewTypes';
 import {computed, watch} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useFrontend} from '../../app/context';
 import {eventKeys} from '../../app/queryKeys';
 import {evictQueryFamilies} from '../../app/queryCache';
@@ -16,8 +16,8 @@ import StatusNotice from '../../components/StatusNotice.vue';
 
 // Selection contains the admitted row identity only. Every explanation is loaded
 // from its own protected saved-data read when the shared dialog is opened.
-const props = defineProps<{eventId: string; share: components['schemas']['FinanceShare']; admin: boolean}>();
-const emit = defineEmits<{close: []}>();
+const props = defineProps<FinanceBreakdownProps>();
+const emit = defineEmits<FinanceAdjustmentsEmits>();
 const context = useFrontend();
 const {messages, locale} = context;
 const api = useFinanceApi(context);

@@ -14,14 +14,15 @@
  * limitations under the License.
  */
 
+import type {InvoiceRejectionStatus} from '../../../types/InvoicePoolTypes';
+import type {InvoiceReviewDecision} from '../../../types/InvoicePoolTypes';
 import {invoiceText, invoiceRejectionCause} from './wording';
 import type {EntityManager} from 'typeorm';
 import type {EventInvoicePool} from '../database/entities/event/EventInvoicePool';
 import type {EventInvoice} from '../database/entities/event/EventInvoice';
 import * as invoiceService from '../database/services/EventInvoiceService';
 import {APIError} from '../lib/errors';
-import {formatAmount} from '../lib/util';
-import {isSameProfileReference} from '../database/services/UserService';
+import {formatAmount, sameUuid} from '../lib/util';
 import {resolveEmailRecipientName} from '../email';
 import type {InvoiceProof, InvoiceCorrections, InvoiceRevision, ConfirmedInvoiceChange,
     InvoiceManagementContext} from '../../../types/InvoicePoolTypes';
@@ -48,14 +49,14 @@ export function assertParticipantInvoiceSubmission(pool: EventInvoicePool, regis
 
 /** The same open-state rule retains each caller's existing rejection status and
  * diagnostic data; it performs no reads and never replaces locked admission. */
-function assertInvoiceSubmissionsOpen(pool: EventInvoicePool, data: object, status: 400 | 409): void {
+function assertInvoiceSubmissionsOpen(pool: EventInvoicePool, data: object, status: InvoiceRejectionStatus): void {
     if (pool.status !== 'OPEN') throw new APIError(invoiceText('poolIsClosedForInvoiceSubmissions'), data, status,
         {cause: invoiceRejectionCause('poolIsClosedForInvoiceSubmissions', status)});
 }
 
 /** Select a reviewable invoice before parsing corrections or rejection text.
  * The locked transition uses the same state predicate and reports its own race. */
-export function requireInvoiceForReview(invoice: EventInvoice | null, decision: 'accept' | 'reject', data: object): EventInvoice {
+export function requireInvoiceForReview(invoice: EventInvoice | null, decision: InvoiceReviewDecision, data: object): EventInvoice {
     // Resolve absence before lifecycle so a completed review keeps its precise
     // action diagnostic without exposing or parsing a replacement form first.
     if (!invoice) throw new APIError(invoiceText('invoiceNotFound'), {}, 404);
@@ -298,7 +299,7 @@ export async function retractSavedInvoice(poolId: string, invoiceId: number, pro
         // Read the current review state within this pool; preloaded request data cannot authorize a stale transition.
         const invoice = await invoiceService.getInvoiceWithRegistration(poolId, invoiceId, manager);
         if (!invoice) throw new APIError(invoiceText('invoiceNotFound'), {}, 404);
-        if (!invoice.registration || !await isSameProfileReference(manager, invoice.registration.profileId, profileId)) throw new APIError(invoiceText('youCanOnlyRetractYourOwnInvoice'), {}, 403);
+        if (!invoice.registration || !sameUuid(invoice.registration.profileId, profileId)) throw new APIError(invoiceText('youCanOnlyRetractYourOwnInvoice'), {}, 403);
         if (invoice.status !== 'NEW') throw new APIError(invoiceText('onlyInvoicesAwaitingReviewCanBeRetracted'), {}, 409, {cause: invoiceRejectionCause('onlyInvoicesAwaitingReviewCanBeRetracted', 409)});
         // Retraction is permitted only for the submitter of an unreviewed cost; it is never a deletion.
         invoice.status = 'RETRACTED';

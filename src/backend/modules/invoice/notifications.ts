@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type {SavedPoolNoticeReason, SavedInvoiceChangeAction} from '../../../types/InvoicePoolTypes';
+import type {InvoiceEmailOptions} from '../../../types/InvoicePoolTypes';
 import {invoiceLabels, invoiceText} from './wording';
 import type {Request} from 'express';
 import type {Event} from '../database/entities/event/Event';
@@ -34,12 +36,13 @@ import * as eventService from '../database/services/EventService';
 import {requireEventPool, withInvoiceManagementEvent} from './state';
 import {assertPoolNotificationAllowed} from './poolOperations';
 import {prepareCalculationOptions} from './requests';
+import type {InvoiceNotificationCount, InvoiceRecipientMessages, InvoiceAdjustmentNotification} from '../../../types/InvoicePoolTypes';
 
 /** Select saved calculation/contact data in the established order, then admit
  * explicit management dispatch before queuing any external delivery. */
 export async function sendSavedPoolShareNotices(event: Event, poolId: string, expectedRevision: number | undefined,
-    session?: Request['session'], reason: 'closed' | 'recalculated' | 'requested' = 'requested',
-    excludedRegistrationIds: readonly number[] = [], management?: InvoiceManagementContext): Promise<{count: number}> {
+    session?: Request['session'], reason: SavedPoolNoticeReason = 'requested',
+    excludedRegistrationIds: readonly number[] = [], management?: InvoiceManagementContext): Promise<InvoiceNotificationCount> {
     // Contacts decorate saved shares only; this path never recalculates costs.
     const participants = new Map((await eventService.getEventParticipantRows(event.id).then(projectEventParticipants))
         .map((participant) => [Number(participant.id), participant]));
@@ -91,7 +94,7 @@ export async function notifyTakeoverChanges(
     // Empty diffs do not notify. Participant rows are supplied by the controller after commit.
     if ((!changes.added?.length) && (!changes.removed?.length)) return;
     const map = new Map(participants.map((p) => [Number(p.id), p]));
-    const queue = new Map<number, {recipient: EmailRecipient; messages: string[]}>();
+    const queue = new Map<number, InvoiceRecipientMessages>();
     // Aggregate all changes per recipient so a coverage edit sends one coherent notification.
     /** Accumulate each recipient’s coverage changes for one coherent notification. */
     function enqueue(participant: ParticipantRow | undefined, message: string): void {
@@ -154,7 +157,7 @@ export async function notifyTakeoverChanges(
 
 /** Explain a committed correction, rejection, or retraction without changing its saved history. */
 export function notifySavedInvoiceChange(event: Event, pool: EventInvoicePool, before: EventInvoice, saved: EventInvoice,
-    action: 'corrected' | 'rejected' | 'retracted', session: Request['session']): void {
+    action: SavedInvoiceChangeAction, session: Request['session']): void {
     // Resolve the saved submitter or organizer attribution; an absent address simply suppresses delivery.
     const contact = invoiceContactProfile(before);
     const email = contact?.user?.email || contact?.guest?.email;
@@ -324,7 +327,7 @@ export function notifyShareSettlement(event: Event, pool: EventInvoicePool, shar
 }
 
 /** Queue the submitter receipt from the saved invoice without holding the upload response for SMTP. */
-export function notifySubmittedInvoice(event: Event, pool: EventInvoicePool, invoice: EventInvoice | null, value: {amount: number; description?: string}): void {
+export function notifySubmittedInvoice(event: Event, pool: EventInvoicePool, invoice: EventInvoice | null, value: InvoiceAdjustmentNotification): void {
     // A missing hydrated record cannot produce a receipt; its successfully saved upload remains authoritative.
     if (!invoice) return;
     const invoiceId = invoice.id;
@@ -357,7 +360,7 @@ export function notifySubmittedInvoice(event: Event, pool: EventInvoicePool, inv
 
 /** Render the saved shares and queue one localized notice for each reachable payer. */
 export function notifyPoolShareSettlements(event: Event, pool: EventInvoicePool, participants: Map<number, ParticipantRow>,
-    reason: InvoiceSettlementNotice['reason'], session?: Request['session'], selection: InvoiceSettlementNotificationSelection = {}): {count: number} {
+    reason: InvoiceSettlementNotice['reason'], session?: Request['session'], selection: InvoiceSettlementNotificationSelection = {}): InvoiceNotificationCount {
     let count = 0;
     const included = selection.registrationIds ? new Set(selection.registrationIds) : null;
     const excluded = new Set(selection.excludedRegistrationIds || []);
@@ -396,7 +399,7 @@ export function notifyPoolShareSettlements(event: Event, pool: EventInvoicePool,
  * precede optional bulk mail, whose selection excludes those same payers.
  * Every delivery failure stays separate from the already completed transaction. */
 export async function notifyCommittedPoolCalculation(event: Event, poolId: string, pool: EventInvoicePool,
-    participants: ParticipantRow[], committed: InvoicePoolCalculationCommit, sendEmailsOption: boolean | 'on' | '' | undefined,
+    participants: ParticipantRow[], committed: InvoicePoolCalculationCommit, sendEmailsOption: InvoiceEmailOptions['sendEmails'],
     session?: Request['session'], recalculate = false): Promise<void> {
     // Capture this exact committed calculation for mandatory history notices, even if another request edits the pool afterward.
     const committedPool = {...pool, status: 'CLOSED' as const, needsRecalculation: false,

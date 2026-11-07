@@ -1,13 +1,13 @@
-import type {PermissionCellParent, PermissionPolicyDataSourceRow, PermissionStoredDecision} from './PermissionStorageTypes';
-import type {PermissionEvaluationRequest, PermissionPair, PermissionPolicyTarget, PermissionRecipient, PermissionResourceReference} from './PermissionPolicyTypes';
+import type {PermissionHistoricalDecision, PermissionCellParent, PermissionStoredPair, PermissionPolicyDataSourceRow} from './PermissionStorageTypes';
+import type {PermissionPolicyTarget, PermissionResourceReference, PermissionRecipient, PermissionEvaluationRequest, PermissionExplicitValue} from './PermissionPolicyTypes';
 
 /** Canonical finite data on one existing SQL policy row; there is no cell tracking or rule language. */
 export interface CanonicalPolicyDocument {
     readonly version: 1;
-    readonly cells: readonly PermissionStoredDecision[];
+    readonly cells: readonly PermissionHistoricalDecision[];
 }
 
-/** Writer-derived vectors. The layout identifies static bit meaning, never a resource revision. */
+/** Writer-derived vectors. The layout identifies byte encoding; permanent pair identities own bit meaning. */
 export interface CompiledPermissionFrame {
     readonly layout: string;
     readonly allow: readonly number[];
@@ -37,7 +37,7 @@ export interface PermissionCompiledInputStorage {
     readonly ownerProfileId: string | null;
     readonly eventId: string | null;
     readonly policies: readonly PermissionCompiledPolicySource[];
-    readonly acceptedPairs: readonly PermissionPair[];
+    readonly acceptedPairs: readonly PermissionStoredPair[];
 }
 
 /** One coherent local/Event package produced before the normal read transaction completes. */
@@ -57,7 +57,7 @@ export interface PermissionCompiledSourceRead {
     readonly participantEventIds: readonly string[];
 }
 
-/** Private positional UNION transport. Identity columns are common-encoding strings, never native UUID/numeric unions. */
+/** Private positional UNION transport. UUIDs use common text; exact symbolic pair identifiers remain binary until decoded. */
 export interface PermissionCompiledSourceRow extends PermissionPolicyDataSourceRow {
     readonly kind: 'root' | 'personal' | 'audience' | 'group' | 'accepted' | 'profile' | 'registration' | 'participant';
     readonly scopeType: string | null;
@@ -69,17 +69,17 @@ export interface PermissionCompiledSourceRow extends PermissionPolicyDataSourceR
     readonly profileId: string | null;
     readonly memberGroupId: string | null;
     readonly audience: string | null;
-    readonly capability: string | null;
-    readonly responsibility: string | null;
+    readonly capability: Buffer | null;
+    readonly responsibility: Buffer | null;
     readonly ownerProfileId: string | null;
     readonly eventId: string | null;
     readonly physicalCandidateId: string | null;
 }
 
-/** MariaDB UNION may promote unsigned INT words to exact decimal transport; their DTO meaning stays uint32. */
-export type PermissionCompiledWordColumn = `${'allow' | 'deny'}${0 | 1 | 2 | 3 | 4 | 5}`;
-export type PermissionCompiledSourceTransportRow = Omit<PermissionCompiledSourceRow, PermissionCompiledWordColumn>
-    & Readonly<Record<PermissionCompiledWordColumn, number | string | null>>;
+/** ORM raw UNION metadata may expose a physical INT header as canonical decimal text. */
+export interface PermissionCompiledSourceTransportRow extends Omit<PermissionCompiledSourceRow, 'policyId'> {
+    readonly policyId: number | string | null;
+}
 
 /** Data-free ORM statement shape. Every authority-bearing request value is supplied through a fresh input slot. */
 export interface PermissionCompiledReadTemplate {
@@ -87,7 +87,7 @@ export interface PermissionCompiledReadTemplate {
     readonly constants: Readonly<Record<string, string | number | boolean | null>>;
     readonly bindings: readonly {
         readonly parameter: string;
-        readonly input: 'resourceId' | 'profileId' | 'canonicalProfileId';
+        readonly input: 'resourceId' | 'profileId' | 'canonicalProfileId' | 'maxCompiledBytes';
     }[];
 }
 
@@ -118,3 +118,22 @@ export type PermissionPreparedRequest = Omit<PermissionEvaluationRequest, 'pairs
 
 /** An operation's immutable required mask is captured once; each invocation supplies only current actor/resource scope. */
 export type PermissionPreparedCheck = (request: PermissionPreparedRequest) => Promise<PermissionCheckResult>;
+
+/** Persisted JSON tuples carry their own symbolic identities; the bit ledger is not canonical authority. */
+export type StoredCanonicalPermissionCell = readonly [
+    capability: string,
+    responsibility: string,
+    value: PermissionExplicitValue
+];
+
+export interface StoredCanonicalPolicyDocument {
+    readonly version: 1;
+    readonly cells: readonly StoredCanonicalPermissionCell[];
+}
+
+/** Minimal physical compiled projection shared by raw SQL reads and hydrated embedded policy columns. */
+export interface StoredCompiledPermissionFrame {
+    readonly layout: string | null;
+    readonly allow: Buffer | null;
+    readonly deny: Buffer | null;
+}

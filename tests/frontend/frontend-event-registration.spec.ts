@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
+import type {FrontendEventRegistrationWritesMethodBody} from '../../src/types/TestFrontendTypes';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import EventRegistration from '../../src/frontend/features/event/EventRegistration.vue';
@@ -6,7 +8,7 @@ import {useEventApi} from '../../src/frontend/features/event/api';
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';
 import {frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
 
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 beforeEach(() => {vi.stubGlobal('confirm', vi.fn(() => true));});
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -57,7 +59,7 @@ describe('Event participant registration', () => {
     it.each(['save', 'cancel'] as const)('marks only registration %s pending while the shared command blocks both controls', async kind => {
         const event = createFrontendEventView({requireDietaryInfo: false, registration: {id: '17', arrivalDate: '2027-06-01',
                 departureDate: '2027-06-03', dietary: [], allergyNotes: '', dietComment: ''}});
-        let settle!: (response: Response) => void;
+        let settle!: TestValueConsumer<Response>;
         const mounted = await mountFrontendEvent(EventRegistration, async () => new Promise<Response>(resolve => { settle = resolve; }),
             {event, refresh: async () => {}});
         cleanups.push(mounted.dispose);
@@ -115,7 +117,7 @@ describe('Event participant registration', () => {
 
     it('creates and updates once per deliberate save and submits the route token only with the command', async () => {
         const event = createFrontendEventView({requireDietaryInfo: false});
-        const writes: {method: string; body: unknown}[] = [];
+        const writes: FrontendEventRegistrationWritesMethodBody[] = [];
         const refresh = vi.fn(async () => {});
         const mounted = await mountFrontendEvent(EventRegistration, async request => {
             writes.push({method: request.method, body: await request.json()});

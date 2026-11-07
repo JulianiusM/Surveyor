@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
+import type {TestVoidCallback, TestValueConsumer} from '../../src/types/TestTypes';
+import type {Component} from 'vue';
+import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
 import {computed, createSSRApp, defineComponent, h, inject, onMounted, ref} from 'vue';
-import type {Component} from 'vue';
 import {renderToString} from 'vue/server-renderer';
-import {createMemoryHistory, createRouter, isNavigationFailure} from 'vue-router';
+import {createMemoryHistory, createRouter, isNavigationFailure, loadRouteLocation} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import App from '../../src/frontend/app/App.vue';
@@ -17,8 +19,8 @@ import StatusNotice from '../../src/frontend/components/StatusNotice.vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import {render} from '../../src/frontend/app/entry-server';
 import {createFrontendApp, initializeFrontendApp} from '../../src/frontend/app/createApp';
+import {frontendRoutes} from '../../src/frontend/routes';
 import {pageReadinessKey} from '../../src/frontend/composables/pageNavigation';
-import type {components} from '../../src/types/api/v1';
 
 const session: components['schemas']['SessionView'] = {
     kind: 'anonymous', context: 'loading-context-1234567890', csrfToken: 'loading-csrf-1234567890', locale: 'en',
@@ -26,14 +28,25 @@ const session: components['schemas']['SessionView'] = {
     loginUrl: '/users/login', logoutUrl: null, shell: {version: 'fixture', imprintUrl: '/imprint',
         privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'},
 };
-const cleanups: Array<() => void> = [];
+const cleanups: Array<TestVoidCallback> = [];
 
-/** The final SSR case resolves the real lazy Help route. Cold SFC transformation
- * is runner setup, not observable route-delivery time, and can compete with other
- * test files. Prepare that exact production graph with a bounded startup budget;
- * both independent documents still render through the real server entry below. */
-beforeAll(async function prepareServerHelpRoute(): Promise<void> {
+/** Prepare the actual Help and activation modules as fixture inputs. Cold SFC
+ * transformation stays a bounded setup obligation; cases below still render
+ * their independent documents through the real server entry and route factories. */
+beforeAll(async function prepareServerRoutes(): Promise<void> {
     await import('../../src/frontend/features/help/HelpPage.vue');
+    const history = createMemoryHistory();
+    const router = createRouter({history, routes: frontendRoutes});
+    try {
+        // Resolve only the existing activation binding. Loading its matched lazy
+        // factory does not navigate, mount a component or create an actor/context.
+        const activation = router.resolve('/users/activate/fixture-token');
+        expect(activation.matched.map(record => record.path)).toEqual(['/users/activate/:token']);
+        expect(activation.meta.identityMode).toBe('activate');
+        await loadRouteLocation(activation);
+    } finally {
+        history.destroy();
+    }
 }, 30_000);
 
 afterEach(() => {
@@ -44,8 +57,8 @@ afterEach(() => {
 });
 
 function deferred<T>() {
-    let resolve!: (value: T) => void;
-    let reject!: (reason: unknown) => void;
+    let resolve!: TestValueConsumer<T>;
+    let reject!: TestValueConsumer<unknown>;
     const promise = new Promise<T>((finish, fail) => { resolve = finish; reject = fail; });
     return {promise, resolve, reject};
 }
@@ -71,8 +84,8 @@ async function mountedApp() {
                 [I18NextVue, {i18next: context.i18next}]],
             provide: {[frontendContextKey as symbol]: context},
         }});
-    await flushPromises();
     cleanups.push(() => { wrapper.unmount(); context.start()(); });
+    await flushPromises();
     return {wrapper, router, context};
 }
 

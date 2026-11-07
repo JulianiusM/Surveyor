@@ -1,3 +1,5 @@
+import type {EventChildType} from '../../../../types/EventTypes';
+import type {EntityDetailView} from '../../../../types/GuestFlowTypes';
 import {Router} from 'express';
 import type {components} from '../../../../types/api/v1';
 import * as eventApi from '../../../controller/eventController';
@@ -20,8 +22,8 @@ router.delete('/:eventId/things-to-do/:entityType/:entityId', asyncHandler(async
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'deleteEventChild');
     const reply = prepareValidatedJson(req, 'deleteEventChild', 200, {changed: true});
-    await eventApi.deleteEventChild(String(req.params.eventId), req.params.entityType as 'activity' | 'drivers' | 'packing',
-        String(req.params.entityId), actor, req.query.view as 'detail' | 'admin' | undefined);
+    await eventApi.deleteEventChild(String(req.params.eventId), req.params.entityType as EventChildType,
+        String(req.params.entityId), actor, req.query.view as EntityDetailView | undefined);
     sendPreparedJson(req, res, reply);
 }));
 
@@ -110,7 +112,7 @@ router.delete('/:eventId/links/:linkId', asyncHandler(async function revokeEvent
 router.get('/:eventId/things-to-do', asyncHandler(async function getEventThingsToDo(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'getEventThingsToDo');
-    const result = await eventApi.readEventThingsToDo(String(req.params.eventId), actor, req.query.view as 'detail' | 'admin' | undefined);
+    const result = await eventApi.readEventThingsToDo(String(req.params.eventId), actor, req.query.view as EntityDetailView | undefined);
     sendValidatedJson(req, res, 'getEventThingsToDo', 200, result);
 }));
 
@@ -188,24 +190,24 @@ createUserSearchApiRouter<'event'>(router, {
 router.post('/:eventId/things-to-do/:entityType/:entityId/archive', asyncHandler(async function archiveEventChild(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'archiveEventChild');
-    const result = await eventApi.setEventChildArchived(String(req.params.eventId), req.params.entityType as 'activity' | 'drivers' | 'packing',
-        String(req.params.entityId), true, actor, req.query.view as 'detail' | 'admin' | undefined);
+    const result = await eventApi.setEventChildArchived(String(req.params.eventId), req.params.entityType as EventChildType,
+        String(req.params.entityId), true, actor, req.query.view as EntityDetailView | undefined);
     sendValidatedJson(req, res, 'archiveEventChild', 200, result);
 }));
 
 router.post('/:eventId/things-to-do/:entityType/:entityId/restore', asyncHandler(async function restoreEventChild(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'restoreEventChild');
-    const result = await eventApi.setEventChildArchived(String(req.params.eventId), req.params.entityType as 'activity' | 'drivers' | 'packing',
-        String(req.params.entityId), false, actor, req.query.view as 'detail' | 'admin' | undefined);
+    const result = await eventApi.setEventChildArchived(String(req.params.eventId), req.params.entityType as EventChildType,
+        String(req.params.entityId), false, actor, req.query.view as EntityDetailView | undefined);
     sendValidatedJson(req, res, 'restoreEventChild', 200, result);
 }));
 
 router.put('/:eventId/things-to-do/:entityType/:entityId/automatic-archive', asyncHandler(async function setEventChildAutomaticArchival(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'setEventChildAutomaticArchival');
-    const result = await eventApi.setEventChildAutomaticArchival(String(req.params.eventId), req.params.entityType as 'activity' | 'drivers' | 'packing',
-        String(req.params.entityId), req.body, actor, req.query.view as 'detail' | 'admin' | undefined);
+    const result = await eventApi.setEventChildAutomaticArchival(String(req.params.eventId), req.params.entityType as EventChildType,
+        String(req.params.entityId), req.body, actor, req.query.view as EntityDetailView | undefined);
     sendValidatedJson(req, res, 'setEventChildAutomaticArchival', 200, result);
 }));
 

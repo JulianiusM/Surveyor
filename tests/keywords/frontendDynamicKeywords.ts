@@ -1,42 +1,11 @@
+import type {TestVoidCallback} from '../../src/types/TestTypes';
+import type {InputLike, TableLike} from '../../src/types/TestFrontendTypes';
+import type {FrontendDynamicKeywordsCreateBrowserReadGatePromiseRelease} from '../../src/types/TestFrontendTypes';
+import type {InvoiceLedgerControl, InvoiceLedgerFixture} from '../../src/types/TestInvoiceTypes';
 import type {Page} from '@playwright/test';
 import type {DriversItem} from '../../src/backend/modules/database/entities/drivers/DriversItem';
 import type {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import type {SurveyCombination} from '../../src/backend/modules/database/entities/surveys/SurveyCombination';
-
-export interface InputLike extends Pick<HTMLInputElement, 'value' | 'checked'> {}
-
-export interface RowLike {
-    querySelector<T>(selector: string): T | null;
-}
-
-export interface TableLike {
-    querySelectorAll(selector: string): RowLike[];
-}
-
-export interface InvoiceLedgerControl {
-    value: string;
-    disabled: boolean;
-    textContent: string;
-    addEventListener(eventName: string, handler: EventListener): void;
-    trigger(eventName: string): void;
-}
-
-export interface InvoiceLedgerRow {
-    dataset: {invoiceSearch: string; invoiceStatus: string};
-    hidden: boolean;
-}
-
-export interface InvoiceLedgerFixture {
-    ledger: HTMLElement;
-    rows: InvoiceLedgerRow[];
-    search: InvoiceLedgerControl;
-    status: InvoiceLedgerControl;
-    pageSize: InvoiceLedgerControl;
-    previous: InvoiceLedgerControl;
-    next: InvoiceLedgerControl;
-    summary: InvoiceLedgerControl;
-    empty: InvoiceLedgerControl;
-}
 
 /** Wait for client event ownership before interacting with server-rendered SPA controls.
  * The completed-hydration marker establishes readiness only; callers still assert observable
@@ -53,12 +22,12 @@ function frontendMounted(): boolean {
 
 /** Hold browser delivery until the test explicitly releases it. Callers keep
  * genuine responses/modules intact instead of inventing data or product delays. */
-export function createBrowserReadGate(): {promise: Promise<void>; release: () => void} {
-    let release!: () => void;
+export function createBrowserReadGate(): FrontendDynamicKeywordsCreateBrowserReadGatePromiseRelease {
+    let release!: TestVoidCallback;
     const promise = new Promise<void>(rememberRelease);
     return {promise, release};
 
-    function rememberRelease(resolve: () => void): void {
+    function rememberRelease(resolve: TestVoidCallback): void {
         release = resolve;
     }
 }

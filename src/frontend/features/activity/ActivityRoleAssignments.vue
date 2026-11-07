@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import {computed, reactive, watch} from 'vue';
+import type {ActivityRoleAssignmentsProps, ActivityRoleAssignmentsEmits} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
+import {computed, reactive, watch} from 'vue';
 import {useFrontend} from '../../app/context';
 import {useCommand} from '../../composables/command';
 import {useActivityApi} from './api';
@@ -11,8 +12,8 @@ import CommandFeedback from '../../components/CommandFeedback.vue';
 
 // Organizer role placement uses assignment IDs already admitted for this slot.
 // No profile picker or browser actor field can expand the participant set.
-const props = defineProps<{planId: string; slot: components['schemas']['ActivitySlotView']; allRoles: components['schemas']['ActivityRole'][]; refresh(): Promise<void>}>();
-const emit = defineEmits<{close: []}>();
+const props = defineProps<ActivityRoleAssignmentsProps>();
+const emit = defineEmits<ActivityRoleAssignmentsEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useActivityApi(context);

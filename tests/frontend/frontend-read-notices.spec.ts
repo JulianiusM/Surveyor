@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type {TestVoidCallback} from '../../src/types/TestTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
@@ -9,7 +10,7 @@ import {noticeTargetKey} from '../../src/frontend/composables/feedback';
 import StatusNotice from '../../src/frontend/components/StatusNotice.vue';
 import {createFrontendEventSession} from '../factories/frontendEventFactory';
 
-const cleanups: Array<() => void> = [];
+const cleanups: Array<TestVoidCallback> = [];
 afterEach(() => {
     for (const cleanup of cleanups.splice(0)) cleanup();
     vi.restoreAllMocks();

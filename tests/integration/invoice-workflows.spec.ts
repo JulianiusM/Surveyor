@@ -1,3 +1,4 @@
+import type {InvoiceWorkflowsInvoiceContext as InvoiceContext, InvoiceSubmissionCase} from '../../src/types/TestInvoiceTypes';
 import {purgeExpiredInvoices} from '../../src/backend/modules/invoice/retention';
 import {savePoolTakeovers} from '../../src/backend/modules/invoice/takeovers';
 import {invoiceSettledShareImpact} from '../../src/backend/modules/invoice/coverage';
@@ -19,18 +20,13 @@ import * as invoiceService from '../../src/backend/modules/database/services/Eve
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import mailer from '../../src/backend/modules/email';
 import {projectEventParticipants} from '../../src/backend/modules/lib/util';
-import {createInvoiceSubmissionCase, type InvoiceSubmissionCase} from '../factories/invoiceFactory';
+import {createInvoiceSubmissionCase} from '../factories/invoiceFactory';
 import {
     createIntegrationEvent,
     persistIntegrationProfile,
     registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
-
-interface InvoiceContext {
-    event: Event;
-    poolId: string;
-}
 
 let organizer: Profile;
 let participant: Profile;

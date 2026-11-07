@@ -1,7 +1,10 @@
+import type {FrontendActivityAdvancedJob, TestHttpRequestAddress, FrontendActivityAdvancedWorkspaceAutoGenerationJob} from '../../src/types/TestFrontendTypes';
+import type {TestTitledIdentifierRow} from '../../src/types/TestTypes';
+import type {FrontendActivityAdvancedSessionActiveProfile} from '../../src/types/TestIdentityTypes';
+import type {components} from '../../src/types/api/v1';
 import {patchActivitySlotForE2E} from '../keywords/frontendActivityE2EKeywords';
 import {commandHeadersForE2E} from '../keywords/e2eCoreKeywords';
 import {expect, test, type Locator, type Route} from '@playwright/test';
-import type {components} from '../../src/types/api/v1';
 import {createTranslator} from '../../src/common/localization/translator';
 import {expectUsableFrontendLayout, readControlContracts} from '../keywords/e2eCoreKeywords';
 import {createActivityOverlapForE2E, expectActivityTabKeyboard, observeActivityCommand,
@@ -391,7 +394,7 @@ test('saves zero requirements and overrides, recovers a dirty draft, and applies
     await page.locator('[data-recommendations-auto]').click();
     const accepted = await dispatched;
     expect(accepted.status()).toBe(202);
-    const {job} = await accepted.json() as {job: {id: string}};
+    const {job} = await accepted.json() as FrontendActivityAdvancedJob;
     const row = page.locator('#recommendationScheduleView [data-rec-id]');
     await expect(row).toHaveCount(1);
     await expect.poll(() => maintenance.length).toBe(2);
@@ -441,14 +444,14 @@ test('observes the initially queued deadline job and adopts saved proposals with
         },
     });
     expect(saved.status()).toBe(200);
-    const requests: Array<{method: string; path: string}> = [];
+    const requests: Array<TestHttpRequestAddress> = [];
     page.on('request', request => requests.push({method: request.method(), path: new URL(request.url()).pathname}));
     const entered = page.waitForResponse(response => response.request().method() === 'POST'
         && new URL(response.url()).pathname.endsWith(`/activity-plans/${plan.id}/recommendations/entry`));
     await openActivityRulesForE2E(page, plan);
     const entry = await entered;
     expect(entry.status()).toBe(200);
-    const workspace = await entry.json() as {autoGenerationJob: {id: string}};
+    const workspace = await entry.json() as FrontendActivityAdvancedWorkspaceAutoGenerationJob;
     expect(workspace.autoGenerationJob.id).toBeTruthy();
     await expect(page.locator('#recommendationScheduleView [data-rec-id]').first()).toBeVisible();
     await expect.poll(() => requests.some(request => request.method === 'GET'
@@ -685,7 +688,7 @@ test('relinks an Event with live advanced drafts and retires those workspaces on
 
     /** The shared settings owner changes only its explicit relationship draft.
      * Advanced editors remain independent until unlink releases their admission. */
-    async function changeLink(target: {id: string; title: string} | null): Promise<void> {
+    async function changeLink(target: TestTitledIdentifierRow | null): Promise<void> {
         await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
         const dialog = page.locator('.frontend-dialog');
         await dialog.getByRole('tab', {name: 'Linked event', exact: true}).click();
@@ -734,7 +737,7 @@ test('retains manual warnings after cancellation and rejects a stale overlap rev
     for (const plan of [target, sibling]) {
         await patchActivitySlotForE2E(page.request, plan.id, plan.view.slots[0]!.id, {startTime: '16:00', endTime: '17:00'});
     }
-    const session = await (await page.request.get('/api/v1/session')).json() as {activeProfile: {id: string}};
+    const session = await (await page.request.get('/api/v1/session')).json() as FrontendActivityAdvancedSessionActiveProfile;
     await page.goto(`${target.path}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     await page.getByRole('tab', {name: 'Rules & auto-assign', exact: true}).click();

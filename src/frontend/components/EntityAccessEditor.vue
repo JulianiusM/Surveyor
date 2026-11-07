@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, ref, watch} from 'vue';
-import {useQuery} from '@tanstack/vue-query';
+import type {
+    EntityAccessEditorPendingActionKindId,
+    EntityAccessEditorAdminsOriginalValue,
+    EntityAccessSettings as Settings,
+    EntityAccessDefaults as Defaults,
+    EntityAccessDefaultsSnapshot as DefaultsSnapshot,
+    EntityAccessEditorProps
+} from '../../types/FrontendEntityAccessTypes';
 import type {components} from '../../types/api/v1';
 import type {MessageKey} from '../../types/LocalizationTypes';
-import type {FrontendMetadataSnapshot} from '../../types/FrontendUiTypes';
-import type {EntityAccessEditorProps} from '../../types/FrontendEntityAccessTypes';
+import {computed, onBeforeUnmount, ref, watch} from 'vue';
+import {useQuery} from '@tanstack/vue-query';
 import {permissionLabel as translatedPermissionLabel} from '../../common/localization/permissionLabels';
 import {useActionState, useFrontend, refreshInterval} from '../app/context';
 import {isReadDenial} from '../app/transport';
@@ -31,10 +37,7 @@ const blocked = computed(() => props.blocked);
 const controlsPending = computed(() => props.controlsPending);
 // The dialog's command is shared across panels and rows. Keep only the local
 // initiating presentation identity, so blocked siblings never claim its focus.
-const pendingAction = ref<{kind: 'defaults' | 'add' | 'save' | 'remove'; id?: string} | null>(null);
-type Settings = EntityAccessEditorProps['settings'];
-type Defaults = components['schemas']['PermissionDefaults'];
-type DefaultsSnapshot = FrontendMetadataSnapshot<Defaults>;
+const pendingAction = ref<EntityAccessEditorPendingActionKindId | null>(null);
 const accessPanel = ref('defaults');
 const jitter = context.browser ? Math.round(Math.random() * 3000) : 0;
 let active = true;
@@ -51,8 +54,7 @@ const openAdmin = ref<string | null>(null);
 // A confirmed write may outlive its failed read. Keep its clean local value separate
 // from the last authoritative original/token until a successful read supplies authority.
 const defaults = ref<MetadataDraft<Defaults, DefaultsSnapshot> | null>(null);
-const admins = ref<Record<string, {original: number; value: number; token: string; name: string;
-    isGuest: boolean; regrantReviewed?: boolean; confirmed?: number}>>({});
+const admins = ref<Record<string, EntityAccessEditorAdminsOriginalValue>>({});
 const accessTabs = computed(() => [
     {key: 'defaults', label: messages.value.t('packing.groupPermissions'), id: 'frontend-access-defaults-tab', controls: 'frontend-access-defaults'},
     {key: 'admins', label: messages.value.t('packing.administrators'), id: 'frontend-access-admins-tab', controls: 'frontend-access-admins'},

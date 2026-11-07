@@ -2,6 +2,7 @@ import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import express from 'express';
 import http from 'node:http';
+import {randomInt} from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
@@ -14,6 +15,46 @@ import {frontendBoundary} from '../../src/backend/modules/frontendBoundary';
 import {createPublicAssets} from '../../src/backend/modules/publicAssets';
 
 afterEach(() => { vi.unstubAllEnvs(); });
+
+const frontendFixtureBindAttempts = 8;
+
+/** Bind this actual fixture server without a reservation race or closing an initialized Vite owner. */
+async function listenFrontendFixture(server: http.Server): Promise<string> {
+    // The protocol's dynamic/private range avoids Fetch's restricted service ports.
+    // These fixture-only setup choices are neither application settings nor a fixed application port.
+    for (let attempt = 0; attempt < frontendFixtureBindAttempts; attempt++) {
+        try {
+            await new Promise<void>((resolve, reject) => {
+                const listening = () => { server.off('error', failed); resolve(); };
+                const failed = (error: Error) => { server.off('listening', listening); reject(error); };
+                server.once('error', failed);
+                try {
+                    server.listen(randomInt(49_152, 65_536), '127.0.0.1', listening);
+                } catch (error) {
+                    // Synchronous setup failures must not leave callbacks attached to this owner.
+                    server.off('error', failed);
+                    server.off('listening', listening);
+                    reject(error);
+                }
+            });
+            break;
+        } catch (error) {
+            // A failed native bind emits error, not close. Retry only that unbound port collision;
+            // closing/rebinding a successfully started server would destroy its attached Vite/HMR owner.
+            if (server.listening || !(error instanceof Error) || !('code' in error) || error.code !== 'EADDRINUSE'
+                || attempt === frontendFixtureBindAttempts - 1) throw error;
+        }
+    }
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('The frontend fixture listener has no port');
+    const origin = `http://127.0.0.1:${address.port}`;
+    // Prove actual Fetch transport on an inert missing route before any tested request.
+    // Consume its body; every fetch/response error propagates without retrying application operations.
+    const ready = await fetch(origin + '/__frontend-fixture-ready__');
+    await ready.arrayBuffer();
+    if (ready.status !== 404) throw new Error('The frontend fixture readiness path must remain inert');
+    return origin;
+}
 
 /** Remove only a fixture's canonical, directly owned temporary directory. */
 async function removeBoundaryFixture(directory: string, prefix: string): Promise<void> {
@@ -52,10 +93,7 @@ describe('frontend public asset delivery', () => {
             app.use('/public', createPublicAssets(publicRoot));
             app.use('/aliased-root', createPublicAssets(path.join(publicRoot, 'linked')));
             app.use((_req, res) => res.status(404).end());
-            await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-            const address = server.address();
-            if (!address || typeof address === 'string') throw new Error('The static boundary fixture listener has no port');
-            const origin = `http://127.0.0.1:${address.port}`;
+            const origin = await listenFrontendFixture(server);
             const admitted = await fetch(origin + '/public/visible.txt');
             expect(admitted.status).toBe(200);
             expect(await admitted.text()).toBe('public fixture');
@@ -93,11 +131,8 @@ describe('frontend public asset delivery', () => {
             });
             app.use(vite.middlewares);
             app.use((_req, res) => res.status(404).end());
-            await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-            const address = server.address();
-            if (!address || typeof address === 'string') throw new Error('The boundary fixture listener has no port');
-            const origin = `http://127.0.0.1:${address.port}`;
             try {
+                const origin = await listenFrontendFixture(server);
                 const admitted = await fetch(origin + '/app/src/frontend/entry.ts');
                 expect(admitted.status).toBe(200);
                 expect(await admitted.text()).toContain('public fixture');
@@ -184,10 +219,7 @@ describe('frontend public asset delivery', () => {
             await fs.writeFile(path.join(directory, 'assets/unlisted.js.br'), brotliCompressSync(scriptBytes));
             app.use('/app', createFrontendAssets(directory));
             app.use((_req, res) => res.status(404).end());
-            await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-            const address = server.address();
-            if (!address || typeof address === 'string') throw new Error('The asset fixture listener has no port');
-            const origin = `http://127.0.0.1:${address.port}/app`;
+            const origin = await listenFrontendFixture(server) + '/app';
 
             // Fetch decodes the real HTTP body. Its encoding/type/length headers
             // establish which stored representation supplied these same bytes.
@@ -342,11 +374,8 @@ describe('Express-integrated frontend development', () => {
         }
         expect(path.resolve(frontendDevelopmentServer()!.config.root)).toBe(projectRoot);
         expect(path.resolve(frontendDevelopmentServer()!.config.configFile!)).toBe(path.join(projectRoot, 'vite.config.mts'));
-        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-        const address = server.address();
-        if (!address || typeof address === 'string') throw new Error('The development listener has no port');
-        const origin = `http://127.0.0.1:${address.port}`;
         try {
+            const origin = await listenFrontendFixture(server);
             const page = await fetch(`${origin}/help`);
             expect(page.status).toBe(200);
             const html = await page.text();
@@ -488,7 +517,7 @@ describe('Express-integrated frontend development', () => {
             }
         } finally {
             await frontendDevelopmentServer()?.close();
-            await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+            if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
         }
     }, 60_000);
 });

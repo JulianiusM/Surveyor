@@ -1,7 +1,13 @@
+import type {OverviewCollection} from '../../src/types/UserTypes';
+import type {EntityArchivalCountPrimaryLockWaitersInfo} from '../../src/types/TestDomainTypes';
+import type {Request} from 'express';
+import type {ArchiveReference, PersonalVisibility} from '../../src/types/ArchiveTypes';
+import type {EntityType} from '../../src/types/UtilTypes';
+import type {SessionLike} from '../../src/types/PermissionTypes';
+import type {components} from '../../src/types/api/v1';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type {Request} from 'express';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import * as eventController from '../../src/backend/controller/eventController';
 import * as userController from '../../src/backend/controller/userController';
@@ -33,10 +39,6 @@ import * as packingService from '../../src/backend/modules/database/services/Pac
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import {PERM} from '../../src/backend/modules/lib/permissions';
-import type {ArchiveReference, PersonalVisibility} from '../../src/types/ArchiveTypes';
-import type {EntityType} from '../../src/types/UtilTypes';
-import type {SessionLike} from '../../src/types/PermissionTypes';
-import type {components} from '../../src/types/api/v1';
 import {createActivitySlotEntity, createPackingItemEntity, createProfileEntity} from '../factories/integrationEntityFactory';
 import {persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
@@ -105,7 +107,7 @@ function readLifecycleSettings(reference: ArchiveReference, session: SessionLike
 /** Observe queued primary-row reads without advancing either competing writer. */
 async function expectPrimaryLockWaiters(id: string, expectedCount: number): Promise<void> {
     async function countPrimaryLockWaiters(): Promise<number> {
-        const processes: {Info: string | null}[] = await AppDataSource.query('SHOW FULL PROCESSLIST');
+        const processes: EntityArchivalCountPrimaryLockWaitersInfo[] = await AppDataSource.query('SHOW FULL PROCESSLIST');
         let count = 0;
         for (const process of processes) {
             if (process.Info?.includes('FOR UPDATE') && process.Info.includes(id)) count++;
@@ -124,7 +126,7 @@ async function state(ref: ArchiveReference) {
 
 // Inspect the actual controller projection, including membership and private placement.
 // A preference row by itself must never be enough for this helper to find a card.
-async function card(profile: Profile, ref: ArchiveReference, collection: 'owner' | 'participant' = 'owner') {
+async function card(profile: Profile, ref: ArchiveReference, collection: OverviewCollection = 'owner') {
     const states = await entityArchival.getArchiveStates([ref]);
     const parentId = states.get(archiveKey(ref))?.eventId;
     const auth = profile.userId ? {user: {id: profile.userId}} : {guest: {id: profile.guestId!}};
@@ -700,12 +702,12 @@ describe('authoritative archival and personal overview visibility', () => {
         // The feature service issues an ordinary DELETE, while the visibility writer
         // takes its own FOR UPDATE lock before checking that the target still exists.
         async function deletionIsWaiting(): Promise<boolean> {
-            const processes: {Info: string | null}[] = await AppDataSource.query('SHOW FULL PROCESSLIST');
+            const processes: EntityArchivalCountPrimaryLockWaitersInfo[] = await AppDataSource.query('SHOW FULL PROCESSLIST');
             return processes.some(row => row.Info?.startsWith('DELETE') && row.Info.includes(event.id));
         }
 
         async function preferenceIsWaiting(): Promise<boolean> {
-            const processes: {Info: string | null}[] = await AppDataSource.query('SHOW FULL PROCESSLIST');
+            const processes: EntityArchivalCountPrimaryLockWaitersInfo[] = await AppDataSource.query('SHOW FULL PROCESSLIST');
             return processes.some(row => row.Info?.includes('FOR UPDATE') && row.Info.includes(event.id));
         }
 

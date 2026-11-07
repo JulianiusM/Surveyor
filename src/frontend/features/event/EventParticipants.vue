@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import type {EventParticipantsProps, EventParticipantsCurrentDetailsAllergiesComments, FrontendEventParticipant as Participant, FrontendEventDetailsSelection as DetailsSelection, FrontendEventNoteChoice} from '../../../types/FrontendEventTypes';
 import {computed, reactive, ref, useId, watch} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useActionState, useFrontend} from '../../app/context';
 import {eventKeys} from '../../app/queryKeys';
 import {useCommand} from '../../composables/command';
@@ -17,12 +17,9 @@ import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
 import StatusNotice from '../../components/StatusNotice.vue';
 import AppAccordionButton from '../../components/AppAccordionButton.vue';
 
-type Participant = components['schemas']['EventParticipant'];
-type DetailsSelection = {kind: 'summary'} | {kind: 'participant'; id: string};
-
 // Page admission and roster access remain separate. Only the organizer caller
 // enables management, and every write still uses its existing server operation.
-const props = withDefaults(defineProps<{eventId: string; startDate: string; endDate: string; manageRegistrations?: boolean; active?: boolean}>(), {active: true});
+const props = withDefaults(defineProps<EventParticipantsProps>(), {active: true});
 const context = useFrontend();
 const {messages} = context;
 const api = useEventApi(context);
@@ -89,7 +86,7 @@ function resetDates(): void { Object.assign(edit, {id: '', arrivalDate: '', depa
 
 /** Resolve an open read-only selection from the full current authorized roster.
  * Background reads update notes immediately without replacing genuine date drafts. */
-function currentDetails(): {allergies: string[]; comments: string[]} | null {
+function currentDetails(): EventParticipantsCurrentDetailsAllergiesComments | null {
     const selection = detailsSelection.value;
     const roster = section.data.value;
     if (!selection || !roster || section.denied.value) return null;
@@ -108,7 +105,7 @@ function currentDetails(): {allergies: string[]; comments: string[]} | null {
 
 /** Match per-person semicolon splitting and ordering without retaining
  * a second copy of the participant projection behind the selected dialog. */
-function participantNotes(row: Participant, choice: 'ALLERGIES' | 'COMMENT'): string[] {
+function participantNotes(row: Participant, choice: FrontendEventNoteChoice): string[] {
     const notes: string[] = [];
     // Individual dietary records can contain several notes; blank fragments
     // remain absent and Vue renders every retained value as escaped text.

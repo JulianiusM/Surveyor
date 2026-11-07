@@ -1,3 +1,4 @@
+import type {IdentityReplyOperation, GuestIdentityReplyOperation} from '../../../types/ApiTypes';
 import type {Request, Response} from 'express';
 import {timingSafeEqual} from 'node:crypto';
 import {version} from '../../../../package.json';
@@ -14,6 +15,7 @@ import {ApiProblem} from './problem';
 import {requestLocale} from '../lib/http';
 import settings from '../settings';
 import {compatibleApiClient, deploymentView} from './deployment';
+import type {ContextEvidence} from '../../../types/ApiTypes';
 
 /** Require the profile of an already admitted API actor without re-reading mutable session state. */
 export function requireApiProfileId(actor: SessionLike): string {
@@ -96,11 +98,6 @@ export async function requireApiContext(req: Request, res: Response, requireProf
 }
 
 /** Private transport evidence has no business authority independent of the stored session. */
-interface ContextEvidence {
-    context?: string;
-    csrf?: string;
-    compatibility?: string;
-}
 
 /** Verify browser request origin without interpreting any header as identity or permission. */
 function requireRequestOrigin(req: Request, requireEvidence: boolean): void {
@@ -217,7 +214,7 @@ function transitionSessionView(req: Request, staged: Request['session']): compon
 
 /** Prepare ordinary identity confirmation before its sole locked session write and commit. */
 export function prepareIdentityReply(req: Request, staged: Request['session'],
-    operation: 'loginIdentity' | 'loginGuestIdentity' | 'switchIdentityProfile' | 'logoutIdentity'): PreparedApiJsonResponse {
+    operation: IdentityReplyOperation): PreparedApiJsonResponse {
     // Explicit public projection excludes ORM credentials/capabilities. Validate
     // and serialize this resulting scope before any durable identity transition.
     const session = transitionSessionView(req, staged);
@@ -231,7 +228,7 @@ export function prepareIdentityReply(req: Request, staged: Request['session'],
  * postcommit SMTP work selects a finished immutable string without projecting again.
  */
 export function prepareGuestIdentityReplies(req: Request, staged: Request['session'], personalLink: string,
-    operation: 'registerPackingGuest' | 'registerEventGuest' | 'registerDriversGuest' | 'registerSurveyGuest' | 'registerActivityGuest' = 'registerPackingGuest'):
+    operation: GuestIdentityReplyOperation = 'registerPackingGuest'):
     Record<RegistrationEmailDelivery, PreparedApiJsonResponse> {
     // Only the new guest/profile supplied by this transaction contributes data.
     // Neither the original actor nor a later session-store generation is a source.

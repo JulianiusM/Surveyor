@@ -1,3 +1,4 @@
+import type {FrontendSessionDerivationLabel} from '../../../types/IdentityAdmissionTypes';
 import {createHmac, randomBytes} from 'node:crypto';
 import type {Request} from 'express';
 import type {SessionData} from 'express-session';
@@ -55,7 +56,7 @@ export function readFrontendSessionMetadata(session: Partial<SessionData>, sessi
     // separate labels prevent a public context from serving as its CSRF token.
     const binding = ['surveyor.frontend.legacy.v1', session.auth?.user ? 'account' : 'guest',
         String(principal.id), session.profile?.id ?? null, sessionId, session.frontendContext ?? null];
-    function derive(label: 'context' | 'csrf'): string {
+    function derive(label: FrontendSessionDerivationLabel): string {
         return createHmac('sha256', settings.value.sessionSecret)
             .update(JSON.stringify([label, binding])).digest('base64url');
     }

@@ -1,3 +1,4 @@
+import type {EntityDetailView, EntityRouteView} from '../../types/GuestFlowTypes';
 import {Router, type Request} from 'express';
 import {getAccountPageEntry, registerGuestWithSession} from '../controller/userController';
 import {safeFrontendReturn} from '../../common/lib/frontendIdentity';
@@ -22,6 +23,7 @@ import type {SessionLike} from '../../types/PermissionTypes';
 import type {EntityBase} from '../../types/UserTypes';
 import type {EntityType} from '../../types/UtilTypes';
 import type {components} from '../../types/api/v1';
+import type {GuestFlowParsedInput} from '../../types/GuestFlowTypes';
 
 /** Bind one generated operation to its exact result type for shared HTTP delivery. */
 export function guestFlowResponse<Operation extends ApiOperationId, Status extends ApiSuccessStatus<NoInfer<Operation>>>(
@@ -64,7 +66,7 @@ export function createGuestFlow<Type extends EntityType, Root extends EntityBase
      * Each feature retains its existing snapshot and controller authority; navigation
      * tokens are carried as opaque values and never consumed by a read.
      */
-    async function readResourceEntry(id: string, view: 'detail' | 'guest' | 'admin', actor: SessionLike,
+    async function readResourceEntry(id: string, view: EntityRouteView, actor: SessionLike,
         regToken?: string): Promise<GuestFlowResourceEntry> {
         return config.withRoot(id, /** Project entry admission without exposing a
          * missing root. Guest entry precedes linked-event policy; ordinary and
@@ -141,7 +143,7 @@ export function createGuestFlowRouter<Type extends EntityType, Root extends Enti
             await renderFrontend(response, request.originalUrl, state);
         }));
 
-    const views: Array<'detail' | 'guest' | 'admin'> = config.document.admin ? ['detail', 'guest', 'admin'] : ['detail', 'guest'];
+    const views: Array<EntityRouteView> = config.document.admin ? ['detail', 'guest', 'admin'] : ['detail', 'guest'];
     for (const view of views) {
         const suffix = view === 'detail' ? '' : `/${view}`;
         /** Registered intent survives Express's equivalent case/slash spellings. */
@@ -192,7 +194,7 @@ export function createGuestFlowApiRouter<Type extends EntityType, Root extends E
         // Generated validation fixes intent and address before the shared snapshot read.
         const actor = await requireApiContext(request, response);
         validateOperationRequest(request, operations.resourceEntry.operation);
-        const view = request.query.view as 'detail' | 'guest' | 'admin';
+        const view = request.query.view as EntityRouteView;
         operations.resourceEntry.send(request, response, await flow.readResourceEntry(String(request.params[config.parameter]), view, actor,
             typeof request.query.regToken === 'string' ? request.query.regToken : undefined));
     }));
@@ -236,7 +238,7 @@ export function createGuestFlowApiRouter<Type extends EntityType, Root extends E
                 await receiveApiUpload(request, response, upload);
                 validateOperationRequest(request, operations.create.operation, body => decodeApiMultipartData(body, request.file));
                 if (config.creation.imageOwnership === 'controller-entry') imageOwned = true;
-                const input = (request.body as {data: GuestFlowSchemas[Type]['input']}).data;
+                const input = (request.body as GuestFlowParsedInput<Type>).data;
                 function retainImage(): void { imageOwned = true; }
                 const {operationResult: result, prepared} = await executePreparedJson(
                     (data: GuestFlowSchemas[Type]['created']) => operations.create.prepare(request, data),
@@ -260,7 +262,7 @@ export function createGuestFlowApiRouter<Type extends EntityType, Root extends E
         const actor = await requireApiContext(request, response, true);
         validateOperationRequest(request, operations.detail.operation);
         const result = await config.detail(String(request.params[config.parameter]), actor,
-            request.query.view as 'detail' | 'admin' | undefined, request.query);
+            request.query.view as EntityDetailView | undefined, request.query);
         operations.detail.send(request, response, result.data, result.etag);
     }));
 

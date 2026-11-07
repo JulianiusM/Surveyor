@@ -4,14 +4,14 @@ documentation-metadata
 audience: maintainers; developers; AI agents
 owner: architecture maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-06
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: optional subscriber-discovery reference reconciled against the generator; prior convention, cleanup, completion and authorization boundaries retained without installed-release or exhaustive verification claim
+verification-scope: MySQL/MariaDB configuration and shared maintenance/cache job startup reconciled; no installed-release or exhaustive verification claim
 source-anchors: package.json; src/backend/app.ts; src/backend/server.ts; src/backend/modules/frontendAssets.ts; src/backend/modules/frontendRenderer.ts; src/backend/modules/lists/metadata.ts; src/backend/modules/identity.ts; src/backend/middleware/identityAdmission.ts; src/backend/modules/lib/session.ts; src/backend/modules/invoice/state.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
 next-review: architecture-or-help-delivery-change
 -->
 
-Surveyor is a TypeScript monolith that serves HTML and JSON from one Express process. MariaDB stores application
+Surveyor is a TypeScript monolith that serves HTML and JSON from one Express process. The configured MySQL or MariaDB engine stores application
 records and sessions; the filesystem stores uploaded header images and invoice proofs. Vue supplies request-local
 server rendering and browser interaction. Express retains routing, sessions, authorization and deployment ownership;
 the same existing controllers and database services serve every transport.
@@ -40,7 +40,7 @@ Express 5 application
   |-- local-account, guest, and OIDC identity flows
   |-- permission and shared feature-flow middleware
   |
-  +--> MariaDB: entities, relationships, migrations, sessions
+  +--> MySQL/MariaDB: entities, relationships, migrations, sessions
   +--> filesystem: header images and invoice proofs
   +--> SMTP service: activation, recovery, and workflow email
   +--> OIDC provider when enabled
@@ -74,11 +74,13 @@ The lockfile is authoritative for exact installed dependency versions. The impor
 
 1. `settings.read()` loads configuration.
 2. `initDataSource()` initializes the production TypeORM `DataSource` with `synchronize: false`.
-3. `startInvoiceRetentionJob()` performs an immediate invoice cleanup and installs the hourly timer.
-4. `startEntityArchivalJob()` validates archival settings, performs an initial sweep when enabled, and installs its separate hourly timer.
-5. `src/backend/app.ts` is loaded only after the database exists, because application construction obtains the TypeORM session repository.
-6. Source development awaits Vite's client entry, direct document CSS, static imports and SSR definitions; installed releases load the built SSR renderer's code. Neither initialization renders a request; lazy domain views remain demand loaded.
-7. An HTTP server listens on the configured application port.
+3. `startInvoiceRetentionJob()` performs an immediate invoice cleanup through the shared job owner.
+4. `startEntityArchivalJob()` validates archival settings and performs an initial sweep when enabled through that same job owner.
+5. `startPermissionCleanupJob()` performs permission orphan cleanup through its existing feature and DBAL owners. These three jobs retain their own tasks and use the configured maintenance cadence, one hour by default.
+6. `startPermissionPolicyCacheCleanupJob()` registers RAM-only expiry reclamation through the shared job owner, using the cache cleanup interval. It never loads policy data or creates an unused cache.
+7. `src/backend/app.ts` is loaded only after the database exists, because application construction obtains the TypeORM session repository.
+8. Source development awaits Vite's client entry, direct document CSS, static imports and SSR definitions; installed releases load the built SSR renderer's code. Neither initialization renders a request; lazy domain views remain demand loaded.
+9. An HTTP server listens on the configured application port.
 
 A failure in any step logs the error and terminates the process. There is no degraded database-free mode.
 

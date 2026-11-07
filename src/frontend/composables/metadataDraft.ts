@@ -1,6 +1,7 @@
-import {computed, type Ref} from 'vue';
-import type {EntityMetadataEditorHandle} from '../../types/FrontendEntityMetadataTypes';
+import type {MetadataDraftDataEtag} from '../../types/FrontendEntityMetadataTypes';
 import type {FrontendMetadataField, FrontendMetadataFieldPolicy, FrontendMetadataSnapshot} from '../../types/FrontendUiTypes';
+import type {EntityMetadataEditorHandle, FrontendMetadataChoice} from '../../types/FrontendEntityMetadataTypes';
+import {computed, type Ref} from 'vue';
 
 /** Nullable text fields share empty-string comparison and sparse submission.
  * Features opt in for their own fields; other scalar values stay untouched. */
@@ -22,8 +23,8 @@ export class MetadataDraft<TValues extends object, TMetadata extends FrontendMet
     baseline: TMetadata;
     values: TValues;
     etag: string;
-    remote: {data: TMetadata; etag: string} | null = null;
-    choices: Partial<Record<FrontendMetadataField<TValues>, 'mine' | 'current'>> = {};
+    remote: MetadataDraftDataEtag<TValues, TMetadata> | null = null;
+    choices: Partial<Record<FrontendMetadataField<TValues>, FrontendMetadataChoice>> = {};
     awaitingAuthority = false;
 
     constructor(data: TMetadata, etag: string, private readonly policy: FrontendMetadataFieldPolicy<TValues> = {}) {

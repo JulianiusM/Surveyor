@@ -1,7 +1,13 @@
-import {computed, reactive, ref, useId, watch} from 'vue';
+import type {
+    InvoiceReviewUseFinanceInvoiceReviewActionAmount,
+    InvoiceReviewUseFinanceInvoiceReviewActionReason,
+    FinanceInvoiceReviewInput,
+    FinanceInvoiceReviewCallbacks,
+    FinanceInvoiceDecision
+} from '../../../types/FrontendFinanceReviewTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendPlainMessageKey, FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {FinanceInvoiceReviewInput, FinanceInvoiceReviewCallbacks} from '../../../types/FrontendFinanceReviewTypes';
+import {computed, reactive, ref, useId, watch} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand, useCommandReview} from '../../composables/command';
 import {useFinanceApi} from './api';
@@ -29,7 +35,7 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
     const baseline = ref(JSON.stringify(draft));
     const capturedRevision = ref<components['schemas']['FinanceRevisionInput'] | null>(null);
     const capturedRejection = ref<components['schemas']['FinanceAcceptedRejectionInput'] | null>(null);
-    const capturedNew = ref<{action: 'approve'; amount: string; description: string} | {action: 'decline'; reason: string} | null>(null);
+    const capturedNew = ref<InvoiceReviewUseFinanceInvoiceReviewActionAmount | InvoiceReviewUseFinanceInvoiceReviewActionReason | null>(null);
     const retroactive = computed(() => operation.value === 'revise' || operation.value === 'reject');
     const rejection = computed(() => operation.value === 'decline' || operation.value === 'reject');
     const command = useCommand(props.refresh, true, {dirty: () => JSON.stringify(draft) !== baseline.value,
@@ -108,7 +114,7 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
     /** Capture the NEW row's relevant values before its final gate.
      * Missing rejection text stops here; approval retains its optional
      * positive-number validation in the existing transport/controller owners. */
-    function beginInline(selected: 'approve' | 'decline'): boolean {
+    function beginInline(selected: FinanceInvoiceDecision): boolean {
         if (!props.inline || !actionState.isAvailable()) return false;
         // Each click captures the latest admitted row identity, while the local
         // lexical draft itself survives ordinary saved reads and filtering.

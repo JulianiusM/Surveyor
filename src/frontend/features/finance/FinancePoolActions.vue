@@ -1,8 +1,7 @@
 <script setup lang="ts">
+import type {FinancePoolActionsProps, FinancePoolActionsEmits, FinanceSubmissionAccessReview} from '../../../types/FrontendFinanceReviewTypes';
 import {shallowRef} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
-import type {components} from '../../../types/api/v1';
-import type {FinanceSubmissionAccessReview} from '../../../types/FrontendFinanceReviewTypes';
 import {useCommand} from '../../composables/command';
 import {useFinanceApi} from './api';
 import ActionButton from '../../components/ActionButton.vue';
@@ -11,8 +10,8 @@ import CommandFeedback from '../../components/CommandFeedback.vue';
 
 // Submission access is its own save boundary. Opening an allocation editor
 // never submits its sibling settings, invoice or membership drafts.
-const props = defineProps<{eventId: string; pool: components['schemas']['FinancePool']; active: boolean; refresh: () => Promise<void>}>();
-const emit = defineEmits<{edit: [kind: 'settings' | 'expense' | 'assignments' | 'adjustments' | 'takeovers']}>();
+const props = defineProps<FinancePoolActionsProps>();
+const emit = defineEmits<FinancePoolActionsEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useFinanceApi(context);

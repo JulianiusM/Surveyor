@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import type {EventBypassLinksProps, FrontendEventLink as Link} from '../../../types/FrontendEventTypes';
 import {computed, ref, useId, watch} from 'vue';
-import type {components} from '../../../types/api/v1';
 import {useActionState, useFrontend} from '../../app/context';
 import {eventKeys} from '../../app/queryKeys';
 import {useCommand} from '../../composables/command';
@@ -16,8 +16,7 @@ import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
 import StatusNotice from '../../components/StatusNotice.vue';
 import AppAccordionButton from '../../components/AppAccordionButton.vue';
 
-type Link = components['schemas']['EventRegistrationLink'];
-const props = withDefaults(defineProps<{eventId: string; active?: boolean}>(), {active: true});
+const props = withDefaults(defineProps<EventBypassLinksProps>(), {active: true});
 const context = useFrontend();
 const {messages} = context;
 const api = useEventApi(context);

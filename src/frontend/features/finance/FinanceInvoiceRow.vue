@@ -1,9 +1,8 @@
 <script setup lang="ts">
+import type {FinanceInvoiceRowSlots, FinanceInvoiceRowEmits, FinanceInvoiceRowProps, FinanceInvoiceDecision} from '../../../types/FrontendFinanceReviewTypes';
 import {fieldAttributes as acceptanceFields} from '../../../../.generated/api/v1/browser/validateFinanceAcceptanceInput.mjs';
 import {fieldAttributes as declineFields} from '../../../../.generated/api/v1/browser/validateFinanceDeclineInput.mjs';
 import {computed, ref} from 'vue';
-import type {components} from '../../../types/api/v1';
-import type {FinanceInvoiceRowProps, FinanceInvoiceReviewSlot} from '../../../types/FrontendFinanceReviewTypes';
 import {useFrontend} from '../../app/context';
 import {financeDate, financeMoney, invoiceStatus, invoiceStatusClass} from './presentation';
 import {useFinanceInvoiceReview} from './invoiceReview';
@@ -11,14 +10,12 @@ import {protectFinanceNumberFromScroll} from './numbers';
 import ActionButton from '../../components/ActionButton.vue';
 import FormField from '../../components/FormField.vue';
 
-type Invoice = components['schemas']['FinanceInvoice'];
 // The history keys source/audience changes separately. Only an admitted live
 // management caller creates the existing review owner; personal and inspection
 // rows receive their same read-only evidence without gaining command authority.
 const props = defineProps<FinanceInvoiceRowProps>();
-defineSlots<{review(props: FinanceInvoiceReviewSlot): unknown}>();
-const emit = defineEmits<{retract: [invoice: Invoice]; closeInvoice: [invoice: Invoice];
-    review: [invoice: Invoice, action: 'approve' | 'decline' | 'revise' | 'reject' | 'close']}>();
+defineSlots<FinanceInvoiceRowSlots>();
+const emit = defineEmits<FinanceInvoiceRowEmits>();
 const {messages, locale} = useFrontend();
 const confirmationOpen = ref(false);
 const review = props.admin && !props.readOnly && props.eventId && props.pool && props.refreshSaved
@@ -36,7 +33,7 @@ const rowBlocked = computed(() => !!props.disabled || !!review && (review.comman
     || review.command.recovering.value || review.command.uncertain.value));
 
 /** Open only the final gate after the row owner captures relevant input. */
-function beginNew(action: 'approve' | 'decline'): void {
+function beginNew(action: FinanceInvoiceDecision): void {
     if (review?.beginInline(action)) confirmationOpen.value = true;
 }
 </script>
