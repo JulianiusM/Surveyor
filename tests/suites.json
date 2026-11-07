@@ -1,0 +1,106 @@
+{
+  "databaseFreeIntegration": [
+    "tests/integration/api-routing.spec.ts",
+    "tests/integration/frontend-development-runtime.spec.ts",
+    "tests/integration/frontend-session-admission.spec.ts",
+    "tests/integration/shared-entity-routing.spec.ts"
+  ],
+  "nightlyVitest": {
+    "tests/unit/frontend-generation.spec.ts": "Complete offline compiler, watcher, clean-tree determinism and authoring mutation matrix. CI still builds actual contracts and exercises their consumers.",
+    "tests/integration/frontend-development-runtime.spec.ts": "Cold source-server compiler/HMR infrastructure. Full runs also exercise actual source-browser integration; ordinary CI tests built delivery.",
+    "tests/integration/permission-storage-legacy-profile-migration.spec.ts": "Retained historical encodings and full physical identity mutation/race matrix. Current UUID/storage/authorization regressions remain in CI.",
+    "tests/integration/migration-write-conventions.spec.ts": "Historical migration transitions across physical storage forms. Current permission/archival migrations remain in CI.",
+    "tests/integration/migration-owner-preservation.spec.ts": "Historical attribution migration matrix across parent layouts. Current identity and lifecycle persistence remain in CI.",
+    "tests/integration/item-owner-reference-migration.spec.ts": "Historical item-owner storage/FK transitions. Current item containment and owner workflows remain in CI."
+  },
+  "features": {
+    "permissions": [
+      "permission-",
+      "shared-permission-"
+    ],
+    "identity": [
+      "identity",
+      "profile",
+      "authentication",
+      "session",
+      "oidc",
+      "admin-search-rate-limit"
+    ],
+    "activity": [
+      "activity"
+    ],
+    "finance": [
+      "finance",
+      "invoice",
+      "organizer-invoices"
+    ],
+    "event": [
+      "event"
+    ],
+    "packing": [
+      "packing"
+    ],
+    "drivers": [
+      "drivers"
+    ],
+    "surveys": [
+      "survey"
+    ],
+    "migrations": [
+      "migration",
+      "entity-archival",
+      "item-owner-reference"
+    ],
+    "frontend": [
+      "frontend",
+      "help"
+    ],
+    "infrastructure": []
+  },
+  "groups": {
+    "permissions": [
+      "permissions",
+      "migrations"
+    ],
+    "domains": [
+      "activity",
+      "finance",
+      "event",
+      "packing",
+      "drivers",
+      "surveys"
+    ],
+    "web": [
+      "identity",
+      "frontend",
+      "infrastructure"
+    ]
+  },
+  "ciE2EReason": "Integrated authentication, CSRF/context, API/document admission, CRUD and cross-feature lifecycle/file boundaries. Detailed domain presentation, calendar, finance and profile variants remain in complete/nightly runs and in lower-layer CI coverage.",
+  "tooling": [
+    "scripts/tests/release-publication.test.mjs",
+    "scripts/tests/test-suites.test.mjs"
+  ],
+  "nightlyTooling": [
+    "scripts/tests/development-policy-check.test.mjs"
+  ],
+  "advisoryTooling": "Documentation tooling remains under npm run docs:test:tooling, outside required application jobs and full-run acceptance.",
+  "nightlyE2E": [
+    "frontend-activity-advanced.spec.ts",
+    "frontend-activity.spec.ts",
+    "frontend-calendar.spec.ts",
+    "frontend-cross-application.spec.ts",
+    "frontend-cutover.spec.ts",
+    "frontend-drivers.spec.ts",
+    "frontend-event-organizer.spec.ts",
+    "frontend-event-workflows.spec.ts",
+    "frontend-events.spec.ts",
+    "frontend-finance-p8.spec.ts",
+    "frontend-finance-p9.spec.ts",
+    "frontend-finance.spec.ts",
+    "frontend-profile-administration.spec.ts",
+    "frontend-profile-workflows.spec.ts",
+    "frontend-surveys.spec.ts",
+    "help-experience.spec.ts"
+  ]
+}

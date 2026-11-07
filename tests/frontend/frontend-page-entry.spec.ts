@@ -8,7 +8,7 @@ import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {computed, defineComponent, ref} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {QueryObserver, VueQueryPlugin} from '@tanstack/vue-query';

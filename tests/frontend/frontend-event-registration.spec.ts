@@ -2,7 +2,7 @@
 import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
 import type {FrontendEventRegistrationWritesMethodBody} from '../../src/types/TestFrontendTypes';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import EventRegistration from '../../src/frontend/features/event/EventRegistration.vue';
 import {useEventApi} from '../../src/frontend/features/event/api';
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';

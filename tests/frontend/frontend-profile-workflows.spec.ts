@@ -8,7 +8,7 @@ import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {defineComponent, nextTick, ref} from 'vue';
 import {mount} from '@vue/test-utils';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import I18NextVue from 'i18next-vue';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import {createFrontendApp, initializeFrontendApp} from '../../src/frontend/app/createApp';

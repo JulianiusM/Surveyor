@@ -108,7 +108,9 @@ export function createGuestFlow<Type extends EntityType, Root extends EntityBase
 export function createGuestFlowRouter<Type extends EntityType, Root extends EntityBase>(flow: GuestFlow<Type, Root>): Router {
     const {config} = flow;
     const router = Router();
-    if (config.document.preload) paramHandler(config.parameter, router, config.loadRoot, config.entityType);
+    // Every document address is admitted before a strict Root lookup. Packing
+    // alone retains its existing preload; other features keep their own reads.
+    paramHandler(config.parameter, router, config.document.preload ? config.loadRoot : undefined, config.entityType);
 
     /** Packing retains its preloaded canonical ID; other documents retain requested addressing. */
     function documentResourceId(request: Request): string {
@@ -165,6 +167,9 @@ export function createGuestFlowRouter<Type extends EntityType, Root extends Enti
 /** Append shared header delivery after a domain's own document error adapter. */
 export function createGuestFlowHeaderRouter<Type extends EntityType, Root extends EntityBase>(flow: GuestFlow<Type, Root>): Router {
     const router = Router();
+    // Headers use a different parameter name but the same document UUID/404
+    // boundary; the controller remains the sole reader and grant owner.
+    paramHandler('headerId', router, undefined, flow.config.entityType);
     router.get('/:headerId/header', createHeaderHandler(flow.config.header));
     return router;
 }

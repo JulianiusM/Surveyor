@@ -1,6 +1,4 @@
-import type {TestValueFactory, TestValueCallback} from '../../src/types/TestTypes';
-import type {TestPermissionSourceProjectionCollation, TestPermissionResourceColumnMetadata} from '../../src/types/TestPermissionTypes';
-import type {QueryRunner} from 'typeorm';
+import type {TestValueFactory} from '../../src/types/TestTypes';
 import type {PermissionPair, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
 import type {PermissionQueryScope} from '../../src/types/PermissionQueryTypes';
 import {randomUUID} from 'node:crypto';
@@ -21,6 +19,7 @@ import {loadFullPermissionSourcesForTest} from '../keywords/permissionSourceKeyw
 import {writePermissionGroupDecisions} from '../../src/backend/modules/permissions/policies';
 import {permissionPairIndex, PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/compilation';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
+import {readPermissionIdentityColumnStorage, withPermissionIdentityTextStorage} from '../support/permissionIdentityStorage';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture} from '../support/database';
@@ -35,16 +34,6 @@ const resourceIdentityStorage = [
     {charset: 'ucs2', collation: 'ucs2_bin', aliases: false},
 ] as const;
 
-/** Read semantic column attributes without depending on SHOW CREATE presentation choices. */
-async function readColumnStorage(runner: QueryRunner, table: string, column: string): Promise<TestPermissionResourceColumnMetadata> {
-    const rows: TestPermissionResourceColumnMetadata[] = await runner.query(`SELECT COLUMN_TYPE AS type,
-        CHARACTER_SET_NAME AS charset, COLLATION_NAME AS collation, IS_NULLABLE AS nullable,
-        COLUMN_DEFAULT AS defaultValue, EXTRA AS extra, COLUMN_COMMENT AS comment FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`, [table, column]);
-    expect(rows).toHaveLength(1);
-    return rows[0]!;
-}
-
 /** Change only this real fixture's resource text encoding, restoring its exact physical column and rows. */
 async function withAudienceResourceStorage(encoding: (typeof resourceIdentityStorage)[number],
     action: TestValueFactory<Promise<void>>): Promise<void> {
@@ -56,7 +45,7 @@ async function withAudienceResourceStorage(encoding: (typeof resourceIdentitySto
         const [before] = await runner.query(`SHOW CREATE TABLE ${table}`) as Array<Record<string, string>>;
         const definition = before!['Create Table']!.split('\n').map(line => line.trim())
             .find(line => line.startsWith(`${column} `))!.replace(/,$/, '');
-        const originalStorage = await readColumnStorage(runner, AppDataSource.getMetadata(PermissionAudiencePolicy).tableName, 'resource_id');
+        const originalStorage = await readPermissionIdentityColumnStorage(runner, AppDataSource.getMetadata(PermissionAudiencePolicy).tableName, 'resource_id');
         const retained = await runner.query(`SELECT * FROM ${table}`) as Array<Record<string, unknown>>;
         try {
             // MODIFY preserves preexisting policy identities and inline data. The
@@ -67,114 +56,11 @@ async function withAudienceResourceStorage(encoding: (typeof resourceIdentitySto
             await runner.query(`ALTER TABLE ${table} MODIFY ${definition}`);
             const after = await runner.query(`SELECT * FROM ${table}`) as Array<Record<string, unknown>>;
             expect(after.map(row => JSON.stringify(row)).sort()).toEqual(retained.map(row => JSON.stringify(row)).sort());
-            const restoredStorage = await readColumnStorage(runner, AppDataSource.getMetadata(PermissionAudiencePolicy).tableName, 'resource_id');
+            const restoredStorage = await readPermissionIdentityColumnStorage(runner, AppDataSource.getMetadata(PermissionAudiencePolicy).tableName, 'resource_id');
             expect(restoredStorage).toEqual(originalStorage);
         }
     } finally {
         await runner.release();
-    }
-}
-
-/** Expose malformed or competing text UUID evidence, restoring physical columns and FKs afterward. */
-async function withGroupTextIds(action: TestValueCallback<QueryRunner, Promise<void>>,
-    collation: TestPermissionSourceProjectionCollation = 'utf8mb4_bin'): Promise<void> {
-    const runner = AppDataSource.createQueryRunner();
-    try {
-        await runner.connect();
-        await runGroupTextFixture(runner, action, collation);
-    } finally {
-        await runner.release();
-    }
-}
-
-/** Preserve existing Group data and exact storage while temporarily exposing case-distinct physical owners. */
-async function runGroupTextFixture(runner: QueryRunner, action: TestValueCallback<QueryRunner, Promise<void>>,
-    collation: TestPermissionSourceProjectionCollation): Promise<void> {
-    const groupMetadata = AppDataSource.getMetadata(PermissionGroup);
-    const memberMetadata = AppDataSource.getMetadata(PermissionGroupMember);
-    // Decisions live on the Group row now. Membership is the only surviving
-    // child FK whose physical identity layout must follow this fixture.
-    const tables = await runner.getTables([groupMetadata.tablePath, memberMetadata.tablePath]);
-    const groups = tables.find(table => table.name === groupMetadata.tableName);
-    const members = tables.find(table => table.name === memberMetadata.tableName);
-    const groupId = groups?.findColumnByName('id');
-    const memberGroupId = members?.findColumnByName('group_id');
-    if (!groups || !members || !groupId || !memberGroupId) throw new Error('Group fixture requires its actual parent and member columns');
-    const memberReferences = members.foreignKeys.filter(key => key.referencedTableName === groups.name);
-    // A previous operation must not leave us observing a temporarily dropped FK:
-    // otherwise changing only the parent would manufacture invalid test storage.
-    expect(memberReferences).toHaveLength(1);
-    expect(memberReferences[0]).toMatchObject({columnNames: ['group_id'], referencedColumnNames: ['id'],
-        onDelete: 'CASCADE', onUpdate: 'CASCADE'});
-    const references = [{table: members, key: memberReferences[0]!.clone()}];
-    const originals = [{table: groups, column: groupId.clone()}, {table: members, column: memberGroupId.clone()}];
-    const changed: typeof originals = [];
-    const dropped: typeof references = [];
-    const definitions = new Map<string, string>();
-    const retained = new Map<string, string[]>();
-    const originalStorage = new Map<(typeof originals)[number], TestPermissionResourceColumnMetadata>();
-    const originalForeignKeys = new Map(tables.map(table => [table.name,
-        table.foreignKeys.map(key => key.clone()).sort((left, right) => (left.name ?? '').localeCompare(right.name ?? ''))]));
-    // SHOW CREATE retains exact native/text attributes, including charset,
-    // defaults and comments that normalized ORM metadata may omit.
-    for (const table of tables) {
-        const identifier = runner.dataSource.driver.escape(table.name);
-        const [definition] = await runner.query(`SHOW CREATE TABLE ${identifier}`) as Array<Record<string, string>>;
-        definitions.set(table.name, definition!['Create Table']!);
-        const rows = await runner.query(`SELECT * FROM ${identifier}`) as Array<Record<string, unknown>>;
-        retained.set(table.name, rows.map(row => JSON.stringify(row)).sort());
-    }
-    for (const original of originals) originalStorage.set(original,
-        await readColumnStorage(runner, original.table.name, original.column.name));
-    try {
-        // Use actual metadata and matching FK storage. No ORM type mock or
-        // disabled integrity check stands in for the retained physical layout.
-        for (const reference of references) {
-            await runner.dropForeignKey(reference.table.name, reference.key);
-            dropped.push(reference);
-        }
-        for (const original of originals) {
-            const table = runner.dataSource.driver.escape(original.table.name);
-            const column = runner.dataSource.driver.escape(original.column.name);
-            // TypeORM changeColumn drops/re-adds a changed physical type. MODIFY
-            // instead preserves existing IDs, tracking and every unrelated row.
-            await runner.query(`ALTER TABLE ${table} MODIFY ${column} varchar(36) CHARACTER SET utf8mb4 COLLATE ${collation} NOT NULL`);
-            changed.push(original);
-        }
-        for (const {table, key} of references) await runner.createForeignKey(table.name, key);
-        for (const original of originals) {
-            expect(await readColumnStorage(runner, original.table.name, original.column.name))
-                .toMatchObject({type: 'varchar(36)', charset: 'utf8mb4', collation, nullable: 'NO'});
-        }
-        await action(runner);
-    } finally {
-        // Restoring either physical column is independent of how many FK drops
-        // completed. Remove temporary constraints before restoring every change.
-        for (const {table, key} of dropped) {
-            const current = await runner.getTable(table.name);
-            const existing = current?.foreignKeys.find(candidate => candidate.name === key.name);
-            if (existing) await runner.dropForeignKey(table.name, existing);
-        }
-        for (const original of changed.reverse()) {
-            const table = runner.dataSource.driver.escape(original.table.name);
-            const column = runner.dataSource.driver.escape(original.column.name);
-            const definition = definitions.get(original.table.name)!.split('\n')
-                .map(line => line.trim()).find(line => line.startsWith(`${column} `))!.replace(/,$/, '');
-            await runner.query(`ALTER TABLE ${table} MODIFY ${definition}`);
-        }
-        for (const {table, key} of dropped) await runner.createForeignKey(table.name, key);
-        for (const original of originals) {
-            expect(await readColumnStorage(runner, original.table.name, original.column.name)).toEqual(originalStorage.get(original));
-        }
-        for (const table of tables) {
-            const current = await runner.getTable(table.name);
-            const foreignKeys = current!.foreignKeys.map(key => key.clone())
-                .sort((left, right) => (left.name ?? '').localeCompare(right.name ?? ''));
-            expect(foreignKeys).toEqual(originalForeignKeys.get(table.name));
-            const identifier = runner.dataSource.driver.escape(table.name);
-            const rows = await runner.query(`SELECT * FROM ${identifier}`) as Array<Record<string, unknown>>;
-            expect(rows.map(row => JSON.stringify(row)).sort()).toEqual(retained.get(table.name));
-        }
     }
 }
 
@@ -424,7 +310,7 @@ describe('complete inline permission-source projections', () => {
     }));
 
     it.each(['without cells', 'with an Allow cell'] as const)('refuses an empty physical Group ID %s before owner authority', withIntegrationDatabaseFixture(async scope => {
-        await withGroupTextIds(async () => {
+        await withPermissionIdentityTextStorage(async () => {
             const owner = await persistIntegrationProfile();
             const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
             const recipient = {accountKind: 'fullAccount' as const, profileId: owner.id};
@@ -449,7 +335,7 @@ describe('complete inline permission-source projections', () => {
     }));
 
     it.each(['opaque:retained-group', ' '])('refuses a non-UUID Group identity %j without changing its evidence', withIntegrationDatabaseFixture(async groupId => {
-        await withGroupTextIds(async () => {
+        await withPermissionIdentityTextStorage(async () => {
             const owner = await persistIntegrationProfile();
             const actor = await persistIntegrationProfile();
             const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
@@ -479,7 +365,7 @@ describe('complete inline permission-source projections', () => {
     }));
 
     it('keeps distinct UUID Groups independent through membership, local settings and effective Deny ties', withIntegrationDatabaseFixture(async () => {
-        await withGroupTextIds(async () => {
+        await withPermissionIdentityTextStorage(async () => {
             const owner = await persistIntegrationProfile();
             const actor = await persistIntegrationProfile();
             const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
@@ -523,7 +409,7 @@ describe('complete inline permission-source projections', () => {
     }));
 
     it('refuses an accent-expanded Group membership FK before accepting the actual UUID parent', withIntegrationDatabaseFixture(async () => {
-        await withGroupTextIds(async () => {
+        await withPermissionIdentityTextStorage(async () => {
             const owner = await persistIntegrationProfile();
             const actor = await persistIntegrationProfile();
             const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: randomUUID()};
@@ -557,7 +443,7 @@ describe('complete inline permission-source projections', () => {
     }));
 
     it('checks full Group rosters against UUID parents without inspecting unrelated recipient sources', withIntegrationDatabaseFixture(async () => {
-        await withGroupTextIds(async runner => {
+        await withPermissionIdentityTextStorage(async runner => {
             const owner = await persistIntegrationProfile();
             const actor = await persistIntegrationProfile();
             const outsider = await persistIntegrationProfile();
@@ -606,7 +492,7 @@ describe('complete inline permission-source projections', () => {
     }), 30_000);
 
     it.each(['same resource', 'different selected resources', 'empty groups', 'child and Event'] as const)('refuses competing binary group spellings at %s', withIntegrationDatabaseFixture(async scope => {
-        await withGroupTextIds(async () => {
+        await withPermissionIdentityTextStorage(async () => {
             const owner = await persistIntegrationProfile();
             const actor = await persistIntegrationProfile();
             const recipient = {accountKind: 'fullAccount' as const, profileId: actor.id};

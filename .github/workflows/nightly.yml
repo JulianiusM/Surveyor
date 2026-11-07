@@ -1,0 +1,44 @@
+name: Complete nightly verification
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      documentation:
+        description: Also run the optional advisory documentation tooling report
+        type: boolean
+        default: false
+
+jobs:
+  complete:
+    name: All application and executable tooling suites
+    uses: ./.github/workflows/ci.yml
+    with:
+      tier: full
+    secrets: inherit
+
+  documentation:
+    name: Optional documentation advisory
+    if: github.event_name == 'workflow_dispatch' && inputs.documentation
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.15.0
+          cache: npm
+      - run: npm ci
+      # This optional report neither precedes nor gates application verification.
+      - run: npm run docs:test:tooling
+      - name: Preserve actual advisory outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: documentation-advisory
+          path: artifacts/documentation/
+          if-no-files-found: warn
+          retention-days: 7

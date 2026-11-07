@@ -3,7 +3,7 @@ import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestType
 import type {FrontendEntityPresentationWritesPathPaused, FrontendEntityPresentationInputPaused} from '../../src/types/TestFrontendTypes';
 import type {components} from '../../src/types/api/v1';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {defineComponent} from 'vue';
 import EntityHeader from '../../src/frontend/components/EntityHeader.vue';
 import EventPage from '../../src/frontend/features/event/EventPage.vue';

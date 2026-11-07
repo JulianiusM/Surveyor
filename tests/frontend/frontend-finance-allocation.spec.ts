@@ -9,7 +9,8 @@ import FinanceAdjustments from '../../src/frontend/features/finance/FinanceAdjus
 import FinanceTakeovers from '../../src/frontend/features/finance/FinanceTakeovers.vue';
 import FinancePoolActions from '../../src/frontend/features/finance/FinancePoolActions.vue';
 import {frontendEventId as eventId} from '../factories/frontendEventFactory';
-import {flushFrontendPromises as flushPromises, frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
+import {frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
 
 const poolId = '22222222-2222-4222-8222-222222222222';
 const participants = [{id: '7', name: 'Original payer', email: 'payer@example.test'},

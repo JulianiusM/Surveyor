@@ -2,6 +2,10 @@ import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestType
 import type {TestSharedEntityRoutingStage, SharedEntityRoutingSavedNameMime, SharedEntityRoutingObservedIdActor, SharedEntityRoutingCallsActorBody} from '../../src/types/TestDomainTypes';
 import type {ApiActor} from '../../src/types/ApiTypes';
 import type {components} from '../../src/types/api/v1';
+import type {GuestFlow} from '../../src/types/GuestFlowTypes';
+import type {EntityBase} from '../../src/types/UserTypes';
+import type {EntityType} from '../../src/types/UtilTypes';
+import type {Request} from 'express';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import express from 'express';
 import session from 'express-session';
@@ -12,9 +16,14 @@ import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {attachAssignRoleRoutes, attachAssignRoutes} from '../../src/backend/middleware/assignFlowFactory';
 import {createEntityHeaderUpdateRouter} from '../../src/backend/middleware/entityHeaderUpdateHandler';
 import {createUserSearchApiRouter} from '../../src/backend/middleware/adminApiFactory';
-import {createGuestFlow, createGuestFlowApiRouter} from '../../src/backend/middleware/guestFlowFactory';
+import {createGuestFlow, createGuestFlowApiRouter, createGuestFlowRouter, createGuestFlowHeaderRouter,
+    createGuestFlowGuestRouter} from '../../src/backend/middleware/guestFlowFactory';
+import {paramHandler} from '../../src/backend/middleware/paramHandler';
 import {packingFlow} from '../../src/backend/routes/packingFlow';
 import {activityFlow} from '../../src/backend/routes/activityFlow';
+import {driversFlow} from '../../src/backend/routes/driversFlow';
+import {eventFlow} from '../../src/backend/routes/eventFlow';
+import {surveyFlow} from '../../src/backend/routes/surveyFlow';
 import {ApiProblem, handleApiProblem} from '../../src/backend/modules/api/problem';
 import settings from '../../src/backend/modules/settings';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
@@ -23,6 +32,7 @@ import {prepareFileUploader} from '../../src/backend/modules/lib/fileCommons';
 import {receiveApiUpload} from '../../src/backend/modules/api/transport';
 import {createAccessLogger} from '../../src/backend/modules/lib/http';
 import {asyncHandler} from '../../src/backend/modules/lib/asyncHandler';
+import {ExpectedError} from '../../src/backend/modules/lib/errors';
 
 const entityId = '84305c09-5386-47bc-b62d-520b8a8edbb2';
 const itemId = '52a92e09-e6c5-47ce-9eea-6329be8415f4';
@@ -93,7 +103,95 @@ function imageUpload(): FormData {
     return form;
 }
 
+/** Observe known document statuses without replacing any feature's read or API error handling. */
+function documentRoutingError(error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction): void {
+    // Built E2E retains localized SSR; this HTTP fixture needs only the original
+    // error status/message and forwards unexpected failures to the real API fallback.
+    if (error instanceof ExpectedError) { res.status(error.status).json({message: error.message}); return; }
+    next(error);
+}
+
 describe('shared entity routing components', () => {
+    it('keeps malformed document Root addresses at 404 across actual flows while JSON retains generated validation', async () => {
+        const enteredRead = vi.fn(() => { throw new Error('Malformed Root address reached a feature read'); });
+
+        /** Mount the real route registration while keeping feature persistence
+         * outside this HTTP boundary and observable if syntax admission fails. */
+        function mountFlow<Type extends EntityType, Root extends EntityBase>(app: express.Express,
+            flow: GuestFlow<Type, Root>): void {
+            vi.spyOn(flow.config, 'loadRoot').mockImplementation(enteredRead);
+            vi.spyOn(flow.config, 'withRoot').mockImplementation(enteredRead);
+            vi.spyOn(flow.config, 'duplicate').mockImplementation(enteredRead);
+            vi.spyOn(flow.config, 'header').mockImplementation(enteredRead);
+            // Reuse actual document/header composition, including Packing's
+            // preloaded path and the other features' controller-owned reads.
+            const router = createGuestFlowRouter(flow);
+            router.use(createGuestFlowHeaderRouter(flow));
+            app.use('/' + flow.config.entityType, router);
+        }
+
+        const fixture = await routingFixture(app => {
+            mountFlow(app, packingFlow);
+            mountFlow(app, activityFlow);
+            mountFlow(app, driversFlow);
+            mountFlow(app, eventFlow);
+            mountFlow(app, surveyFlow);
+            app.use('/api/v1/packing-lists', createGuestFlowApiRouter(packingFlow), createGuestFlowGuestRouter(packingFlow));
+            // The actual Packing renderer remains covered by built E2E. This
+            // fixture observes the shared known-error boundary without SSR.
+            app.use(documentRoutingError);
+        });
+
+        // One listener covers each actual host/route binding; no database/schema
+        // setup or repeated component build is needed for malformed addresses.
+        for (const host of ['packing', 'activity', 'drivers', 'event', 'survey']) {
+            for (const suffix of ['', '/guest', '/duplicate', '/header']) {
+                const response = await fetch(`${fixture.origin}/${host}/not-a-uuid${suffix}`);
+                expect(response.status).toBe(404);
+                expect(await response.json()).toEqual({message: `${host} not found`});
+            }
+        }
+        for (const suffix of ['/entry?view=detail', '/guest']) {
+            const response = await fetch(`${fixture.origin}/api/v1/packing-lists/not-a-uuid${suffix}`, {headers: fixture.headers()});
+            expect(response.status).toBe(400);
+            expect((await response.json()).code).toBe('VALIDATION_FAILED');
+        }
+        expect(enteredRead).not.toHaveBeenCalled();
+    });
+
+    it('retains valid UUID spelling, optional preloading and ordinary absent-Root outcomes', async () => {
+        const load = vi.fn(async (id: string) => id.toLowerCase() === entityId ? {id: entityId, event: {id: itemId}} : null);
+        const fixture = await routingFixture(app => {
+            const loaded = express.Router();
+            paramHandler('id', loaded, load, 'packing');
+            loaded.get('/:id', (req: Request, res) => res.json(req.resource));
+            app.use('/loaded', loaded);
+
+            // Syntax-only admission preserves the requested spelling and leaves
+            // existence/current permission reads with the feature controller.
+            const scoped = express.Router();
+            paramHandler('id', scoped, undefined, 'activity');
+            scoped.get('/:id', (req, res) => res.json({id: req.params.id}));
+            app.use('/scoped', scoped);
+            app.use(documentRoutingError);
+        });
+
+        const uppercase = entityId.toUpperCase();
+        const loaded = await fetch(`${fixture.origin}/loaded/${uppercase}`);
+        expect(loaded.status).toBe(200);
+        expect(await loaded.json()).toEqual({packing: {id: entityId, event: {id: itemId}}, event: {id: itemId}});
+        const scoped = await fetch(`${fixture.origin}/scoped/${uppercase}`);
+        expect(scoped.status).toBe(200);
+        expect(await scoped.json()).toEqual({id: uppercase});
+        const absent = await fetch(`${fixture.origin}/loaded/${itemId}`);
+        expect(absent.status).toBe(404);
+        expect(await absent.json()).toEqual({message: 'packing not found'});
+        const malformed = await fetch(`${fixture.origin}/loaded/not-a-uuid`);
+        expect(malformed.status).toBe(404);
+        await malformed.arrayBuffer();
+        expect(load.mock.calls).toEqual([[uppercase], [itemId]]);
+    });
+
     it('classifies actual multipart/media rejection separately from failed storage and allocation', async () => {
         const diagnostics = vi.spyOn(console, 'error').mockImplementation(() => {});
         const fixture = await routingFixture(app => {

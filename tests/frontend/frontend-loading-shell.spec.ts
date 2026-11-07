@@ -5,7 +5,7 @@ import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {computed, createSSRApp, defineComponent, h, inject, onMounted, ref} from 'vue';
 import {renderToString} from 'vue/server-renderer';
 import {createMemoryHistory, createRouter, isNavigationFailure, loadRouteLocation} from 'vue-router';
@@ -30,7 +30,7 @@ const session: components['schemas']['SessionView'] = {
 };
 const cleanups: Array<TestVoidCallback> = [];
 
-/** Prepare the actual Help and activation modules as fixture inputs. Cold SFC
+/** Prepare the actual Help, identity and Profile modules as fixture inputs. Cold SFC
  * transformation stays a bounded setup obligation; cases below still render
  * their independent documents through the real server entry and route factories. */
 beforeAll(async function prepareServerRoutes(): Promise<void> {
@@ -38,8 +38,14 @@ beforeAll(async function prepareServerRoutes(): Promise<void> {
     const history = createMemoryHistory();
     const router = createRouter({history, routes: frontendRoutes});
     try {
-        // Resolve only the existing activation binding. Loading its matched lazy
-        // factory does not navigate, mount a component or create an actor/context.
+        // Load each distinct Profile graph through its real route factory. These
+        // definitions share the same module identity as the fresh render routers;
+        // preparation creates no page, request, actor or retained application state.
+        for (const path of ['/users/profile', '/users/profile/migrate/request']) {
+            await loadRouteLocation(router.resolve(path));
+        }
+        // Loading the existing activation binding also leaves its real rendering
+        // and identity-mode assertions in the independent document case below.
         const activation = router.resolve('/users/activate/fixture-token');
         expect(activation.matched.map(record => record.path)).toEqual(['/users/activate/:token']);
         expect(activation.meta.identityMode).toBe('activate');

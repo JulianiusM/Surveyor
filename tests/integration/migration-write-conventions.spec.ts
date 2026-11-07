@@ -13,7 +13,8 @@ import {AddOrganizerInvoices1789603200000} from '../../src/backend/migrations/17
 import {AddEntityArchival1789862400000} from '../../src/backend/migrations/1789862400000-AddEntityArchival';
 import {AddInvoiceProofFiles1793059200000} from '../../src/backend/migrations/1793059200000-AddInvoiceProofFiles';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture} from '../support/database';
 import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
 
 let runner: QueryRunner;
@@ -32,14 +33,21 @@ async function physicalColumn(table: string, column: string) {
 /** Real schema transitions use only this runner on the guarded disposable target. */
 beforeAll(initializeIntegrationDatabase);
 beforeEach(async () => {
+    await drainIntegrationDatabaseFixtures();
     runner = AppDataSource.createQueryRunner();
     await runner.connect();
     const [target] = await runner.query('SELECT DATABASE() AS name');
     expect(target.name).toBe(process.env.TEST_DB_NAME);
     await runner.clearDatabase();
 });
-afterEach(async () => { if (runner && !runner.isReleased) await runner.release(); });
-afterAll(closeIntegrationDatabase);
+afterEach(async () => {
+    await drainIntegrationDatabaseFixtures();
+    if (runner && !runner.isReleased) await runner.release();
+});
+afterAll(async () => {
+    await drainIntegrationDatabaseFixtures();
+    await closeIntegrationDatabase();
+});
 
 const profileStorage = [
     {label: 'native UUID', definition: 'uuid', value: '12e45678-e89b-42d3-a456-426614174000'},
@@ -49,16 +57,33 @@ const profileStorage = [
     {label: 'zero-filled numeric', definition: 'bigint(20) unsigned zerofill', value: 7},
 ];
 
+/** Keep the existing driver's UUID fixture portable without selecting a database version or settings. */
+function physicalUuidDefinition(definition: string): string {
+    if (definition !== 'uuid') return definition;
+    const native = AppDataSource.driver.normalizeType({type: 'uuid'});
+    return native === 'uuid' ? 'uuid' : 'varchar(36)';
+}
+
+/** Construct only the Organizer migration's predecessor and capture its unchanged evidence before behavior. */
+async function prepareOrganizerPredecessor(definition: string, value: (typeof profileStorage)[number]['value']) {
+    // Historical physical storage remains independent of today's Profile entity and migration under test.
+    const storage = physicalUuidDefinition(definition);
+    await runner.query(`CREATE TABLE profiles (id ${storage} NOT NULL PRIMARY KEY COMMENT 'Parent O''Brien \\path', payload varchar(50) NOT NULL)`);
+    await runner.query('INSERT INTO profiles (id, payload) VALUES (?, ?)', [value, 'retained profile']);
+    await runner.query(`CREATE TABLE event_invoices (id int PRIMARY KEY,
+        registration_id bigint(20) unsigned zerofill NOT NULL DEFAULT 7 COMMENT 'retained registration', payload varchar(50) NOT NULL)`);
+    await runner.query("INSERT INTO event_invoices VALUES (1, 7, 'retained invoice')");
+    // Record original rows and full physical attributes; the behavior case still proves migration preservation.
+    return {originalInvoice: await runner.query('SELECT id, registration_id, payload FROM event_invoices'),
+        parent: await physicalColumn('profiles', 'id'), registration: await physicalColumn('event_invoices', 'registration_id')};
+}
+
 describe('uniform SQL migration writes retain their physical schema contracts', () => {
     it.each(profileStorage.slice(0, 3).map(storage => storage.definition === 'uuid' ? {...storage, label: 'driver UUID'} : storage))
     ('retains both Activity references through real transitions for $label', async ({definition, value}) => {
         // These preceding schemas deliberately use actual native, text and binary
         // storage rather than today's entity metadata or a mock of the shared helper.
-        let storage = definition;
-        if (definition === 'uuid') {
-            const uuidType = AppDataSource.driver.normalizeType({type: 'uuid'});
-            storage = uuidType === 'uuid' ? 'uuid' : 'varchar(36)';
-        }
+        const storage = physicalUuidDefinition(definition);
         await runner.query(`CREATE TABLE activity_plans (id ${storage} NOT NULL PRIMARY KEY, payload varchar(50)) ENGINE=InnoDB`);
         await runner.query(`CREATE TABLE activity_slots (id ${storage} NOT NULL PRIMARY KEY, payload varchar(50)) ENGINE=InnoDB`);
         await runner.query('CREATE TABLE activity_assignment_recommendations (id int PRIMARY KEY, payload varchar(50)) ENGINE=InnoDB');
@@ -122,46 +147,47 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
             .toEqual([{operation: 'ASSIGN', source_item_id: null}]);
     }, 30_000); // Three real DDL phases and physical snapshots retain a scoped migration allowance.
 
-    it.each(profileStorage)('retains Organizer attribution storage for $label and only changes registration nullability', async ({definition, value}) => {
-        // The parent is historical SQL, deliberately independent of today's Profile entity.
-        await runner.query(`CREATE TABLE profiles (id ${definition} NOT NULL PRIMARY KEY COMMENT 'Parent O''Brien \\path', payload varchar(50) NOT NULL)`);
-        await runner.query('INSERT INTO profiles (id, payload) VALUES (?, ?)', [value, 'retained profile']);
-        await runner.query(`CREATE TABLE event_invoices (id int PRIMARY KEY,
-            registration_id bigint(20) unsigned zerofill NOT NULL DEFAULT 7 COMMENT 'retained registration', payload varchar(50) NOT NULL)`);
-        await runner.query("INSERT INTO event_invoices VALUES (1, 7, 'retained invoice')");
-        const originalInvoice = await runner.query('SELECT id, registration_id, payload FROM event_invoices');
-        const parent = await physicalColumn('profiles', 'id');
-        const registration = await physicalColumn('event_invoices', 'registration_id');
-        const migration = new AddOrganizerInvoices1789603200000();
-        await migration.up(runner);
+    describe.each(profileStorage)('Organizer predecessor storage: $label', ({label, definition, value}) => {
+        let predecessor: Awaited<ReturnType<typeof prepareOrganizerPredecessor>>;
+        beforeEach(async function prepareOrganizerStorage({signal}) {
+            signal.throwIfAborted();
+            // Only scenario construction uses the ordinary hook allowance. Migration behavior retains five seconds.
+            predecessor = await withIntegrationDatabaseFixture(() => prepareOrganizerPredecessor(definition, value))();
+        });
 
-        const recorder = await physicalColumn('event_invoices', 'recorded_by_profile_id');
-        expect({type: recorder.type, charset: recorder.charset, collation: recorder.collation, comment: recorder.comment})
-            .toEqual({type: parent.type, charset: parent.charset, collation: parent.collation, comment: parent.comment});
-        expect(recorder.nullable).toBe('YES');
-        expect([null, 'NULL']).toContain(recorder.defaultValue);
-        expect(recorder.extra).not.toMatch(/auto_increment|generated/iu);
-        expect(await physicalColumn('event_invoices', 'registration_id')).toEqual({...registration, nullable: 'YES'});
-        const installed = await snapshotMigrationDatabase(runner);
-        await migration.up(runner);
-        expect(await snapshotMigrationDatabase(runner)).toEqual(installed);
+        it(`retains Organizer attribution storage for ${label} and only changes registration nullability`, withIntegrationDatabaseFixture(async function verifiesOrganizerStorage() {
+            const {originalInvoice, parent, registration} = predecessor;
+            const migration = new AddOrganizerInvoices1789603200000();
+            await migration.up(runner);
 
-        // Persist attribution and exercise the actual FK actions, rather than just its name.
-        await runner.query('UPDATE event_invoices SET recorded_by_profile_id = ? WHERE id = 1', [value]);
-        await runner.query('DELETE FROM profiles WHERE id = ?', [value]);
-        expect(await runner.query('SELECT recorded_by_profile_id, payload FROM event_invoices')).toEqual([
-            {recorded_by_profile_id: null, payload: 'retained invoice'},
-        ]);
-        await runner.query('INSERT INTO event_invoices (id, registration_id, payload) VALUES (2, NULL, ?)', ['organizer cost']);
-        const beforeRefusal = await snapshotMigrationDatabase(runner);
-        await expect(migration.down(runner)).rejects.toThrow('Cannot revert organizer invoices');
-        expect(await snapshotMigrationDatabase(runner)).toEqual(beforeRefusal);
-        // Remove only this test's deliberately incompatible row to exercise the admitted down path.
-        await runner.query('DELETE FROM event_invoices WHERE id = 2');
-        await migration.down(runner);
-        expect(await runner.hasColumn('event_invoices', 'recorded_by_profile_id')).toBe(false);
-        expect(await physicalColumn('event_invoices', 'registration_id')).toEqual({...registration, nullable: 'YES'});
-        expect(await runner.query('SELECT id, registration_id, payload FROM event_invoices')).toEqual(originalInvoice);
+            const recorder = await physicalColumn('event_invoices', 'recorded_by_profile_id');
+            expect({type: recorder.type, charset: recorder.charset, collation: recorder.collation, comment: recorder.comment})
+                .toEqual({type: parent.type, charset: parent.charset, collation: parent.collation, comment: parent.comment});
+            expect(recorder.nullable).toBe('YES');
+            expect([null, 'NULL']).toContain(recorder.defaultValue);
+            expect(recorder.extra).not.toMatch(/auto_increment|generated/iu);
+            expect(await physicalColumn('event_invoices', 'registration_id')).toEqual({...registration, nullable: 'YES'});
+            const installed = await snapshotMigrationDatabase(runner);
+            await migration.up(runner);
+            expect(await snapshotMigrationDatabase(runner)).toEqual(installed);
+
+            // Persist attribution and exercise the actual FK actions, rather than just its name.
+            await runner.query('UPDATE event_invoices SET recorded_by_profile_id = ? WHERE id = 1', [value]);
+            await runner.query('DELETE FROM profiles WHERE id = ?', [value]);
+            expect(await runner.query('SELECT recorded_by_profile_id, payload FROM event_invoices')).toEqual([
+                {recorded_by_profile_id: null, payload: 'retained invoice'},
+            ]);
+            await runner.query('INSERT INTO event_invoices (id, registration_id, payload) VALUES (2, NULL, ?)', ['organizer cost']);
+            const beforeRefusal = await snapshotMigrationDatabase(runner);
+            await expect(migration.down(runner)).rejects.toThrow('Cannot revert organizer invoices');
+            expect(await snapshotMigrationDatabase(runner)).toEqual(beforeRefusal);
+            // Remove only this test's deliberately incompatible row to exercise the admitted down path.
+            await runner.query('DELETE FROM event_invoices WHERE id = 2');
+            await migration.down(runner);
+            expect(await runner.hasColumn('event_invoices', 'recorded_by_profile_id')).toBe(false);
+            expect(await physicalColumn('event_invoices', 'registration_id')).toEqual({...registration, nullable: 'YES'});
+            expect(await runner.query('SELECT id, registration_id, payload FROM event_invoices')).toEqual(originalInvoice);
+        }));
     });
 
     it.each(profileStorage)('retains archival profile storage and cascades for $label', async ({definition, value}) => {

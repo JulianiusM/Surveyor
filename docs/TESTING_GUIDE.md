@@ -4,10 +4,10 @@ documentation-metadata
 audience: developers; maintainers; AI agents
 owner: test maintainers
 status: current
-last-verified: 2026-11-06
+last-verified: 2026-11-07
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: approved test setups, runner budgets and whole-fixture cleanup lifetimes documented; ordinary authenticated-workflow boundary preserved; no fresh system execution or deployment claim
-source-anchors: package.json; src/backend/app.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; scripts/release-publication.mjs; scripts/tests/release-publication.test.mjs; .github/workflows/ci.yml; .github/workflows/release.yml; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; playwright.authentication-disabled.config.ts; tests/e2e/frontend-authentication-disabled.spec.ts; tests/support/database.ts; tests/support/frontendContracts.ts; tests/integration/frontend-development-runtime.spec.ts; tests/integration/permission-source-projection.spec.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md; docs/permission-rework/AUTHORIZATION.md
+verification-scope: source-reviewed feature bundles, explicit CI/full selection, shared fixture lifetimes and build/report orchestration; runtime results remain in the permission implementation record
+source-anchors: package.json; src/backend/app.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/database/__index__.ts; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; scripts/release-publication.mjs; scripts/tests/release-publication.test.mjs; .github/workflows/ci.yml; .github/workflows/release.yml; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; playwright.authentication-disabled.config.ts; tests/e2e/frontend-authentication-disabled.spec.ts; tests/support/database.ts; tests/support/frontendContracts.ts; tests/integration/frontend-development-runtime.spec.ts; tests/integration/permission-source-projection.spec.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md; docs/permission-rework/AUTHORIZATION.md
 next-review: test-layout-command-or-help-validation-change
 -->
 
@@ -130,14 +130,52 @@ npm run test:integration
 npm test
 ```
 
-`npm test` runs every Vitest layer, including integration tests against the configured database. It is not a database-free shortcut.
-`npm run test:quick` selects the configured database-free project: unit/client checks and scoped server-component
-integration. The runner configuration owns this selection once.
+`npm test` runs the routine CI selection across Vitest layers, including real-database integration. It is not a
+database-free shortcut. `npm run test:quick` selects only the routine database-free project. `npm run test:full`
+runs every Vitest file, including the expensive historical/compiler matrices.
 
-The normal Vitest package scripts have pre-hooks that run `npm run generate`, including the unit, frontend and quick
-commands. Generation prepares `src/backend/modules/database/__index__.ts` and authored API/localization consumers without
-connecting to a database. Direct runner invocations bypass package hooks; prepare current inputs after checkout or an
-authored input change. The scripts in `package.json` own the exact preparation sequence.
+The shared test orchestrator prepares inputs once: it builds before selected integration fixtures that import
+installed SSR, and only generates inputs for pure feature selections. Unit/frontend layer commands retain their
+generation hooks. `--prepared` explicitly consumes a current build and generated inputs, as CI does after downloading
+this run's source-identified artifact. Direct Vitest/Playwright invocations still require current prepared inputs.
+Generation prepares `src/backend/modules/database/__index__.ts` together with the API and locale inputs.
+
+## Feature bundles, routine CI and complete runs
+
+`tests/suites.json` owns the feature groups, exact nightly exclusions and their reasons. `npm run test:list` lists
+the complete inventory; append `-- --tier ci --group permissions` to inspect a routine group. New files default to
+routine CI unless their exact path is reviewed into a nightly list. Feature groups partition the inventory; they do
+not disable file isolation or permit concurrent resets of one database.
+
+```bash
+npm run test:feature -- permissions
+npm run test:feature -- activity --tier ci
+npm run test:feature -- identity --project database-free
+npm run test:all
+npm run test:tooling
+```
+
+Feature commands combine matching unit, client and persistence files. Project selection can narrow the layer.
+`test:all` and `test:nightly` force full selection even when the invoking environment selected CI. They build once,
+run complete Vitest, every client-browser and built E2E file, the separate disabled-login lifetime, actual managed
+source-browser integration and executable tooling. Independent stages continue after assertion failures; a failed
+prerequisite stops dependent work. Each browser lifetime retains separate reports, screenshots and traces.
+
+Routine CI retains current authorization, authentication, privacy, concurrency, domain and migration behavior,
+all isolated client-browser tests, and integrated critical E2E workflows. Full/nightly additionally retains the
+historical encoding/owner matrices, compiler/watcher mutation and determinism fixtures, detailed E2E variants and
+cold source-runtime checks. Cheap exhaustive permission matrices remain in routine CI. No test assertions, case
+budgets or skip flags are changed merely to fit the CI target.
+
+The workflow builds and checks test contracts once, then shares matching artifacts across isolated project/feature
+jobs and browser verification. Database-free jobs start no database. Each persistence job owns its own service and
+serializes its files. Routine CI omits V8 coverage overhead; complete runs produce and merge coverage. Reports replay
+results rather than rerunning tests. The nightly workflow selects the full tier at 02:00 UTC and supports manual runs.
+The 10–20 minute routine-CI goal is a measurement target, not a claimed hosted result or an assertion timeout.
+
+Executable tooling runs through `test:tooling`; `test:tooling:full` also exercises engineering-checker regressions.
+Documentation tooling stays advisory under `docs:test:tooling`, outside required application jobs and full-run
+acceptance. It is never promoted into a release prerequisite by this selection.
 
 Release-publication regressions use Node's test runner: `node --test scripts/tests/release-publication.test.mjs`.
 They create disposable local Git origins and archives to verify tested-source identity, version-only commits,
@@ -200,7 +238,7 @@ fixture resets serialized; their requirement does not prohibit isolated database
 worker limits and project order belong to `vitest.config.mts`.
 
 Coverage uses V8 over the configured TypeScript/Vue source inventory, excluding migrations, generated database
-metadata and declaration contracts. It does not measure template/Sass visual parity. The CI command writes text,
+metadata and declaration contracts. It does not measure template/Sass visual parity. Full/nightly coverage writes text,
 LCOV, JSON and JUnit outputs; `vitest.config.mts` owns the exact inclusion/exclusion inventory.
 
 ## Layer contracts
@@ -416,7 +454,7 @@ Useful alternatives:
 ```bash
 npm run e2e:prepare   # reset/recreate/seed only
 npm run e2e:init      # prepare, then start the compiled application
-npm run test:all      # Vitest, build, client browser, ordinary E2E and the approved disabled-login fixture
+npm run test:all      # one build, complete Vitest/browser/source workflows and executable tooling
 ```
 
 ### Approved disabled-login configuration exception
@@ -451,7 +489,7 @@ when the run finishes. The initializer closes its own connection after seeding; 
 inspection and is reset on the next initialization. Local output uses `test-results/authentication-disabled` and a
 separate HTML report, unless an explicit report destination is configured.
 
-`npm run test:all` runs this configuration after the ordinary E2E runner has finished successfully. The CI browser
+`npm run test:all` runs this configuration after the ordinary E2E runner finishes, including assertion failures. The CI browser
 stage also runs it sequentially after ordinary E2E, with separate HTML/JUnit reports; a preceding assertion failure
 does not suppress this independent configuration when build/browser preparation succeeded. Package scripts and the
 workflow own that sequence and reporting; this exception does not change other test-layer boundaries.
@@ -499,7 +537,7 @@ command. A focused infrastructure run uses the same project with its exact file;
 selects the whole integration directory and therefore includes database-backed suites. Do not describe the quick
 selection as unit/client-only or infer a layer from whether its runner starts a database.
 
-Package pre-hooks prepare generated API/localization/database inputs. Direct runners can bypass those hooks;
+The shared orchestrator and standalone layer hooks prepare generated inputs. Direct runners can bypass preparation;
 generate after checkout or authored contract/catalog changes. Generated compile fixtures exercise actual request,
 response and problem declaration relationships, including negative cases. Do not add parallel handwritten contracts.
 

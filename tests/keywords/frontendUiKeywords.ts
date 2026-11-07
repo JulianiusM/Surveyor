@@ -1,7 +1,7 @@
 import type {TestValueCallback} from '../../src/types/TestTypes';
 import type {Component} from 'vue';
 import {expect, vi} from 'vitest';
-import {flushPromises, mount} from '@vue/test-utils';
+import {mount} from '@vue/test-utils';
 import {defineComponent} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
@@ -9,13 +9,7 @@ import I18NextVue from 'i18next-vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import App from '../../src/frontend/app/App.vue';
 import {createFrontendEventSession, frontendEventId} from '../factories/frontendEventFactory';
-
-/** Drain real lazy request-validator imports before observing their resulting
- * Vue state. Outstanding HTTP promises stay outstanding for concurrency tests. */
-export async function flushFrontendPromises(): Promise<void> {
-    await vi.dynamicImportSettled();
-    await flushPromises();
-}
+import {flushFrontendPromises} from '../support/frontendAsync';
 
 /** Return a normal admitted wire response; tests replace no decoder or production owner. */
 export function frontendEventJson(value: unknown): Response {

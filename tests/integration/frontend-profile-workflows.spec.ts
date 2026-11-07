@@ -17,7 +17,8 @@ import * as emailOwner from '../../src/backend/modules/email';
 import settings from '../../src/backend/modules/settings';
 import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
 import {registerLocalAccount} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture} from '../support/database';
 import {prepareFrontendSsrModules} from '../support/frontendRenderer';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {createTranslator} from '../../src/common/localization/translator';
@@ -104,16 +105,25 @@ async function prepareApplicationListener(rendererReady: Promise<void>): Promise
 
 /** Keep compiler readiness in suite infrastructure and all actual actor/request
  * assertions under their existing deadlines. Await both branches before teardown. */
-beforeAll(async function prepareRealApplication(): Promise<void> {
+async function prepareApplicationInfrastructure(): Promise<void> {
     const rendererReady = prepareFrontendSsrModules(['ProfileWorkflowPage']);
     const preparation = await Promise.allSettled([prepareApplicationListener(rendererReady), rendererReady]);
     // A failed module lookup or database setup must not leave its independent
     // branch running when the suite closes its listener/session store/database.
     for (const result of preparation) if (result.status === 'rejected') throw result.reason;
+}
+
+/** Vitest parses hook parameters as fixtures. Keep its entry point argument-free
+ * while the existing database owner tracks the entire real setup internally. */
+beforeAll(async function prepareRealApplication(): Promise<void> {
+    await withIntegrationDatabaseFixture(prepareApplicationInfrastructure)();
 });
 
 afterEach(() => { vi.clearAllMocks(); });
 afterAll(async function retireRealApplication() {
+    // A framework hook timeout does not stop its callback. Retain the complete
+    // parallel preparation before closing its listener, spies or real database.
+    await drainIntegrationDatabaseFixtures();
     if (listener) await new Promise<void>(function closeLocally(resolve, reject) {
         listener!.close(function closed(error) { if (error) reject(error); else resolve(); });
     });

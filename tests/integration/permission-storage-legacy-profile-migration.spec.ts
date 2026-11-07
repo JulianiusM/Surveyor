@@ -171,15 +171,15 @@ function prepareHistoricalIdentityFixture(action: TestValueFactory<Promise<void>
     }, 300_000);
 }
 
-/** Share one physical encoding across independent source scenarios, emptying only
+/** Share one canonical or historical encoding across independent source scenarios, emptying only
  * fixture rows between them and proving canonical schema restoration afterward. */
-function prepareSharedHistoricalIdentityFixture(action: TestValueFactory<Promise<void>>): void {
+function prepareSharedIdentityFixture(action?: TestValueFactory<Promise<void>>): void {
     let original: Awaited<ReturnType<typeof snapshotMigrationDatabase>> | undefined;
     /** Capture the empty canonical schema before installing this group's one physical encoding. */
     async function installHistoricalEncoding(): Promise<void> {
         await AppDataSource.synchronize(true);
         original = await snapshotMigrationDatabase(runner);
-        await action();
+        await action?.();
         sharedHistoricalFixtureActive = true;
     }
 
@@ -886,171 +886,167 @@ describe('canonical permission persistence with historical text identities', () 
         }), 30_000);
     });
 
-    describe('identity fixture: keeps a canonical birth intact when managed deletion already observed an absent Event', () => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar'));
+    describe('historical binary Event deletion workflows', () => {
+        prepareSharedIdentityFixture(() => prepareTextIdentity('events', 'varchar'));
 
-        it('keeps a canonical birth intact when managed deletion already observed an absent Event', withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const id = 'abcdef00-0000-4000-8000-000000000054';
-            const storedId = id.toUpperCase();
-            await AppDataSource.getRepository(Event).insert({id: storedId, title: 'Captured before deletion', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            const captured = await eventService.getEventById(storedId);
-            expect(captured?.id).toBe(storedId);
-            await eventService.deleteEvent(storedId);
-            let rootReads = 0;
-            const held = pauseAfterQuery((query, parameters) => {
-                if (!query.includes('FROM `events`') || query.includes('FOR UPDATE') || !parameters?.includes(id)) return false;
-                // Discovery is the first ordinary read. The feature's subsequent
-                // logical-existence check is the already-completed absence fact.
-                rootReads++;
-                return rootReads === 2;
-            });
-            let entered = false;
-            const deletion = deleteRootWithPermissionState({type: 'event', id: captured!.id}, manager => {
-                entered = true;
-                return eventService.deleteEvent(captured!.id, manager);
-            });
-            try {
-                await requireQueryAttempt(held.reached, deletion);
-                const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
+        describe('identity fixture: keeps a canonical birth intact when managed deletion already observed an absent Event', () => {
+            it('keeps a canonical birth intact when managed deletion already observed an absent Event', withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const id = 'abcdef00-0000-4000-8000-000000000054';
+                const storedId = id.toUpperCase();
+                await AppDataSource.getRepository(Event).insert({id: storedId, title: 'Captured before deletion', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                const captured = await eventService.getEventById(storedId);
+                expect(captured?.id).toBe(storedId);
+                await eventService.deleteEvent(storedId);
+                let rootReads = 0;
+                const held = pauseAfterQuery((query, parameters) => {
+                    if (!query.includes('FROM `events`') || query.includes('FOR UPDATE') || !parameters?.includes(id)) return false;
+                    // Discovery is the first ordinary read. The feature's subsequent
+                    // logical-existence check is the already-completed absence fact.
+                    rootReads++;
+                    return rootReads === 2;
+                });
+                let entered = false;
+                const deletion = deleteRootWithPermissionState({type: 'event', id: captured!.id}, manager => {
+                    entered = true;
+                    return eventService.deleteEvent(captured!.id, manager);
+                });
                 try {
-                    expect(await eventService.createEventTx(owner.id, {title: 'Created after absence', startDate: '2027-07-01', endDate: '2027-07-03'})).toBe(id);
+                    await requireQueryAttempt(held.reached, deletion);
+                    const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
+                    try {
+                        expect(await eventService.createEventTx(owner.id, {title: 'Created after absence', startDate: '2027-07-01', endDate: '2027-07-03'})).toBe(id);
+                    } finally {
+                        random.mockRestore();
+                    }
+                    await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Fresh Root state'});
+                    const before = await snapshotMigrationDatabase(runner);
+                    held.release();
+                    await deletion;
+                    expect(entered).toBe(false);
+                    expect(await snapshotMigrationDatabase(runner)).toEqual(before);
                 } finally {
-                    random.mockRestore();
+                    held.release();
+                    await Promise.allSettled([deletion]);
+                    held.stop();
                 }
-                await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Fresh Root state'});
-                const before = await snapshotMigrationDatabase(runner);
-                held.release();
-                await deletion;
-                expect(entered).toBe(false);
-                expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-            } finally {
-                held.release();
-                await Promise.allSettled([deletion]);
-                held.stop();
-            }
-        }), 30_000);
-    });
+            }), 30_000);
+        });
 
-    describe('identity fixture: rolls back cleanup when an admitted deletion captured an obsolete physical Event key', () => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar'));
-
-        it('rolls back cleanup when an admitted deletion captured an obsolete physical Event key', withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const nextOwner = await persistIntegrationProfile();
-            const id = 'abcdef00-0000-4000-8000-000000000055';
-            const storedId = id.toUpperCase();
-            await AppDataSource.getRepository(Event).insert({id: storedId, title: 'Previously loaded Event', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            const captured = await eventService.getEventById(storedId);
-            expect(captured?.id).toBe(storedId);
-            await eventService.deleteEvent(storedId);
-            const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
-            try {
-                expect(await eventService.createEventTx(nextOwner.id, {title: 'Current canonical Event',
-                    startDate: '2027-07-01', endDate: '2027-07-03'})).toBe(id);
-            } finally {
-                random.mockRestore();
-            }
-            const state = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id,
-                name: 'Current Root metadata must survive'});
-            const before = await snapshotMigrationDatabase(runner);
-            let entered = false;
-            // Existing one-argument callbacks remain supported. An adapter which
-            // ignores the newly supplied current Root cannot report false success.
-            await expect(deleteRootWithPermissionState({type: 'event', id: captured!.id}, async manager => {
-                entered = true;
-                await eventService.deleteEvent(captured!.id, manager);
-            })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
-            expect(entered).toBe(true);
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-            expect(await AppDataSource.getRepository(Event).findOneByOrFail({id})).toMatchObject({ownerId: nextOwner.id});
-            expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: state.id})).not.toBeNull();
-        }), 30_000);
-    });
-
-    describe('identity fixture: refuses an Event replacement owned by someone else after the adapter loaded its earlier owner', () => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar'));
-
-        it('refuses an Event replacement owned by someone else after the adapter loaded its earlier owner', withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const nextOwner = await persistIntegrationProfile();
-            const id = 'abcdef00-0000-4000-8000-000000000056';
-            await AppDataSource.getRepository(Event).insert({id, title: 'Previously owned Event', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('header_img')
-                && !query.includes('FOR UPDATE') && parameters?.includes(id) === true);
-            const deletion = eventController.removeEvent(id, {profile: owner, auth: {user: owner.user!}});
-            const refused = expect(deletion).rejects.toMatchObject({code: 'FORBIDDEN', status: 403});
-            try {
-                await requireQueryAttempt(held.reached, deletion);
-                await eventService.deleteEvent(id);
+        describe('identity fixture: rolls back cleanup when an admitted deletion captured an obsolete physical Event key', () => {
+            it('rolls back cleanup when an admitted deletion captured an obsolete physical Event key', withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const nextOwner = await persistIntegrationProfile();
+                const id = 'abcdef00-0000-4000-8000-000000000055';
+                const storedId = id.toUpperCase();
+                await AppDataSource.getRepository(Event).insert({id: storedId, title: 'Previously loaded Event', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                const captured = await eventService.getEventById(storedId);
+                expect(captured?.id).toBe(storedId);
+                await eventService.deleteEvent(storedId);
                 const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
                 try {
-                    expect(await eventService.createEventTx(nextOwner.id, {title: 'Replacement belongs to someone else',
+                    expect(await eventService.createEventTx(nextOwner.id, {title: 'Current canonical Event',
                         startDate: '2027-07-01', endDate: '2027-07-03'})).toBe(id);
                 } finally {
                     random.mockRestore();
                 }
-                await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id,
-                    name: 'Replacement permission state must survive'});
+                const state = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id,
+                    name: 'Current Root metadata must survive'});
                 const before = await snapshotMigrationDatabase(runner);
-                held.release();
-                await refused;
+                let entered = false;
+                // Existing one-argument callbacks remain supported. An adapter which
+                // ignores the newly supplied current Root cannot report false success.
+                await expect(deleteRootWithPermissionState({type: 'event', id: captured!.id}, async manager => {
+                    entered = true;
+                    await eventService.deleteEvent(captured!.id, manager);
+                })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
+                expect(entered).toBe(true);
                 expect(await snapshotMigrationDatabase(runner)).toEqual(before);
                 expect(await AppDataSource.getRepository(Event).findOneByOrFail({id})).toMatchObject({ownerId: nextOwner.id});
-            } finally {
-                held.release();
-                await Promise.allSettled([deletion, refused]);
-                held.stop();
-            }
-        }), 30_000);
-    });
+                expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: state.id})).not.toBeNull();
+            }), 30_000);
+        });
 
-    describe('identity fixture: retires the current Event header after commit when its header changed after the adapter read', () => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar'));
+        describe('identity fixture: refuses an Event replacement owned by someone else after the adapter loaded its earlier owner', () => {
+            it('refuses an Event replacement owned by someone else after the adapter loaded its earlier owner', withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const nextOwner = await persistIntegrationProfile();
+                const id = 'abcdef00-0000-4000-8000-000000000056';
+                await AppDataSource.getRepository(Event).insert({id, title: 'Previously owned Event', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('header_img')
+                    && !query.includes('FOR UPDATE') && parameters?.includes(id) === true);
+                const deletion = eventController.removeEvent(id, {profile: owner, auth: {user: owner.user!}});
+                const refused = expect(deletion).rejects.toMatchObject({code: 'FORBIDDEN', status: 403});
+                try {
+                    await requireQueryAttempt(held.reached, deletion);
+                    await eventService.deleteEvent(id);
+                    const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
+                    try {
+                        expect(await eventService.createEventTx(nextOwner.id, {title: 'Replacement belongs to someone else',
+                            startDate: '2027-07-01', endDate: '2027-07-03'})).toBe(id);
+                    } finally {
+                        random.mockRestore();
+                    }
+                    await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id,
+                        name: 'Replacement permission state must survive'});
+                    const before = await snapshotMigrationDatabase(runner);
+                    held.release();
+                    await refused;
+                    expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                    expect(await AppDataSource.getRepository(Event).findOneByOrFail({id})).toMatchObject({ownerId: nextOwner.id});
+                } finally {
+                    held.release();
+                    await Promise.allSettled([deletion, refused]);
+                    held.stop();
+                }
+            }), 30_000);
+        });
 
-        it('retires the current Event header after commit when its header changed after the adapter read', withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const id = randomUUID();
-            const oldPath = 'uploads/old-event-header.png';
-            const currentPath = 'uploads/current-event-header.png';
-            await AppDataSource.getRepository(Event).insert({id, title: 'Concurrent header change', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03', headerImg: oldPath});
-            const state = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Deleted with Event'});
-            const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('header_img')
-                && !query.includes('FOR UPDATE') && parameters?.includes(id) === true);
-            let deletionRunner: QueryRunner | undefined;
-            const realLogQuery = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
-            const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, source) => {
-                if (query.startsWith('DELETE FROM `events`') && parameters?.includes(id)) deletionRunner = source;
-                realLogQuery(query, parameters, source);
-            });
-            const completionStates: Array<boolean | undefined> = [];
-            // Only the external filesystem boundary is replaced; record discovery,
-            // locking, cleanup, DELETE and commit all run through their real owners.
-            const removeImage = vi.spyOn(fileCommons, 'removeImage').mockImplementation(() => {
-                completionStates.push(deletionRunner?.isTransactionActive);
-            });
-            const deletion = eventController.removeEvent(id, {profile: owner, auth: {user: owner.user!}});
-            try {
-                await requireQueryAttempt(held.reached, deletion);
-                await eventService.updateHeaderImage(id, currentPath);
-                held.release();
-                await deletion;
-                expect(removeImage.mock.calls).toEqual([[currentPath]]);
-                expect(completionStates).toEqual([false]);
-                expect(await AppDataSource.getRepository(Event).findOneBy({id})).toBeNull();
-                expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: state.id})).toBeNull();
-            } finally {
-                held.release();
-                await Promise.allSettled([deletion]);
-                held.stop();
-                observer.mockRestore();
-                removeImage.mockRestore();
-            }
-        }), 30_000);
+        describe('identity fixture: retires the current Event header after commit when its header changed after the adapter read', () => {
+            it('retires the current Event header after commit when its header changed after the adapter read', withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const id = randomUUID();
+                const oldPath = 'uploads/old-event-header.png';
+                const currentPath = 'uploads/current-event-header.png';
+                await AppDataSource.getRepository(Event).insert({id, title: 'Concurrent header change', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03', headerImg: oldPath});
+                const state = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Deleted with Event'});
+                const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('header_img')
+                    && !query.includes('FOR UPDATE') && parameters?.includes(id) === true);
+                let deletionRunner: QueryRunner | undefined;
+                const realLogQuery = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
+                const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, source) => {
+                    if (query.startsWith('DELETE FROM `events`') && parameters?.includes(id)) deletionRunner = source;
+                    realLogQuery(query, parameters, source);
+                });
+                const completionStates: Array<boolean | undefined> = [];
+                // Only the external filesystem boundary is replaced; record discovery,
+                // locking, cleanup, DELETE and commit all run through their real owners.
+                const removeImage = vi.spyOn(fileCommons, 'removeImage').mockImplementation(() => {
+                    completionStates.push(deletionRunner?.isTransactionActive);
+                });
+                const deletion = eventController.removeEvent(id, {profile: owner, auth: {user: owner.user!}});
+                try {
+                    await requireQueryAttempt(held.reached, deletion);
+                    await eventService.updateHeaderImage(id, currentPath);
+                    held.release();
+                    await deletion;
+                    expect(removeImage.mock.calls).toEqual([[currentPath]]);
+                    expect(completionStates).toEqual([false]);
+                    expect(await AppDataSource.getRepository(Event).findOneBy({id})).toBeNull();
+                    expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: state.id})).toBeNull();
+                } finally {
+                    held.release();
+                    await Promise.allSettled([deletion]);
+                    held.stop();
+                    observer.mockRestore();
+                    removeImage.mockRestore();
+                }
+            }), 30_000);
+        });
     });
 
     describe('identity fixture: preserves a logical child companion at another Event before managed Event deletion', () => {
@@ -1128,74 +1124,74 @@ describe('canonical permission persistence with historical text identities', () 
         }), 30_000);
     });
 
-    describe.each(['', 'opaque:root', ' '])('identity fixture: refuses retained malformed Root %j and parent sources before an owner shortcut', (malformedId) => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar'));
+    describe('historical binary Event malformed-source and creation workflows', () => {
+        prepareSharedIdentityFixture(() => prepareTextIdentity('events', 'varchar'));
 
-        it(`refuses retained malformed Root ${JSON.stringify(malformedId)} and parent sources before an owner shortcut`, withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const events = AppDataSource.getRepository(Event);
-            const stored = await events.save({id: randomUUID(), title: 'Malformed retained key', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            await events.update(stored.id, {id: malformedId});
-            const child = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Malformed Event source',
-                owner: {id: owner.id}, event: {id: malformedId}});
-            const before = await snapshotMigrationDatabase(runner);
-            expect(() => storageService.normalizePermissionResource({resourceType: 'event', resourceId: malformedId})).toThrow(TypeError);
-            const recipient = {accountKind: 'fullAccount', profileId: owner.id} as const;
-            const read = {capability: 'resource.read', responsibility: 'use'} as const;
-            let entered = false;
-            expect(await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
-                scope => scope.where(scope.alias + '.id = :id', {id: malformedId}), query => {
-                    entered = true;
-                    return query.getCount();
-                })).toEqual({status: 'failed', reason: 'incomplete'});
-            expect(entered).toBe(false);
-            const resource = {resourceType: 'packing', resourceId: child.id} as const;
-            expect(await evaluatePermissions({resource, recipient, context: 'ordinary', pairs: [read]}))
-                .toEqual({status: 'failed', reason: 'incomplete'});
-            expect(await withPermissionQuery({resourceType: 'packing', recipient, context: 'ordinary', requiredPairs: [read]},
-                scope => scope.where(scope.alias + '.id = :id', {id: child.id}), query => query.getCount()))
-                .toEqual({status: 'failed', reason: 'incomplete'});
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-        }), 30_000);
-    });
-
-    describe('identity fixture: fences canonical creation when historical orphan metadata spells its Event UUID in uppercase', () => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar'));
-
-        it('fences canonical creation when historical orphan metadata spells its Event UUID in uppercase', withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const canonicalId = 'abcdef00-0000-0000-0000-000000000050';
-            const events = AppDataSource.getRepository(Event);
-            // The sentinel separates uppercase and lowercase missing-key gaps. A lock
-            // on the uppercase metadata spelling cannot protect the canonical creator.
-            await events.save({id: 'abcdef00-0000-0000-0000-000000000001', title: 'Separate physical gaps', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            const orphan = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: canonicalId.toUpperCase(), name: 'Old orphan'});
-            const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('FOR UPDATE')
-                && parameters?.includes(canonicalId) === true);
-            const sweep = cleanupOrphanPermissionState(1);
-            let creation: Promise<Event> | undefined;
-            let attempted: ReturnType<typeof observeQuery> | undefined;
-            try {
-                await requireQueryAttempt(held.reached, sweep);
-                attempted = observeQuery((query, parameters) => query.startsWith('INSERT INTO `events`') && parameters?.includes(canonicalId) === true);
-                creation = events.save({id: canonicalId, title: 'Canonical creator', owner: {id: owner.id},
+        describe.each(['', 'opaque:root', ' '])('identity fixture: refuses retained malformed Root %j and parent sources before an owner shortcut', (malformedId) => {
+            it(`refuses retained malformed Root ${JSON.stringify(malformedId)} and parent sources before an owner shortcut`, withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const events = AppDataSource.getRepository(Event);
+                const stored = await events.save({id: randomUUID(), title: 'Malformed retained key', owner: {id: owner.id},
                     startDate: '2027-06-01', endDate: '2027-06-03'});
-                const outcomes = Promise.allSettled([sweep, creation]);
-                await requireQueryAttempt(attempted.reached, creation);
-                held.release();
-                expect(await outcomes).toEqual([{status: 'fulfilled', value: {removedResources: 1, preservedReferences: 0}},
-                    {status: 'fulfilled', value: expect.objectContaining({id: canonicalId})}]);
-                expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: orphan.id})).toBeNull();
-                expect(await events.findOneBy({id: canonicalId})).not.toBeNull();
-            } finally {
-                held.release();
-                await Promise.allSettled([sweep, ...(creation ? [creation] : [])]);
-                attempted?.stop();
-                held.stop();
-            }
-        }), 30_000);
+                await events.update(stored.id, {id: malformedId});
+                const child = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Malformed Event source',
+                    owner: {id: owner.id}, event: {id: malformedId}});
+                const before = await snapshotMigrationDatabase(runner);
+                expect(() => storageService.normalizePermissionResource({resourceType: 'event', resourceId: malformedId})).toThrow(TypeError);
+                const recipient = {accountKind: 'fullAccount', profileId: owner.id} as const;
+                const read = {capability: 'resource.read', responsibility: 'use'} as const;
+                let entered = false;
+                expect(await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
+                    scope => scope.where(scope.alias + '.id = :id', {id: malformedId}), query => {
+                        entered = true;
+                        return query.getCount();
+                    })).toEqual({status: 'failed', reason: 'incomplete'});
+                expect(entered).toBe(false);
+                const resource = {resourceType: 'packing', resourceId: child.id} as const;
+                expect(await evaluatePermissions({resource, recipient, context: 'ordinary', pairs: [read]}))
+                    .toEqual({status: 'failed', reason: 'incomplete'});
+                expect(await withPermissionQuery({resourceType: 'packing', recipient, context: 'ordinary', requiredPairs: [read]},
+                    scope => scope.where(scope.alias + '.id = :id', {id: child.id}), query => query.getCount()))
+                    .toEqual({status: 'failed', reason: 'incomplete'});
+                expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+            }), 30_000);
+        });
+
+        describe('identity fixture: fences canonical creation when historical orphan metadata spells its Event UUID in uppercase', () => {
+            it('fences canonical creation when historical orphan metadata spells its Event UUID in uppercase', withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const canonicalId = 'abcdef00-0000-0000-0000-000000000050';
+                const events = AppDataSource.getRepository(Event);
+                // The sentinel separates uppercase and lowercase missing-key gaps. A lock
+                // on the uppercase metadata spelling cannot protect the canonical creator.
+                await events.save({id: 'abcdef00-0000-0000-0000-000000000001', title: 'Separate physical gaps', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                const orphan = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: canonicalId.toUpperCase(), name: 'Old orphan'});
+                const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('FOR UPDATE')
+                    && parameters?.includes(canonicalId) === true);
+                const sweep = cleanupOrphanPermissionState(1);
+                let creation: Promise<Event> | undefined;
+                let attempted: ReturnType<typeof observeQuery> | undefined;
+                try {
+                    await requireQueryAttempt(held.reached, sweep);
+                    attempted = observeQuery((query, parameters) => query.startsWith('INSERT INTO `events`') && parameters?.includes(canonicalId) === true);
+                    creation = events.save({id: canonicalId, title: 'Canonical creator', owner: {id: owner.id},
+                        startDate: '2027-06-01', endDate: '2027-06-03'});
+                    const outcomes = Promise.allSettled([sweep, creation]);
+                    await requireQueryAttempt(attempted.reached, creation);
+                    held.release();
+                    expect(await outcomes).toEqual([{status: 'fulfilled', value: {removedResources: 1, preservedReferences: 0}},
+                        {status: 'fulfilled', value: expect.objectContaining({id: canonicalId})}]);
+                    expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: orphan.id})).toBeNull();
+                    expect(await events.findOneBy({id: canonicalId})).not.toBeNull();
+                } finally {
+                    held.release();
+                    await Promise.allSettled([sweep, ...(creation ? [creation] : [])]);
+                    attempted?.stop();
+                    held.stop();
+                }
+            }), 30_000);
+        });
     });
 
     describe.each(ciIdentityStorage)('identity fixture: refuses an accent-expanded $characterSet Root lock before permission persistence', ({characterSet, collation}) => {
@@ -1257,61 +1253,65 @@ describe('canonical permission persistence with historical text identities', () 
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
     }));
 
-    it.each(localParticipationCases.flatMap(model => [false, true].map(uppercase => ({...model, uppercase}))))(
-        'keeps $type participation and caller-manager visibility with ordinary UUID input uppercase $uppercase', withIntegrationDatabaseFixture(async model => {
-            const owner = await persistIntegrationProfile();
-            const actor = await persistIntegrationProfile();
-            const other = await persistIntegrationProfile();
-            const actorId = actor.id;
-            const actorInput = model.uppercase ? actorId.toUpperCase() : actorId;
-            const fixture = await createLocalParticipation(model, owner.id, other.id);
-            const otherRoot = await getRootRepository(AppDataSource.manager, model.type).save({id: randomUUID(),
-                title: 'Different actual participation Root', owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
-            expect(await readLocalParticipationSource(fixture)).toEqual({profileId: other.id, resourceId: fixture.reference.id});
+    describe('canonical local participation workflows', () => {
+        prepareSharedIdentityFixture();
 
-            /** Both consumers use the actual factory on the supplied connection, not a copied membership rule. */
-            async function assertMembership(expected: boolean, manager: EntityManager = AppDataSource.manager) {
-                const query = model.query(actorInput, manager);
-                expect(await query.andWhere(`${query.alias}.id = :selectedRoot`, {selectedRoot: fixture.reference.id}).getCount()).toBe(expected ? 1 : 0);
-                expect(await userService.isOverviewMember(actorInput, fixture.reference, manager)).toBe(expected);
-            }
-            await assertMembership(false);
-            await AppDataSource.transaction('REPEATABLE READ', async manager => {
-                await manager.getRepository<ObjectLiteral>(model.source).update(fixture.member.id, {profile: {id: actorId}});
-                // The pending membership exists only on this manager. A global
-                // connection still sees the other actual Profile's committed row.
-                await assertMembership(false);
-                await assertMembership(true, manager);
-            });
-            await assertMembership(true);
-            await fixture.source.update(fixture.member.id, {entity: {id: otherRoot.id}});
-            expect(await readLocalParticipationSource(fixture)).toEqual({profileId: actorId, resourceId: otherRoot.id});
-            await assertMembership(false);
-            await fixture.source.update(fixture.member.id, {entity: {id: fixture.reference.id.toUpperCase()}, profile: {id: actorId.toUpperCase()}});
-            await assertMembership(true);
+        it.each(localParticipationCases.flatMap(model => [false, true].map(uppercase => ({...model, uppercase}))))(
+            'keeps $type participation and caller-manager visibility with ordinary UUID input uppercase $uppercase', withIntegrationDatabaseFixture(async model => {
+                const owner = await persistIntegrationProfile();
+                const actor = await persistIntegrationProfile();
+                const other = await persistIntegrationProfile();
+                const actorId = actor.id;
+                const actorInput = model.uppercase ? actorId.toUpperCase() : actorId;
+                const fixture = await createLocalParticipation(model, owner.id, other.id);
+                const otherRoot = await getRootRepository(AppDataSource.manager, model.type).save({id: randomUUID(),
+                    title: 'Different actual participation Root', owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+                expect(await readLocalParticipationSource(fixture)).toEqual({profileId: other.id, resourceId: fixture.reference.id});
 
-            if (model.type === 'drivers') {
-                // Exercise the independent offered-ride alternative without a
-                // matching passenger row masking its Profile or Root FK checks.
-                await fixture.source.update(fixture.member.id, {profile: {id: owner.id}});
-                const rides = AppDataSource.getRepository(DriversItem);
-                await rides.update(fixture.item.id, {profile: {id: other.id}});
+                /** Both consumers use the actual factory on the supplied connection, not a copied membership rule. */
+                async function assertMembership(expected: boolean, manager: EntityManager = AppDataSource.manager) {
+                    const query = model.query(actorInput, manager);
+                    expect(await query.andWhere(`${query.alias}.id = :selectedRoot`, {selectedRoot: fixture.reference.id}).getCount()).toBe(expected ? 1 : 0);
+                    expect(await userService.isOverviewMember(actorInput, fixture.reference, manager)).toBe(expected);
+                }
                 await assertMembership(false);
-                await rides.update(fixture.item.id, {profile: {id: actorId}});
+                await AppDataSource.transaction('REPEATABLE READ', async manager => {
+                    await manager.getRepository<ObjectLiteral>(model.source).update(fixture.member.id, {profile: {id: actorId}});
+                    // The pending membership exists only on this manager. A global
+                    // connection still sees the other actual Profile's committed row.
+                    await assertMembership(false);
+                    await assertMembership(true, manager);
+                });
                 await assertMembership(true);
-                await rides.update(fixture.item.id, {entity: {id: otherRoot.id}});
+                await fixture.source.update(fixture.member.id, {entity: {id: otherRoot.id}});
+                expect(await readLocalParticipationSource(fixture)).toEqual({profileId: actorId, resourceId: otherRoot.id});
                 await assertMembership(false);
-                await rides.update(fixture.item.id, {entity: {id: fixture.reference.id}});
+                await fixture.source.update(fixture.member.id, {entity: {id: fixture.reference.id.toUpperCase()}, profile: {id: actorId.toUpperCase()}});
                 await assertMembership(true);
-            }
-            const otherScope = model.query(actorInput);
-            expect(await otherScope.andWhere(`${otherScope.alias}.id = :otherRoot`, {otherRoot: randomUUID()}).getCount()).toBe(0);
 
-            // The existing absent-actor sentinel grants no participation. It
-            // does not require manufacturing an invalid stored Profile UUID.
-            expect(await model.query('').getCount()).toBe(0);
-            expect(await userService.isOverviewMember('', fixture.reference, AppDataSource.manager)).toBe(false);
-        }), 30_000);
+                if (model.type === 'drivers') {
+                    // Exercise the independent offered-ride alternative without a
+                    // matching passenger row masking its Profile or Root FK checks.
+                    await fixture.source.update(fixture.member.id, {profile: {id: owner.id}});
+                    const rides = AppDataSource.getRepository(DriversItem);
+                    await rides.update(fixture.item.id, {profile: {id: other.id}});
+                    await assertMembership(false);
+                    await rides.update(fixture.item.id, {profile: {id: actorId}});
+                    await assertMembership(true);
+                    await rides.update(fixture.item.id, {entity: {id: otherRoot.id}});
+                    await assertMembership(false);
+                    await rides.update(fixture.item.id, {entity: {id: fixture.reference.id}});
+                    await assertMembership(true);
+                }
+                const otherScope = model.query(actorInput);
+                expect(await otherScope.andWhere(`${otherScope.alias}.id = :otherRoot`, {otherRoot: randomUUID()}).getCount()).toBe(0);
+
+                // The existing absent-actor sentinel grants no participation. It
+                // does not require manufacturing an invalid stored Profile UUID.
+                expect(await model.query('').getCount()).toBe(0);
+                expect(await userService.isOverviewMember('', fixture.reference, AppDataSource.manager)).toBe(false);
+            }), 30_000);
+    });
 
     describe.each(binaryProfileStorage.filter(encoding => encoding.storage === 'varchar'))('identity fixture: refuses ambiguous $characterSet Profile identity in P3 single batch and query reads', (encoding) => {
         prepareHistoricalIdentityFixture(() => prepareTextIdentity('profiles', encoding.storage, encoding.collation, encoding.characterSet));
@@ -1473,7 +1473,7 @@ describe('canonical permission persistence with historical text identities', () 
     });
 
     describe.each(ciIdentityStorage)('historical $characterSet Profile sources with one fixed physical encoding', encoding => {
-        prepareSharedHistoricalIdentityFixture(() => prepareTextIdentity('profiles', 'char', encoding.collation, encoding.characterSet));
+        prepareSharedIdentityFixture(() => prepareTextIdentity('profiles', 'char', encoding.collation, encoding.characterSet));
 
         it.each(['member', 'owner', 'eventOwner'] as const)(
             'rejects CI Profile aliases in actual %s sources but retains valid UUID casing',
@@ -1906,67 +1906,67 @@ describe('canonical permission persistence with historical text identities', () 
         }), 60_000);
     });
 
-    describe('identity fixture: rejects different physical Guest aliases in one admitted scope before retaining owner fences', () => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('guests', 'varchar'));
+    describe('historical binary Guest owner workflows', () => {
+        prepareSharedIdentityFixture(() => prepareTextIdentity('guests', 'varchar'));
 
-        it('rejects different physical Guest aliases in one admitted scope before retaining owner fences', withIntegrationDatabaseFixture(async () => {
-            const {first, second} = await createGuestAliases();
-            const owner = await persistIntegrationProfile();
-            const root = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Ambiguous actual Guest owners', owner: {id: owner.id}});
-            const resource = {resourceType: 'packing' as const, resourceId: root.id};
-            let entered = false;
-            let ownerFenceStarted = false;
-            const realLogQuery = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
-            const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, connection) => {
-                if (query.includes('FROM `guests`') && query.includes('FOR UPDATE')) ownerFenceStarted = true;
-                realLogQuery(query, parameters, connection);
-            });
-            try {
-                await expect(admin.withLockedPermissionWrite(resource, [first.id, second.id], async manager => {
+        describe('identity fixture: rejects different physical Guest aliases in one admitted scope before retaining owner fences', () => {
+            it('rejects different physical Guest aliases in one admitted scope before retaining owner fences', withIntegrationDatabaseFixture(async () => {
+                const {first, second} = await createGuestAliases();
+                const owner = await persistIntegrationProfile();
+                const root = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Ambiguous actual Guest owners', owner: {id: owner.id}});
+                const resource = {resourceType: 'packing' as const, resourceId: root.id};
+                let entered = false;
+                let ownerFenceStarted = false;
+                const realLogQuery = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
+                const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, connection) => {
+                    if (query.includes('FROM `guests`') && query.includes('FOR UPDATE')) ownerFenceStarted = true;
+                    realLogQuery(query, parameters, connection);
+                });
+                try {
+                    await expect(admin.withLockedPermissionWrite(resource, [first.id, second.id], async manager => {
+                        entered = true;
+                        await policies.createPermissionGroup(manager, resource, 'Must not exist');
+                    })).rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'ambiguous-owner'});
+                } finally {
+                    observer.mockRestore();
+                }
+                expect(entered).toBe(false);
+                expect(ownerFenceStarted).toBe(false);
+                expect((await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4))[0].groups).toEqual([]);
+            }), 30_000);
+        });
+
+        describe('identity fixture: rejects drift to an unplanned physical Guest alias after real discovery before entering the Save', () => {
+            it('rejects drift to an unplanned physical Guest alias after real discovery before entering the Save', withIntegrationDatabaseFixture(async () => {
+                const {first, second, lowerId, upperId} = await createGuestAliases();
+                await AppDataSource.getRepository(Profile).delete(second.id);
+                const owner = await persistIntegrationProfile();
+                const root = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Guest physical-owner drift', owner: {id: owner.id}});
+                const resource = {resourceType: 'packing' as const, resourceId: root.id};
+                const discovery = pauseAfterQuery((query, parameters) => isProfileReferenceDiscoveryQuery(query)
+                    && parameters?.includes(first.id) === true);
+                let entered = false;
+                const save = admin.withLockedPermissionWrite(resource, [first.id], async manager => {
                     entered = true;
-                    await policies.createPermissionGroup(manager, resource, 'Must not exist');
-                })).rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'ambiguous-owner'});
-            } finally {
-                observer.mockRestore();
-            }
-            expect(entered).toBe(false);
-            expect(ownerFenceStarted).toBe(false);
-            expect((await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4))[0].groups).toEqual([]);
-        }), 30_000);
-    });
-
-    describe('identity fixture: rejects drift to an unplanned physical Guest alias after real discovery before entering the Save', () => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('guests', 'varchar'));
-
-        it('rejects drift to an unplanned physical Guest alias after real discovery before entering the Save', withIntegrationDatabaseFixture(async () => {
-            const {first, second, lowerId, upperId} = await createGuestAliases();
-            await AppDataSource.getRepository(Profile).delete(second.id);
-            const owner = await persistIntegrationProfile();
-            const root = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Guest physical-owner drift', owner: {id: owner.id}});
-            const resource = {resourceType: 'packing' as const, resourceId: root.id};
-            const discovery = pauseAfterQuery((query, parameters) => isProfileReferenceDiscoveryQuery(query)
-                && parameters?.includes(first.id) === true);
-            let entered = false;
-            const save = admin.withLockedPermissionWrite(resource, [first.id], async manager => {
-                entered = true;
-                await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: first.id},
-                    [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
-            });
-            try {
-                await requireQueryAttempt(discovery.reached, save);
-                expect((await runner.query('SELECT guest_id AS guestId FROM profiles WHERE id = ?', [first.id]))[0]).toEqual({guestId: lowerId});
-                // This is controlled physical drift, not a newly invented Guest-transfer business operation.
-                await runner.query('UPDATE profiles SET guest_id = ? WHERE id = ?', [upperId, first.id]);
-                discovery.release();
-                await expect(save).rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'unplanned-owner'});
-            } finally {
-                discovery.release();
-                await Promise.allSettled([save]);
-                discovery.stop();
-            }
-            expect(entered).toBe(false);
-            expect((await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4))[0].personal).toEqual([]);
-        }), 30_000);
+                    await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: first.id},
+                        [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
+                });
+                try {
+                    await requireQueryAttempt(discovery.reached, save);
+                    expect((await runner.query('SELECT guest_id AS guestId FROM profiles WHERE id = ?', [first.id]))[0]).toEqual({guestId: lowerId});
+                    // This is controlled physical drift, not a newly invented Guest-transfer business operation.
+                    await runner.query('UPDATE profiles SET guest_id = ? WHERE id = ?', [upperId, first.id]);
+                    discovery.release();
+                    await expect(save).rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'unplanned-owner'});
+                } finally {
+                    discovery.release();
+                    await Promise.allSettled([save]);
+                    discovery.stop();
+                }
+                expect(entered).toBe(false);
+                expect((await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4))[0].personal).toEqual([]);
+            }), 30_000);
+        });
     });
 
     it.each(['char', 'varchar'] as const)('preserves %s Profile storage and real FK actions through actual up/down SQL', withIntegrationDatabaseFixture(async storage => {

@@ -11,6 +11,41 @@ source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT
 next-review: approved-C-repair-verification-and-independent-review
 -->
 
+## Operative amendment: relative verification and continued repairs — 2026-11-07
+
+The maintainer explicitly rejects R1's fixed UTC planning bounds and directs continued work under the corrected
+rules, incorporated into executable enforcement. Agent verification limits must never interrupt an actual active
+run. All workflow allowances are relative to their actual defined start; the broad-verification allowance begins
+only when broad suite execution starts, not during planning, implementation, review, diagnostics or focused test
+repair. Focused one-test fixing remains permitted for up to three attempts per test, tracked across agents and
+continuations. The general Development Policy owns the operative procedure and enforcement contract.
+
+This is direct prospective authorization to finish the already approved repairs under those rules, not approval
+of R1's rejected fifteen/thirty-minute or absolute-time plan. Preserve completed results, actual focused attempts,
+old clocks and earlier deviations as historical evidence. No permission activation, installed-database operation,
+logging/security-variable change, assertion weakening or unrelated redesign is authorized. Existing owned
+disposable adversarial-storage DDL-administrator authority remains available at its precise fixture scope.
+
+## Operative amendment: independent-review repairs and whole-suite workload reduction — 2026-11-07
+
+The maintainer explicitly says to implement the preceding final answer's repair plan fully. This authorizes the
+malformed-document UUID/404 correction, Group/Link UUID value admission/comparison repair, build-before-Vitest
+ordering and evidence-based correction of the failed verification boundaries through their existing owners.
+The latest instruction adds whole-suite workload analysis and test-case cleanup before step 4: reduce redundant
+work while retaining meaningful correctness/security coverage, group compatible expensive setup/teardown, offer
+smaller feature bundles, improve orchestration and define routine CI versus complete/nightly coverage. The stated
+target is 10–20 minutes for complete CI, including non-Vitest tests; it is a target to measure, not permission to
+weaken assertions, hide failures, impose application performance changes or claim an unmeasured CI duration.
+
+The earlier 80-minute full run and its failures remain historical evidence. Preserve distinct adverse, privacy,
+conflict, migration-preservation and race assertions at their appropriate layer; complete/nightly selection must
+retain excluded CI coverage. Keep guarded schema ownership and serialized writers, investigate fixture lifetimes
+and compilation overhead before failure repair, and use the shared investigated verification plan rather than
+repeated whole-suite trials. No later permission activation, installed-data operation, deployment, schema redesign
+or runtime performance optimization follows. Original choices and withdrawn acceptance remain above their actual
+historical owners; this approval governs the described repair/test work prospectively.
+
+
 ## Operative amendment: cohesion, migration reuse and test workload repairs — 2026-11-07
 
 The maintainer explicitly directs implementing the immediately preceding six-part reviewed repair plan:

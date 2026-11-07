@@ -4,7 +4,7 @@ import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
 import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {createFrontendApp, initializeFrontendApp} from '../../src/frontend/app/createApp';
 import {render} from '../../src/frontend/app/entry-server';
 

@@ -7,7 +7,7 @@ import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import type {FrontendLoadingSkeleton} from '../../src/types/FrontendUiTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {defineComponent} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';

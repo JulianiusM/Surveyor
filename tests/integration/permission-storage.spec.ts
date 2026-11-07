@@ -9,7 +9,7 @@ import type {PermissionPair, PermissionResourceReference} from '../../src/types/
 import type {PermissionCellParent, PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
 import type {EntityType} from '../../src/types/UtilTypes';
 import {randomUUID} from 'node:crypto';
-import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import * as activityController from '../../src/backend/controller/activityController';
 import * as driversController from '../../src/backend/controller/driversController';
 import * as eventController from '../../src/backend/controller/eventController';
@@ -53,7 +53,9 @@ import {cleanupOrphanPermissionState, runPermissionCleanup} from '../../src/back
 import {generateUniqueToken} from '../../src/backend/modules/lib/util';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture} from '../support/database';
+import {withPermissionIdentityTextStorage} from '../support/permissionIdentityStorage';
 import {isProfileReferenceDiscoveryQuery, isSharedLockQuery, observeQuery, pauseAfterQuery, requireQueryAttempt} from '../support/queryScheduling';
 import {readPrimaryKeyColumns} from '../support/migrationSnapshot';
 
@@ -164,7 +166,12 @@ describe('canonical permission persistence', () => {
             await runner.release();
         }
     });
-    afterAll(closeIntegrationDatabase);
+    beforeEach(drainIntegrationDatabaseFixtures);
+    afterEach(drainIntegrationDatabaseFixtures);
+    afterAll(async () => {
+        await drainIntegrationDatabaseFixtures();
+        await closeIntegrationDatabase();
+    });
 
     it('preserves separate numeric policy namespaces, creator attribution and empty personal headers', async () => {
         const {owner, resource} = await createResource();
@@ -463,6 +470,122 @@ describe('canonical permission persistence', () => {
         expect(await storage.readPermissionLinkToken(other.resource, link.id)).toBeNull();
         expect(await storage.readPermissionLinkToken(resource, link.id)).toBe(link.token);
     });
+
+    it.each(['utf8mb4_general_ci', 'utf8mb4_bin'] as const)('preserves Group and Link UUID values on %s storage', async function preservesPermissionUuidStorage(collation) {
+        // One physical fixture serves all admission, read/write and adverse cases for this encoding.
+        // Existing suite preparation and the fixture's exact restoration replace per-assertion schema resets.
+        await withPermissionIdentityTextStorage(async function exerciseUuidStorage() {
+            const {owner, resource} = await createResource();
+            const {group, link} = await seedSources(resource, owner.id);
+            const groupId = `ABCDEF${group.id.slice(6).toUpperCase()}`;
+            const linkId = `ABCDEF${link.id.slice(6).toUpperCase()}`;
+            try {
+                // ORM PK writes expose a legitimate retained uppercase spelling; real FK cascades
+                // govern the direct memberships/pairs without rewriting any unrelated fixture row.
+                await AppDataSource.getRepository(PermissionGroup).update(group.id, {id: groupId});
+                await AppDataSource.getRepository(PermissionLink).update(link.id, {id: linkId});
+                for (const selected of [groupId, groupId.toLowerCase()]) {
+                    await locked(resource, async function updateSelectedGroup(manager) {
+                        await storage.renamePermissionGroup(manager, resource, selected, 'Same UUID Group');
+                        await storage.replacePermissionGroupMembers(manager, resource, selected, [owner.id]);
+                        await policies.writePermissionGroupDecisions(manager, resource, selected, [{...description, value: 'allow'}]);
+                        const current = await storage.readPermissionGroupPolicyForWrite(manager, resource, selected, PERMISSION_WORD_COUNT * 4);
+                        expect(current.parent).toEqual({kind: 'group', id: groupId});
+                        expect(current.canonical.cells).toEqual(expect.arrayContaining([allowRead, {...description, value: 'allow'}]));
+                        // A direct prepared Group write must resolve the same physical parent too.
+                        await storage.writePreparedPermissionPolicy(manager, {kind: 'group', id: selected},
+                            compilePermissionPolicy(resource.resourceType, current.canonical.cells));
+                    }, [owner.id]);
+                }
+                expect(await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({id: groupId})).toMatchObject({id: groupId, name: 'Same UUID Group'});
+                for (const selected of [linkId, linkId.toLowerCase()]) {
+                    expect(await storage.readPermissionLinkToken(resource, selected)).toBe(link.token);
+                    await locked(resource, async function updateSelectedLink(manager) {
+                        expect(await storage.readCurrentPermissionLinkToken(manager, resource, selected)).toBe(link.token);
+                        await storage.updatePermissionLinkMetadata(manager, resource, selected, {remainingUses: 3});
+                        expect(await storage.decrementPermissionLink(manager, resource, selected)).toBe(true);
+                    });
+                }
+                expect(await storage.readPermissionLinks(resource)).toEqual([expect.objectContaining({id: linkId,
+                    remainingUses: 2, pairs: [reading]})]);
+                expect(await storage.readPermissionLinkToken(resource, randomUUID())).toBeNull();
+
+                if (collation === 'utf8mb4_general_ci') {
+                    const malformedGroup = `À${groupId.slice(1)}`;
+                    const members = AppDataSource.getRepository(PermissionGroupMember);
+                    try {
+                        // A physically resolving FK still needs the selected Group's actual UUID value.
+                        await members.update({groupId}, {groupId: malformedGroup});
+                        expect(await members.findBy({groupId})).toEqual([expect.objectContaining({groupId: malformedGroup})]);
+                        await expect(locked(resource, manager => storage.replacePermissionGroupMembers(manager, resource, groupId, [owner.id]), [owner.id]))
+                            .rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                    } finally {
+                        await members.update({groupId: malformedGroup}, {groupId});
+                    }
+                    const malformedChild = `À${linkId.slice(1)}`;
+                    const pairs = AppDataSource.getRepository(PermissionLinkPair);
+                    try {
+                        // The real CI FK still resolves, but its malformed logical ID cannot erase a fixed operation.
+                        await pairs.update({linkId}, {linkId: malformedChild});
+                        expect(await pairs.findBy({linkId})).toEqual([expect.objectContaining({linkId: malformedChild})]);
+                        await expect(storage.readPermissionLinks(resource)).rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                        await expect(locked(resource, manager => storage.readCurrentPermissionLinks(manager, resource)))
+                            .rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                    } finally {
+                        await pairs.update({linkId: malformedChild}, {linkId});
+                    }
+                    expect(await storage.readPermissionLinks(resource)).toEqual([expect.objectContaining({id: linkId, pairs: [reading]})]);
+                }
+
+                // SQL collation cannot turn malformed external text into another Group's state or a Link secret.
+                for (const selected of [`À${groupId.slice(1)}`, `${groupId} `]) {
+                    await expect(locked(resource, manager => storage.renamePermissionGroup(manager, resource, selected, 'Must not save')))
+                        .rejects.toBeInstanceOf(TypeError);
+                    await expect(locked(resource, manager => storage.writePreparedPermissionPolicy(manager, {kind: 'group', id: selected},
+                        compilePermissionPolicy(resource.resourceType, [])))).rejects.toBeInstanceOf(TypeError);
+                }
+                for (const selected of [`À${linkId.slice(1)}`, `${linkId} `]) {
+                    await expect(storage.readPermissionLinkToken(resource, selected)).rejects.toBeInstanceOf(TypeError);
+                    await expect(locked(resource, manager => storage.readCurrentPermissionLinkToken(manager, resource, selected)))
+                        .rejects.toBeInstanceOf(TypeError);
+                    await expect(locked(resource, manager => storage.updatePermissionLinkMetadata(manager, resource, selected, {remainingUses: 99})))
+                        .rejects.toBeInstanceOf(TypeError);
+                    await expect(locked(resource, manager => storage.createPermissionLink(manager,
+                        {resource, issuerProfileId: selected, pairs: [reading]}))).rejects.toBeInstanceOf(TypeError);
+                }
+                expect(await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({id: groupId})).toMatchObject({name: 'Same UUID Group'});
+                expect(await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: linkId})).toMatchObject({remainingUses: 2, revoked: false});
+                expect(await AppDataSource.getRepository(PermissionLink).countBy(resource)).toBe(1);
+
+                if (collation === 'utf8mb4_bin') {
+                    // Distinct binary spellings are corrupt duplicate owners, never an arbitrary selected winner.
+                    await AppDataSource.getRepository(PermissionGroup).insert({...resource, id: groupId.toLowerCase(),
+                        name: 'Competing physical Group', policyData: inlinePolicyData(resource.resourceType)});
+                    await AppDataSource.getRepository(PermissionLink).insert({...resource, id: linkId.toLowerCase(), token: generateUniqueToken(),
+                        issuerProfileId: owner.id, remainingUses: 99, revoked: false});
+                    await expect(locked(resource, manager => storage.renamePermissionGroup(manager, resource, groupId, 'Must refuse ambiguity')))
+                        .rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                    await expect(locked(resource, manager => storage.writePreparedPermissionPolicy(manager, {kind: 'group', id: groupId},
+                        compilePermissionPolicy(resource.resourceType, [])))).rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                    await expect(storage.readPermissionLinkToken(resource, linkId)).rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                    await expect(storage.readPermissionLinks(resource)).rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                    await expect(locked(resource, manager => storage.updatePermissionLinkMetadata(manager, resource, linkId, {remainingUses: 1})))
+                        .rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                    await AppDataSource.getRepository(PermissionGroup).delete(groupId.toLowerCase());
+                    await AppDataSource.getRepository(PermissionLink).delete(linkId.toLowerCase());
+                }
+                await locked(resource, async function finishSelectedRecords(manager) {
+                    await storage.revokePermissionLink(manager, resource, linkId.toLowerCase());
+                    await storage.deletePermissionGroup(manager, resource, groupId.toLowerCase());
+                });
+                expect(await AppDataSource.getRepository(PermissionGroupMember).countBy({groupId})).toBe(0);
+                expect(await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: linkId})).toMatchObject({id: linkId, revoked: true});
+            } finally {
+                // Remove only this fixture's Root through its actual cleanup/deletion owner before exact restoration.
+                await deleteManagedResource(resource, owner);
+            }
+        }, collation, [PermissionGroup, PermissionLink]);
+    }, 30_000);
 
     it('clears optional selection through the actual guarded relationship feature and preserves unchanged Event edits', async () => {
         const {owner, root, resource} = await createResource();
@@ -1290,15 +1413,18 @@ describe('canonical permission persistence', () => {
         expect(await AppDataSource.getRepository(PermissionLink).findOneBy({id: surveySources.link.id})).not.toBeNull();
     });
 
-    it('rolls cleanup back if the owning root deletion fails', async () => {
+    it('rolls cleanup back if the owning root deletion fails', withIntegrationDatabaseFixture(async function verifiesDeletionRollback() {
         const {owner, resource} = await createResource();
         const {group, link} = await seedSources(resource, owner.id);
         const uppercase = await seedPhysicalPermissionEvidence({...resource, resourceId: resource.resourceId.toUpperCase()}, owner.id);
         const unsupported = await seedPhysicalPermissionEvidence({...resource, resourceType: 'pácking'}, owner.id);
         const runner = AppDataSource.createQueryRunner();
-        await runner.connect();
-        await runner.query("CREATE TRIGGER permission_test_reject_root_delete BEFORE DELETE ON packing_lists FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture root delete rejection'");
+        let triggerCreated = false;
         try {
+            // Own setup as well as behavior: a privilege/setup refusal must still release this runner.
+            await runner.connect();
+            await runner.query("CREATE TRIGGER permission_test_reject_root_delete BEFORE DELETE ON packing_lists FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture root delete rejection'");
+            triggerCreated = true;
             await expect(deleteManagedResource(resource, owner)).rejects.toThrow('fixture root delete rejection');
             expect(await personalPolicy(resource, owner.id)).toBeDefined();
             expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).not.toBeNull();
@@ -1310,14 +1436,22 @@ describe('canonical permission persistence', () => {
             }
             expect(await AppDataSource.getRepository(PackingList).findOneBy({id: resource.resourceId})).not.toBeNull();
         } finally {
-            await runner.query('DROP TRIGGER permission_test_reject_root_delete');
-            await runner.release();
-            for (const evidence of [uppercase, unsupported]) {
-                await AppDataSource.getRepository(PermissionGroup).delete(evidence.group.id);
-                await AppDataSource.getRepository(PermissionLink).delete(evidence.link.id);
+            try {
+                // Remove only a trigger this fixture proved it created, never a pre-existing same-named object.
+                if (triggerCreated) await runner.query('DROP TRIGGER permission_test_reject_root_delete');
+            } finally {
+                try {
+                    if (!runner.isReleased) await runner.release();
+                } finally {
+                    // A DROP/release failure cannot bypass cleanup of this case's independent retained evidence.
+                    for (const evidence of [uppercase, unsupported]) {
+                        await AppDataSource.getRepository(PermissionGroup).delete(evidence.group.id);
+                        await AppDataSource.getRepository(PermissionLink).delete(evidence.link.id);
+                    }
+                }
             }
         }
-    });
+    }));
 
     it('removes canonical and UUID-case state through real deletion while preserving an unsupported kind', async () => {
         const {owner, resource} = await createResource('packing', undefined, undefined, `abcdef${randomUUID().slice(6)}`);

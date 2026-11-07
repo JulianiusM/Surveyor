@@ -47,33 +47,80 @@ async function prepareGenerationTree(directory: string): Promise<void> {
         process.platform === 'win32' ? 'junction' : 'dir');
 }
 
-/** Exercise watcher scheduling with a bounded slice of the actual authored API.
- * All lifecycle batches still run the real API/catalog generators. Full-contract
- * compilation, transport and deterministic output remain covered by the other cases. */
-async function prepareWatcherTree(directory: string): Promise<void> {
-    // Copy the same scripts, catalogs and permission registry as the complete
-    // fixture. Only this detached tree's OpenAPI entry is narrowed afterward.
+/** Select actual authored paths and exports for a focused compiler fixture.
+ * Keep every referenced declaration intact; full-contract behavior and deterministic
+ * publication retain their separate complete-input cases below. */
+async function prepareSelectedGenerationTree(directory: string, paths: readonly string[], schemas: readonly string[] = []): Promise<void> {
     await prepareGenerationTree(directory);
-    const source = path.join(directory, 'contracts/api/v1/openapi.yaml');
-    const contract = YAML.parseDocument(await fs.readFile(source, 'utf8'));
-    const session = contract.getIn(['paths', '/session']);
-    const sessionOwner = YAML.parseDocument(await fs.readFile(path.join(directory, 'contracts/api/v1/session.yaml'), 'utf8'));
-    const sessionRead = sessionOwner.getIn(['paths', '/session', 'get']);
-    const locale = contract.getIn(['components', 'parameters', 'Locale']);
-    const problem = contract.getIn(['components', 'schemas', 'Problem']);
-    const sessionView = contract.getIn(['components', 'schemas', 'SessionView']);
-    const localeTag = contract.getIn(['components', 'schemas', 'LocaleTag']);
-    if (![session, sessionRead, locale, problem, sessionView, localeTag].every(YAML.isMap)) {
-        throw new Error('Watcher fixture requires the actual session operation and its authored components.');
+    const sourceDirectory = path.join(directory, 'contracts/api/v1');
+    const entryFile = path.join(sourceDirectory, 'openapi.yaml');
+    const documents = new Map<string, ReturnType<typeof YAML.parse>>();
+    for (const filename of await fs.readdir(sourceDirectory)) {
+        if (!filename.endsWith('.yaml')) continue;
+        documents.set(path.join(sourceDirectory, filename), YAML.parse(await fs.readFile(path.join(sourceDirectory, filename), 'utf8')));
+    }
+    const contract = documents.get(entryFile);
+    if (!contract) throw new Error('Generation fixture requires its actual OpenAPI entry');
+    const selectedPaths = new Map<string, unknown>();
+    const components = new Map<string, Map<string, unknown>>();
+    const visited = new Set<string>();
+
+    /** Retain a real root export once, including references reached through external owners. */
+    function retainComponent(kind: string, name: string): void {
+        const value = contract.components?.[kind]?.[name];
+        if (value === undefined) throw new Error(`Generation fixture requires authored ${kind}/${name}`);
+        let selected = components.get(kind);
+        if (!selected) components.set(kind, selected = new Map());
+        if (selected.has(name)) return;
+        selected.set(name, value);
+        visitReferences(value, entryFile);
     }
 
-    // Retain authored references instead of inventing wire shapes or validators.
-    // External session/problem schemas keep their complete dependency graphs;
-    // unused parameters must leave with their otherwise unreferenced root aliases.
-    contract.set('paths', {'/session': session});
-    contract.setIn(['components', 'parameters'], {Locale: locale});
-    contract.setIn(['components', 'schemas'], {Problem: problem, SessionView: sessionView, LocaleTag: localeTag});
-    await fs.writeFile(source, contract.toString());
+    /** Follow complete authored reference graphs without copying or inventing schema bodies. */
+    function visitReferences(value: unknown, owner: string): void {
+        if (!value || typeof value !== 'object') return;
+        if ('$ref' in value && typeof value.$ref === 'string') {
+            const [filename, fragment = ''] = value.$ref.split('#');
+            const source = filename ? path.resolve(path.dirname(owner), filename) : owner;
+            const identity = source + '#' + fragment;
+            if (!visited.has(identity)) {
+                visited.add(identity);
+                const members = fragment.split('/').slice(1).map(member => member.replace(/~1/g, '/').replace(/~0/g, '~'));
+                // Keep a complete root alias even when a consumer references one
+                // nested property. Sibling dependencies still need their real owner.
+                if (source === entryFile && members[0] === 'components' && members[1] && members[2]) {
+                    retainComponent(members[1], members[2]);
+                }
+                let selected = documents.get(source);
+                for (const member of members) selected = selected?.[member];
+                if (selected === undefined) throw new Error(`Generation fixture cannot resolve ${identity}`);
+                visitReferences(selected, source);
+            }
+        }
+        for (const [name, nested] of Object.entries(value)) if (name !== '$ref') visitReferences(nested, owner);
+    }
+
+    // Preserve complete operations, their errors, parameter aliases and actual
+    // request/response roles. Only unrelated exports and paths leave this fixture.
+    for (const selected of paths) {
+        const value = contract.paths?.[selected];
+        if (value === undefined) throw new Error(`Generation fixture requires authored path ${selected}`);
+        selectedPaths.set(selected, value);
+        visitReferences(value, entryFile);
+    }
+    // The real generator always derives its problem metadata, including in a
+    // single-operation fixture. Keep that whole authoritative union explicit.
+    retainComponent('schemas', 'Problem');
+    for (const schema of schemas) retainComponent('schemas', schema);
+    for (const scheme of Object.keys(contract.components.securitySchemes ?? {})) retainComponent('securitySchemes', scheme);
+    contract.paths = Object.fromEntries(selectedPaths);
+    contract.components = Object.fromEntries([...components].map(([kind, values]) => [kind, Object.fromEntries(values)]));
+    await fs.writeFile(entryFile, YAML.stringify(contract));
+}
+
+/** Watcher and output-lifecycle fixtures need one real operation, not every domain validator. */
+async function prepareWatcherTree(directory: string): Promise<void> {
+    await prepareSelectedGenerationTree(directory, ['/session'], ['Problem', 'SessionView', 'LocaleTag']);
 }
 
 /** Remove only the fixture's dependency link; never recursively follow it. */
@@ -299,7 +346,10 @@ describe('contract and catalog generation', () => {
     it('derives shared identity-name and new-password limits from their authored schemas', async function projectsIdentityPolicies() {
         const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-generation-'));
         try {
-            await prepareGenerationTree(temporary);
+            await prepareSelectedGenerationTree(temporary, ['/auth/login', '/auth/register', '/auth/reset-password',
+                '/profiles', '/profiles/current', '/packing-lists/{listId}/guest'],
+            ['LoginInput', 'ResetInput', 'RegistrationInput', 'IdentityName', 'LocalRegistrationName',
+                'GuestRegistrationInput', 'ProfileCreateInput', 'ProfileUpdateInput']);
             const source = path.join(temporary, 'contracts/api/v1/auth.yaml');
             const auth = YAML.parseDocument(await fs.readFile(source, 'utf8'));
             // Change only the detached authored policy, proving neither generator
@@ -359,7 +409,7 @@ describe('contract and catalog generation', () => {
     it('derives neutral runtime choices and validator admission from one authored inventory', async function projectsRuntimeChoices() {
         const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-generation-'));
         try {
-            await prepareGenerationTree(temporary);
+            await prepareSelectedGenerationTree(temporary, ['/session'], ['SurveyCombinationInput', 'EventRegistrationInput']);
             const surveyPath = path.join(temporary, 'contracts/api/v1/surveys.yaml');
             const survey = YAML.parseDocument(await fs.readFile(surveyPath, 'utf8'));
             survey.addIn(['schemas', 'SurveyCombinationInput', 'properties', 'weekday', 'enum'], 'FUTURE_DAY');
@@ -539,7 +589,8 @@ describe('contract and catalog generation', () => {
     it('derives controller status annotations and native bounds from detached authored inputs', async function derivesAuthoredAdapterMetadata() {
         const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-generation-'));
         try {
-            await prepareGenerationTree(temporary);
+            await prepareSelectedGenerationTree(temporary, ['/help',
+                '/events/{eventId}/finance/pools/{poolId}/invoices/{invoiceId}/approve'], ['Problem', 'ComparisonToken']);
             const commonPath = path.join(temporary, 'contracts/api/v1/common.yaml');
             const financePath = path.join(temporary, 'contracts/api/v1/finance.yaml');
             const helpPath = path.join(temporary, 'contracts/api/v1/help.yaml');

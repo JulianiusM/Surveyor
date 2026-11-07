@@ -18,8 +18,8 @@ const script = path.join(repository, 'scripts/check-development-policy.mjs');
 const policy = fs.readFileSync(path.join(repository, 'docs/policies/development-check.json'));
 const developmentPolicy = fs.readFileSync(path.join(repository, 'docs/policies/DEVELOPMENT_POLICY.md'));
 
-/** Each fixture owns a fresh disposable Git tree; no application source or DB is loaded. */
-function fixture(t) {
+/** Each fixture owns a disposable tree; source-inventory cases also initialize Git. */
+function fixture(t, initializeGit = true) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surveyor-development-policy-'));
     t.after(function removeFixture() {
         // Verify the exact OS-created directory before its recursive cleanup.
@@ -28,7 +28,7 @@ function fixture(t) {
         assert.ok(path.basename(resolved).startsWith('surveyor-development-policy-'));
         fs.rmSync(resolved, {recursive: true, force: true});
     });
-    execFileSync('git', ['init', '--quiet'], {cwd: root});
+    if (initializeGit) execFileSync('git', ['init', '--quiet'], {cwd: root});
     write(root, 'docs/policies/development-check.json', policy);
     write(root, 'docs/policies/DEVELOPMENT_POLICY.md', developmentPolicy);
     return root;
@@ -63,101 +63,155 @@ test('accepts declaration contracts and documented DBAL/short named selectors', 
     assert.match(result.report.manualReview.join(' '), /every maintainer question.*final answer.*outstanding requests.*in full/u);
 });
 
-test('admits a bounded verification batch with a shared clock and explicit tool limitations', t => {
-    const root = fixture(t);
-    const now = Date.now();
-    const plan = {schemaVersion: 1, runId: 'shared-request', rootTask: 'One maintainer request',
-        startedAt: new Date(now - 1000).toISOString(), deadlineAt: new Date(now + 60_000).toISOString(),
-        tier: 'focused', batch: 'changed-owner', commands: [{command: 'node focused-check.mjs', timeoutMs: 1000}]};
-    const file = path.join(root, 'verification.json');
-    write(root, 'verification.json', JSON.stringify(plan));
-    const result = run(root, ['--verification-plan', file]);
-    assert.equal(result.status, 0);
-    assert.equal(result.report.runId, plan.runId);
-    assert.equal(result.report.startedAt, plan.startedAt);
-    assert.equal(result.report.deadlineAt, plan.deadlineAt);
+/** The broad phase starts at actual execution, independently of how old its prepared plan is. */
+function relativeVerificationPlan() {
+    return {schemaVersion: 3, runId: 'shared-request', rootTask: 'One authorized broad phase',
+        scope: 'broad-suite', batch: 'one-frozen-batch', allowanceMs: 600_000, consumedMs: 0,
+        previousBroadBatches: 0, implementationFrozen: true,
+        createdAt: '2000-01-01T00:00:00.000Z',
+        phase: {state: 'prepared', startedAt: null, elapsedMs: 0},
+        investigation: {evidence: 'Existing source/report identifies the real schema, import and reporting work.',
+            estimateMs: 1_800_000, marginMs: 120_000, cleanupEstimateMs: 120_000},
+        commands: [{command: 'node known-long-suite.mjs', estimateMs: 1_800_000, marginMs: 120_000}]};
+}
+
+/** Exercise the public admission CLI against one owned JSON input. */
+function admitVerification(root, value) {
+    write(root, 'verification.json', JSON.stringify(value));
+    return run(root, ['--verification-plan', path.join(root, 'verification.json')]);
+}
+
+test('relative verification admits old prepared plans and long workloads without starting a clock', t => {
+    const root = fixture(t, false);
+    const plan = relativeVerificationPlan();
+    const result = admitVerification(root, plan);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.report.anchor, 'actual-first-broad-command');
+    assert.equal(result.report.phase.startedAt, null);
+    assert.equal(result.report.consumedMs, 0);
+    assert.equal(result.report.remainingMs, 600_000);
+    assert.equal(result.report.mayStartBatch, true);
+    assert.equal(result.report.cancelRunningCommands, false);
     assert.deepEqual(result.report.commands, plan.commands);
     assert.match(result.report.identity, /^[a-f0-9]{64}$/u);
-    assert.ok(result.report.remainingMs > plan.commands[0].timeoutMs);
     assert.match(result.report.limitations.join(' '), /does not authenticate maintainer approval/u);
     assert.match(result.report.limitations.join(' '), /No command is launched or cancelled/u);
-    const extended = {...plan, startedAt: new Date(now - 600_000).toISOString(), extension: {
-        maintainerResponse: 'For this request, run only node focused-check.mjs with 60 seconds added.',
-        approvedDeadlineAt: plan.deadlineAt, addedTimeMs: 60_000, approvedCommands: ['node focused-check.mjs'],
-    }};
-    write(root, 'verification.json', JSON.stringify(extended));
-    assert.equal(run(root, ['--verification-plan', file]).status, 0);
-    const final = {schemaVersion: 2, runId: plan.runId, rootTask: plan.rootTask,
-        startedAt: plan.startedAt, interactiveDeadlineAt: new Date(now + 599_000).toISOString(),
-        deadlineAt: new Date(now + 2_100_000).toISOString(), tier: 'final', batch: 'one-frozen-full-batch',
-        implementationFrozen: true, replanned: false, previousFullBatches: 0,
-        investigation: {evidence: 'Prior same-environment report: 30-minute suite with real schema setup; add two minutes margin and cleanup.',
-            estimateMs: 1_800_000, marginMs: 120_000, cleanupMs: 120_000},
-        commands: [{command: 'node known-long-suite.mjs', timeoutMs: 1_920_000, estimateMs: 1_800_000, marginMs: 120_000}]};
-    write(root, 'verification.json', JSON.stringify(final));
-    const admitted = run(root, ['--verification-plan', file]);
-    assert.equal(admitted.status, 0, admitted.stderr);
-    assert.equal(admitted.report.interactiveDeadlineAt, final.interactiveDeadlineAt);
-    assert.equal(admitted.report.deadlineAt, final.deadlineAt);
-    assert.equal(admitted.report.cleanupMs, 120_000);
-    assert.equal(admitted.report.waitingOnlyAfterInteractiveDeadline, true);
-    assert.deepEqual(admitted.report.investigation, final.investigation);
 });
 
-test('refuses expired, future-dated, overrun or unscoped verification admission inputs', t => {
-    const root = fixture(t);
-    const now = Date.now();
-    const plan = {schemaVersion: 1, runId: 'shared-request', rootTask: 'One maintainer request',
-        startedAt: new Date(now - 1000).toISOString(), deadlineAt: new Date(now + 60_000).toISOString(),
-        tier: 'focused', batch: 'changed-owner', commands: [{command: 'node focused-check.mjs', timeoutMs: 1000}]};
-    const file = path.join(root, 'verification.json');
+test('relative verification preserves active runs and planned child phases after allowance or estimate overrun', t => {
+    const root = fixture(t, false);
+    const plan = relativeVerificationPlan();
+    const active = {...plan, phase: {state: 'running', startedAt: '2000-01-01T00:00:00.000Z', elapsedMs: 2_400_000},
+        commands: [
+            {command: 'node slow-suite.mjs', estimateMs: 900_000, marginMs: 60_000},
+            {command: 'node planned-independent-suite.mjs', estimateMs: 900_000, marginMs: 60_000},
+        ]};
+    const result = admitVerification(root, active);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.report.remainingMs, 0);
+    assert.equal(result.report.consumedMs, 2_400_000);
+    assert.equal(result.report.mayStartBatch, false);
+    assert.equal(result.report.mayContinueBatch, true);
+    assert.equal(result.report.cancelRunningCommands, false);
+    assert.deepEqual(result.report.commands, active.commands);
+    assert.match(result.report.limitations.join(' '), /all declared child phases finish/u);
+    const completed = admitVerification(root, {...active, phase: {...active.phase, state: 'complete'}});
+    assert.equal(completed.status, 0, completed.stderr);
+    assert.equal(completed.report.mayStartBatch, false);
+    assert.equal(completed.report.mayContinueBatch, false);
+});
+
+test('relative verification blocks only a new exhausted broad loop and admits an exact approved relative extension', t => {
+    const root = fixture(t, false);
+    const plan = {...relativeVerificationPlan(), consumedMs: 600_000, previousBroadBatches: 1,
+        followupReason: 'A changed source owner invalidates only this exact broad selection.'};
+    const refused = admitVerification(root, plan);
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /do not start another broad batch; active runs finish and focused repair remains separate/u);
+    const extension = {maintainerResponse: 'For this exact continuation, add ten minutes for the declared broad command.',
+        addedAllowanceMs: 600_000, approvedCommands: plan.commands.map(command => command.command)};
+    const admitted = admitVerification(root, {...plan, allowanceMs: 1_200_000, extension});
+    assert.equal(admitted.status, 0, admitted.stderr);
+    assert.equal(admitted.report.consumedMs, 600_000);
+    assert.equal(admitted.report.remainingMs, 600_000);
+    assert.equal(admitted.report.mayStartBatch, true);
+});
+
+test('relative verification rejects obsolete deadlines, invented starts, changed scope and uninvestigated plans', t => {
+    const root = fixture(t, false);
+    const plan = relativeVerificationPlan();
     const invalid = [
-        {...plan, startedAt: new Date(now - 20_000).toISOString(), deadlineAt: new Date(now - 1000).toISOString()},
-        {...plan, startedAt: new Date(now + 86_400_000).toISOString(), deadlineAt: new Date(now + 86_460_000).toISOString()},
-        {...plan, deadlineAt: new Date(now + 600_000).toISOString()},
-        {...plan, commands: [{command: 'node slow.mjs', timeoutMs: 90_000}]},
-        {...plan, commands: [{command: 'node one.mjs', timeoutMs: 40_000}, {command: 'node two.mjs', timeoutMs: 40_000}]},
+        {...plan, schemaVersion: 2},
+        {...plan, scope: 'focused'},
+        {...plan, deadlineAt: '2099-01-01T00:00:00.000Z'},
+        {...plan, executionStop: '2099-01-01T00:00:00.000Z'},
+        {...plan, commands: [{...plan.commands[0], timeoutMs: 30_000}]},
+        {...plan, phase: {...plan.phase, startedAt: '2000-01-01T00:00:00.000Z'}},
+        {...plan, phase: {...plan.phase, elapsedMs: 1}},
+        {...plan, phase: {state: 'running', startedAt: '2999-01-01T00:00:00.000Z', elapsedMs: 0}},
+        {...plan, phase: {state: 'running', startedAt: null, elapsedMs: 0}},
+        {...plan, implementationFrozen: false},
+        {...plan, previousBroadBatches: 1},
+        {...plan, consumedMs: -1},
+        {...plan, investigation: {...plan.investigation, evidence: ''}},
+        {...plan, investigation: {...plan.investigation, estimateMs: 1}},
         {...plan, commands: []},
         {...plan, batch: ''},
-        {...plan, startedAt: '2026-11-06T22:00:00+00:00'},
-        {...plan, startedAt: new Date(now - 600_000).toISOString(), extension: {
-            maintainerResponse: 'This response approves another command.', approvedDeadlineAt: plan.deadlineAt,
-            addedTimeMs: 60_000, approvedCommands: ['node another.mjs'],
-        }},
+        {...plan, allowanceMs: 1_200_000},
+        {...plan, allowanceMs: 1_200_000, extension: {maintainerResponse: 'Another command only.',
+            addedAllowanceMs: 600_000, approvedCommands: ['node unrelated.mjs']}},
     ];
     for (const value of invalid) {
-        write(root, 'verification.json', JSON.stringify(value));
-        const result = run(root, ['--verification-plan', file]);
-        assert.equal(result.status, 2);
-        assert.match(result.stderr, /Verification|verification|extended clock/u);
+        const result = admitVerification(root, value);
+        assert.equal(result.status, 2, JSON.stringify(value));
+        assert.match(result.stderr, /Verification|verification/u);
     }
     write(root, 'verification.json', JSON.stringify(plan));
-    assert.equal(run(root, ['--verification-plan', file, '--all']).status, 2);
-    const final = {schemaVersion: 2, runId: plan.runId, rootTask: plan.rootTask,
-        startedAt: plan.startedAt, interactiveDeadlineAt: new Date(now + 599_000).toISOString(),
-        deadlineAt: new Date(now + 2_100_000).toISOString(), tier: 'final', batch: 'one-frozen-full-batch',
-        implementationFrozen: true, replanned: false, previousFullBatches: 0,
-        investigation: {evidence: 'Prior same-environment report and actual suite setup inventory.',
-            estimateMs: 1_800_000, marginMs: 120_000, cleanupMs: 120_000},
-        commands: [{command: 'node known-long-suite.mjs', timeoutMs: 1_920_000, estimateMs: 1_800_000, marginMs: 120_000}]};
-    const invalidFinals = [
-        {...final, implementationFrozen: false},
-        {...final, investigation: {...final.investigation, evidence: ''}},
-        {...final, commands: [{...final.commands[0], timeoutMs: 30_000}]},
-        {...final, interactiveDeadlineAt: new Date(now - 1).toISOString()},
-        {...final, deadlineAt: new Date(now - 1).toISOString()},
-        {...final, replanned: true},
-        {...final, previousFullBatches: 1},
-        {...final, tier: 'focused'},
-        {...final, deadlineAt: new Date(now + 2_000_000).toISOString()},
-        {...final, investigation: {...final.investigation, estimateMs: 1}},
-        {...final, investigation: {...final.investigation, cleanupMs: 120_001}},
-    ];
-    for (const value of invalidFinals) {
-        write(root, 'verification.json', JSON.stringify(value));
-        const result = run(root, ['--verification-plan', file]);
+    assert.equal(run(root, ['--verification-plan', path.join(root, 'verification.json'), '--all']).status, 2);
+});
+
+test('focused repair admission retains three actual tries without charging broad discovery or resetting on source edits', t => {
+    const root = fixture(t, false);
+    const file = path.join(root, 'focused.json');
+    for (const attempt of [1, 2, 3]) {
+        write(root, 'focused.json', JSON.stringify({schemaVersion: 1, runId: 'shared-request',
+            rootTask: 'One authorized repair', testId: 'fixture-engine / existing case', priorAttempts: attempt - 1,
+            attempt, command: 'node --test --test-name-pattern="existing case" tests/case.test.mjs'}));
+        const result = run(root, ['--focused-test-plan', file]);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.report.attempt, attempt);
+        assert.equal(result.report.consumesBroadAllowance, false);
+        assert.match(result.report.limitations.join(' '), /Broad discovery observations.*do not consume focused tries/u);
+        // A source edit cannot turn the caller's next actual invocation back into its first attempt.
+        write(root, 'src/owner.ts', 'export const version = ' + attempt + ';');
+    }
+    for (const value of [{priorAttempts: 3, attempt: 4}, {priorAttempts: 2, attempt: 1}]) {
+        write(root, 'focused.json', JSON.stringify({schemaVersion: 1, runId: 'shared-request',
+            rootTask: 'One authorized repair', testId: 'fixture-engine / existing case',
+            command: 'node one-case.mjs', ...value}));
+        const result = run(root, ['--focused-test-plan', file]);
         assert.equal(result.status, 2);
-        assert.match(result.stderr, /Verification|verification/u);
+        assert.match(result.stderr, /at most three/u);
+    }
+});
+
+test('metadata admission modes use the real CLI without loading installed source-analysis dependencies', t => {
+    const root = fixture(t, false);
+    const isolated = path.join(root, 'standalone-checker.mjs');
+    write(root, 'standalone-checker.mjs', fs.readFileSync(script));
+    write(root, 'verification.json', JSON.stringify(relativeVerificationPlan()));
+    write(root, 'focused.json', JSON.stringify({schemaVersion: 1, runId: 'shared-request',
+        rootTask: 'One repair', testId: 'one case', priorAttempts: 0, attempt: 1, command: 'node one-case.mjs'}));
+    write(root, 'approval.md', approvalRequest());
+    for (const mode of ['verification', 'focused', 'approval']) {
+        const flag = mode === 'verification' ? '--verification-plan'
+            : mode === 'focused' ? '--focused-test-plan' : '--approval-request';
+        const file = mode === 'approval' ? 'approval.md' : mode + '.json';
+        const result = spawnSync(process.execPath, [isolated, '--root', root, '--json', flag, path.join(root, file)],
+            {encoding: 'utf8', timeout: 20_000});
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(JSON.parse(result.stdout).errors.length, 0);
     }
 });
 
@@ -761,7 +815,7 @@ function approvalRequest(id = 'R1') {
 }
 
 test('approval preflight reads policy labels and accepts clear single and distinct multiple request structures', t => {
-    const root = fixture(t);
+    const root = fixture(t, false);
     const file = 'request.txt';
     const args = ['--approval-request', path.join(root, file)];
     write(root, file, approvalRequest());
@@ -783,7 +837,7 @@ test('approval preflight reads policy labels and accepts clear single and distin
 });
 
 test('approval preflight isolates authoritative fields from later policy sections', t => {
-    const root = fixture(t);
+    const root = fixture(t, false);
     const file = 'request.txt';
     const args = ['--approval-request', path.join(root, file)];
     const valid = approvalRequest();
@@ -826,7 +880,7 @@ test('approval preflight isolates authoritative fields from later policy section
 });
 
 test('approval preflight rejects omissions, order changes, empty fields and missing question or rule link', t => {
-    const root = fixture(t);
+    const root = fixture(t, false);
     const file = 'request.txt';
     const args = ['--approval-request', path.join(root, file)];
     const valid = approvalRequest();
@@ -848,7 +902,7 @@ test('approval preflight rejects omissions, order changes, empty fields and miss
 });
 
 test('simultaneous approval requests need distinct identifiers repeated in their own questions', t => {
-    const root = fixture(t);
+    const root = fixture(t, false);
     const file = 'request.txt';
     const args = ['--approval-request', path.join(root, file)];
     const invalid = [
@@ -864,7 +918,7 @@ test('simultaneous approval requests need distinct identifiers repeated in their
 });
 
 test('approval preflight is independent of source checks and rejects mixed or unavailable inputs', t => {
-    const root = fixture(t);
+    const root = fixture(t, false);
     const file = 'request.txt';
     const args = ['--approval-request', path.join(root, file)];
     write(root, file, approvalRequest());

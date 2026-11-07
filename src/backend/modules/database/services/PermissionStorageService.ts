@@ -64,6 +64,14 @@ function exactPermissionText(value: string, parameter: string) {
     return Raw(alias => `${alias} = :${parameter} AND ${sqlTextEqual(alias, `:${parameter}`)}`, {[parameter]: value});
 }
 
+/** Select an admitted UUID value while preserving whichever physical spelling its owner stores. */
+function permissionUuidIdentity(value: string, parameter: string) {
+    if (!isUuidIdentity(value)) throw new TypeError('A complete permission UUID is required');
+    // Ordinary SQL equality can admit accent/padding aliases or miss uppercase binary text.
+    // The existing common-encoding comparison owns UUID case equivalence on every driver.
+    return Raw(alias => sqlUuidEqual(alias, `:${parameter}`), {[parameter]: uuidKey(value)});
+}
+
 /** Bind one physical resource scope for normalized persistence without database-collation aliases. */
 export function permissionResourceWhere(reference: PermissionResourceReference): FindOptionsWhere<PermissionResourceReference> {
     const ref = normalizePermissionResource(reference);
@@ -377,17 +385,21 @@ export function permissionPreparedColumns(record: PreparedPolicyRecord): Permiss
 export async function writePreparedPermissionPolicy(manager: EntityManager, parent: PermissionCellParent, record: PreparedPolicyRecord): Promise<void> {
     requirePermissionTransaction(manager);
     if (!parent || !['personal', 'audience', 'group'].includes(parent.kind)
-        || (parent.kind === 'group' ? typeof parent.id !== 'string' || !parent.id.length
+        || (parent.kind === 'group' ? !isUuidIdentity(parent.id)
             : !Number.isSafeInteger(parent.id) || parent.id <= 0)) throw new TypeError('An exact permission parent identity is required');
     const ref = permissionWriteRoot(manager);
     const ownerEntity = parent.kind === 'personal' ? PermissionPersonalPolicy
         : parent.kind === 'audience' ? PermissionAudiencePolicy : PermissionGroup;
     // A valid numeric/UUID parent alone is insufficient: resolve its containing
     // root and scalar Profile FK without joining/upgrading the shared Profile lock.
-    const owner = await manager.getRepository<ObjectLiteral>(ownerEntity).createQueryBuilder('owner')
+    const owners = await manager.getRepository<ObjectLiteral>(ownerEntity).createQueryBuilder('owner')
         .select('owner.id', 'id').addSelect(parent.kind === 'personal' ? 'owner.profile_id' : 'NULL', 'profileId')
-        .where({...permissionResourceWhere(ref), id: Equal(parent.kind === 'group' ? uuidKey(parent.id) : parent.id)})
-        .setLock('pessimistic_write').getRawOne<PermissionPolicyOwnerRow>();
+        .where({...permissionResourceWhere(ref), id: parent.kind === 'group'
+            ? permissionUuidIdentity(parent.id, 'permissionPolicyGroupId') : Equal(parent.id)})
+        .setLock('pessimistic_write').limit(2).getRawMany<PermissionPolicyOwnerRow>();
+    // Distinct physical spellings of one UUID cannot select an arbitrary writable owner.
+    if (owners.length > 1) throw new PermissionStorageScopeError();
+    const owner = owners[0];
     if (!owner || parent.kind === 'group' && uuidKey(String(owner.id)) !== uuidKey(parent.id)) {
         throw new Error('Permission parent does not belong to this admitted resource');
     }
@@ -399,11 +411,13 @@ export async function writePreparedPermissionPolicy(manager: EntityManager, pare
 /** Retain exact root containment for every group mutation, including deletion. */
 async function requireGroup(manager: EntityManager, reference: PermissionResourceReference, groupId: string): Promise<PermissionGroup> {
     const ref = await requirePermissionWriteResource(manager, reference);
-    if (typeof groupId !== 'string' || !groupId.length) throw new TypeError('Group identity is required');
-    const group = await manager.getRepository(PermissionGroup).findOne({
-        where: {...permissionResourceWhere(ref), id: Equal(uuidKey(groupId))}, lock: {mode: 'pessimistic_write'},
-        select: {id: true, resourceType: true, resourceId: true, name: true},
+    const groups = await manager.getRepository(PermissionGroup).find({
+        where: {...permissionResourceWhere(ref), id: permissionUuidIdentity(groupId, 'permissionGroupId')}, lock: {mode: 'pessimistic_write'},
+        select: {id: true, resourceType: true, resourceId: true, name: true}, take: 2,
     });
+    // The selection stays inside this resource; no unrelated Group namespace is scanned.
+    if (groups.length > 1) throw new PermissionStorageScopeError();
+    const group = groups[0];
     if (!group || uuidKey(group.id) !== uuidKey(groupId)) throw new Error('Permission group does not belong to this resource');
     return group;
 }
@@ -430,6 +444,9 @@ export async function replacePermissionGroupMembers(manager: EntityManager, ref:
     if (profileIds.some(id => typeof id !== 'string' || !id.length)) throw new TypeError('Member identity is required');
     const repository = manager.getRepository(PermissionGroupMember);
     const existing = await repository.find({where: {groupId: group.id}, lock: {mode: 'pessimistic_write'}});
+    // Native FK equality can return malformed CI aliases; they cannot count as this Group's members.
+    // Inspect only the already selected roster without discovering another identity namespace.
+    if (existing.some(row => !isUuidIdentity(row.groupId) || !sameUuid(row.groupId, group.id))) throw new PermissionStorageScopeError();
     const facts = assertProfileReferenceScope(manager, [...profileIds, ...existing.map(row => row.profileId)]);
     const storedIds = new Map(facts.map(fact => [uuidKey(fact.id), fact.id]));
     const desired = new Set(profileIds.map(uuidKey));
@@ -500,7 +517,7 @@ export async function createPermissionLink(manager: EntityManager, input: Permis
     const ref = await requirePermissionWriteResource(manager, input.resource);
     requirePairs(input.pairs);
     requireLinkMetadata(input);
-    if (typeof input.issuerProfileId !== 'string' || !input.issuerProfileId.length) throw new TypeError('Creator identity is required');
+    if (!isUuidIdentity(input.issuerProfileId)) throw new TypeError('Creator UUID is required');
     const token = input.token ?? generateUniqueToken();
     if (!/^[0-9a-f]{64}$/.test(token)) throw new TypeError('Permission tokens use the existing 64-character hexadecimal mechanism');
     const repository = manager.getRepository(PermissionLink);
@@ -518,8 +535,11 @@ export async function createPermissionLink(manager: EntityManager, input: Permis
 /** Retain root containment and the real row lock for each selected link mutation. */
 async function requireLink(manager: EntityManager, reference: PermissionResourceReference, linkId: string): Promise<PermissionLink> {
     const ref = await requirePermissionWriteResource(manager, reference);
-    if (typeof linkId !== 'string' || !linkId.length) throw new TypeError('Link identity is required');
-    const link = await manager.getRepository(PermissionLink).findOne({where: {...permissionResourceWhere(ref), id: Equal(uuidKey(linkId))}, lock: {mode: 'pessimistic_write'}});
+    const links = await manager.getRepository(PermissionLink).find({where: {...permissionResourceWhere(ref),
+        id: permissionUuidIdentity(linkId, 'permissionLinkId')}, lock: {mode: 'pessimistic_write'}, take: 2});
+    // Ambiguous physical rows cannot donate either their budget or fixed definition.
+    if (links.length > 1) throw new PermissionStorageScopeError();
+    const link = links[0];
     if (!link || uuidKey(link.id) !== uuidKey(linkId)) throw new Error('Permission link does not belong to this resource');
     return link;
 }
@@ -556,13 +576,25 @@ function permissionLinkReader(reference: PermissionResourceReference, current: b
     async function read(manager: EntityManager): Promise<PermissionStoredLink[]> {
         const links = await manager.getRepository(PermissionLink).find({where: permissionResourceWhere(ref),
             select: {id: true, issuerProfileId: true, remainingUses: true, expiresAt: true, revoked: true}, lock: current ? {mode: 'pessimistic_read'} : undefined});
+        const linkIds = new Set<string>();
+        // A selected resource cannot expose two fixed definitions for one logical Link UUID.
+        // Inspect only its returned owners before pair grouping could combine their evidence.
+        for (const link of links) {
+            if (!isUuidIdentity(link.id) || linkIds.has(uuidKey(link.id))) throw new PermissionStorageScopeError();
+            linkIds.add(uuidKey(link.id));
+        }
         const pairsByLink = new Map<string, PermissionStoredPair[]>();
         const batchSize = settings.value.permissionStorageBatchSize;
         // Bound statements without issuing one dependent query per offer.
         for (let offset = 0; offset < links.length; offset += batchSize) {
-            const pairs = await manager.getRepository(PermissionLinkPair).find({where: {linkId: In(links.slice(offset, offset + batchSize).map(link => link.id))},
+            const selectedLinks = links.slice(offset, offset + batchSize);
+            const selectedIds = new Set(selectedLinks.map(link => uuidKey(link.id)));
+            const pairs = await manager.getRepository(PermissionLinkPair).find({where: {linkId: In(selectedLinks.map(link => link.id))},
                 select: {linkId: true, capability: true, responsibility: true}, lock: current ? {mode: 'pessimistic_read'} : undefined});
             for (const pair of pairs) {
+                // A CI FK can physically resolve malformed accent/padding aliases. Such a child is
+                // incomplete identity evidence, never an absent operation or another Link's fixed pair.
+                if (!isUuidIdentity(pair.linkId) || !selectedIds.has(uuidKey(pair.linkId))) throw new PermissionStorageScopeError();
                 const selected = pairsByLink.get(uuidKey(pair.linkId)) ?? [];
                 selected.push({capability: pair.capability, responsibility: pair.responsibility});
                 pairsByLink.set(uuidKey(pair.linkId), selected);
@@ -576,9 +608,13 @@ function permissionLinkReader(reference: PermissionResourceReference, current: b
 
 /** One explicit token query avoids leaking the secret through a general metadata projection. */
 async function permissionLinkToken(manager: EntityManager, ref: PermissionResourceReference, linkId: string, current: boolean): Promise<string | null> {
-    if (typeof linkId !== 'string' || !linkId.length) throw new TypeError('Link identity is required');
-    const link = await manager.getRepository(PermissionLink).findOne({where: {...permissionResourceWhere(ref), id: Equal(uuidKey(linkId))},
-        select: {token: true}, lock: current ? {mode: 'pessimistic_read'} : undefined});
+    const links = await manager.getRepository(PermissionLink).find({where: {...permissionResourceWhere(ref),
+        id: permissionUuidIdentity(linkId, 'permissionTokenLinkId')}, select: {id: true, token: true},
+        lock: current ? {mode: 'pessimistic_read'} : undefined, take: 2});
+    // Keep the selected identity private while refusing duplicate physical owners before secret delivery.
+    if (links.length > 1) throw new PermissionStorageScopeError();
+    const link = links[0];
+    if (link && !sameUuid(link.id, linkId)) throw new PermissionStorageScopeError();
     return link?.token ?? null;
 }
 

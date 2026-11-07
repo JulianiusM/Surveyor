@@ -13,6 +13,7 @@
   "sourceExtensions": [".ts", ".mts", ".cts", ".vue"],
   "sessionStagingOwner": {"file": "src/backend/modules/lib/session.ts", "operation": "stageIdentitySession"},
   "manualReview": [
+    "Apply the relative broad-suite allowance only from actual broad execution; never cancel active declared runs for agent allowance or estimate expiry. Ordinary work and one-test repair remain outside that clock; retain actual focused attempts across edits and agents, with at most three per test.",
     "Apply Documentation Policy's optional task-profile discovery; verify declared scope and pass applicable profiles to delegates without requiring their presence or inferring approval.",
     "Resolve every conflict with existing policies or approved designs directly with the maintainer before dependent edits.",
     "Verify approval for potentially unintended consequences and every policy or design decision change.",

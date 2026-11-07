@@ -12,6 +12,28 @@ next-review: authorized-next-phase-or-scope-change
 activation-scope: shared permission rework, permission conversion and migration planning, its inventories, decision preparation, implementation or cutover review
 -->
 
+## Current continuation: relative verification and remaining repairs — 2026-11-07
+
+The maintainer expressly rejects fixed UTC planning deadlines and directs continuing the approved repairs after
+amending policy and actual enforcement. Apply the [relative-verification amendment](AUTHORIZATION.md#operative-amendment-relative-verification-and-continued-repairs--2026-11-07)
+and the general Development Policy. Active runs finish; workflow allowances begin only at their actual defined
+phase, with broad verification beginning at broad-suite execution. Focused test fixing has its separate three-try
+limit and does not consume the broad-run allowance. Preserve historical clocks, failures and actual attempts;
+the rejected R1 plan grants no additional authority and its timestamps do not govern this continuation.
+
+## Current task: implement independent-review repairs and reduce whole-suite workload — 2026-11-07
+
+The maintainer explicitly approves the preceding full repair plan and adds whole-suite workload analysis/cleanup
+before its failure-repair step. Apply the [current authorization amendment](AUTHORIZATION.md#operative-amendment-independent-review-repairs-and-whole-suite-workload-reduction--2026-11-07).
+Repair malformed-document 404 handling and Group/Link UUID identity through existing owners, build before tests
+that load installed SSR, then reduce redundant matrices and unnecessary fixture work, group compatible expensive
+setup, provide feature bundles and routine-CI/complete-nightly selections. Aim to measure complete CI within
+10–20 minutes, including non-Vitest checks. Retain meaningful unique correctness/security/race coverage; keep
+whole-suite exclusions explicit and automatically exercised in the complete/nightly selection. Preserve prior
+failed/interrupted reports and all narrow runtime/activation/database boundaries. The earlier repair's attempt
+allowance is not a new instruction to retry or repeat passing suites. Root owns the shared verification clock.
+
+
 Apply this profile after both general policies. It owns temporary task context and confers no implementation approval.
 
 ## Current task: implement reviewed cohesion and workload repairs — 2026-11-07

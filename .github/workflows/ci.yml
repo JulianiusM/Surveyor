@@ -2,111 +2,144 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      tier:
+        description: Routine CI or the complete application and executable tooling suites
+        type: choice
+        options: [ci, full]
+        default: ci
   push:
-    branches: [ master, dev, ts-migration ]
+    branches: [master, dev, ts-migration]
   pull_request:
-    branches: [ master, dev, ts-migration ]
-  workflow_call: { }   # <--- this makes it reusable
+    branches: [master, dev, ts-migration]
+  workflow_call:
+    inputs:
+      tier:
+        description: ci or full; release callers retain the ordinary CI default
+        type: string
+        default: ci
+
+env:
+  TZ: UTC
+  SURVEYOR_TEST_TIER: ${{ inputs.tier || 'ci' }}
 
 jobs:
-  test:
-    # Each stage retains its existing checks but runs on a separate runner and
-    # disposable MariaDB service. This removes serial project/build/browser tails
-    # without allowing integration files to reset one another's database.
-    name: Verify (${{ matrix.stage }})
+  build:
+    name: Build and check test contracts once
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        stage: [database-free, integration, browser]
-
-    services:
-      mariadb:
-        image: mariadb:10.11
-        env:
-          MYSQL_ROOT_PASSWORD: root
-          MYSQL_DATABASE: surveyor_test
-          MYSQL_USER: surveyor
-          MYSQL_PASSWORD: surveyor
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
-
-    env:
-      TZ: UTC
-
     steps:
-      - name: Checkout
+      - &checkout
+        name: Checkout immutable source
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # Shallow clones should be disabled for a better relevancy of analysis
-
-      - name: Setup Node.js
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - &setup-node
+        name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 24.15.0
           cache: npm
           cache-dependency-path: package-lock.json
-
-      - name: Install dependencies
+      - &install-dependencies
+        name: Install locked dependencies
         run: npm ci
-
-      - name: Wait for MariaDB
+      - name: Validate selected tier
         run: |
-          for i in {1..60}; do
-            if mysqladmin ping -h 127.0.0.1 -uroot -proot --silent; then
-              echo "MariaDB is up"; break
-            fi
-            echo "Waiting for MariaDB... ($i)"
-            sleep 2
-          done
-
-      #- name: Set permissive SQL mode (match dev)
-      #  run: |
-      #    mysql -h 127.0.0.1 -uroot -proot -e "SET GLOBAL sql_mode='';"
-      #    # new sessions will inherit GLOBAL; also fix the current runner session:
-      #    mysql -h 127.0.0.1 -uroot -proot -e "SET SESSION sql_mode='';"
-      #    # sanity check:
-      #    mysql -h 127.0.0.1 -uroot -proot -e "SELECT @@GLOBAL.sql_mode AS global_sql_mode, @@SESSION.sql_mode AS session_sql_mode;"
-
-
-      - name: Create databases and grant privileges
+          case "$SURVEYOR_TEST_TIER" in
+            ci|full) ;;
+            *) echo 'The test tier must be ci or full'; exit 1 ;;
+          esac
+      - name: Build current application and generated inputs
+        run: npm run build
+      - name: Check all Vue-aware test contracts
+        run: npm run typecheck:tests --ignore-scripts
+      - name: Record tested source identity
         run: |
-          mysql -h 127.0.0.1 -uroot -proot -e "CREATE DATABASE IF NOT EXISTS surveyor_test;"
-          mysql -h 127.0.0.1 -uroot -proot -e "CREATE DATABASE IF NOT EXISTS surveyor_e2e;"
-          # Reconcile the disposable CI account, including any broader grants
-          # supplied by service initialization. Quoted identifiers still need
-          # escaped underscores because database grants accept wildcard names.
+          mkdir -p artifacts
+          git rev-parse HEAD > artifacts/application-build-sha.txt
+      - name: Share current build and generated inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: application-build
+          include-hidden-files: true
+          retention-days: 2
+          if-no-files-found: error
+          path: |
+            artifacts/application-build-sha.txt
+            dist/
+            .generated/
+            src/backend/modules/database/__index__.ts
+            src/types/api/
+            src/types/LocalizationTypes.d.ts
+            src/common/localization/generated/
+            src/common/generated/
+            src/public/style/print.css
+
+  test:
+    name: Verify (${{ matrix.project }}, ${{ matrix.group }})
+    needs: build
+    runs-on: ubuntu-latest
+    # Full runs retain historical/compiler matrices and coverage. Routine CI
+    # distributes independent files without changing their assertion budgets.
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [database-free, integration]
+        group: [permissions, domains, web]
+    services:
+      mariadb:
+        # Database-free shards neither start a database nor initialize a schema.
+        image: ${{ matrix.project == 'integration' && 'mariadb:10.11' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: surveyor_test
+          MYSQL_USER: surveyor
+          MYSQL_PASSWORD: surveyor
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      TEST_DATABASE_ENABLED: ${{ matrix.project == 'integration' && 'true' || 'false' }}
+      TEST_PROJECT: ${{ matrix.project }}
+      TEST_GROUP: ${{ matrix.group }}
+    steps:
+      - *checkout
+      - *setup-node
+      - *install-dependencies
+      - name: Download this run's application build
+        uses: actions/download-artifact@v4
+        with: &build-artifact
+          name: application-build
+          path: .
+      - &verify-build
+        name: Verify build source identity
+        run: test "$(cat artifacts/application-build-sha.txt)" = "$GITHUB_SHA"
+      - &prepare-database
+        name: Prepare and verify isolated disposable schemas
+        if: env.TEST_DATABASE_ENABLED == 'true'
+        run: |
+          set -e
           mysql -h 127.0.0.1 -uroot -proot <<'SQL'
+          CREATE DATABASE IF NOT EXISTS surveyor_test;
+          CREATE DATABASE IF NOT EXISTS surveyor_e2e;
           REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'surveyor'@'%';
           GRANT ALL PRIVILEGES ON `surveyor\_test`.* TO 'surveyor'@'%';
           GRANT ALL PRIVILEGES ON `surveyor\_e2e`.* TO 'surveyor'@'%';
+          CREATE DATABASE surveyorXtest;
+          CREATE DATABASE surveyorXe2e;
           SQL
-
-      - name: Verify isolated CI schema privileges
-        run: |
-          set -e
-          # These names would match the former underscore patterns. They exist
-          # only in this runner's disposable service and are removed on exit.
-          mysql -h 127.0.0.1 -uroot -proot -e "CREATE DATABASE surveyorXtest; CREATE DATABASE surveyorXe2e;"
           trap 'mysql -h 127.0.0.1 -uroot -proot -e "DROP DATABASE IF EXISTS surveyorXtest; DROP DATABASE IF EXISTS surveyorXe2e;"' EXIT
           for database in surveyor_test surveyor_e2e; do
-            mysql -h 127.0.0.1 -usurveyor -psurveyor --database="$database" -e "SELECT 1;" >/dev/null
+            mysql -h 127.0.0.1 -usurveyor -psurveyor --database="$database" -e 'SELECT 1;' >/dev/null
           done
           for database in surveyorXtest surveyorXe2e; do
-            if mysql -h 127.0.0.1 -usurveyor -psurveyor --database="$database" -e "SELECT 1;" >/dev/null 2>&1; then
+            if mysql -h 127.0.0.1 -usurveyor -psurveyor --database="$database" -e 'SELECT 1;' >/dev/null 2>&1; then
               echo "CI account unexpectedly accesses $database"
               exit 1
             fi
           done
-
-      - name: Create tests/.env.test
-        run: |
           mkdir -p tests
           cat > tests/.env.test <<'EOF'
           TEST_DB_HOST=127.0.0.1
@@ -116,230 +149,236 @@ jobs:
           TEST_DB_NAME=surveyor_test
           TEST_DB_LOGGING=false
           EOF
-          echo "Wrote tests/.env.test"
-
-      - name: Create .env.e2e
-        run: |
           cat > .env.e2e <<'EOF'
           NODE_ENV=e2e
           APP_PORT=3001
           ROOT_URL=http://localhost:3001
-
-          # Make local login available for E2E
           LOCAL_LOGIN_ENABLED=1
           SESSION_SECRET=ci_e2e_secret
           OIDC_ENABLED=0
-
-          # E2E DB (guard requires name to contain 'e2e')
           E2E_DB_HOST=127.0.0.1
           E2E_DB_PORT=3306
           E2E_DB_USER=surveyor
           E2E_DB_PASSWORD=surveyor
           E2E_DB_NAME=surveyor_e2e
-
-          # Seeded admin for tests
           E2E_ADMIN_USERNAME=tester
           E2E_ADMIN_EMAIL=e2e@example.com
           E2E_ADMIN_PASSWORD=passw0rd!
           EOF
-          echo "Wrote .env.e2e"
-
-      - name: Generate application test inputs
-        if: matrix.stage != 'browser'
-        run: npm run generate
-
-      - name: Check test contracts with the Vue-aware compiler
-        if: matrix.stage == 'database-free'
-        # Vitest transpiles fixtures. Check their contracts once, including real
-        # SFC types; the other jobs retain their existing runtime boundaries.
-        run: npm run typecheck:tests --ignore-scripts
-
-      - name: Verify release source and atomic publication
-        if: matrix.stage == 'database-free'
-        # Exercise only disposable local Git origins; this never publishes a release.
-        run: node --test scripts/tests/release-publication.test.mjs
-
-      - name: Build application for integration fixtures
-        if: matrix.stage == 'integration'
-        # Installed SSR fixtures consume the entry and lazy modules from this
-        # exact checkout. Another matrix runner's build is not shared here.
-        run: npm run build
-
-      - name: Run selected Vitest project with coverage and mergeable reports
-        if: matrix.stage != 'browser'
+      - name: Run selected project and feature group without rebuilding
+        shell: bash
         run: |
           mkdir -p artifacts
-          # Inputs were generated above; skip only the redundant package pre-hook.
-          npm run test:ci --ignore-scripts -- --project=${{ matrix.stage }} --reporter=blob --outputFile.blob=artifacts/vitest-blobs/${{ matrix.stage }}.json
-
-      - name: Preserve each Vitest stage's diagnostics
-        if: always() && matrix.stage != 'browser'
+          suite_runner=test:ci
+          coverage_args=()
+          if [ "$SURVEYOR_TEST_TIER" = full ]; then
+            suite_runner=test:full
+            coverage_args=(--coverage)
+          fi
+          npm run "$suite_runner" -- --prepared --group "$TEST_GROUP" --project "$TEST_PROJECT" \
+            "${coverage_args[@]}" --reporter=default --reporter=junit \
+            --outputFile.junit="artifacts/junit-vitest-$TEST_PROJECT-$TEST_GROUP.xml" \
+            --reporter=blob --outputFile.blob="artifacts/vitest-blobs/$TEST_PROJECT-$TEST_GROUP.json"
+      - name: Preserve each full-run coverage report
+        if: always() && inputs.tier == 'full'
         run: |
-          destination="artifacts/vitest-stages/${{ matrix.stage }}"
+          destination="artifacts/vitest-stages/$TEST_PROJECT-$TEST_GROUP"
           mkdir -p "$destination"
-          for report in artifacts/junit-vitest.xml coverage/lcov.info coverage/coverage-final.json; do
-            if [ -f "$report" ]; then
-              cp --parents "$report" "$destination/"
-            fi
+          for report in coverage/lcov.info coverage/coverage-final.json; do
+            if [ -f "$report" ]; then cp --parents "$report" "$destination/"; fi
           done
+      - name: Archive shard diagnostics with repository-relative paths
+        if: always()
+        run: |
+          mkdir -p artifacts
+          tar -cf "test-reports-$TEST_PROJECT-$TEST_GROUP.tar" artifacts
+      - name: Upload shard diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-${{ matrix.project }}-${{ matrix.group }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: test-reports-${{ matrix.project }}-${{ matrix.group }}.tar
 
-      - name: Build application
-        id: application-build
-        if: matrix.stage == 'browser'
-        run: npm run build
-
-      # =========================
-      # Playwright E2E
-      # =========================
+  browser:
+    name: Verify client and integrated browser workflows
+    needs: build
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: surveyor_test
+          MYSQL_USER: surveyor
+          MYSQL_PASSWORD: surveyor
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      CI: true
+      TEST_DATABASE_ENABLED: 'true'
+    steps:
+      - *checkout
+      - *setup-node
+      - *install-dependencies
+      - name: Download this run's application build
+        uses: actions/download-artifact@v4
+        with: *build-artifact
+      - *verify-build
+      - *prepare-database
       - name: Cache Playwright browsers
-        if: matrix.stage == 'browser'
         id: playwright-cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
-
       - name: Install Playwright browsers
         id: playwright-install
-        if: matrix.stage == 'browser' && steps.playwright-cache.outputs.cache-hit != 'true'
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
-
-      - name: Run isolated client browser checks with their own report
-        if: matrix.stage == 'browser'
+      - name: Run every isolated client browser check
         env:
-          CI: true
           PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright-frontend.xml
           PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-frontend-report
-        # The application build above supplies browser/client/SSR assets. This
-        # client runner starts no server, prepares no schema and is not E2E evidence.
         run: npm run test:frontend:browser --ignore-scripts -- --workers=2
-
-      - name: Run focused Playwright E2E suite with JUnit report
-        # A client assertion failure must not suppress the independent system
-        # boundary. Retain its diagnostics while the job still fails overall.
-        if: ${{ !cancelled() && matrix.stage == 'browser' && steps.application-build.outcome == 'success' && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
+      - name: Run selected built workflows and separate disabled-login configuration
+        # Independent system checks still execute after a client assertion failure.
+        if: ${{ !cancelled() && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
         env:
-          CI: true
           PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright.xml
           PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-report
+        shell: bash
         run: |
-          mkdir -p artifacts
-          # Match the bounded browser execution used for verification instead of
-          # varying session/database pressure with half the runner's CPU count.
-          npm run e2e -- --workers=2
-
-      - name: Run disabled-authentication built application coverage
-        # This opposite configuration needs its own sequential server/schema lifetime.
-        # Run after ordinary assertions fail too; successful build/browser setup is required.
-        if: ${{ !cancelled() && matrix.stage == 'browser' && steps.application-build.outcome == 'success' && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
+          suite_runner=e2e:ci
+          if [ "$SURVEYOR_TEST_TIER" = full ]; then suite_runner=e2e:full; fi
+          npm run "$suite_runner" -- --prepared --workers=2 --retries=0
+      - name: Run complete source-runtime browser integration
+        if: ${{ !cancelled() && inputs.tier == 'full' && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
         env:
-          CI: true
-          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright-authentication-disabled.xml
-          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-authentication-disabled-report
-        run: npm run e2e:authentication-disabled
-
-      - name: Upload test reports (always)
+          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright-source.xml
+          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-source-report
+        run: npm run test:source-browser -- --prepared --retries=0
+      - name: Archive browser diagnostics with repository-relative paths
+        if: always()
+        run: |
+          mkdir -p artifacts test-results
+          tar -cf test-reports-browser.tar artifacts test-results
+      - name: Upload browser diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports-${{ matrix.stage }}
-          path: |
-            artifacts/junit-vitest.xml
-            artifacts/junit-playwright.xml
-            artifacts/junit-playwright-frontend.xml
-            artifacts/junit-playwright-authentication-disabled.xml
-            artifacts/playwright-report/
-            artifacts/playwright-frontend-report/
-            artifacts/playwright-authentication-disabled-report/
-            coverage/lcov.info
-            coverage/coverage-final.json
-            artifacts/vitest-blobs/
-            artifacts/vitest-stages/
+          name: test-reports-browser
           retention-days: 7
-          compression-level: 9
           if-no-files-found: warn
+          path: test-reports-browser.tar
+
+  tooling:
+    name: Verify executable tooling
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *setup-node
+      - *install-dependencies
+      - name: Run release publication and test selection contracts
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          suite_runner=test:tooling
+          if [ "$SURVEYOR_TEST_TIER" = full ]; then suite_runner=test:tooling:full; fi
+          npm run "$suite_runner" | tee artifacts/executable-tooling.log
+      - name: Archive tooling diagnostics with repository-relative paths
+        if: always()
+        run: |
+          mkdir -p artifacts
+          tar -cf test-reports-tooling.tar artifacts
+      - name: Upload tooling diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-tooling
+          path: test-reports-tooling.tar
+          retention-days: 7
 
   reports:
     name: Collect reports and analyze
-    needs: test
-    # Preserve all stages' diagnostics even when a check fails. The reusable
-    # release workflow still fails when any required matrix stage fails.
+    needs: [build, test, browser, tooling]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
+      # Sonar retains complete history; verification jobs need only this exact source.
+      - name: Checkout source and analysis history
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24.15.0
-
-      - name: Install matching report tooling
-        run: npm ci
-
+      - *setup-node
+      - *install-dependencies
+      - name: Download this run's generated inputs for report replay
+        if: needs.build.result == 'success'
+        uses: actions/download-artifact@v4
+        with: *build-artifact
       - name: Collect all verification stages
         uses: actions/download-artifact@v4
         with:
           pattern: test-reports-*
           merge-multiple: true
           path: .
-
-      - name: Require both successful Vitest project reports
-        if: needs.test.result == 'success'
-        # A successful verification must never publish only one project's coverage
-        # after an incomplete artifact transfer. Failed stages may still replay
-        # whichever diagnostics exist; their failure already blocks release.
+      - name: Restore each report archive's original paths
         run: |
-          test -f artifacts/vitest-blobs/database-free.json
-          test -f artifacts/vitest-blobs/integration.json
-
-      - name: Merge Vitest results and coverage without rerunning tests
-        if: always() && hashFiles('artifacts/vitest-blobs/*.json') != ''
-        # Built-in replay retains failed tasks and merges both coverage maps. The
-        # normal package hook prepares fresh inputs for uncovered/source mapping;
-        # --merge-reports executes reporters only. Stage copies retain diagnostics
-        # if startup or merging fails, and release/Sonar still require full success.
-        run: npm run test:ci -- --merge-reports=artifacts/vitest-blobs
-
+          for archive in test-reports-*.tar; do
+            if [ -f "$archive" ]; then tar -xf "$archive"; fi
+          done
+      - name: Require every successful Vitest shard report
+        if: needs.test.result == 'success'
+        run: |
+          for project in database-free integration; do
+            for group in permissions domains web; do
+              test -f "artifacts/vitest-blobs/$project-$group.json"
+            done
+          done
+      - name: Replay results and full-run coverage without executing tests
+        if: ${{ always() && needs.build.result == 'success' && hashFiles('artifacts/vitest-blobs/*.json') != '' }}
+        shell: bash
+        run: |
+          test "$(cat artifacts/application-build-sha.txt)" = "$GITHUB_SHA"
+          coverage_args=()
+          if [ "$SURVEYOR_TEST_TIER" = full ]; then coverage_args=(--coverage); fi
+          node node_modules/vitest/vitest.mjs run --config vitest.config.mts \
+            --merge-reports=artifacts/vitest-blobs --reporter=junit \
+            --outputFile.junit=artifacts/junit-vitest.xml "${coverage_args[@]}"
+      - name: Require successful complete-run coverage
+        if: inputs.tier == 'full' && needs.test.result == 'success'
+        run: test -s coverage/lcov.info
+      - name: Archive combined test reports
+        if: always()
+        run: |
+          mkdir -p artifacts coverage
+          tar -cf test-reports.tar artifacts coverage
       - name: Upload combined test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-reports
-          path: |
-            artifacts/junit-vitest.xml
-            artifacts/junit-playwright.xml
-            artifacts/junit-playwright-frontend.xml
-            artifacts/junit-playwright-authentication-disabled.xml
-            artifacts/playwright-report/
-            artifacts/playwright-frontend-report/
-            artifacts/playwright-authentication-disabled-report/
-            coverage/lcov.info
-            coverage/coverage-final.json
-            artifacts/vitest-stages/
           retention-days: 7
-          compression-level: 9
           if-no-files-found: warn
-
+          path: test-reports.tar
       - name: Read package version
-        if: needs.test.result == 'success'
+        if: needs.test.result == 'success' && needs.browser.result == 'success' && needs.tooling.result == 'success'
         id: package
         run: |
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
-          echo "version=${PACKAGE_VERSION}" >> "$GITHUB_OUTPUT"
-
+          echo "version=$PACKAGE_VERSION" >> "$GITHUB_OUTPUT"
       - name: SonarQube Scan
-        if: ${{ needs.test.result == 'success' && (github.event_name == 'workflow_call' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/ts-migration') }}
+        if: ${{ needs.test.result == 'success' && needs.browser.result == 'success' && needs.tooling.result == 'success' && (github.event_name == 'workflow_call' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/ts-migration') }}
         uses: SonarSource/sonarqube-scan-action@master
         with:
-          args: >
+          args: >-
             -Dsonar.projectVersion=${{ steps.package.outputs.version }}
             -Dsonar.junit.reportPaths=artifacts/junit-vitest.xml,artifacts/junit-playwright.xml,artifacts/junit-playwright-frontend.xml,artifacts/junit-playwright-authentication-disabled.xml
-            -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+            -Dsonar.javascript.lcov.reportPaths=${{ inputs.tier == 'full' && 'coverage/lcov.info' || '' }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}

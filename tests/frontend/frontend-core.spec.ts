@@ -4,7 +4,7 @@ import type {FrontendCoreResultTitle, FrontendCoreMetadata as Metadata, Frontend
 import type {components} from '../../src/types/api/v1';
 import type {FrontendMetadataFieldPolicy, FrontendRequestScope} from '../../src/types/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {MetadataDraft} from '../../src/frontend/composables/metadataDraft';
 import {readPacked, writePacked} from '../../src/frontend/features/packing/packed';

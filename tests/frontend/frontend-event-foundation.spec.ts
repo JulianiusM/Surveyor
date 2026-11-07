@@ -8,7 +8,7 @@ import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {mount} from '@vue/test-utils';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {defineComponent, ref, type Component} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
@@ -23,6 +23,10 @@ import TimezonePicker from '../../src/frontend/components/TimezonePicker.vue';
 beforeAll(() => prepareFrontendInputContracts([
     'getEventCreateEntry',
     'createEvent',
+    // Successful creation reaches the fixture's real duplicate reader through
+    // its destination binding; preparation imports definitions, never that read.
+    'getEventDuplicate',
+    'getEventResourceEntry',
     'getEventMetadata',
     'updateEventMetadata',
 ]));
@@ -79,8 +83,10 @@ async function mounted(component: Component, handler: TestValueCallback<Request,
                 // its separately tested detail body cannot manufacture admission.
                 EventPage: defineComponent({template: '<p data-test="event-admitted">Admitted Event</p>'})},
         }});
-    await flushPromises();
+    // Own the mounted lifetime before asynchronous validator/read work. A case
+    // deadline during that first drain must still leave teardown its real owner.
     cleanups.push(async () => {root.unmount(); stopInitial(); await context.queryClient.cancelQueries(); context.queryClient.clear();});
+    await flushPromises();
     return {root, wrapper: root.findComponent(component), request, context, router};
 }
 

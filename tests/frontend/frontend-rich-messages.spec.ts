@@ -4,7 +4,7 @@ import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it} from 'vitest';
 import {mount} from '@vue/test-utils';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {createSSRApp, h} from 'vue';
 import {renderToString} from 'vue/server-renderer';
 import I18NextVue from 'i18next-vue';

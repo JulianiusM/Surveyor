@@ -5,7 +5,7 @@ import type {PermissionPolicyTarget, PermissionLocalValue, PermissionResourceRef
 import type {PermissionStoredDecision} from './PermissionStorageTypes';
 import type {ItemOwnerReferenceMigrationColumnStorageTypeCharset} from './TestMigrationTypes';
 import type {PermissionReadBatchAdmission} from './PermissionSourceTypes';
-import type {EntityManager} from 'typeorm';
+import type {EntityManager, Table, TableColumn, TableForeignKey} from 'typeorm';
 
 /** Test-only permission fixtures and expected results; production declarations stay at their domain owners. */
 /** Type-only contracts for test fixtures and their executable consumers. */
@@ -97,6 +97,18 @@ export type TestPermissionSourceProjectionCollation = 'utf8mb4_bin' | 'utf8mb4_g
 /** Physical attributes retained when a permission-source fixture temporarily changes text encoding. */
 export interface TestPermissionResourceColumnMetadata extends ItemOwnerReferenceMigrationColumnStorageTypeCharset {
     comment: string;
+}
+
+/** One real column retained by a temporary permission UUID encoding fixture. */
+export interface TestPermissionIdentityStoredColumn {
+    readonly table: Table;
+    readonly column: TableColumn;
+}
+
+/** One real FK detached only while both sides of its fixture encoding are changed. */
+export interface TestPermissionIdentityReference {
+    readonly table: Table;
+    readonly key: TableForeignKey;
 }
 
 export type TestPermissionStorageHandles = 'use' | 'share';

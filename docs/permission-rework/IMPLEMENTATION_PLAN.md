@@ -6,10 +6,255 @@ owner: permission rework maintainers
 status: current
 last-verified: 2026-11-07
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: approved cohesion, migration reuse and fixture workload repairs independently/root reviewed; scoped type, emitted-runtime and both-engine results recorded with failed attempts retained
+verification-scope: relative verification enforcement and completed tooling, affected-case and both-engine rollback repairs; earlier failures, deviations and hosted-CI limits retained
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md; docs/TESTING_GUIDE.md; src/backend/modules/permissions/; src/backend/modules/database/services/PermissionSourceService.ts; src/backend/modules/database/services/PermissionStorageService.ts; src/backend/migrations/1793923200000-AddPermissionStorage.ts
 next-review: authorized-next-phase-or-cutover-review
 -->
+
+## Relative-verification continuation — 7 November 2026
+
+The maintainer rejects R1's fixed UTC schedule and explicitly instructs correcting policy and executable
+enforcement, then continuing the approved work. The current authorization/profile amendment owns that direction.
+Workflow allowances begin at their actual defined phase; focused one-test repairs have their own tracked
+three-attempt limit outside broad verification, and an elapsed workflow allowance never cancels an active run.
+Earlier absolute clocks and failures below remain historical evidence, not operative continuation deadlines.
+
+The repairs use existing fixture owners: actual lazy Profile/guest-route modules and exercised Event input
+contracts are prepared once without rendering or requests; mounted cleanup is registered before its first await;
+Profile setup is tracked and drained before teardown. Its argument-free Vitest hook invokes the tracking owner
+internally. The rollback test owns trigger creation/removal and runner release even when setup fails. Its MySQL
+case uses the already authorized DDL administrator of the exact owned container, while ordinary tests retain
+schema-scoped credentials. No server logging/security setting, behavior assertion or framework budget changed.
+
+The policy and public admission checker now use a prepared/running/completed relative broad phase and a separate
+three-attempt focused-test mode. The actual controller gates admission and command scope, records actual launch
+and shared consumption, rejects completed-command replay and empty selections, and has no allowance cancellation
+timer. Authored CI/nightly job cutoffs were removed; the CI target remains a measurement goal. Policy history is
+explicitly superseded rather than erased. Independent nonauthors and root reviewed these actual owners and callers.
+
+### Current completion evidence
+
+| Check | Actual current result |
+|---|---|
+| Full executable tooling tier | 68 passed, zero failures/cancellations/skips; 798.71 seconds. The earlier tier had 64 cases and took 910.49 seconds; this is an advisory comparison, not a controlled benchmark. |
+| All four affected Vitest files | 89 passed, zero failed/pending; 35.83 seconds. This includes all 23 Profile HTTP cases and every heading, route and Event variant in the files. |
+| Current MariaDB rollback case | One passed; other 77 cases in its file were deliberately unselected. |
+| Current MySQL rollback case | One passed using the owned fixture DDL administrator, retaining the real trigger/deletion/rollback assertions and default server settings. Previous 99-case passing evidence keeps its original scope/account. |
+| Test declarations; full engineering inventory; whitespace | Passed. Engineering checked 480 source files with zero findings and the same complete three-file runtime readability scope recorded below. |
+| Documentation advisory | Generated-index reference count repaired; Help, links, metadata and documented paths clean. Only the pre-existing unregistered source fingerprint remains. No rebaseline or delivery gate was introduced. |
+
+The one final broad batch completed in 858,160 milliseconds, about 14 minutes 18 seconds. The actual phase began
+with the first owned broad child launch, exceeded its ten-minute admission allowance, and still completed all
+declared tooling, application and rollback stages. Its relative plan is
+'artifacts/test-workload-repair/relative-final-plan.json'; its immutable execution receipt is
+'artifacts/permission-owned-e2e-bb43843d3cb67ce9/receipt.json'. The phase is complete. Process ownership is proven
+drained; the exact container/volume and owned uploads are absent; the original marker is restored.
+
+Focused history remains in 'artifacts/test-workload-repair/focused-attempts.json'. Six policy cases passed on
+their first focused attempt. The first four fixture launches selected no cases because an anchored reporter name
+did not match Vitest's ancestor delimiter; they supplied no verdict and remain conservatively counted as attempt
+one. Corrected unique leaf selectors passed the three frontend representatives on attempt two. Profile attempt
+two exposed Vitest's rejection of the generic rest-argument hook; the reviewed argument-free adapter passed on
+attempt three. No fourth Profile attempt was made. MySQL rollback passed on its first focused attempt. Every
+selected command finished; no current run was cancelled for an agent allowance. Controller success now also
+requires actual nonempty test execution, rather than exit zero alone.
+
+Temporary Profile diagnostics were removed after recording SSR preparation at 649 ms, database initialization
+at 4,106 ms, application import at 2,340 ms and listener readiness at 9 ms. The branches retain their real
+parallelism. This demonstrates current setup completion but does not prove the cause of the earlier 30-second
+failure. The full current 23-case result supplies acceptance at that boundary without enlarging its budget.
+
+All remaining recorded local blockers are cleared by these scoped results and retained unchanged evidence.
+This is not a fresh replay of complete 4,062-case/nightly discovery or every detailed E2E file. Prior full-suite,
+CI, client, built-browser, source-runtime and both-engine evidence keeps its exact scope; earlier failed runs and
+procedural deviations remain below. Hosted workflow execution and its 10–20 minute target remain unverified.
+
+### Current answers to the eight saved criteria
+
+1. The examined P0–P3 repair scope is implemented and its reported local blockers are cleared; P4–P11 absence remains intentional.
+2. Current examined correctness/quality is supported by source review and the scoped passing evidence, not a universal guarantee.
+3. Existing UUID, route, DBAL, fixture and orchestration owners are reused with actual caller adoption.
+4. Current measurable checks pass and relative enforcement completed the overrun correctly; earlier procedural violations are not retrospectively accepted.
+5. The examined controller/feature/DBAL and cache/storage/lifecycle responsibilities remain separate.
+6. Examined changes stay within recorded approvals; unavailable original conversations are not independently authenticated, and no later activation is granted.
+7. Shared fixtures, lightweight imports and explicit feature/CI/nightly ownership improve maintenance; neither five-year quality nor hosted timing is certified.
+8. The reviewed baseline is ready for the next planned phase under its existing guarded/conflict and P9 prerequisites. Absence of all weaknesses is not established; hosted CI remains an unverified acceptance input.
+
+## Approved repairs and whole-suite workload implementation — 7 November 2026
+
+The maintainer approves the preceding repair plan and explicitly adds workload analysis/cleanup before its
+timeout-failure repair step. The current authorization/profile amendments own that scope. Earlier failures below
+remain historical evidence; implementation and source review are not passing execution evidence.
+
+The retained 153-file Vitest report records 4,781.73 seconds, with tracked phases reported as 51% tests,
+42% transformation and 5% imports. File/body spans omit collection and transformation, and phase percentages
+are not an independent serial wall-clock ledger. Historical identity bodies took 1,043 seconds, offline generator
+bodies 575 seconds and owner-migration bodies 239 seconds. Cheap exhaustive permission matrices are retained.
+
+The workload cleanup precedes correction of the old timeout boundaries. Generic frontend flushing now lives at
+a dependency-light owner; 36 consumers no longer import the Event mount helper's App/router/component graph merely
+to wait for promises. Four compatible historical fixture groups share preparation and retain guarded row cleanup,
+draining and exact canonical restoration: 10 fewer full resets and seven fewer encoding preparations by source
+count, not a measured runtime claim. Three focused generator cases retain actual selected operations and their
+reference closure; complete composition, consumer and two-clean-tree determinism proofs remain complete-input.
+
+After that analysis/cleanup, the retirement unit fixture stops importing real DBAL implementations solely to mock
+their exercised calls; real catalogue/compiler/merge behavior remains. Organizer predecessor construction and
+baseline capture move to ordinary setup hooks while its five physical forms and actual up/down/retry/FK/refusal
+assertions keep the ordinary five-second behavior budget. These are evidence-based fixture changes, not permission
+to raise ordinary budgets or claim every earlier timeout resolved before execution.
+
+Runtime repairs use existing owners: document parameter admission maps malformed Root UUIDs to the existing 404
+before strict DBAL; Group/Link selection validates and compares UUID values, retains actual physical keys and refuses
+ambiguous or mismatched selected child witnesses. No issuer existence dependency, namespace scan, stored-ID rewrite,
+collation prerequisite, lock protocol or later activation is added. Real current/native UUID case admission remains;
+this does not claim a new all-encoding proof of every retained legacy Root reader.
+
+The test inventory has one executable owner at tests/suites.json. Routine CI retains current security and domain
+behavior, cheap exhaustive matrices, all client-browser cases and critical integrated workflows. Exact expensive
+historical/compiler and detailed E2E lists run in full/nightly; unknown files default into routine CI. Feature
+commands select one concern across layers, while three groups partition isolated Vitest jobs. File isolation and
+single-schema writer serialization are preserved. Full commands override inherited CI selection and retain every
+application test. Documentation tooling remains separately advisory.
+
+One build/generation and test-contract check feeds six source-identified project/group shards and browser checks.
+Routine CI omits V8 coverage; full/nightly keeps it. Artifacts preserve repository-relative report paths, results
+replay without executing tests, and browser lifetimes have distinct reports, screenshots and traces. The complete
+pipeline's 10–20 minute goal requires hosted measurement; no local/source review certifies it.
+
+Fresh nonauthor and root source review covered the runtime corrections, shared fixtures, selected generator closure,
+unit boundary, CLI selection contracts and CI/nightly ownership. Review findings corrected missing fixture schema
+and mock dependencies, child UUID witnesses, exact exclusion matching and report/output preservation. The final
+batch completed; the remaining failed/blocked checks below prevent completion or next-phase acceptance. The
+original policy, phase boundaries and prior failed reports remain in force.
+
+### Completed repair verification and remaining acceptance — 7 November 2026
+
+| Check | Actual result |
+|---|---|
+| Production build | Passed in 162.7 seconds. |
+| Server declarations; corrected test declarations; development checker; whitespace | Passed. The first test declaration attempt failed on a Request annotation, which was corrected before the final freeze. |
+| Full executable tooling tier | 64 passed, no failures/skips, in 910.5 seconds. Documentation-tooling regression files remain separately advisory and were not part of this tier. |
+| CI-tier Vitest, all 147 selected files | 3,878 passed, eight five-second timeouts, 23 blocked by one 30-second setup hook; 1,884.42 seconds. This is not the complete full/nightly discovery. |
+| Shared document routing and actual built Packing 404 regression | All 11 shared-routing cases passed; the built canonical Packing HTML 404 case passed. |
+| MariaDB permission storage and source projection | All 100 cases passed within the CI-tier run. |
+| Changed historical fixture groups | All 18 selected cases passed in 45.59 seconds; 51 unselected cases are selection exclusions, not new authored skips. |
+| Organizer physical-schema migration cases | All five selected cases passed. Other cases in the file were not rerun. |
+| Complete generator-contract file | All 16 cases passed in 245.85 seconds, retaining complete-input composition, consumer and clean-tree determinism checks. The prior file recorded about 575 seconds of body time; this is an advisory comparison, not a controlled benchmark. |
+| Complete source-runtime Vitest file | All six cases passed in 36.59 seconds, including real SSR/HMR. |
+| Complete client-browser suite | 151 passed in 116.71 seconds; no skips/flaky cases/retries. |
+| CI built E2E; disabled-authentication configuration; source-browser | 106, one and three passed respectively; no failures/skips/retries. The 158 detailed ordinary E2E cases assigned to full/nightly were not rerun here. |
+| MySQL permission storage and source projection | 99 passed; the existing rollback case failed while installing its trigger because MySQL binary logging required privileges absent from the schema-only account. The rollback assertion therefore has no verdict; all newly added identity cases passed. |
+| Documentation advisory | Two findings: unregistered source fingerprint and generated DB-index reference count (four versus expected five); Help clean. No baseline or allowlist was silently rewritten. |
+
+The remaining frontend failures are four Profile heading cases in loading-shell, three Packing/Drivers guest-route
+cases, and the first Event multipart-creation case with raw capacity zero. Profile workflow setup blocks all 23
+cases in its file. Existing output supports a cold-route preparation hypothesis for the first seven failures;
+it does not establish that cause for Event or Profile HTTP setup, or prove an application assertion defect.
+Provisional triage is not accepted repair evidence. Required follow-up is bounded fixture/import/cleanup attribution,
+module-only route preparation where justified, and a safe disposable-MySQL trigger precondition, preserving all
+behavioral assertions, ordinary budgets and schema-only privileges. The task-owned documentation reference count
+also needs reconciliation. Fresh implementation/review/checks require the policy's bounded continuation approval;
+there is no automatic retry or new full-suite loop.
+
+Run 'test-workload-repair-20261107150603420' retains its 15:06:03 UTC start, 15:16:03 interactive cutoff,
+18:06:03 execution stop and 18:08:03 cleanup stop. The one admitted frozen final batch ran approximately
+15:15:25–16:19:37 UTC. MariaDB 10.11.14 and MySQL 8.0.46 receipts are respectively
+'artifacts/permission-owned-e2e-9e35addfbd40715f/receipt.json' and
+'artifacts/permission-owned-e2e-31a8c8ba4d56c6de/receipt.json'. Both prove drained process ownership, absent exact
+containers/volumes, removed owned uploads and exact marker restoration. No installed database, activation,
+deployment, runtime benchmark or hosted CI-duration verdict is claimed. The 10–20 minute hosted goal is unmeasured;
+the serial local CI-tier Vitest result alone is 31 minutes.
+
+Process deviations remain visible. Initial focused commands launched before their admission metadata was valid;
+the metadata was corrected without backdating or resetting the clock. The eight-minute focused controller
+interrupted cold routing collection without a verdict; the later admitted CI run supplies the actual passing
+routing result. A MySQL prerequisite ownership guard was added to the private controller after final admission,
+without changing application sources or the two admitted task commands. Unreserved source triage/review was also
+requested and partly performed after the interactive cutoff; root stopped it. These events do not establish policy
+compliance or repair acceptance. Earlier interrupted reports are preserved, and no failed final case was rerun.
+
+## Independent current-source review — 7 November 2026
+
+This review assesses commit 895bc53 and the identical captured working source (917 file identities), not the
+previous reports' evidence union. Root and three fresh nonauthors reconstructed the narrow authority and inspected
+permission semantics, persistence/migrations and live adoption. Current P0–P3 acceptance is withheld at the UUID
+admission and live malformed-route boundaries; earlier blanket readiness must not be carried forward. The new
+engine remains dormant and P4–P11 absence is deliberate. This review authorizes no runtime repair or activation.
+
+### Findings and repair order
+
+1. **Medium: malformed Packing document IDs return 500.** The full built E2E case at
+   'tests/e2e/frontend-api.spec.ts:103' expects 404 but received 500. Packing's shared flow reaches
+   'getPackingSnapshotRoot', whose 'preparedRootReference' now throws for malformed UUIDs. Restore the existing
+   document not-found behavior at the shared admission/read boundary while retaining strict internal UUID contracts.
+   Inspect other adopters for the same propagation; preserve JSON error contracts, privacy and valid case aliases.
+2. **High: Group/Link UUID boundaries are incomplete.** 'PermissionStorageService' uses normalized native equality
+   for Group/Link lookup; its secret-token reader neither validates UUID syntax nor verifies the selected identity.
+   The owned real-database probe confirms accented/padded IDs return the real token on CI text, while both supplied
+   cases miss uppercase physical Group/Link rows on binary text. No live token-delivery caller was found. Reuse
+   existing UUID validation/value comparison and retain the selected physical key for writes. Cover token reads,
+   Group/Link mutations and Group policy writes; do not impose collation, rewrite IDs or add namespace scans.
+3. **High: broad acceptance remains incomplete.** The full Vitest run has 19 timeout failures and three setup-hook
+   failures blocking 56 cases. Attribute imports, SSR preparation, SQL and cleanup versus behavior using existing
+   logs and the repository's toolchain baseline before correcting the responsible owner. Preserve ordinary budgets
+   and all security, privacy, conflict and no-replay assertions. These failures do not prove a particular root cause.
+4. **Medium: the full local test sequence builds too late.** 'package.json' runs Vitest before building, although
+   Profile HTTP integration imports installed SSR modules. Build once before Vitest and document standalone
+   integration prerequisites. Check a clean output tree and current-source build identity without repeating passed
+   suites merely for reassurance.
+5. **Advisory: reconcile current status.** This section supersedes the earlier blanket answers below. The stale
+   CHECK-discovery pending sentence is reconciled; earlier failed checks, amendments and withdrawals remain history.
+
+Correct the independently scoped runtime defects and test ordering before fresh nonauthor/root acceptance. Then
+verify affected real callers and adverse UUID cases on guarded MySQL and MariaDB, resolve the failed/blocked
+workflows, and use one justified final broad batch. Complete supplementary tooling evidence through a separately
+bounded continuation; its interrupted result supplies no pass. P4 preparation can use the retained design, but its
+activation still requires the existing guarded operations/conflict flow and P9 consequence assessment. No design
+exception or later activation is approved by this plan.
+
+### Fresh execution and limits
+
+| Check | Actual result |
+|---|---|
+| Production build; strict test declarations; full development checker; whitespace | Passed. |
+| Complete Vitest discovery | 4,062 cases: 3,987 passed, 19 timed out, 56 blocked/pending after setup failures. Three separate 30-second hooks failed. The run completed 12:17:43–13:38:15 UTC. |
+| Complete client-browser suite | 151 passed; no skipped/flaky cases or retries. |
+| Complete authenticated built E2E | 263 passed, one failed (malformed Packing ID: 500 versus 404); no skips/retries. |
+| Disabled-authentication built configuration | One passed. |
+| Actual source-browser integration | Three passed. |
+| Causal UUID probe | Valid-token control passed; all six adverse/case-equivalence observations failed the required contract. Encodings/FKs restored before datasource closure. |
+| Supplementary five-file Node tooling invocation | Interrupted by root's erroneous 15-minute outer controller; no complete verdict. Not retried. |
+| Documentation advisory | One baseline fingerprint finding; Help report clean. Nonblocking. |
+
+The original run identity is 'permission-independent-review-20261107T114542Z', planning start 11:45:42 UTC,
+interactive cutoff 11:55:42, execution stop 14:25:42 and cleanup stop 14:27:42. Passing checks were not repeated.
+An arbitrary tooling cutoff and a separate 30-second Docker setup cutoff were controller mistakes, not test
+assertion failures. Already planned unrun phases continued after positive ownership/cleanup review, retaining the
+original clock and current build. The first complete Vitest run was allowed to finish after about 80 minutes;
+there was no application repair/retest loop. Reports preserve each failed/interrupted setup separately.
+
+Final receipt 'artifacts/permission-owned-e2e-d322cbc4570e4c2c/receipt.json' proves zero managed descendants, exact
+container/volume retirement, owned upload removal and exact stop-marker restoration at 13:56:25 UTC. Earlier
+receipts remain alongside it. Local Node is 24.13.0 versus CI's 24.15.0; fresh execution used MariaDB 10.11.14,
+including explicit textual encodings in the probe. No fresh complete MySQL run, installed database, benchmark,
+deployment or cutover is claimed. Earlier both-engine evidence keeps its original scope. The current Development
+Policy already states that the interactive limit prevents costly loops and permits investigated long execution;
+this review introduced no policy exception or amendment.
+
+### Current answers to the eight saved criteria
+
+1. No complete P0–P3 acceptance: the UUID gaps and live 404 regression remain. Later-phase absence is intentional.
+2. The examined core is coherent, but the defects and failing broad run prevent correctness/quality acceptance.
+3. Existing catalogue, resolution, identity, settings, jobs, migration and DBAL owners are substantially reused.
+4. Full engineering checks passed; no prohibited runtime raw SQL was found in examined owners. Universal compliance
+   is not established by that scan, and this review's controller mistakes are explicitly retained above.
+5. Resolver/cache/storage/lifecycle responsibilities remain separate; the identified identity admission gaps need repair.
+6. Examined physical/semantic choices match narrow recorded approvals; the gaps are violations to correct, not approved
+   exceptions. Historical conversations unavailable here were not independently authenticated.
+7. Permanent allocation, variable vectors and preserved migration identities support maintenance; their tests and
+   current-status owners must stay reliable. This is not a five-year guarantee.
+8. No: demonstrated defects and incomplete verification prevent a weakness-free or next-phase-ready verdict.
 
 ## Current cohesion and test workload repair — 7 November 2026
 
@@ -177,7 +422,7 @@ sequence without an engine/version branch or server setting change.
 Final compatibility review also found that CHECK-clause discovery unconditionally queried metadata introduced
 after earlier supported syntax. The correction now discovers actual owned checks first and requires their clauses
 only when checks exist. Missing/error clause evidence refuses before DDL; no engine/version branch, server setting
-or error-as-absence fallback is added. Current execution of its four new adverse cases remains open below.
+or error-as-absence fallback is added. Subsequent scoped execution of its four adverse cases is recorded in the verification table below; the independent review above owns current acceptance.
 
 The same settled model makes thirteen genuinely required storage positions NOT NULL: canonical JSON, layout,
 Allow and Deny on each of three policy families, plus the personal policy's Profile subject. Empty policies have

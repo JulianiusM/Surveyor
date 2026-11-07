@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import type {TestValueFactory, TestValueCallback} from '../../src/types/TestTypes';
 import type {TestFrontendResourceRouteLocale} from '../../src/types/TestFrontendTypes';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {defineComponent} from 'vue';
-import {createMemoryHistory, createRouter} from 'vue-router';
+import {createMemoryHistory, createRouter, loadRouteLocation} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {frontendRoutes} from '../../src/frontend/routes';
@@ -16,6 +16,23 @@ import ActivityPage from '../../src/frontend/features/activity/ActivityPage.vue'
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';
 
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
+
+/** Prepare the actual lazy entry definitions before timing route behavior. Every
+ * visit below still uses a fresh router, context, read and rendered component. */
+beforeAll(async function prepareResourceRouteModules(): Promise<void> {
+    const history = createMemoryHistory();
+    const router = createRouter({history, routes: frontendRoutes});
+    try {
+        // Resolve canonical bindings without navigation or rendering. Their lazy
+        // imports retain the same module IDs used by each spelling's real router,
+        // while case-owned admission, queries and private state remain untouched.
+        for (const family of ['packing', 'drivers', 'activity', 'survey', 'event']) {
+            await loadRouteLocation(router.resolve(`/${family}/${frontendEventId}/guest`));
+        }
+    } finally {
+        history.destroy();
+    }
+}, 30_000);
 
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();

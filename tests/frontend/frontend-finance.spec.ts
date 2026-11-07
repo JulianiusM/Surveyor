@@ -15,7 +15,8 @@ import StatusNotice from '../../src/frontend/components/StatusNotice.vue';
 import {ApiFailure} from '../../src/frontend/app/transport';
 import {eventKeys} from '../../src/frontend/app/queryKeys';
 import {createFrontendEventSession, frontendEventId as eventId} from '../factories/frontendEventFactory';
-import {flushFrontendPromises as flushPromises, frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
+import {frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
 
 beforeAll(() => prepareFrontendInputContracts([
     'getEventFinance',

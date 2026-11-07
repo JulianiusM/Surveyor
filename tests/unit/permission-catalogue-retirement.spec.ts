@@ -41,12 +41,16 @@ beforeAll(async () => {
                 current.storedPairs(type, pairs).map(({capability, responsibility}) => ({capability, responsibility})),
         };
     });
-    vi.doMock('../../src/backend/modules/database/services/EntityAdminService', async importOriginal => ({
-        ...await importOriginal<typeof import('../../src/backend/modules/database/services/EntityAdminService')>(),
+    // These cases exercise real canonical compilation and writer dispatch, with
+    // persistence outside their unit boundary. Loading unrelated DBAL owners here
+    // would construct their entire ORM graph without exercising it.
+    vi.doMock('../../src/backend/modules/database/services/EntityAdminService', () => ({
         readPermissionPolicyForWrite: readPolicy,
     }));
-    vi.doMock('../../src/backend/modules/database/services/PermissionStorageService', async importOriginal => ({
-        ...await importOriginal<typeof import('../../src/backend/modules/database/services/PermissionStorageService')>(),
+    vi.doMock('../../src/backend/modules/database/services/PermissionStorageService', () => ({
+        // This fixture supplies the same canonical reference throughout. UUID
+        // admission remains covered by real storage integration, not this stub.
+        normalizePermissionResource: vi.fn<typeof import('../../src/backend/modules/database/services/PermissionStorageService').normalizePermissionResource>(reference => reference),
         writePreparedPermissionPolicy: writePolicy,
     }));
     catalogue = await import('../../src/backend/modules/permissions/catalogue.js');

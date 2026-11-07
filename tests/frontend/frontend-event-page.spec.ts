@@ -4,7 +4,7 @@ import type {FrontendEventPageDraftsControlValue} from '../../src/types/TestFron
 import type {components} from '../../src/types/api/v1';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DOMWrapper} from '@vue/test-utils';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {QueryClient, QueryObserver} from '@tanstack/vue-query';
 import EventPage from '../../src/frontend/features/event/EventPage.vue';
 import EventSummary from '../../src/frontend/features/event/EventSummary.vue';

@@ -1,0 +1,139 @@
+import type {EntityTarget, ObjectLiteral, QueryRunner} from 'typeorm';
+import type {TestValueCallback} from '../../src/types/TestTypes';
+import type {TestPermissionIdentityStoredColumn, TestPermissionIdentityReference,
+    TestPermissionResourceColumnMetadata, TestPermissionSourceProjectionCollation} from '../../src/types/TestPermissionTypes';
+import {expect} from 'vitest';
+import {AppDataSource} from '../../src/backend/modules/database/dataSource';
+import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
+import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
+import {PermissionLink} from '../../src/backend/modules/database/entities/permissions/PermissionLink';
+import {PermissionLinkPair} from '../../src/backend/modules/database/entities/permissions/PermissionLinkPair';
+import {withIntegrationDatabaseFixture} from './database';
+
+// These are the exact permission-owned UUID parent/child pairs whose physical text encoding is exercised.
+const identityOwners = [
+    {parent: PermissionGroup, child: PermissionGroupMember, column: 'group_id'},
+    {parent: PermissionLink, child: PermissionLinkPair, column: 'link_id'},
+];
+
+/** Read actual semantic column attributes without depending on SHOW CREATE presentation choices. */
+export async function readPermissionIdentityColumnStorage(runner: QueryRunner, table: string,
+    column: string): Promise<TestPermissionResourceColumnMetadata> {
+    const rows: TestPermissionResourceColumnMetadata[] = await runner.query(`SELECT COLUMN_TYPE AS type,
+        CHARACTER_SET_NAME AS charset, COLLATION_NAME AS collation, IS_NULLABLE AS nullable,
+        COLUMN_DEFAULT AS defaultValue, EXTRA AS extra, COLUMN_COMMENT AS comment FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`, [table, column]);
+    expect(rows).toHaveLength(1);
+    return rows[0]!;
+}
+
+/** Temporarily expose exact text UUID storage on real parents and dependent FKs, retaining every original row.
+ * The registered lifetime includes restoration and runner release even when a test's own deadline expires. */
+export function withPermissionIdentityTextStorage(action: TestValueCallback<QueryRunner, Promise<void>>,
+    collation: TestPermissionSourceProjectionCollation = 'utf8mb4_bin',
+    parents: readonly EntityTarget<ObjectLiteral>[] = [PermissionGroup]): Promise<void> {
+    /** Own one complete encoding fixture; callers share it across related assertions instead of resetting schemas. */
+    async function run(): Promise<void> {
+        const runner = AppDataSource.createQueryRunner();
+        try {
+            await runner.connect();
+            const database = process.env.TEST_DB_NAME ?? '';
+            if (!/test/i.test(database) || await runner.getCurrentDatabase() !== database) {
+                throw new Error('Permission identity fixture requires the selected disposable integration database');
+            }
+            await runPermissionIdentityTextFixture(runner, action, collation, parents);
+        } finally {
+            await runner.release();
+        }
+    }
+    return withIntegrationDatabaseFixture(run)();
+}
+
+/** Preserve exact columns, keys, FK actions and retained data while changing the selected UUID representation. */
+async function runPermissionIdentityTextFixture(runner: QueryRunner, action: TestValueCallback<QueryRunner, Promise<void>>,
+    collation: TestPermissionSourceProjectionCollation, parents: readonly EntityTarget<ObjectLiteral>[]): Promise<void> {
+    const selected = identityOwners.filter(owner => parents.includes(owner.parent));
+    if (!selected.length || selected.length !== new Set(parents).size) throw new Error('Unsupported permission UUID fixture owner');
+    const metadata = selected.flatMap(owner => [AppDataSource.getMetadata(owner.parent), AppDataSource.getMetadata(owner.child)]);
+    const tables = await runner.getTables(metadata.map(table => table.tablePath));
+    const originals: TestPermissionIdentityStoredColumn[] = [];
+    const references: TestPermissionIdentityReference[] = [];
+    for (const owner of selected) {
+        const parent = tables.find(table => table.name === AppDataSource.getMetadata(owner.parent).tableName);
+        const child = tables.find(table => table.name === AppDataSource.getMetadata(owner.child).tableName);
+        const parentId = parent?.findColumnByName('id');
+        const childId = child?.findColumnByName(owner.column);
+        if (!parent || !child || !parentId || !childId) throw new Error('Permission fixture requires actual parent and child columns');
+        const keys = child.foreignKeys.filter(key => key.referencedTableName === parent.name);
+        // Refuse an earlier fixture's incomplete FK removal before changing either side.
+        expect(keys).toHaveLength(1);
+        expect(keys[0]).toMatchObject({columnNames: [owner.column], referencedColumnNames: ['id'],
+            onDelete: 'CASCADE', onUpdate: 'CASCADE'});
+        references.push({table: child, key: keys[0]!.clone()});
+        originals.push({table: parent, column: parentId.clone()}, {table: child, column: childId.clone()});
+    }
+    const changed: TestPermissionIdentityStoredColumn[] = [];
+    const dropped: TestPermissionIdentityReference[] = [];
+    const definitions = new Map<string, string>();
+    const retained = new Map<string, string[]>();
+    const originalStorage = new Map<TestPermissionIdentityStoredColumn, TestPermissionResourceColumnMetadata>();
+    const originalForeignKeys = new Map(tables.map(table => [table.name,
+        table.foreignKeys.map(key => key.clone()).sort((left, right) => (left.name ?? '').localeCompare(right.name ?? ''))]));
+    // Preserve exact native/text definitions, character attributes and all existing rows.
+    for (const table of tables) {
+        const identifier = runner.dataSource.driver.escape(table.name);
+        const [definition] = await runner.query(`SHOW CREATE TABLE ${identifier}`) as Array<Record<string, string>>;
+        definitions.set(table.name, definition!['Create Table']!);
+        const rows = await runner.query(`SELECT * FROM ${identifier}`) as Array<Record<string, unknown>>;
+        retained.set(table.name, rows.map(row => JSON.stringify(row)).sort());
+    }
+    for (const original of originals) originalStorage.set(original,
+        await readPermissionIdentityColumnStorage(runner, original.table.name, original.column.name));
+    try {
+        // Real FK metadata and matching physical columns remain authoritative throughout the fixture.
+        for (const reference of references) {
+            await runner.dropForeignKey(reference.table.name, reference.key);
+            dropped.push(reference);
+        }
+        for (const original of originals) {
+            const table = runner.dataSource.driver.escape(original.table.name);
+            const column = runner.dataSource.driver.escape(original.column.name);
+            // Native changeColumn drops/re-adds a changed type; MODIFY preserves retained IDs and tracking.
+            await runner.query(`ALTER TABLE ${table} MODIFY ${column} varchar(36) CHARACTER SET utf8mb4 COLLATE ${collation} NOT NULL`);
+            changed.push(original);
+        }
+        for (const {table, key} of references) await runner.createForeignKey(table.name, key);
+        for (const original of originals) {
+            expect(await readPermissionIdentityColumnStorage(runner, original.table.name, original.column.name))
+                .toMatchObject({type: 'varchar(36)', charset: 'utf8mb4', collation, nullable: 'NO'});
+        }
+        await action(runner);
+    } finally {
+        // Remove any recreated FK before restoring every changed column, including partially completed setup.
+        for (const {table, key} of dropped) {
+            const current = await runner.getTable(table.name);
+            const existing = current?.foreignKeys.find(candidate => candidate.name === key.name);
+            if (existing) await runner.dropForeignKey(table.name, existing);
+        }
+        for (const original of changed.reverse()) {
+            const table = runner.dataSource.driver.escape(original.table.name);
+            const column = runner.dataSource.driver.escape(original.column.name);
+            const definition = definitions.get(original.table.name)!.split('\n')
+                .map(line => line.trim()).find(line => line.startsWith(`${column} `))!.replace(/,$/, '');
+            await runner.query(`ALTER TABLE ${table} MODIFY ${definition}`);
+        }
+        for (const {table, key} of dropped) await runner.createForeignKey(table.name, key);
+        for (const original of originals) {
+            expect(await readPermissionIdentityColumnStorage(runner, original.table.name, original.column.name)).toEqual(originalStorage.get(original));
+        }
+        for (const table of tables) {
+            const current = await runner.getTable(table.name);
+            const foreignKeys = current!.foreignKeys.map(key => key.clone())
+                .sort((left, right) => (left.name ?? '').localeCompare(right.name ?? ''));
+            expect(foreignKeys).toEqual(originalForeignKeys.get(table.name));
+            const identifier = runner.dataSource.driver.escape(table.name);
+            const rows = await runner.query(`SELECT * FROM ${identifier}`) as Array<Record<string, unknown>>;
+            expect(rows.map(row => JSON.stringify(row)).sort()).toEqual(retained.get(table.name));
+        }
+    }
+}

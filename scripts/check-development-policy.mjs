@@ -17,14 +17,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
+import {createRequire} from 'node:module';
 // Verification/approval admission reads metadata only. Load source parsers only
 // for source review, instead of paying their startup cost in every admission CLI.
 let ts;
 let parseComponent;
+const requireSourceParser = createRequire(import.meta.url);
 
 /** Accept only explicit read-only modes. Unknown options fail rather than reduce scope. */
 function parseOptions(args) {
-    const options = {root: process.cwd(), all: false, json: false, files: [], approvalRequest: undefined, verificationPlan: undefined};
+    const options = {root: process.cwd(), all: false, json: false, files: [], approvalRequest: undefined,
+        verificationPlan: undefined, focusedTestPlan: undefined};
     // Scope narrows readability ownership only. It cannot suppress declaration
     // DBAL or session-ownership boundaries, and there is no ignore-findings option.
     for (let index = 0; index < args.length; index += 1) {
@@ -43,108 +46,136 @@ function parseOptions(args) {
         else if (argument === '--verification-plan' && args[index + 1] && !options.verificationPlan) {
             options.verificationPlan = path.resolve(args[++index]);
         }
+        else if (argument === '--focused-test-plan' && args[index + 1] && !options.focusedTestPlan) {
+            options.focusedTestPlan = path.resolve(args[++index]);
+        }
         else throw new Error(`Unknown or incomplete option: ${argument}`);
     }
     if (options.approvalRequest && (options.all || options.files.length)) throw new Error('Approval preflight is separate from source review');
     if (options.verificationPlan && (options.approvalRequest || options.all || options.files.length)) {
         throw new Error('Verification admission is separate from source and approval review');
     }
+    if (options.focusedTestPlan && (options.verificationPlan || options.approvalRequest || options.all || options.files.length)) {
+        throw new Error('Focused test admission is separate from broad verification, source and approval review');
+    }
     return options;
 }
 
-/** Admit only a bounded batch on the caller's shared clock; this read-only tool never launches commands. */
+/** Validate observed timestamps as evidence only; no wall-clock deadline is derived from them. */
+function observedVerificationStart(value) {
+    const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
+    if (!Number.isFinite(parsed) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(value)
+        || ![new Date(parsed).toISOString(), new Date(parsed).toISOString().replace('.000Z', 'Z')].includes(value)
+        || parsed > Date.now()) throw new Error('Verification start must record an actual observed UTC start');
+    return value;
+}
+
+/** Reject superseded agent deadlines instead of accidentally treating them as operative bounds. */
+function rejectVerificationDeadlines(value) {
+    if (!value || typeof value !== 'object') return;
+    const retired = ['deadlineAt', 'interactiveDeadlineAt', 'commandDeadlineAt', 'executionStop', 'cleanupStop',
+        'approvedDeadlineAt', 'timeoutMs'];
+    for (const [key, child] of Object.entries(value)) {
+        if (retired.includes(key)) throw new Error('Verification uses relative broad-phase allowance, not ' + key);
+        rejectVerificationDeadlines(child);
+    }
+}
+
+/** Admit new broad work from relative execution history; an admitted running batch always finishes. */
 function checkVerificationPlan(options) {
     const bytes = fs.readFileSync(options.verificationPlan);
     const plan = JSON.parse(bytes.toString('utf8'));
     const nonempty = value => typeof value === 'string' && value.trim().length > 0;
-    if (![1, 2].includes(plan.schemaVersion) || !['runId', 'rootTask', 'tier', 'batch'].every(key => nonempty(plan[key]))) {
-        throw new Error('Verification plan requires schemaVersion 1 or 2 and runId, rootTask, tier and batch');
+    const positive = value => Number.isSafeInteger(value) && value > 0;
+    const nonnegative = value => Number.isSafeInteger(value) && value >= 0;
+    if (plan.schemaVersion !== 3 || plan.scope !== 'broad-suite'
+        || !['runId', 'rootTask', 'batch'].every(key => nonempty(plan[key]))) {
+        throw new Error('Verification requires schemaVersion 3, broad-suite scope and runId, rootTask and batch; older plans are historical');
     }
-    function utc(value, field) {
-        const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
-        if (!Number.isFinite(parsed) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(value)
-            || ![new Date(parsed).toISOString(), new Date(parsed).toISOString().replace('.000Z', 'Z')].includes(value)) {
-            throw new Error(`Verification ${field} must be an absolute UTC timestamp`);
+    rejectVerificationDeadlines(plan);
+    if (!positive(plan.allowanceMs) || !nonnegative(plan.consumedMs)
+        || !nonnegative(plan.previousBroadBatches) || plan.implementationFrozen !== true) {
+        throw new Error('Verification requires relative allowance, prior broad execution history and frozen implementation');
+    }
+    if (plan.previousBroadBatches > 0 && !nonempty(plan.followupReason)) {
+        throw new Error('Verification follow-up requires the actual changed scope and why passing evidence cannot be reused');
+    }
+    // Planning/implementation/focused repairs do not start or consume the broad phase.
+    // The caller records only actual broad execution, retaining it across agents and handoffs.
+    const phase = plan.phase;
+    if (!phase || !['prepared', 'running', 'complete'].includes(phase.state) || !nonnegative(phase.elapsedMs)) {
+        throw new Error('Verification requires a prepared, running or complete relative phase with observed elapsedMs');
+    }
+    if (phase.state === 'prepared') {
+        if (phase.startedAt != null || phase.elapsedMs !== 0) {
+            throw new Error('Verification prepared phase has no actual start or elapsed execution');
         }
-        return parsed;
+    } else observedVerificationStart(phase.startedAt);
+    if (!Array.isArray(plan.commands) || !plan.commands.length || plan.commands.some(command => !command
+        || !nonempty(command.command) || !positive(command.estimateMs) || !nonnegative(command.marginMs))) {
+        throw new Error('Verification commands require exact command strings and investigated estimateMs and marginMs');
     }
-    const startedAt = utc(plan.startedAt, 'startedAt');
-    const deadlineAt = utc(plan.deadlineAt, 'deadlineAt');
-    const interactiveDeadlineAt = plan.schemaVersion === 2 ? utc(plan.interactiveDeadlineAt, 'interactiveDeadlineAt') : deadlineAt;
-    const now = Date.now();
-    if (startedAt > now || deadlineAt <= startedAt || interactiveDeadlineAt <= startedAt) {
-        throw new Error('Verification clock is future-dated or reversed');
+    const estimateMs = plan.commands.reduce((total, command) => total + command.estimateMs, 0);
+    const marginMs = plan.commands.reduce((total, command) => total + command.marginMs, 0);
+    const investigation = plan.investigation;
+    if (!Number.isSafeInteger(estimateMs) || !Number.isSafeInteger(marginMs)
+        || !investigation || !nonempty(investigation.evidence) || !positive(investigation.cleanupEstimateMs)
+        || investigation.estimateMs !== estimateMs || investigation.marginMs !== marginMs) {
+        throw new Error('Verification investigation must explain workload and match command estimates, margins and cleanup estimate');
     }
-    if (now >= deadlineAt) throw new Error('Verification deadline expired; do not launch queued commands');
-    if (plan.schemaVersion === 2 && now >= interactiveDeadlineAt) {
-        throw new Error('Verification interactive deadline expired; an already-running final batch may only be awaited');
-    }
-    const defaultBudgetMs = 600_000;
-    if (interactiveDeadlineAt - startedAt > defaultBudgetMs) {
+    // A long first batch needs realistic estimates, not an allowance increase or an outer kill timer.
+    // Extensions authorize additional broad loops only, with their exact remaining command scope.
+    const defaultAllowanceMs = 600_000;
+    if (plan.allowanceMs > defaultAllowanceMs) {
         const extension = plan.extension;
-        if (!extension || !nonempty(extension.maintainerResponse)
-            || utc(extension.approvedDeadlineAt, 'extension.approvedDeadlineAt') !== interactiveDeadlineAt
-            || extension.addedTimeMs !== interactiveDeadlineAt - startedAt - defaultBudgetMs
-            || !Array.isArray(extension.approvedCommands)) {
-            throw new Error('An extended clock requires the actual maintainer response, approved deadline, added time and exact commands');
+        if (!extension || !nonempty(extension.maintainerResponse) || !positive(extension.addedAllowanceMs)
+            || extension.addedAllowanceMs !== plan.allowanceMs - defaultAllowanceMs
+            || JSON.stringify(extension.approvedCommands) !== JSON.stringify(plan.commands.map(command => command.command))) {
+            throw new Error('Verification extension requires the actual maintainer response, relative added allowance and exact commands');
         }
     } else if (plan.extension !== undefined) {
-        throw new Error('Do not attach a reusable extension to a default verification clock');
+        throw new Error('Verification default allowance must not carry a reusable extension');
     }
-    if (!Array.isArray(plan.commands) || !plan.commands.length || plan.commands.some(command => !command
-        || !nonempty(command.command) || !Number.isSafeInteger(command.timeoutMs) || command.timeoutMs <= 0)) {
-        throw new Error('Verification commands require exact nonempty command strings and positive integer timeoutMs');
+    const consumedMs = plan.consumedMs + phase.elapsedMs;
+    if (!Number.isSafeInteger(consumedMs)) throw new Error('Verification elapsed totals must remain safe integers');
+    const remainingMs = Math.max(0, plan.allowanceMs - consumedMs);
+    if (phase.state === 'prepared' && remainingMs === 0) {
+        throw new Error('Verification allowance exhausted: do not start another broad batch; active runs finish and focused repair remains separate');
     }
-    if (plan.extension && JSON.stringify(plan.extension.approvedCommands) !== JSON.stringify(plan.commands.map(command => command.command))) {
-        throw new Error('Verification extension commands do not match this exact batch');
-    }
-    const remainingMs = deadlineAt - now;
-    const batchTimeoutMs = plan.commands.reduce((total, command) => total + command.timeoutMs, 0);
-    let cleanupMs = 0;
-    if (plan.schemaVersion === 2) {
-        if (plan.replanned !== false || plan.previousFullBatches !== 0) {
-            throw new Error('Verification requires an unreplanned batch and no previous full-batch repeat');
-        }
-        if (plan.tier === 'final') {
-            const investigation = plan.investigation;
-            const positive = value => Number.isSafeInteger(value) && value > 0;
-            const nonnegative = value => Number.isSafeInteger(value) && value >= 0;
-            if (plan.implementationFrozen !== true || !investigation || !nonempty(investigation.evidence)
-                || !positive(investigation.estimateMs) || !nonnegative(investigation.marginMs)
-                || !positive(investigation.cleanupMs) || investigation.cleanupMs > 120_000
-                || plan.commands.some(command => !positive(command.estimateMs) || !nonnegative(command.marginMs)
-                    || command.timeoutMs < command.estimateMs + command.marginMs)) {
-                throw new Error('Verification final batch requires frozen implementation, investigated estimates and at most two minutes cleanup');
-            }
-            const estimateMs = plan.commands.reduce((total, command) => total + command.estimateMs, 0);
-            const marginMs = plan.commands.reduce((total, command) => total + command.marginMs, 0);
-            if (!Number.isSafeInteger(estimateMs) || !Number.isSafeInteger(marginMs)
-                || investigation.estimateMs !== estimateMs || investigation.marginMs !== marginMs) {
-                throw new Error('Verification investigation totals must match the exact command estimates and margins');
-            }
-            cleanupMs = investigation.cleanupMs;
-        } else if (deadlineAt > interactiveDeadlineAt) {
-            throw new Error('Verification: only an investigated frozen final batch may outlive the interactive deadline');
-        }
-    }
-    if (!Number.isSafeInteger(batchTimeoutMs) || !Number.isSafeInteger(batchTimeoutMs + cleanupMs)
-        || batchTimeoutMs + cleanupMs > remainingMs) {
-        throw new Error('Verification command timeouts exceed the remaining shared wall-clock budget');
-    }
-    return {mode: 'verification-admission', runId: plan.runId, rootTask: plan.rootTask,
+    return {mode: 'verification-admission', schemaVersion: 3, runId: plan.runId, rootTask: plan.rootTask,
         manifest: options.verificationPlan, identity: createHash('sha256').update(bytes).digest('hex'),
-        startedAt: plan.startedAt, deadlineAt: plan.deadlineAt, checkedAt: new Date(now).toISOString(),
-        remainingMs, tier: plan.tier, batch: plan.batch, commands: plan.commands, batchTimeoutMs, cleanupMs,
-        ...(plan.schemaVersion === 2 ? {interactiveDeadlineAt: plan.interactiveDeadlineAt,
-            commandDeadlineAt: new Date(deadlineAt - cleanupMs).toISOString(), investigation: plan.investigation,
-            implementationFrozen: plan.implementationFrozen, replanned: plan.replanned,
-            previousFullBatches: plan.previousFullBatches, waitingOnlyAfterInteractiveDeadline: plan.tier === 'final'} : {}), errors: [],
+        checkedAt: new Date().toISOString(), scope: plan.scope, batch: plan.batch,
+        phase: {...phase, startedAt: phase.startedAt ?? null}, anchor: 'actual-first-broad-command',
+        allowanceMs: plan.allowanceMs, consumedMs, remainingMs, commands: plan.commands, investigation,
+        mayStartBatch: phase.state === 'prepared', mayContinueBatch: phase.state === 'running',
+        cancelRunningCommands: false, errors: [],
         limitations: [
-            'Admission validates this input and current clock only; it does not authenticate maintainer approval or prove an unchanged root-held clock/identity.',
-            'Every agent must share the root manifest identity and clock, recheck immediately before each batch, and enforce remaining time in the actual execution tool.',
-            'No command is launched or cancelled here. The root and each agent own host enforcement, stopping active work and bounded cleanup; this is not bypass-proof supervision.',
-            'Investigation evidence, estimates, implementation freeze and claimed batch history are declared inputs, not authenticated facts. A final batch must be admitted before interactive expiry; afterward only its planned wait and cleanup remain.',
-            'This version does not automatically pause/reopen an expired interactive clock for focused repairs after a completed final batch.',
+            'Admission validates declared relative history only; it does not authenticate maintainer approval or prove actual source identity, elapsed execution or attempt history.',
+            'Record the phase start only when the first broad command actually starts. Prepared-plan age, investigation, implementation, review, diagnostics, typechecks and focused one-test repair do not consume this allowance.',
+            'No command is launched or cancelled here. An admitted active batch and all declared child phases finish even after the allowance or an execution estimate is exceeded.',
+            'Root and delegates share actual broad execution history. Exhaustion prevents another broad loop; it never stops active tests, result collection, cleanup or ordinary authorized work.',
+            'Do not append unadmitted commands to a running plan or reset consumed history. Behavioral test and hook budgets remain separate; this metadata report does not supervise them.',
+        ]};
+}
+
+/** Check one focused repair invocation against its task-wide per-test ledger, without a broad-phase clock. */
+function checkFocusedTestPlan(options) {
+    const bytes = fs.readFileSync(options.focusedTestPlan);
+    const plan = JSON.parse(bytes.toString('utf8'));
+    const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+    if (plan.schemaVersion !== 1 || !['runId', 'rootTask', 'testId', 'command'].every(key => nonempty(plan[key]))
+        || !Number.isSafeInteger(plan.priorAttempts) || plan.priorAttempts < 0
+        || !Number.isSafeInteger(plan.attempt) || plan.attempt !== plan.priorAttempts + 1 || plan.attempt > 3) {
+        throw new Error('Focused test plan requires one exact test/command and actual priorAttempts with attempt = priorAttempts + 1, at most three');
+    }
+    rejectVerificationDeadlines(plan);
+    return {mode: 'focused-test-admission', runId: plan.runId, rootTask: plan.rootTask, testId: plan.testId,
+        command: plan.command, priorAttempts: plan.priorAttempts, attempt: plan.attempt, maximumAttempts: 3,
+        manifest: options.focusedTestPlan, identity: createHash('sha256').update(bytes).digest('hex'),
+        consumesBroadAllowance: false, errors: [], limitations: [
+            'This read-only report cannot authenticate the ledger or prove that a command selects exactly one test.',
+            'Count actual focused repair invocations across source edits, agents, handoffs and continuations. Broad discovery observations are retained separately and do not consume focused tries.',
+            'No command is launched or cancelled here. Stop new focused attempts after three; existing running tests always retain their real outcome and cleanup.',
         ]};
 }
 
@@ -1020,6 +1051,9 @@ function checkOperations(file, source, lineOffset, ranges, errors) {
 /** Parse Vue through its public compiler; both script blocks retain original line numbers. */
 function sourceBlocks(file, text) {
     if (!file.endsWith('.vue')) return [{text, lineOffset: 0}];
+    // Most synthetic engineering fixtures contain only TypeScript. Load Vue's
+    // public parser only when an actual authored or staged SFC needs inspection.
+    parseComponent ??= requireSourceParser('vue/compiler-sfc').parse;
     const parsed = parseComponent(text, {filename: file});
     if (parsed.errors.length) throw new Error(`Cannot parse Vue component: ${file}`);
     // Preserve the source offsets for diagnostics in either Vue script owner;
@@ -1129,16 +1163,20 @@ function buildReport(options) {
 async function main() {
     try {
         const options = parseOptions(process.argv.slice(2));
-        if (!options.verificationPlan && !options.approvalRequest) {
-            const [typescript, component] = await Promise.all([import('typescript'), import('vue/compiler-sfc')]);
+        if (!options.verificationPlan && !options.approvalRequest && !options.focusedTestPlan) {
+            const typescript = await import('typescript');
             ts = typescript.default;
-            parseComponent = component.parse;
         }
         const report = options.verificationPlan ? checkVerificationPlan(options)
-            : options.approvalRequest ? checkApprovalRequest(options) : buildReport(options);
+            : options.focusedTestPlan ? checkFocusedTestPlan(options)
+                : options.approvalRequest ? checkApprovalRequest(options) : buildReport(options);
         if (options.json) console.log(JSON.stringify(report, null, 2));
         else if (options.verificationPlan) {
-            console.log(`Verification batch ${report.batch}: ${report.remainingMs} ms remain; identity ${report.identity}.`);
+            console.log(`Broad verification batch ${report.batch}: ${report.remainingMs} ms admission allowance remains; active commands are never cancelled for that allowance. Identity ${report.identity}.`);
+            for (const limitation of report.limitations) console.log(limitation);
+        }
+        else if (options.focusedTestPlan) {
+            console.log(`Focused test ${report.testId}: attempt ${report.attempt} of ${report.maximumAttempts}; no broad-phase clock.`);
             for (const limitation of report.limitations) console.log(limitation);
         }
         else if (options.approvalRequest) {

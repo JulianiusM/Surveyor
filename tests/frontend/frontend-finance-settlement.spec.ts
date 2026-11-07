@@ -7,7 +7,8 @@ import FinanceSettlement from '../../src/frontend/features/finance/FinanceSettle
 import FinanceShares from '../../src/frontend/features/finance/FinanceShares.vue';
 import {ApiFailure} from '../../src/frontend/app/transport';
 import {frontendEventId as eventId} from '../factories/frontendEventFactory';
-import {flushFrontendPromises as flushPromises, frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
+import {frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
 
 const poolId = '22222222-2222-4222-8222-222222222222';
 const saved: components['schemas']['FinanceShare'] = {id: '2', poolId, poolName: '<Saved pool>', payerName: '<Alice>',

@@ -8,7 +8,7 @@ import type {FrontendCommonPage, FrontendBootstrap} from '../../src/types/Fronte
 import type {FrontendContext} from '../../src/types/FrontendUiTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {computed, createSSRApp, defineComponent, markRaw, ref} from 'vue';
 import {renderToString} from 'vue/server-renderer';
 import {createMemoryHistory, createRouter} from 'vue-router';

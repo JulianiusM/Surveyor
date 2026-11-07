@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type {TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
 import {describe, expect, it, vi} from 'vitest';
-import {flushFrontendPromises as flushPromises} from '../keywords/frontendUiKeywords';
+import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {computed, defineComponent, ref} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {createPageReadiness, observePageNavigation} from '../../src/frontend/composables/pageNavigation';

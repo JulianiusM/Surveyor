@@ -6,7 +6,7 @@ owner: project maintainers
 status: current
 last-verified: 2026-11-07
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: investigated long final runs distinguished from shared verification-loop limits; existing context and engineering boundaries retained
+verification-scope: relative broad-suite admission and separate focused repair routed to the superseding policy; no absolute stop or active-run interruption
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; scripts/check-documentation.mjs; scripts/tests/documentation-check.test.mjs; docs/README.md; docs/ARCHITECTURE.md; docs/DEVELOPMENT.md; docs/TESTING_GUIDE.md; docs/DATABASE.md; package.json; repository-tree
 next-review: explicit-maintainer-policy-amendment
 -->
@@ -42,12 +42,11 @@ Follow the [enforcement procedure](docs/policies/DEVELOPMENT_POLICY.md#agent-enf
 pre-edit conflict inspection, complete task-owned scope, measurable checks and independent semantic review.
 Do not substitute a policy acknowledgement or a clean syntax result for that procedure.
 
-Apply the Development Policy's [batched verification and shared hard deadline](docs/policies/DEVELOPMENT_POLICY.md#batched-verification-and-a-shared-hard-deadline-2026-11-06)
-before the first verification command. Every delegate shares the root's recorded interactive allowance and final
-execution plan; parallel work, fixes and handoffs do not reset them. Investigate workload and controller budgets,
-freeze implementation, and let the one properly planned final batch complete within its realistic execution bound.
-Stop verification loops, distinguish interruption from a failed test, and report actual results. The policy owns
-the timing, tier selection, cleanup and extension rules; this entry point grants no exception.
+Apply the Development Policy's [broad verification and focused repair rules](docs/policies/DEVELOPMENT_POLICY.md#broad-verification-relative-allowances-and-focused-repair-2026-11-07).
+Investigate workload and admit the shared broad plan before its actual start. Use relative phase evidence, preserve
+the root's command scope and focused-attempt history across delegates, and let active declared runs finish.
+Ordinary work and genuine one-test repair retain their distinct policy scope. The policy owns allowance admission,
+the per-test attempt limit, framework-budget separation, cleanup and extensions; this entry point adds no timing rule.
 
 Policies and approved designs govern what may change. Code establishes current behavior and cannot silently override
 those decisions. Conflicting instructions or potentially unintended consequences require direct maintainer approval

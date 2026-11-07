@@ -2,6 +2,7 @@ import {defineConfig} from 'vitest/config';
 import {ForksPoolWorker} from 'vitest/node';
 import type {PoolOptions, PoolRunnerInitializer} from 'vitest/node';
 import vue from '@vitejs/plugin-vue';
+import suitePolicy from './tests/suites.json';
 
 const ipcForksName = 'forks-ipc';
 
@@ -33,12 +34,11 @@ process.env.TZ = 'UTC';
 
 // Genuine server-component integration without persistence belongs to the
 // database-free project only. One inventory drives both project selections.
-const databaseFreeIntegrationFiles = [
-    'tests/integration/api-routing.spec.ts',
-    'tests/integration/frontend-development-runtime.spec.ts',
-    'tests/integration/frontend-session-admission.spec.ts',
-    'tests/integration/shared-entity-routing.spec.ts',
-];
+const databaseFreeIntegrationFiles = suitePolicy.databaseFreeIntegration;
+const tier = process.env.SURVEYOR_TEST_TIER ?? 'full';
+if (!['ci', 'full'].includes(tier)) throw new Error('SURVEYOR_TEST_TIER must be ci or full');
+// Only reviewed expensive historical/compiler files leave routine CI; full discovery stays complete.
+const nightlyFiles = tier === 'ci' ? Object.keys(suitePolicy.nightlyVitest) : [];
 
 export default defineConfig({
     plugins: [vue()],
@@ -79,7 +79,7 @@ export default defineConfig({
                         ...databaseFreeIntegrationFiles],
                     // Real-browser client fixtures share this layer's directory but
                     // run through their own Playwright configuration and built assets.
-                    exclude: ['tests/frontend/browser/**'],
+                    exclude: ['tests/frontend/browser/**', ...nightlyFiles],
                     fileParallelism: true,
                     sequence: {groupOrder: 0},
                 },
@@ -93,7 +93,7 @@ export default defineConfig({
                     // uses its existing owned server/schema, rather than this resetter.
                     // These server-infrastructure fixtures need no ORM schema.
                     // Their exact files stay in the database-free project above.
-                    exclude: ['tests/integration/browser/**', ...databaseFreeIntegrationFiles],
+                    exclude: ['tests/integration/browser/**', ...databaseFreeIntegrationFiles, ...nightlyFiles],
                     // Schema-rebuilding files share this disposable database with
                     // connection-only fixtures that do not reset it. This project
                     // must own a single worker, after the independent files finish;
