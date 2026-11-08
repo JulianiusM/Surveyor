@@ -22,6 +22,16 @@ The latest repair direction withdraws its fixed-capacity approval attribution an
 Use the central plan for planned phases and concise status; the handoff and current phase contracts own detailed
 requirements. Read the relevant historical record only when investigating its original decisions or evidence.
 
+## P3 inheritance
+
+The [P4 guarded-operations record](P4_GUARDED_OPERATIONS_2026_11_08.md) records the subsequent authorized dormant
+implementation, independent findings/corrections and selected verification. It retains the rejected R1 exception
+decision and the P9 prerequisite before relevant live activation.
+
+The [P3 review](P3_INHERITANCE_REVIEW_2026_11_08.md) records the exact registered/Profile-audience/named Activity
+example, independent source findings, scoped verification and the connection exception subsequently retained
+explicitly by the maintainer. It does not activate live callers or replace prior whole-workload outcomes.
+
 ## Test workload
 
 The [concise workload record](FULL_SUITE_REPAIR_2026_11_08.md) retains the useful coverage, repair and measured-cost

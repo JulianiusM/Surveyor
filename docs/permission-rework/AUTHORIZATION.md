@@ -11,6 +11,24 @@ source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT
 next-review: approved-C-repair-verification-and-independent-review
 -->
 
+## Operative amendment: retain connection exception and implement P4 — 2026-11-08
+
+The maintainer explicitly rejects the preceding answer's R1 registration restriction for the two connection Use
+permissions: IH07/CN01 is deliberate and remains unchanged. The ordinary linked-content access distinction was
+verified to the maintainer's satisfaction. With the reviewed dormant P3 foundation complete as specified, the
+maintainer directs implementation of planned P4. Implement the shared guarded operations and protected inspection
+under the existing P4 contract and approved comparison/identity coordination. This does not activate P5+ routes/UI,
+waive P9's assessment prerequisite, authorize installed conversion or reopen exhausted full-workload verification.
+
+## Operative amendment: finish P3 and critically verify Event inheritance — 2026-11-08
+
+The maintainer requests completion and independent critical review of P3 under this profile, expressly checking
+that a registered Profile can inherit Event Profile-audience Read, an equally privileged nonregistrant cannot,
+and a nonregistrant with named Event Read can. Trace any deviation to its actual concept and approval sources.
+This authorizes scoped P3 corrections and verification, not another complete workload run, route/UI cutover,
+installed-data conversion or a silent amendment of the existing IH05/IH07 exceptions. Preserve the earlier
+full-workload outcomes and limits. Any literal conflict with those approved exceptions requires a direct decision.
+
 ## Operative amendment: approved R1 verification and history cleanup — 2026-11-08
 
 The maintainer approved R1: exactly one additional complete verification (four total), including MySQL, with

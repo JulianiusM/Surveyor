@@ -94,14 +94,17 @@ and the one unpublished permission migration. Installed-data conversion remains 
 
 ### P3 — [Effective evaluation and query authorization](FUTURE_PHASE_CONTRACTS.md#p3--one-effective-evaluator-and-equivalent-query-authorization)
 
-Status: complete baseline. Preserve one evaluator/cache/source direction and direct/batch/SQL equivalence; verify
-actual adoption during P5–P6.
+Status: dormant foundation complete and independently reviewed; scoped inheritance verification recorded in the
+[P3 review](history/P3_INHERITANCE_REVIEW_2026_11_08.md). Preserve one evaluator/cache/source direction and
+direct/batch/SQL equivalence. The maintainer rejected R1; the deliberate broad-audience connection exception remains.
+Actual route adoption remains P5–P6 and the later coherent cutover.
 
 ### P4 — [Guarded policy, group and association operations](FUTURE_PHASE_CONTRACTS.md#p4--shared-guarded-policy-group-and-association-operations)
 
-Status: pending phase authorization. Implement shared operations with current lock-time authority, atomic ordinary
-saves, protected projections and existing draft/conflict recovery. Complete relevant P9 assessment before
-access-changing activation.
+Status: dormant foundation implemented, independently reviewed and selectively verified on MariaDB/MySQL; see the
+[P4 record](history/P4_GUARDED_OPERATIONS_2026_11_08.md). Preserve current lock-time authority, atomic ordinary saves,
+protected projections and shared current-value comparisons. Complete relevant P9 assessment before access-changing
+activation; browser draft/recovery adoption remains with P7.
 
 ### P5 — [Admission, discovery and information delivery](FUTURE_PHASE_CONTRACTS.md#p5--ordinary-admission-discovery-and-protected-information-delivery)
 

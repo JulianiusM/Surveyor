@@ -322,7 +322,7 @@ async function readBoundedGroupRows<T extends ObjectLiteral>(query: SelectQueryB
 }
 
 /** Check tuple mechanics once. Applicability and management authority stay in the permission feature. */
-function requirePairs(pairs: readonly PermissionPair[]): void {
+function requirePairs(pairs: readonly PermissionStoredPair[]): void {
     const seen = new Set<string>();
     // Validate before any delete/insert so malformed input cannot partially replace a set.
     for (const pair of pairs) {
@@ -485,7 +485,7 @@ export async function deletePermissionGroup(manager: EntityManager, ref: Permiss
 }
 
 /** Replace optional selections on the real current association, retaining unchanged pair timestamps. */
-export async function replacePermissionAcceptedPairs(manager: EntityManager, reference: PermissionResourceReference, pairs: readonly PermissionPair[]): Promise<void> {
+export async function replacePermissionAcceptedPairs(manager: EntityManager, reference: PermissionResourceReference, pairs: readonly PermissionStoredPair[]): Promise<void> {
     const ref = await requirePermissionWriteResource(manager, reference);
     requirePairs(pairs);
     const repository = getRootRepository(manager, ref.resourceType);

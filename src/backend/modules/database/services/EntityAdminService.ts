@@ -16,6 +16,7 @@
 
 // src/backend/modules/database/services/EntityAdminService.ts
 import type {PermissionCompiledSourceKind} from '../../../../types/PermissionStorageTypes';
+import type {PermissionConnectionRecord} from '../../../../types/PermissionAssociationTypes';
 import type {DeferredDatabaseAction, DatabaseManagerAction} from '../../../../types/UtilTypes';
 import type {PermissionPolicySubjectKey, PermissionAccessReader} from '../../../../types/PermissionStorageTypes';
 import {Brackets, Equal, In, type EntityManager, type FindOptionsWhere, type ObjectLiteral, type Repository, type SelectQueryBuilder, type WhereExpressionBuilder} from 'typeorm';
@@ -1025,6 +1026,13 @@ export function readPermissionAccess(references: readonly PermissionResourceRefe
     return AppDataSource.transaction('REPEATABLE READ', permissionAccessReader(references, false, maxCompiledBytes));
 }
 
+/** Keep protected projection and its permission checks on the caller's one admitted snapshot. */
+export function readPermissionAccessOnManager(manager: EntityManager, references: readonly PermissionResourceReference[],
+    maxCompiledBytes: number): Promise<PermissionAccessStorage[]> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Permission inspection requires an active snapshot');
+    return permissionAccessReader(references, false, maxCompiledBytes)(manager);
+}
+
 /** Reuse the source transaction and retain its prepared physical Root key before current reads.
  * Outside an admitted write binding, reference.resourceId must carry the source-selected spelling
  * on retained text storage. The RC/pre-BEGIN entry resolves logical IDs; this current primitive
@@ -1033,5 +1041,34 @@ export async function readCurrentPermissionAccess(manager: EntityManager, refere
     maxCompiledBytes: number): Promise<PermissionAccessStorage> {
     const ref = await requirePermissionResource(manager, reference);
     const rows = await permissionAccessReader([ref], true, maxCompiledBytes)(manager);
+    return rows[0]!;
+}
+
+/** Select only the actual root/association identifiers needed by the connection feature.
+ * The caller owns snapshot/control/permission admission; this projection never supplies it. */
+export async function readPermissionConnection(manager: EntityManager,
+    reference: PermissionResourceReference): Promise<PermissionConnectionRecord> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Connection projection requires an admitted transaction');
+    const ref = normalizePermissionResource(reference);
+    const eventColumn = getRootEventColumn(manager, ref.resourceType);
+    // The application root owner supplies the actual repository and relationship metadata.
+    // A root without Event support has no implicit association or invented Event fields.
+    const query = getRootRepository(manager, ref.resourceType).createQueryBuilder('connectionRoot')
+        .select('connectionRoot.id', 'id').addSelect('connectionRoot.title', 'title')
+        .leftJoin('connectionRoot.owner', 'connectionOwner').addSelect('connectionOwner.name', 'ownerName')
+        .where(rootIdentityWhere([ref.resourceId]));
+    if (eventColumn) {
+        query.leftJoin('connectionRoot.event', 'connectionEvent')
+            .addSelect(`connectionRoot.${eventColumn}`, 'eventId').addSelect('connectionEvent.title', 'eventTitle');
+    } else {
+        query.addSelect('NULL', 'eventId').addSelect('NULL', 'eventTitle');
+    }
+    const rows = await query.getRawMany<PermissionConnectionRecord>();
+    // Competing physical spellings, missing ownership and dangling Events are incomplete
+    // evidence. Do not return a possibly unrelated title after a source disappears.
+    if (rows.length !== 1 || !sameUuid(rows[0]!.id, ref.resourceId) || typeof rows[0]!.title !== 'string'
+        || typeof rows[0]!.ownerName !== 'string' || rows[0]!.eventId !== null && typeof rows[0]!.eventTitle !== 'string') {
+        throw new PermissionStorageScopeError();
+    }
     return rows[0]!;
 }

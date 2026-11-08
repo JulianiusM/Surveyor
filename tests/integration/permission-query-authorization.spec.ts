@@ -24,7 +24,7 @@ import * as admin from '../../src/backend/modules/database/services/EntityAdminS
 import {replacePermissionAcceptedPairs} from '../../src/backend/modules/database/services/PermissionStorageService';
 import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migration-helper';
 import {permissionPolicySqlWord} from '../../src/backend/modules/database/utils/permissionPolicyEncoding';
-import {evaluatePermissionBatch, evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
+import {checkPermissions, evaluatePermissionBatch, evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
 import {getPermissionCapabilities, isPermissionCapabilityApplicable} from '../../src/backend/modules/permissions/catalogue';
 import {isMandatoryPermissionPair} from '../../src/backend/modules/permissions/resolution';
 import {compilePermissionPolicy, PERMISSION_COMPILED_PAIRS, permissionPairIndex} from '../../src/backend/modules/permissions/compilation';
@@ -391,6 +391,48 @@ describe('permission relational authorization', () => {
         expect(await expectEquivalent(roots, recipient, [connection])).toHaveLength(5);
         expect(await expectEquivalent(roots, recipient, [{...connection, responsibility: 'share'}])).toEqual([]);
         expect(await expectEquivalent(roots, recipient, [reading, connection])).toEqual([roots[2]!.resourceId]);
+    }));
+
+    it('limits linked Activity Read from a Profile audience to registrants or the same named Event permission', withIntegrationDatabaseFixture(async () => {
+        const owner = await persistIntegrationProfile();
+        const registrant = await persistIntegrationProfile();
+        const outsider = await persistIntegrationProfile();
+        const named = await persistIntegrationProfile();
+        const event = await resource('event', owner.id);
+        const plan = await resource('activity', owner.id, event.resourceId);
+        const recipients = [registrant, outsider, named].map(profile =>
+            ({accountKind: 'fullAccount' as const, profileId: profile.id}));
+
+        // The plan accepts Event Read but has no local audience, personal or Group
+        // policies. All three Profiles have the same ordinary Event audience.
+        await audience(event, 'profile', 'allow');
+        await AppDataSource.getRepository(PermissionAcceptance).save({...plan, ...reading});
+        const registration = await AppDataSource.getRepository(EventRegistration).save({event: {id: event.resourceId},
+            profile: {id: registrant.id}, arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+
+        // A named information permission cannot qualify the broad Read winner;
+        // only a named decision for that exact capability/responsibility can.
+        await personal(event, named.id, 'allow', description);
+        await expectEquivalent([plan], recipients[2]!, [reading], []);
+        expect(await checkPermissions({resource: plan, recipient: recipients[2]!, context: 'sourceInspection', pairs: [reading]}))
+            .toEqual({status: 'complete', allowed: false});
+        await personal(event, named.id, 'allow');
+
+        // Explicit expectations protect the user's three-way example across the
+        // detailed point, batch, real SQL and compiled-mask paths.
+        for (const [recipient, allowed] of [[recipients[0]!, true], [recipients[1]!, false], [recipients[2]!, true]] as const) {
+            await expectEquivalent([plan], recipient, [reading], allowed ? [plan.resourceId] : []);
+            expect(await checkPermissions({resource: plan, recipient, context: 'sourceInspection', pairs: [reading]}))
+                .toEqual({status: 'complete', allowed});
+        }
+
+        // Registration is live source evidence. Fresh contexts must revoke the
+        // broad inherited result while preserving the independent named grant.
+        await AppDataSource.getRepository(EventRegistration).remove(registration);
+        await expectEquivalent([plan], recipients[0]!, [reading], []);
+        expect(await checkPermissions({resource: plan, recipient: recipients[0]!, context: 'sourceInspection', pairs: [reading]}))
+            .toEqual({status: 'complete', allowed: false});
+        await expectEquivalent([plan], recipients[2]!, [reading], [plan.resourceId]);
     }));
 
     it('does not turn unregistered Event ownership into protected child ownership or child-only authority', withIntegrationDatabaseFixture(async () => {

@@ -12,7 +12,22 @@ next-review: authorized-next-phase-or-scope-change
 activation-scope: shared permission rework, permission conversion and migration planning, its inventories, decision preparation, implementation or cutover review
 -->
 
-## Current continuation: approved R1 and concise useful history — 2026-11-08
+## Current task: implement planned P4 — 2026-11-08
+
+Apply the [P4 direction](AUTHORIZATION.md#operative-amendment-retain-connection-exception-and-implement-p4--2026-11-08).
+The maintainer rejected R1 narrowing IH07/CN01; retain the deliberate connection exception. P3's dormant foundation
+and ordinary-content inheritance review are complete within their recorded scope. Implement the planned shared
+P4 guards, current-value comparisons and protected projections. P9 assessment remains required before relevant
+live activation; no route/UI cutover or installed-data work follows.
+
+## Earlier task: finish P3 and verify Event inheritance — 2026-11-08
+
+Apply the [P3 review direction](AUTHORIZATION.md#operative-amendment-finish-p3-and-critically-verify-event-inheritance--2026-11-08).
+Verify the exact registered/broad-audience/nonregistered/named Read example through actual P3 owners and independent
+review. Keep the foundation dormant and distinguish approved IH05/IH07 exceptions from ordinary content access.
+This scoped task does not reopen the exhausted complete-workload runs or authorize later cutover.
+
+## Earlier continuation: approved R1 and concise useful history — 2026-11-08
 
 Apply the [R1 and cleanup direction](AUTHORIZATION.md#operative-amendment-approved-r1-verification-and-history-cleanup--2026-11-08):
 one fourth complete verification with twenty additional relative minutes, then remove redundant history created

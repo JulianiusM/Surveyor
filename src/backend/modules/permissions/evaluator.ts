@@ -7,7 +7,7 @@ import type {EntityManager, ObjectLiteral, SelectQueryBuilder} from 'typeorm';
 import type {PermissionQueryResult, PermissionQueryScope} from '../../../types/PermissionQueryTypes';
 import type {PermissionFreshRead, PermissionPreparedRead, PermissionPreparedBatch} from '../../../types/PermissionCacheTypes';
 import {PermissionReadAdmissionError, reservePermissionReadBatch, withPermissionReadSnapshot} from '../database/services/PermissionSourceService';
-import {evaluatePermissionFactsBatch} from './evaluation';
+import {evaluatePermissionFacts, evaluatePermissionFactsBatch} from './evaluation';
 import {assertPermissionPairs, assertPermissionRecipient, capturePermissionRecipient} from './resolution';
 import {loadCompiledPermissionSources} from './sources';
 import type {PermissionCheckResult, PermissionPreparedCheck, PermissionPreparedRequest, PermissionPreparedResult,
@@ -286,6 +286,23 @@ export async function evaluatePermissions(request: PermissionEvaluationRequest):
     const batch = await evaluatePermissionBatch({recipient: request.recipient, requests: [request]});
     if (batch.status === 'failed') return {status: 'failed', reason: batch.reason};
     return {status: 'complete', results: batch.entries[0]!.results};
+}
+
+/** Resolve command/inspection authority on the caller's existing manager through the same fresh dispatcher.
+ * Independent association consent validates the complete Event source before excluding its contribution. */
+export async function evaluatePermissionsOnManager(manager: EntityManager, request: PermissionEvaluationRequest,
+    independent = false): Promise<PermissionEvaluationResult> {
+    const captured = {...request, resource: normalizePermissionResource(request.resource),
+        recipient: capturePermissionRecipient(request.recipient), pairs: request.pairs.map(pair => ({...pair}))};
+    assertPermissionPairs(captured.resource.resourceType, captured.pairs);
+    return dispatchPermissionRead({kind: 'detailed', load: async () => {
+        const [load] = await loadCompiledPermissionSources([captured], captured.recipient, manager, false);
+        if (!load) return {status: 'failed' as const, reason: 'incomplete' as const};
+        const complete = evaluatePermissionFacts(captured, load);
+        if (!independent || complete.status !== 'complete' || load.status !== 'complete') return complete;
+        // This intentionally excludes upstream authority, never an upstream lookup error or malformed source.
+        return evaluatePermissionFacts(captured, {status: 'complete', facts: {...load.facts, eventSource: null}});
+    }});
 }
 
 /** Admit one explicit relational candidate scope through the same dispatcher as point and detailed reads.

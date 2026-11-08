@@ -13,6 +13,7 @@ import {PermissionAcceptance} from '../../src/backend/modules/database/entities/
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {readCompiledPermissionInputsOnManager, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
+import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migration-helper';
 import {loadFullPermissionSourcesForTest} from '../keywords/permissionSourceKeywords';
 import {evaluatePermissionBatch, evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
@@ -414,17 +415,46 @@ describe('complete permission source loading', () => {
     it('refuses a collation-matched trailing-space group identity before recipient-only grouping', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
-        const group = await AppDataSource.getRepository(PermissionGroup).save({...root,
-            resourceType: 'packing ' as 'packing', name: 'Malformed stored group',
-            policyData: inlinePolicyData('packing', [{...read, value: 'deny'}])});
-        await AppDataSource.getRepository(PermissionGroupMember).save({groupId: group.id, profileId: owner.id});
+        const runner = AppDataSource.createQueryRunner();
+        await runner.connect();
+        try {
+            const table = (await runner.getTable('permission_groups'))!;
+            const physical = await getMigrationColumnStorage(runner, 'permission_groups', 'resource_type');
+            if (!physical) throw new Error('Expected physical group resource type column');
+            const original = table.findColumnByName('resource_type')!.clone();
+            // Driver metadata can omit default character attributes. Keep their
+            // physical values so restoration preserves the actual fixture schema.
+            original.charset = physical.characterSet ?? undefined;
+            original.collation = physical.collation ?? undefined;
+            const padded = original.clone();
+            padded.charset = 'utf8mb4';
+            padded.collation = 'utf8mb4_unicode_ci';
 
-        // SQL text equality ignores this trailing space, while the application identity is exact.
-        expect(await AppDataSource.getRepository(PermissionGroup).countBy(root)).toBe(1);
-        const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: owner.id};
-        expect(await load([root], recipient)).toEqual([{status: 'failed', resource: root, reason: 'incomplete'}]);
-        expect(await evaluatePermissionBatch({recipient, requests: [{resource: root, context: 'ordinary', pairs: [read]}]}))
-            .toEqual({status: 'failed', resource: root, reason: 'incomplete'});
+            // Establish the same real PAD SPACE collision on both supported engines;
+            // a server's NO PAD default would otherwise remove the adverse case.
+            try {
+                await runner.changeColumn(table, original, padded);
+                expect(await getMigrationColumnStorage(runner, 'permission_groups', 'resource_type'))
+                    .toMatchObject({characterSet: 'utf8mb4', collation: 'utf8mb4_unicode_ci'});
+                const group = await AppDataSource.getRepository(PermissionGroup).save({...root,
+                    resourceType: 'packing ' as 'packing', name: 'Malformed stored group',
+                    policyData: inlinePolicyData('packing', [{...read, value: 'deny'}])});
+                await AppDataSource.getRepository(PermissionGroupMember).save({groupId: group.id, profileId: owner.id});
+
+                // SQL equality now matches the trailing space; exact source admission
+                // must reject the stored identity before recipient-only grouping.
+                expect(await AppDataSource.getRepository(PermissionGroup).countBy(root)).toBe(1);
+                const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: owner.id};
+                expect(await load([root], recipient)).toEqual([{status: 'failed', resource: root, reason: 'incomplete'}]);
+                expect(await evaluatePermissionBatch({recipient, requests: [{resource: root, context: 'ordinary', pairs: [read]}]}))
+                    .toEqual({status: 'failed', resource: root, reason: 'incomplete'});
+            } finally {
+                await runner.changeColumn('permission_groups', 'resource_type', original);
+                expect(await getMigrationColumnStorage(runner, 'permission_groups', 'resource_type')).toEqual(physical);
+            }
+        } finally {
+            await runner.release();
+        }
     }));
 
     it('fails a dangling actual Event source instead of silently treating inheritance as absent', withIntegrationDatabaseFixture(async () => {
