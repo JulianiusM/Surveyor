@@ -4,9 +4,9 @@ documentation-metadata
 audience: maintainers; agents investigating a specific prior decision or measurement
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-06
+last-verified: 2026-11-08
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: byte-identical dated review checkpoints classified separately from the current review and live phase contracts; no historical acceptance reinstated
+verification-scope: retained decision and checkpoint routing; one concise workload record replaces redundant task dumps and split copies
 source-anchors: docs/permission-rework/IMPLEMENTATION_PLAN.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/history/IMPLEMENTATION_PLAN_2026_11_05_MANIFEST.json; docs/permission-rework/history/IMPLEMENTATION_PLAN_2026_11_06_C_REPAIRS.txt; docs/permission-rework/history/IMPLEMENTATION_PLAN_2026_11_06_C_REPAIRS_MANIFEST.json
 next-review: new-history-snapshot-or-routing-change
 -->
@@ -19,7 +19,16 @@ The [preceding foundation review](FOUNDATION_2026_11_05_REVIEW.md) records that 
 functional verification, unmet cold/collection performance requirement and adverse compacted storage result. Its adjacent machine results retain
 the final valid workload and diagnostic evidence; earlier unsuccessful fixture attempts remain separately labelled.
 The latest repair direction withdraws its fixed-capacity approval attribution and supersedes that physical model.
-Use the central plan for current compact tuples, variable vectors, direct migration and fresh verification.
+Use the central plan for planned phases and concise status; the handoff and current phase contracts own detailed
+requirements. Read the relevant historical record only when investigating its original decisions or evidence.
+
+## Test workload
+
+The [concise workload record](FULL_SUITE_REPAIR_2026_11_08.md) retains the useful coverage, repair and measured-cost
+findings. Redundant task-generated inventories, raw result copies and old split-plan copies were removed at the
+maintainer's direction. Source enumeration is reproducible; live requirements remain at their existing owners.
+
+## Older checkpoints
 
 The [5 November plan snapshot](IMPLEMENTATION_PLAN_2026_11_05.txt) preserves the former mixed entry point exactly:
 239,215 bytes, SHA-256 `5856acd79b732999b7a1c3d59680ee19683e7cfed40ea183c3099604facea0e6`.

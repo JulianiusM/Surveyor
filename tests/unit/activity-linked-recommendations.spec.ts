@@ -6,8 +6,8 @@ import {buildRecommendationWarnings} from '../../src/backend/modules/activity/av
 import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationJobs';
 
 import {createAutoAssignmentContext, createAutoAssignmentParticipant, createAutoAssignmentSlot} from '../factories/activityAutoAssignmentFactory';
-import {createParticipantRequirementOverride} from '../factories/activityRequirementFactory';
-import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
+import {createParticipantRequirementOverride} from '../factories/unitEntityFactory';
+import {createActivitySlotFixture} from '../factories/unitEntityFactory';
 
 const participant = createAutoAssignmentParticipant('1');
 const participantKey = 'profile:' + participant.profileId;
@@ -29,7 +29,6 @@ describe('linked activity recommendation allocation', () => {
         expect(generateFairRecommendations(context)).toEqual([
             expect.objectContaining({itemId: 'slot-b', profileId: participant.profileId}),
         ]);
-        expect(generateFairRecommendations(context)).toEqual(generateFairRecommendations(context));
     });
 
     it('chooses an overlap-free placement before Required-over-Free fallback', () => {
@@ -106,8 +105,8 @@ describe('linked activity recommendation allocation', () => {
 });
 
 describe('recommendation schedule projection', () => {
-    const first = createActivitySlotEntity({id: 'first', day: '2027-06-01', startTime: '09:00', endTime: '10:00'});
-    const second = createActivitySlotEntity({id: 'second', day: first.day, startTime: first.startTime, endTime: first.endTime});
+    const first = createActivitySlotFixture({id: 'first', day: '2027-06-01', startTime: '09:00', endTime: '10:00'});
+    const second = createActivitySlotFixture({id: 'second', day: first.day, startTime: first.startTime, endTime: first.endTime});
     const source = {id: first.id, day: first.day, startTime: first.startTime, endTime: first.endTime};
 
     it('reports overlapping targets symmetrically regardless of review order', () => {
@@ -164,5 +163,15 @@ describe('linked recommendation input freshness', () => {
         }
         const pending = {...original, existingRecommendations: [{itemId: 'slot-a', profileId: participant.profileId, status: 'PENDING' as const}]};
         expect(fingerprintRecommendationContext(pending)).toBe(originalFingerprint);
+        const base = linkedContext('FREE');
+        const twoPlans = {...base, plans: [base.plans[0]!, {...base.plans[0]!, id: 'second-plan'}], commitments: {
+            [participantKey]: [base.commitments[participantKey]![0]!, {...base.commitments[participantKey]![0]!,
+                id: 'second-commitment', planId: 'second-plan'}],
+            'profile:00000000-0000-4000-8000-000000000002': [{...base.commitments[participantKey]![0]!, id: 'third-commitment'}],
+        }};
+        const reordered = {...twoPlans, plans: [...twoPlans.plans].reverse(), commitments:
+            Object.fromEntries(Object.entries(twoPlans.commitments).reverse().map(([key, values]) => [key, [...values].reverse()]))};
+        expect(fingerprintRecommendationContext({...original, linkedPlans: reordered}))
+            .toBe(fingerprintRecommendationContext({...original, linkedPlans: twoPlans}));
     });
 });

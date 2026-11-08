@@ -20,6 +20,8 @@ import {defineConfig} from 'vitest/config';
 // Run only through the advisory documentation reporter, never application CI.
 export default defineConfig({
     root: fileURLToPath(new URL('../../', import.meta.url)),
+    // The complete runner assigns this advisory parent its own writable caches.
+    cacheDir: process.env.SURVEYOR_VITEST_CACHE_DIR,
     test: {
         include: ['tests/documentation/*.spec.ts'],
         environment: 'node',

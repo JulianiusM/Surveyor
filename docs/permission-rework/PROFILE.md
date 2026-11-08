@@ -12,6 +12,49 @@ next-review: authorized-next-phase-or-scope-change
 activation-scope: shared permission rework, permission conversion and migration planning, its inventories, decision preparation, implementation or cutover review
 -->
 
+## Current continuation: approved R1 and concise useful history — 2026-11-08
+
+Apply the [R1 and cleanup direction](AUTHORIZATION.md#operative-amendment-approved-r1-verification-and-history-cleanup--2026-11-08):
+one fourth complete verification with twenty additional relative minutes, then remove redundant history created
+by this work. Keep useful decisions and final findings concise; do not preserve every incidental result or dump.
+Earlier outcomes and focused attempts remain truthful in the root's working evidence; no fifth run is authorized.
+
+## Earlier task: repair all full-suite failures and record performance — 2026-11-08
+
+Apply the [new repair direction](AUTHORIZATION.md#operative-amendment-full-suite-failure-repairs-and-three-full-verification-runs--2026-11-08).
+Fix all failures of the complete workload using individual and related-test repair runs before broad acceptance.
+Root owns up to three full verification runs; the explicitly required individual/related repair selections do not
+consume that full-run count. Preserve their real invocation history, existing focused safeguards, earlier failed
+results and natural completion. Record full-suite timings and expensive operations/files/cases. Keep the approved
+test cuts and coverage conditions; no assertion weakening or unrelated runtime redesign follows.
+
+## Earlier task: actual test cuts and two verification tries — 2026-11-08
+
+Apply the [latest explicit direction](AUTHORIZATION.md#operative-amendment-actual-test-cuts-and-two-verification-tries--2026-11-08).
+Inventory individual cases and assertions, remove investigated overlap and measure all planned stages against
+the complete CI target below twenty minutes, including MySQL below five minutes. Do not reach it by unexplained
+CI/full relocation. Root owns at most two verification tries and preserves the previous failed-run history.
+Application behavior, installed databases and later permission activation remain outside this workload task.
+
+## Earlier task: implement all current and outstanding review repairs — 2026-11-07
+
+Apply the [current implementation authorization](AUTHORIZATION.md#operative-amendment-implement-current-and-outstanding-review-repairs--2026-11-07).
+Implement the reviewed workload repairs across every test layer, including all non-permission features and tooling.
+Reconcile earlier outstanding review plans against actual source and finish their remaining authorized work.
+Preserve each proposed removal's coverage conditions, meaningful real integration boundaries, isolated mutable
+state and failure cleanup. Root coordinates one shared attempt ledger and investigated final complete workload;
+no agent starts broad suites independently or interrupts active runs for an allowance. Existing safety and
+phase-specific dependencies remain. Keep implementation history outside the active plan.
+
+## Earlier task: exhaustive test-value review and plan/history separation — 2026-11-07
+
+Apply the [explicit exhaustive-review amendment](AUTHORIZATION.md#operative-amendment-exhaustive-test-value-review-and-planhistory-separation--2026-11-07).
+Review every authored and expanded test across all runners, including optional/advisory suites; no category is
+protected from critical assessment. Produce concrete cut/consolidation candidates and coverage consequences,
+account for actual fixture/import/orchestration cost, and target the complete workload below twenty minutes.
+The active implementation plan contains only phases, steps and brief current status; separate history stays in
+the existing history directory. Preserve all other planned permission phases and their actual prerequisites.
+
 ## Current continuation: relative verification and remaining repairs — 2026-11-07
 
 The maintainer expressly rejects fixed UTC planning deadlines and directs continuing the approved repairs after

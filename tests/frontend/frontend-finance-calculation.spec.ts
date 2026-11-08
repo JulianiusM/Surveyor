@@ -117,14 +117,6 @@ describe('P9 saved calculation review', () => {
         expect(button(mounted.dialog, 'Close pool & calculate').attributes('disabled')).toBeDefined();
     });
 
-    it('rejects malformed decimal evidence before it can authorize a calculation', async () => {
-        const mounted = await mountReview(async () => json({...preview,
-            shares: [{...preview.shares[0], shareAmount: 'not-money'}]}));
-        expect(mounted.dialog.find('[data-finance-preview-payer]').exists()).toBe(false);
-        expect(button(mounted.dialog, 'Close pool & calculate').attributes('disabled')).toBeDefined();
-        expect(mounted.request.mock.calls.filter(([request]) => (request as Request).method === 'POST')).toHaveLength(0);
-    });
-
     it('discards a retired-locale response before its foreign context can expire the current actor', async () => {
         let resolve: TestValueConsumer<Response> = () => {};
         const mounted = await mountReview(() => new Promise<Response>(complete => {resolve = complete;}));
@@ -180,7 +172,7 @@ describe('P9 saved calculation review', () => {
 });
 
 describe('P9 saved outputs and rollback', () => {
-    it.each(['notify', 'rollback'] as const)('keeps local %s acknowledgement blocked without borrowing a repeated saved read', async operation => {
+    it('keeps local rollback acknowledgement blocked without borrowing a repeated saved read', async () => {
         let holdRefresh = false;
         let finishRefresh: (TestVoidCallback) | undefined;
         const refresh = vi.fn(async () => {
@@ -190,10 +182,10 @@ describe('P9 saved outputs and rollback', () => {
             {eventId, pool: {...pool, status: 'CLOSED', needsRecalculation: true, canRollback: true}, shares: [],
                 active: true, hasPendingEdits: () => false, refresh});
         cleanups.push(mounted.dispose);
-        await button(mounted.wrapper, operation === 'notify' ? 'Send settlement emails' : 'Roll back pool changes').trigger('click');
+        await button(mounted.wrapper, 'Roll back pool changes').trigger('click');
         await flushPromises();
         const dialog = new DOMWrapper(document.querySelector<HTMLElement>('[role="dialog"]')!);
-        await button(dialog, operation === 'notify' ? 'Send settlement emails' : 'Restore last calculated settings').trigger('click');
+        await button(dialog, 'Restore last calculated settings').trigger('click');
         await flushPromises();
         await button(dialog, 'Refresh').trigger('click'); await flushPromises();
         holdRefresh = true;

@@ -579,8 +579,9 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
                 if (information) setFeedbackInformation(information);
                 else setError(failure);
                 // A stale inline edit stays a draft. Refresh only the remote representation;
-                // its component still requires explicit review before adopting a new token.
-                if (failure.status === 412) {
+                // its mounted component still requires explicit review before adopting a new token.
+                // A retired editor keeps the known rejection but cannot start another read.
+                if (failure.status === 412 && ownsCommand()) {
                     try {
                         await refresh();
                     } catch {

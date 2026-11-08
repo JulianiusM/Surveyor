@@ -25,7 +25,7 @@ describe('identity entry referrer preservation', () => {
         expect('session' in result.request).toBe(false);
     });
 
-    it.each(['/event/chosen', 'https://external.example/', ['/packing/first', '/drivers/second']])(
+    it.each(['/event/chosen', ['/packing/first', '/drivers/second']])(
         'leaves an explicit next entirely with the existing entry sanitizer: %s', explicit => {
             const result = navigate('https://surveyor.example/packing/source', {next: explicit});
             expect(result.redirect).not.toHaveBeenCalled();

@@ -55,6 +55,8 @@ before dependent implementation. Apply the policy's
 to every question, including complete outstanding requests in the final answer; never hide plans or requests in a document.
 Apply its [implementation-plan presentation rule](docs/policies/DEVELOPMENT_POLICY.md#implementation-plans-belong-in-the-final-answer-2026-10-28)
 to the actual final answer, including its independent and root review.
+Keep saved implementation plans within the Documentation Policy's
+[plan/history boundary](docs/policies/DOCUMENTATION_POLICY.md#implementation-plans-and-historical-evidence).
 After approval, record a concise dated amendment without erasing the original choice. Continue independent authorized
 work while a required answer is pending; elapsed time is not approval.
 

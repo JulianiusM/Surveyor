@@ -1,5 +1,5 @@
 import type {TestValueFactory} from '../../src/types/TestTypes';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import session from 'express-session';
@@ -12,8 +12,15 @@ import {createTranslator} from '../../src/common/localization/translator';
 import settings from '../../src/backend/modules/settings';
 
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
+let fixture: Awaited<ReturnType<typeof apiRoutingFixture>>;
 
-afterEach(async function disposeApiRoutingFixtures(): Promise<void> {
+beforeAll(async function prepareApiRouter(): Promise<void> {
+    fixture = await apiRoutingFixture();
+});
+afterEach(async function retainEmptySessionStore(): Promise<void> {
+    if (fixture) expect(await fixture.storedSessions()).toBe(0);
+});
+afterAll(async function disposeApiRoutingFixtures(): Promise<void> {
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
@@ -58,7 +65,7 @@ async function apiRoutingFixture() {
         }));
     }
 
-    /** Release the fixture's owned listener and session state after every case. */
+    /** Release the shared owned listener only after every request case settles. */
     async function dispose(): Promise<void> {
         if (server.listening) {
             server.closeAllConnections();
@@ -73,7 +80,6 @@ async function apiRoutingFixture() {
 
 describe('layered API route composition', () => {
     it('dispatches early parsing errors by version before session middleware can run', async () => {
-        const fixture = await apiRoutingFixture();
         const privateInput = 'private-parser-input';
         const headers = {...fixture.commandHeaders, 'X-Surveyor-Locale': 'de'};
         const malformed = `{"password":"${privateInput}",`;
@@ -105,7 +111,6 @@ describe('layered API route composition', () => {
     });
 
     it('reaches the session domain and admits locale changes without persisting anonymous identity', async () => {
-        const fixture = await apiRoutingFixture();
         const initial = await fetch(`${fixture.origin}/api/v1/session`, {headers: {'X-Surveyor-Locale': 'en'}});
         const view = await initial.json();
         expect(initial.status).toBe(200);
@@ -140,7 +145,6 @@ describe('layered API route composition', () => {
     });
 
     it('retains generated query and feature parameter validation before Help or database reads', async () => {
-        const fixture = await apiRoutingFixture();
         const help = await fetch(`${fixture.origin}/api/v1/help?unexpected=fixture`);
         expect(help.status).toBe(400);
         expect(await help.json()).toMatchObject({code: 'VALIDATION_FAILED',
@@ -156,7 +160,6 @@ describe('layered API route composition', () => {
     });
 
     it('uses v1 Problems for known-version misses and leaves unsupported versions to the application', async () => {
-        const fixture = await apiRoutingFixture();
         for (const route of ['/api/v1?hint=1', '/api/v1/packing-lists/84305c09-5386-47bc-b62d-520b8a8edbb2/no-such-operation']) {
             const missing = await fetch(`${fixture.origin}${route}`);
             const problem = await missing.json();

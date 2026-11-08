@@ -62,9 +62,12 @@ describe('directly addressed invoice notifications', () => {
             expect(message.action!.label).toBe('View your invoice history');
             // Ordinary content never calls the recipient a participant or payer; authored source values remain intact.
             expect(JSON.stringify(message)).not.toMatch(/this participant|the payer|this invoice/u);
-            const rendered = renderEmail(subject, message, recipient);
-            expect(rendered.text).toContain('Your invoice: #7');
-            expect(rendered.html).toContain('View your invoice history');
+            // Two MIME representatives cover this shared renderer after every public action checks its own content.
+            if (action === 'accepted' || action === 'rejected') {
+                const rendered = renderEmail(subject, message, recipient);
+                expect(rendered.text).toContain('Your invoice: #7');
+                expect(rendered.html).toContain('View your invoice history');
+            }
         });
 
     it('addresses an organizer about their recorded invoice without implying event registration', () => {

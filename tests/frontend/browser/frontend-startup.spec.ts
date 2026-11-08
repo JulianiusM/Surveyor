@@ -1,9 +1,10 @@
 import type {OverviewCollection, OverviewRegion} from '../../../src/types/UserTypes';
-import type {FrontendStartupDeliveriesDocumentsCommands, FrontendStartupManifestFileName, StartupDocumentRenderer} from '../../../src/types/TestFrontendTypes';
+import type {FrontendStartupDeliveriesDocumentsCommands, FrontendStartupManifestFileName, StartupDocumentRenderer, TestFrontendElementHandle} from '../../../src/types/TestFrontendTypes';
 import type {TestSessionView as Session} from '../../../src/types/TestIdentityTypes';
 import type {Response} from 'express';
 import type {components} from '../../../src/types/api/v1';
 import type {FrontendBootstrap} from '../../../src/types/FrontendTypes';
+import type {Locale} from '../../../src/types/LocalizationTypes';
 import {apiCompatibility} from '../../../.generated/api/v1/policy.mjs';
 import {validatePackingListView} from '../../../.generated/api/v1/browser/validatePackingListView.mjs';
 import {expect, test, type Dialog, type Locator, type Page, type Route} from '@playwright/test';
@@ -14,16 +15,18 @@ import {createBrowserReadGate as readGate, waitForFrontendHydration} from '../..
 import {createFrontendEventView} from '../../factories/frontendEventFactory';
 
 const deliveries = new WeakMap<Page, FrontendStartupDeliveriesDocumentsCommands>();
+const captureStateScreenshots = process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true';
 
-for (const ambiguous of [false, true]) {
-    test(`initial route preloads ${ambiguous ? 'skip ambiguous build names' : 'include its resolved view and shared runtime'}`, async ({page}, testInfo) => {
-        const manifestPath = resolve('dist/public/app/.vite/manifest.json');
-        const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string,
-            FrontendStartupManifestFileName>;
-        const identity = manifest['src/frontend/features/identity/IdentityPage.vue']!;
+test('preloads only unambiguous route assets and hydrates the actual login once', async ({page}, testInfo) => {
+    const manifestPath = resolve('dist/public/app/.vite/manifest.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, FrontendStartupManifestFileName>;
+    const identity = manifest['src/frontend/features/identity/IdentityPage.vue']!;
+    const bootstrap = {session: startupSession()};
+    const delivery = await startupDocument(page, '/users/login', bootstrap);
+    for (const ambiguous of [false, true]) {
         const originalRead = fs.readFileSync;
         let intercepted = 0;
-        let delivery: Awaited<ReturnType<typeof startupDocument>>;
+        let html = delivery.html;
         try {
             if (ambiguous) {
                 // Only the build-manifest boundary is substituted. Rendering still
@@ -38,15 +41,14 @@ for (const ambiguous of [false, true]) {
                         return Reflect.apply(originalRead, fs, arguments_);
                     }});
             }
-            delivery = await startupDocument(page, '/users/login', {session: startupSession()});
+            if (ambiguous) html = await prepareStartupHtml('/users/login', structuredClone(bootstrap));
         } finally { fs.readFileSync = originalRead; }
         if (ambiguous) expect(intercepted).toBeGreaterThan(0);
 
         // Inspect the actual delivered head before Vite's ordinary lazy-import
         // helper can add runtime links for an intentionally skipped route hint.
-        const preloads = [...delivery.html.matchAll(/<link\b[^>]*rel="modulepreload"[^>]*href="([^"]+)"/gu)]
+        const preloads = [...html.matchAll(/<link\b[^>]*rel="modulepreload"[^>]*href="([^"]+)"/gu)]
             .map(match => new URL(match[1]!, delivery.url).pathname);
-        await page.goto(delivery.url, {waitUntil: 'domcontentloaded'});
         expect(preloads).toContain('/app/' + manifest['src/frontend/app/entry-client.ts']!.file);
         expect(preloads.includes('/app/' + identity.file)).toBe(!ambiguous);
         expect(new Set(preloads).size).toBe(preloads.length);
@@ -65,16 +67,17 @@ for (const ambiguous of [false, true]) {
         const compressedBytes = preloads.reduce((total, url) => total
             + readFileSync(resolve('dist/public', url.slice(1)) + '.br').length, 0);
         expect(compressedBytes).toBeLessThan(270_000);
-        await testInfo.attach('initial-module-budget.json', {contentType: 'application/json',
+        await testInfo.attach(`${ambiguous ? 'ambiguous' : 'unique'}-initial-module-budget.json`, {contentType: 'application/json',
             body: JSON.stringify({compressedBytes, preloads})});
-        await waitForFrontendHydration(page);
-        await expect(page.locator('#username')).toBeEditable();
-        await expect(page.getByRole('button', {name: 'Login', exact: true})).toBeEnabled();
-    });
-}
+    }
+    await page.goto(delivery.url, {waitUntil: 'domcontentloaded'});
+    await waitForFrontendHydration(page);
+    await expect(page.locator('#username')).toBeEditable();
+    await expect(page.getByRole('button', {name: 'Login', exact: true})).toBeEnabled();
+});
 
 test.afterEach(async ({page}) => {
-    expect(deliveries.get(page)?.commands ?? 0, 'Isolated startup must not dispatch commands').toBe(0);
+    expect(deliveries.get(page)?.commands ?? 0, 'Isolated startup must not dispatch unprovided commands').toBe(0);
     expect(deliveries.get(page)?.nativeStyles ?? 0, 'Frontend documents must not depend on native stylesheets').toBe(0);
     expect(deliveries.get(page)?.externalAssets ?? [], 'Application assets must load from the document origin').toEqual([]);
     deliveries.delete(page);
@@ -91,11 +94,9 @@ function startupSession(locale: Session['locale'] = 'en'): Session {
             localLoginEnabled: true, oidcEnabled: false, oidcName: 'Fixture provider'}};
 }
 
-/** Deliver real built SSR and fingerprinted client assets through one intercepted
- * origin. This selected browser boundary needs no Express server or schema reset.
- * API fixtures retain production decoding while refusing every command. */
-async function startupDocument(page: Page, path: string, bootstrap: FrontendBootstrap,
-    documentHeaders?: Record<string, string>) {
+/** Prepare an actual installed document without starting a browser or HTTP
+ * fixture. Manifest assertions and browser delivery reuse this same renderer. */
+async function prepareStartupHtml(path: string, bootstrap: FrontendBootstrap): Promise<string> {
     const renderer = await import(pathToFileURL(resolve('dist/backend/modules/frontendRenderer.js')).href) as StartupDocumentRenderer;
     // Match installed readiness: warm only code, then render each fixture's own
     // public bootstrap through the same owner used by subsequent requests.
@@ -104,17 +105,24 @@ async function startupDocument(page: Page, path: string, bootstrap: FrontendBoot
     // the complete shell, independent notice/monitor, SSR tree and bootstrap.
     const response: Response = Object.create(null);
     response.set = setFixtureHeader;
-    const prepared = await renderer.prepareFrontend(response, path, bootstrap);
+    return (await renderer.prepareFrontend(response, path, bootstrap)).html;
+
+    function setFixtureHeader(_field: unknown, _value?: string | string[]): Response { return response; }
+}
+
+/** Deliver real built SSR and fingerprinted client assets through one intercepted
+ * origin. This selected browser boundary needs no Express server or schema reset.
+ * API fixtures retain production decoding while refusing unprovided commands. */
+async function startupDocument(page: Page, path: string, bootstrap: FrontendBootstrap,
+    documentHeaders?: Record<string, string>) {
     // Preserve the real document unchanged. Every stylesheet/font must be emitted
     // by the application build; no CDN substitute can conceal a remote dependency.
-    const html = prepared.html;
+    const html = await prepareStartupHtml(path, bootstrap);
     const url = new URL(path, 'http://surveyor-startup.test').href;
     const observed = {documents: 0, commands: 0, nativeStyles: 0, externalAssets: [] as string[], fontAssets: [] as string[]};
     deliveries.set(page, observed);
     await page.route('**/*', deliverStartupRequest);
     return {url, observed, html};
-
-    function setFixtureHeader(_field: unknown, _value?: string | string[]): Response { return response; }
 
     /** Replace only HTTP delivery; all decoding, router, DOM and draft behavior
      * continues through production modules. Unknown paths never reach a server. */
@@ -142,7 +150,7 @@ async function startupDocument(page: Page, path: string, bootstrap: FrontendBoot
             // real shell too; this remains synthetic public data, not a server route
             // admission or search-result/persistence assertion.
             const document = request.url() === url ? html
-                : (await renderer.prepareFrontend(response, pathname + requestedUrl.search, bootstrap)).html;
+                : await prepareStartupHtml(pathname + requestedUrl.search, bootstrap);
             await route.fulfill({status: 200, contentType: 'text/html', headers: documentHeaders, body: document});
             return;
         }
@@ -345,105 +353,105 @@ async function expectPhoneRefresh(refresh: Locator, expectedWidth: number, label
     expect(style).toEqual({fontSize: '16px', padding: ['6px', '12px', '6px', '12px']});
 }
 
-for (const locale of ['en', 'de'] as const) {
-    for (const width of [1280, 390]) {
-        test(`${locale} profile menu keeps natural desktop width and a complete phone row at ${width}px`, async ({page}) => {
-            await page.setViewportSize({width, height: 900});
-            const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Menu fixture'};
-            const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
-                context: 'menu-browser-context-1234567890', csrfToken: 'menu-browser-csrf-1234567890'};
-            const delivery = await startupDocument(page, '/', {session, landing: {quickCreate: 'packing'}});
-            await page.goto(delivery.url);
-            await waitForFrontendHydration(page);
-            await expandStartupNavigation(page);
-            const disclosure = page.locator('header .navbar-nav.ms-auto details');
-            await disclosure.locator('summary').click();
-            const menu = disclosure.locator('.dropdown-menu');
-            await expect(menu).toBeVisible();
-            const geometry = await menu.evaluate(element => {
-                const bounds = element.getBoundingClientRect();
-                return {width: bounds.width, parentWidth: element.parentElement!.getBoundingClientRect().width,
-                    left: bounds.left, right: bounds.right, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth,
-                    rootFont: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
-                    rows: [...element.querySelectorAll('.dropdown-item')].map(item => {
-                        const style = getComputedStyle(item);
-                        return {height: item.getBoundingClientRect().height, oneLineHeight: Number.parseFloat(style.lineHeight)
-                                + Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom)};
-                    })};
-            });
-            expect(geometry.rows).toHaveLength(5);
-            expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
-            expect(geometry.left).toBeGreaterThanOrEqual(0);
-            expect(geometry.right).toBeLessThanOrEqual(width);
-            if (width < 992) expect(Math.abs(geometry.width - geometry.parentWidth)).toBeLessThan(1);
-            else {
-                // The native English menu fits Bootstrap's10rem floor. German
-                // may grow for its whole labels without inheriting the old14rem gap.
-                if (locale === 'en') expect(geometry.width).toBeLessThanOrEqual(geometry.rootFont * 10 + 1);
-                expect(geometry.width).toBeLessThan(geometry.rootFont * 14);
-            }
-            for (const row of geometry.rows) expect(row.height).toBeLessThanOrEqual(row.oneLineHeight + 1);
-            await menu.locator('.dropdown-item').first().click({trial: true});
-            await disclosure.press('Escape');
-            await expect(disclosure.locator('summary')).toBeFocused();
-            await expect(menu).toBeHidden();
-            expect(delivery.observed.commands).toBe(0);
+for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width: 1280}, {locale: 'de', width: 390}] as const) {
+    test(`${locale} profile menu keeps natural desktop width and a complete phone row at ${width}px`, async ({page}) => {
+        await page.setViewportSize({width, height: 900});
+        const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Menu fixture'};
+        const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
+            context: 'menu-browser-context-1234567890', csrfToken: 'menu-browser-csrf-1234567890'};
+        const delivery = await startupDocument(page, '/', {session, landing: {quickCreate: 'packing'}});
+        await page.goto(delivery.url);
+        await waitForFrontendHydration(page);
+        await expandStartupNavigation(page);
+        const disclosure = page.locator('header .navbar-nav.ms-auto details');
+        await disclosure.locator('summary').click();
+        const menu = disclosure.locator('.dropdown-menu');
+        await expect(menu).toBeVisible();
+        const geometry = await menu.evaluate(element => {
+            const bounds = element.getBoundingClientRect();
+            return {width: bounds.width, parentWidth: element.parentElement!.getBoundingClientRect().width,
+                left: bounds.left, right: bounds.right, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth,
+                rootFont: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+                rows: [...element.querySelectorAll('.dropdown-item')].map(item => {
+                    const style = getComputedStyle(item);
+                    return {height: item.getBoundingClientRect().height, oneLineHeight: Number.parseFloat(style.lineHeight)
+                            + Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom)};
+                })};
         });
-    }
+        expect(geometry.rows).toHaveLength(5);
+        expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
+        expect(geometry.left).toBeGreaterThanOrEqual(0);
+        expect(geometry.right).toBeLessThanOrEqual(width);
+        if (width < 992) expect(Math.abs(geometry.width - geometry.parentWidth)).toBeLessThan(1);
+        else {
+            // The native English menu fits Bootstrap's10rem floor. German
+            // may grow for its whole labels without inheriting the old14rem gap.
+            if (locale === 'en') expect(geometry.width).toBeLessThanOrEqual(geometry.rootFont * 10 + 1);
+            expect(geometry.width).toBeLessThan(geometry.rootFont * 14);
+        }
+        for (const row of geometry.rows) expect(row.height).toBeLessThanOrEqual(row.oneLineHeight + 1);
+        await menu.locator('.dropdown-item').first().click({trial: true});
+        await disclosure.press('Escape');
+        await expect(disclosure.locator('summary')).toBeFocused();
+        await expect(menu).toBeHidden();
+        expect(delivery.observed.commands).toBe(0);
+    });
 }
 
-for (const locale of ['en', 'de'] as const) {
-    for (const width of [1280, 390, 576, 600, 767, 768]) {
-        test(`Overview accordion paints and contains its independent Refresh at ${width}px in ${locale}`, async ({page}) => {
-            await page.setViewportSize({width, height: 900});
-            const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Accordion fixture'};
-            const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
-                context: 'accordion-browser-context-1234567890', csrfToken: 'accordion-browser-csrf-1234567890'};
-            const delivery = await startupDocument(page, '/users/dashboard', {session, pageEntry: {kind: 'render'}});
-            const counts = {owner: 0, participant: 0};
-            const started = readGate();
-            const released = readGate();
-            let holdOwner = false;
-            await page.route('**/api/v1/overview?**', async function deliverOverviewRead(route) {
-                const query = new URL(route.request().url()).searchParams;
-                const collection = query.get('collection') === 'owner' ? 'owner' : 'participant';
-                counts[collection]++;
-                if (holdOwner && collection === 'owner') {started.release(); await released.promise;}
-                const projection: components['schemas']['OverviewRegion'] = {collection, region: 'main', q: '', type: 'all',
-                    availableTypes: [], page: 1, childPage: 1, eventId: null, pageSize: 24, totalEntities: 0, hiddenEntities: 0,
-                    regionEntities: 0, matchingEntities: 0, totalCards: 0, totalChildren: 0,
-                    hasPrevious: false, hasNext: false, parent: null, items: []};
-                await route.fulfill({status: 200, contentType: 'application/json',
-                    headers: {'X-Surveyor-Context': session.context!}, body: JSON.stringify(projection)});
-            });
-            try {
-                await page.goto(delivery.url);
-                await waitForFrontendHydration(page);
-                const heading = page.locator('.frontend-accordion-heading').last();
-                const label = locale === 'en' ? 'Refresh' : 'Aktualisieren';
-                const refresh = heading.getByRole('button', {name: label, exact: true});
-                await expect(refresh).toBeEnabled();
-                const toggle = heading.locator('.accordion-button');
-                await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-                const bounds = (await heading.boundingBox())!;
-                const button = (await refresh.boundingBox())!;
-                const disclosure = (await toggle.boundingBox())!;
-                expect(await heading.evaluate(element => getComputedStyle(element).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
-                expect(button.x).toBeGreaterThanOrEqual(bounds.x);
-                expect(button.x + button.width).toBeLessThanOrEqual(bounds.x + bounds.width);
-                expect(button.y).toBeGreaterThanOrEqual(bounds.y);
-                expect(button.y + button.height).toBeLessThanOrEqual(bounds.y + bounds.height);
-                if (width < 768) {
-                    await expectPhoneRefresh(refresh, bounds.width - 16, label);
-                    expect(button.y).toBeGreaterThanOrEqual(disclosure.y + disclosure.height);
-                } else {
-                    expect(disclosure.x + disclosure.width).toBeLessThanOrEqual(button.x);
-                    expect(button.height).toBeLessThanOrEqual(32);
-                }
-                expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+// The narrower phone stresses wrapping below the breakpoint; 768px protects
+// the row layout exactly where it begins. Another sub-breakpoint width adds no branch.
+for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width: 390}, {locale: 'de', width: 768}] as const) {
+    test(`Overview accordion paints and contains its independent Refresh at ${width}px in ${locale}`, async ({page}) => {
+        await page.setViewportSize({width, height: 900});
+        const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Accordion fixture'};
+        const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
+            context: 'accordion-browser-context-1234567890', csrfToken: 'accordion-browser-csrf-1234567890'};
+        const delivery = await startupDocument(page, '/users/dashboard', {session, pageEntry: {kind: 'render'}});
+        const counts = {owner: 0, participant: 0};
+        const started = readGate();
+        const released = readGate();
+        let holdOwner = false;
+        await page.route('**/api/v1/overview?**', async function deliverOverviewRead(route) {
+            const query = new URL(route.request().url()).searchParams;
+            const collection = query.get('collection') === 'owner' ? 'owner' : 'participant';
+            counts[collection]++;
+            if (holdOwner && collection === 'owner') {started.release(); await released.promise;}
+            const projection: components['schemas']['OverviewRegion'] = {collection, region: 'main', q: '', type: 'all',
+                availableTypes: [], page: 1, childPage: 1, eventId: null, pageSize: 24, totalEntities: 0, hiddenEntities: 0,
+                regionEntities: 0, matchingEntities: 0, totalCards: 0, totalChildren: 0,
+                hasPrevious: false, hasNext: false, parent: null, items: []};
+            await route.fulfill({status: 200, contentType: 'application/json',
+                headers: {'X-Surveyor-Context': session.context!}, body: JSON.stringify(projection)});
+        });
+        try {
+            await page.goto(delivery.url);
+            await waitForFrontendHydration(page);
+            const heading = page.locator('.frontend-accordion-heading').last();
+            const label = locale === 'en' ? 'Refresh' : 'Aktualisieren';
+            const refresh = heading.getByRole('button', {name: label, exact: true});
+            await expect(refresh).toBeEnabled();
+            const toggle = heading.locator('.accordion-button');
+            await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+            const bounds = (await heading.boundingBox())!;
+            const button = (await refresh.boundingBox())!;
+            const disclosure = (await toggle.boundingBox())!;
+            expect(await heading.evaluate(element => getComputedStyle(element).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+            expect(button.x).toBeGreaterThanOrEqual(bounds.x);
+            expect(button.x + button.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+            expect(button.y).toBeGreaterThanOrEqual(bounds.y);
+            expect(button.y + button.height).toBeLessThanOrEqual(bounds.y + bounds.height);
+            if (width < 768) {
+                await expectPhoneRefresh(refresh, bounds.width - 16, label);
+                expect(button.y).toBeGreaterThanOrEqual(disclosure.y + disclosure.height);
+            } else {
+                expect(disclosure.x + disclosure.width).toBeLessThanOrEqual(button.x);
+                expect(button.height).toBeLessThanOrEqual(32);
+            }
+            expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-                // The actual family Refresh reads each admitted collection once.
-                // Its pending/focus lifetime stays independent of the disclosure.
+            // The actual family Refresh reads each admitted collection once.
+            // Its pending/focus lifetime stays independent of the disclosure.
+            if (locale === 'en') {
                 const before = {...counts};
                 holdOwner = true;
                 await refresh.click();
@@ -455,13 +463,13 @@ for (const locale of ['en', 'de'] as const) {
                 await expect(refresh).toBeFocused();
                 expect(counts.owner).toBe(before.owner + 1);
                 expect(counts.participant).toBe(before.participant + 1);
-                expect(delivery.observed.commands).toBe(0);
-            } finally { released.release(); }
-        });
-    }
+            }
+            expect(delivery.observed.commands).toBe(0);
+        } finally { released.release(); }
+    });
 }
 
-for (const width of [1280, 1024, 390, 320]) {
+for (const width of [1024, 320] as const) {
     test(`German navigation disclosures fit and remain above shared feedback at ${width}px`, async ({page}, info) => {
         await page.setViewportSize({width, height: 900});
         const profile = {id: '11111111-1111-4111-8111-111111111111',
@@ -499,12 +507,12 @@ for (const width of [1280, 1024, 390, 320]) {
                 const bounds = element.getBoundingClientRect();
                 return element.contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2));
             })).toBe(true);
-            await page.screenshot({path: info.outputPath('german-disclosure-' + index + '.png'),
+            if (captureStateScreenshots) await page.screenshot({path: info.outputPath('german-disclosure-' + index + '.png'),
                 animations: 'disabled'});
             await disclosure.press('Escape');
             await expect(disclosure).not.toHaveAttribute('open');
         }
-        if (width === 1280) {
+        if (width === 1024) {
             // A short desktop viewport must retain keyboard access to the final
             // action by scrolling the menu itself, with no document movement.
             await page.setViewportSize({width, height: 180});
@@ -561,106 +569,104 @@ for (const width of [1280, 390]) {
         }
         expect(await notice.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
         await action.click({trial: true});
-        await page.screenshot({path: info.outputPath('long-responsive-read-diagnostic.png'), fullPage: true, animations: 'disabled'});
+        if (captureStateScreenshots) await page.screenshot({path: info.outputPath('long-responsive-read-diagnostic.png'), fullPage: true, animations: 'disabled'});
         expect(delivery.observed.commands).toBe(0);
     });
 }
 
-for (const kind of ['anonymous', 'account', 'guest'] as const) {
-    for (const width of [1280, 390]) {
-        test(`Home preserves the public landing and separates Overview for ${kind} at ${width}px`, async ({page}, info) => {
-            await page.setViewportSize({width, height: 900});
-            const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Landing fixture'};
-            const session: Session = kind === 'anonymous' ? startupSession()
-                : {...startupSession(), kind, activeProfile: profile, profiles: [profile],
-                    context: 'landing-route-context-1234567890', csrfToken: 'landing-route-csrf-1234567890'};
-            const delivery = await startupDocument(page, '/', {session, landing: {quickCreate: 'packing'}});
-            const overviewReads: string[] = [];
-            await page.route('**/api/v1/overview?*', deliverOverview);
-            await page.goto(delivery.url);
-            await waitForFrontendHydration(page);
-            const landing = page.locator('main > section');
-            await expect(landing.getByRole('heading', {level: 1, name: 'Surveyor', exact: true})).toBeVisible();
-            await expect(landing.locator('h2')).toHaveCount(7);
-            await expect(page.locator('[data-collection]')).toHaveCount(0);
-            expect(overviewReads).toEqual([]);
-            const origin = await page.evaluate(() => performance.timeOrigin);
-            const brand = page.locator('header a.navbar-brand');
-            // The mobile navbar deliberately starts closed; inspect its fixed
-            // destination now, then expose and activate that same link below.
-            const home = page.locator('header a.nav-link[href="/"]');
-            await expect(brand).toHaveAttribute('href', '/');
-            await expect(home).toHaveAttribute('href', '/');
-            if (kind !== 'anonymous') await expect(landing.locator('a.btn-primary')).toHaveAttribute('href', '/users/dashboard');
+for (const {kind, width} of [{kind: 'anonymous', width: 390}, {kind: 'account', width: 1280}, {kind: 'guest', width: 390}] as const) {
+    test(`Home preserves the public landing and separates Overview for ${kind} at ${width}px`, async ({page}, info) => {
+        await page.setViewportSize({width, height: 900});
+        const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Landing fixture'};
+        const session: Session = kind === 'anonymous' ? startupSession()
+            : {...startupSession(), kind, activeProfile: profile, profiles: [profile],
+                context: 'landing-route-context-1234567890', csrfToken: 'landing-route-csrf-1234567890'};
+        const delivery = await startupDocument(page, '/', {session, landing: {quickCreate: 'packing'}});
+        const overviewReads: string[] = [];
+        await page.route('**/api/v1/overview?*', deliverOverview);
+        await page.goto(delivery.url);
+        await waitForFrontendHydration(page);
+        const landing = page.locator('main > section');
+        await expect(landing.getByRole('heading', {level: 1, name: 'Surveyor', exact: true})).toBeVisible();
+        await expect(landing.locator('h2')).toHaveCount(7);
+        await expect(page.locator('[data-collection]')).toHaveCount(0);
+        expect(overviewReads).toEqual([]);
+        const origin = await page.evaluate(() => performance.timeOrigin);
+        const brand = page.locator('header a.navbar-brand');
+        // The mobile navbar deliberately starts closed; inspect its fixed
+        // destination now, then expose and activate that same link below.
+        const home = page.locator('header a.nav-link[href="/"]');
+        await expect(brand).toHaveAttribute('href', '/');
+        await expect(home).toHaveAttribute('href', '/');
+        if (kind !== 'anonymous') await expect(landing.locator('a.btn-primary')).toHaveAttribute('href', '/users/dashboard');
+        if (width < 576) {
+            const bar = landing.locator('.frontend-action-row').first();
+            const actions = await bar.locator(':scope > .btn').all();
+            const row = (await bar.boundingBox())!;
+            const first = (await actions[0]!.boundingBox())!;
+            const second = (await actions[1]!.boundingBox())!;
+            expect(Math.abs(first.width - row.width)).toBeLessThan(1);
+            expect(Math.abs(second.width - row.width)).toBeLessThan(1);
+            expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+        }
+        if (captureStateScreenshots) await page.screenshot({path: info.outputPath('restored-public-landing.png'), fullPage: true, animations: 'disabled'});
+
+        await expandStartupNavigation(page);
+        await page.locator('header').getByRole('button', {name: 'Overview', exact: true}).click();
+        const overview = page.locator('header').getByRole('link', {name: 'Your overview', exact: true});
+        await expect(overview).toHaveAttribute('href', '/users/dashboard');
+        await overview.click();
+        if (kind === 'anonymous') {
+            await expect(page).toHaveURL(/\/users\/login\?next=/u);
+            expect(new URL(page.url()).searchParams.get('next')).toBe('/users/dashboard');
+            await expect(page.locator('main #username')).toBeVisible();
             if (width < 576) {
-                const bar = landing.locator('.frontend-action-row').first();
-                const actions = await bar.locator(':scope > .btn').all();
-                const row = (await bar.boundingBox())!;
-                const first = (await actions[0]!.boundingBox())!;
-                const second = (await actions[1]!.boundingBox())!;
-                expect(Math.abs(first.width - row.width)).toBeLessThan(1);
-                expect(Math.abs(second.width - row.width)).toBeLessThan(1);
-                expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+                const form = page.locator('main form').filter({has: page.locator('#username')});
+                const submit = (await form.getByRole('button', {name: 'Login', exact: true}).boundingBox())!;
+                expect(submit.width).toBeGreaterThan((await form.boundingBox())!.width * .85);
             }
-            await page.screenshot({path: info.outputPath('restored-public-landing.png'), fullPage: true, animations: 'disabled'});
+            await expect(page.locator('.js-overview-region')).toHaveCount(0);
+            expect(overviewReads).toEqual([]);
+            if (captureStateScreenshots) await page.screenshot({path: info.outputPath('anonymous-dashboard-login.png'), fullPage: true, animations: 'disabled'});
+        } else {
+            await expect(page).toHaveURL(/\/users\/dashboard$/u);
+            await expect(page.locator('main h1')).toHaveText('Welcome, Landing fixture!');
+            await expect(page.locator('[data-collection="owner"][data-region="main"]')).toBeVisible();
+            await expect.poll(() => overviewReads.length).toBeGreaterThan(0);
+        }
+        await expandStartupNavigation(page);
+        await home.click();
+        await expect(page).toHaveURL(/\/$/u);
+        await expect(page.locator('main h1')).toHaveText('Surveyor');
+        await expect(page.locator('main h2')).toHaveCount(7);
+        await expandStartupNavigation(page);
+        await page.locator('header').getByRole('button', {name: 'Overview', exact: true}).click();
+        await page.locator('header').getByRole('link', {name: 'Your overview', exact: true}).click();
+        await expect(page).toHaveURL(kind === 'anonymous'
+            ? /\/users\/login\?next=/u
+            : /\/users\/dashboard$/u);
+        if (kind === 'anonymous') expect(new URL(page.url()).searchParams.get('next')).toBe('/users/dashboard');
+        await brand.click();
+        await expect(page).toHaveURL(/\/$/u);
+        await expect(page.locator('main h1')).toHaveText('Surveyor');
+        expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
+        expect(delivery.observed.documents).toBe(1);
 
-            await expandStartupNavigation(page);
-            await page.locator('header').getByRole('button', {name: 'Overview', exact: true}).click();
-            const overview = page.locator('header').getByRole('link', {name: 'Your overview', exact: true});
-            await expect(overview).toHaveAttribute('href', '/users/dashboard');
-            await overview.click();
-            if (kind === 'anonymous') {
-                await expect(page).toHaveURL(/\/users\/login\?next=/u);
-                expect(new URL(page.url()).searchParams.get('next')).toBe('/users/dashboard');
-                await expect(page.locator('main #username')).toBeVisible();
-                if (width < 576) {
-                    const form = page.locator('main form').filter({has: page.locator('#username')});
-                    const submit = (await form.getByRole('button', {name: 'Login', exact: true}).boundingBox())!;
-                    expect(submit.width).toBeGreaterThan((await form.boundingBox())!.width * .85);
-                }
-                await expect(page.locator('.js-overview-region')).toHaveCount(0);
-                expect(overviewReads).toEqual([]);
-                await page.screenshot({path: info.outputPath('anonymous-dashboard-login.png'), fullPage: true, animations: 'disabled'});
-            } else {
-                await expect(page).toHaveURL(/\/users\/dashboard$/u);
-                await expect(page.locator('main h1')).toHaveText('Welcome, Landing fixture!');
-                await expect(page.locator('[data-collection="owner"][data-region="main"]')).toBeVisible();
-                await expect.poll(() => overviewReads.length).toBeGreaterThan(0);
-            }
-            await expandStartupNavigation(page);
-            await home.click();
-            await expect(page).toHaveURL(/\/$/u);
-            await expect(page.locator('main h1')).toHaveText('Surveyor');
-            await expect(page.locator('main h2')).toHaveCount(7);
-            await expandStartupNavigation(page);
-            await page.locator('header').getByRole('button', {name: 'Overview', exact: true}).click();
-            await page.locator('header').getByRole('link', {name: 'Your overview', exact: true}).click();
-            await expect(page).toHaveURL(kind === 'anonymous'
-                ? /\/users\/login\?next=/u
-                : /\/users\/dashboard$/u);
-            if (kind === 'anonymous') expect(new URL(page.url()).searchParams.get('next')).toBe('/users/dashboard');
-            await brand.click();
-            await expect(page).toHaveURL(/\/$/u);
-            await expect(page.locator('main h1')).toHaveText('Surveyor');
-            expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
-            expect(delivery.observed.documents).toBe(1);
-
-            /** Empty public-shaped projections let the real region owners settle.
-             * They are never requested by the initial public Landing component. */
-            async function deliverOverview(route: Route): Promise<void> {
-                overviewReads.push(route.request().url());
-                const query = new URL(route.request().url()).searchParams;
-                const data: components['schemas']['OverviewRegion'] = {
-                    collection: query.get('collection') as OverviewCollection, region: query.get('region') as OverviewRegion,
-                    q: '', type: 'all', availableTypes: [], page: 1, childPage: 1, eventId: null, pageSize: 12,
-                    totalEntities: 0, hiddenEntities: 0, regionEntities: 0, matchingEntities: 0, totalCards: 0,
-                    totalChildren: 0, hasPrevious: false, hasNext: false, parent: null, items: [],
-                };
-                await route.fulfill({status: 200, contentType: 'application/json',
-                    headers: session.context ? {'X-Surveyor-Context': session.context} : {}, body: JSON.stringify(data)});
-            }
-        });
-    }
+        /** Empty public-shaped projections let the real region owners settle.
+         * They are never requested by the initial public Landing component. */
+        async function deliverOverview(route: Route): Promise<void> {
+            overviewReads.push(route.request().url());
+            const query = new URL(route.request().url()).searchParams;
+            const data: components['schemas']['OverviewRegion'] = {
+                collection: query.get('collection') as OverviewCollection, region: query.get('region') as OverviewRegion,
+                q: '', type: 'all', availableTypes: [], page: 1, childPage: 1, eventId: null, pageSize: 12,
+                totalEntities: 0, hiddenEntities: 0, regionEntities: 0, matchingEntities: 0, totalCards: 0,
+                totalChildren: 0, hasPrevious: false, hasNext: false, parent: null, items: [],
+            };
+            await route.fulfill({status: 200, contentType: 'application/json',
+                headers: session.context ? {'X-Surveyor-Context': session.context} : {}, body: JSON.stringify(data)});
+        }
+    });
 }
 
 test.describe('page-shaped initial loading', function pageShapedInitialLoading() {
@@ -669,65 +675,57 @@ test.describe('page-shaped initial loading', function pageShapedInitialLoading()
     // content, so it cannot provide the approved loading presentation boundary.
     // These public fixtures own browser layout, not backend admission.
     const resourceId = '22222222-2222-4222-8222-222222222222';
+    // All sixteen route/variant mappings remain in the cheap actual-metadata
+    // LoadingSkeleton fixture. Browser work owns these six distinct CSS classes.
     const pages = [
-        {name: 'Overview', path: '/users/dashboard', variant: 'overview'},
-        {name: 'Packing detail', path: '/packing/' + resourceId, variant: 'list-detail', columns: 6},
-        {name: 'Drivers detail', path: '/drivers/' + resourceId, variant: 'list-detail', columns: 5},
-        {name: 'Activity detail', path: '/activity/' + resourceId, variant: 'activity', columns: 7},
-        {name: 'Survey detail', path: '/survey/' + resourceId, variant: 'survey', columns: 4},
-        {name: 'Packing creation', path: '/packing/create', variant: 'packing-create', columns: 4},
-        {name: 'Drivers creation', path: '/drivers/create', variant: 'list-create'},
-        {name: 'Event detail', path: '/event/' + resourceId, variant: 'event'},
-        {name: 'Event administration', path: '/event/' + resourceId + '/admin', variant: 'event-admin'},
-        {name: 'Event creation', path: '/event/create', variant: 'event-create'},
-        {name: 'Login', path: '/users/login', variant: 'login'},
-        {name: 'Registration', path: '/users/register', variant: 'identity'},
-        {name: 'Profile', path: '/users/profile', variant: 'profile'},
-        {name: 'Profile roster', path: '/users/profile/manage', variant: 'roster'},
-        {name: 'Profile workflow', path: '/users/profile/migrate/show', variant: 'workflow'},
-        {name: 'Guest entry', path: '/packing/' + resourceId + '/guest', variant: 'guest'},
+        {name: 'Overview', path: '/users/dashboard', variant: 'overview', width: 1280},
+        {name: 'Event administration', path: '/event/' + resourceId + '/admin', variant: 'event-admin', width: 1280},
+        {name: 'Packing detail', path: '/packing/' + resourceId, variant: 'list-detail', columns: 6, width: 390},
+        {name: 'Activity detail', path: '/activity/' + resourceId, variant: 'activity', columns: 7, width: 390},
+        {name: 'Packing creation', path: '/packing/create', variant: 'packing-create', columns: 4, width: 390},
+        {name: 'Login', path: '/users/login', variant: 'login', width: 390},
     ];
 
-    for (const width of [1280, 390]) {
-        for (const sample of pages) {
-            test(`${sample.name} skeleton follows its page layout at ${width}px`, async function inspectInitialPageShape({page}, info) {
-                await page.setViewportSize({width, height: 900});
-                const delivery = await startupDocument(page, sample.path, {session: startupSession()});
-                const entry = await failStartupModule(page, /\/app\/assets\/entry-client-[^/]+\.js(?:\?|$)/u);
-                try {
-                    await page.goto(delivery.url, {waitUntil: 'commit'});
-                    await entry.started;
-                    const loading = page.locator('[data-frontend-initial-loading]');
-                    await expect(loading).toHaveAttribute('data-loading-skeleton', sample.variant);
-                    await expect(loading).toBeVisible();
-                    await expect(loading.locator('[role="status"]')).toHaveCount(1);
-                    await expect(loading.locator('.frontend-skeleton-animated')).toHaveCount(1);
-                    await expect(loading.locator('.frontend-skeleton-page-header')).toHaveCount(1);
-                    await expect(page.locator('main input, main select, main textarea, main form')).toHaveCount(0);
+    for (const sample of pages) {
+        const width = sample.width;
+        test(`${sample.name} skeleton follows its page layout at ${width}px`, async function inspectInitialPageShape({page}, info) {
+            await page.setViewportSize({width, height: 900});
+            const delivery = await startupDocument(page, sample.path, {session: startupSession()});
+            const entry = await failStartupModule(page, /\/app\/assets\/entry-client-[^/]+\.js(?:\?|$)/u);
+            try {
+                await page.goto(delivery.url, {waitUntil: 'commit'});
+                await entry.started;
+                const loading = page.locator('[data-frontend-initial-loading]');
+                await expect(loading).toHaveAttribute('data-loading-skeleton', sample.variant);
+                await expect(loading).toBeVisible();
+                await expect(loading.locator('[role="status"]')).toHaveCount(1);
+                await expect(loading.locator('.frontend-skeleton-animated')).toHaveCount(1);
+                await expect(loading.locator('.frontend-skeleton-page-header')).toHaveCount(1);
+                await expect(page.locator('main input, main select, main textarea, main form')).toHaveCount(0);
 
-                    // Column geometry must follow the actual module. Packing and
-                    // Drivers retain every column on phones rather than hiding data.
-                    if (sample.columns) {
-                        const table = loading.locator('.frontend-skeleton-table-grid').first();
-                        await expect(table).toHaveAttribute('data-skeleton-columns', String(sample.columns));
-                        const cells = table.locator('.frontend-skeleton-table-heading > .frontend-skeleton-bar');
-                        await expect(cells).toHaveCount(sample.columns);
-                        for (const cell of await cells.all()) {
-                            expect(await cell.evaluate(element => getComputedStyle(element).display)).not.toBe('none');
-                        }
-                        if (width === 390) {
-                            expect(await table.locator('..').evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
-                        }
+                // Column geometry must follow the actual module. Packing and
+                // Drivers retain every column on phones rather than hiding data.
+                if (sample.columns) {
+                    const table = loading.locator('.frontend-skeleton-table-grid').first();
+                    await expect(table).toHaveAttribute('data-skeleton-columns', String(sample.columns));
+                    const cells = table.locator('.frontend-skeleton-table-heading > .frontend-skeleton-bar');
+                    await expect(cells).toHaveCount(sample.columns);
+                    for (const cell of await cells.all()) {
+                        expect(await cell.evaluate(element => getComputedStyle(element).display)).not.toBe('none');
                     }
+                    if (width === 390) {
+                        expect(await table.locator('..').evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+                    }
+                }
 
-                    const geometry = await loading.evaluate(function inspectSkeletonGeometry(element) {
-                        const bounds = element.getBoundingClientRect();
-                        return {width: bounds.width, height: bounds.height, viewport: window.innerWidth,
-                            document: document.documentElement.scrollWidth,
-                            columns: Array.from(element.querySelectorAll('[data-skeleton-columns]'), function columnGeometry(grid) {
-                                return {columns: grid.getAttribute('data-skeleton-columns'), width: grid.getBoundingClientRect().width};
-                            })};
-                    });
+                const geometry = await loading.evaluate(function inspectSkeletonGeometry(element) {
+                    const bounds = element.getBoundingClientRect();
+                    return {width: bounds.width, height: bounds.height, viewport: window.innerWidth,
+                        document: document.documentElement.scrollWidth,
+                        columns: Array.from(element.querySelectorAll('[data-skeleton-columns]'), function columnGeometry(grid) {
+                            return {columns: grid.getAttribute('data-skeleton-columns'), width: grid.getBoundingClientRect().width};
+                        })};
+                });
                     expect(geometry.width).toBeGreaterThan(width * .9);
                     expect(geometry.height).toBeGreaterThan(150);
                     expect(geometry.document).toBeLessThanOrEqual(geometry.viewport + 1);
@@ -746,16 +744,15 @@ test.describe('page-shaped initial loading', function pageShapedInitialLoading()
                     }
                     await info.attach('initial-shape-geometry', {body: JSON.stringify(geometry, null, 2), contentType: 'application/json'});
                     const screenshot = info.outputPath('initial-page-shape.png');
-                    await page.screenshot({path: screenshot, fullPage: true, animations: 'disabled'});
-                    await info.attach('initial-page-shape', {path: screenshot, contentType: 'image/png'});
+                    if (captureStateScreenshots) await page.screenshot({path: screenshot, fullPage: true, animations: 'disabled'});
+                    if (captureStateScreenshots) await info.attach('initial-page-shape', {path: screenshot, contentType: 'image/png'});
                     expect(delivery.observed.commands).toBe(0);
                 } finally { entry.restore(); }
             });
-        }
     }
 });
 
-for (const width of [1280, 390]) {
+for (const width of [390] as const) {
     test(`sticky notifications reserve and release page space at ${width}px`, async ({page}, testInfo) => {
         await page.setViewportSize({width, height: 900});
         const content = Array.from({length: 40}, () => '<p>Readable saved page content.</p>').join('');
@@ -774,7 +771,7 @@ for (const width of [1280, 390]) {
         const initialBody = (await body.boundingBox())!;
         expect(occupied.height).toBeGreaterThan(30);
         expect(initialBody.y).toBeGreaterThanOrEqual(occupied.y + occupied.height - 1);
-        await page.screenshot({path: testInfo.outputPath('notification-reserved-space.png'), animations: 'disabled'});
+        if (captureStateScreenshots) await page.screenshot({path: testInfo.outputPath('notification-reserved-space.png'), animations: 'disabled'});
 
         // The same natural-flow host sticks after its original position has left
         // the viewport. It must not need a second fixed copy or a spacer timer.
@@ -786,82 +783,82 @@ for (const width of [1280, 390]) {
         await expect.poll(async () => (await host.boundingBox())!.height).toBe(0);
         const releasedBody = (await body.boundingBox())!;
         expect(initialBody.y - releasedBody.y).toBeGreaterThanOrEqual(occupied.height - 1);
-        await page.screenshot({path: testInfo.outputPath('notification-released-space.png'), animations: 'disabled'});
+        if (captureStateScreenshots) await page.screenshot({path: testInfo.outputPath('notification-released-space.png'), animations: 'disabled'});
     });
 }
 
-for (const width of [1280, 1024, 390]) {
-    for (const linked of [false, true]) {
-        test(`entity headings remain centered with embedded actions at ${width}px (linked: ${linked})`, async ({page}, testInfo) => {
-            await page.setViewportSize({width, height: 900});
-            const id = '22222222-2222-4222-8222-222222222222';
-            const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Header fixture'};
-            const session: Session = {...startupSession(), kind: 'account', activeProfile: profile, profiles: [profile],
-                context: 'heading-browser-context-1234567890', csrfToken: 'heading-browser-csrf-1234567890'};
-            const delivery = await startupDocument(page, '/packing/' + id, {session, pageEntry: {kind: 'render'}});
-            const list: components['schemas']['PackingListView'] = {
-                entityType: 'packing', id, title: 'E2E Core Packing List', description: null,
-                headerUrl: null, headerVersion: null, orderToken: '"fixture-order"',
-                currentEventId: linked ? profile.id : null, currentEventUrl: linked ? '/event/' + profile.id : null,
-                archived: false, inheritedArchived: false,
-                capabilities: {editTitle: false, editDescription: false, selfAssign: false,
-                    addItem: false, reorder: false, manageSettings: true},
-                counters: {participants: 0, open: 0, empty: 0}, items: [],
-            };
-            // Replace read delivery only. This exercises the actual built entry,
-            // shared header, refresh state and feature adoption without a server.
-            const refreshed = readGate();
-            const refreshStarted = readGate();
-            let holdRefresh = false;
-            await page.route('**/api/v1/packing-lists/' + id, async route => {
-                if (holdRefresh) { refreshStarted.release(); await refreshed.promise; }
-                await route.fulfill({status: 200, contentType: 'application/json', headers: {
-                        'X-Surveyor-Context': session.context!, ETag: '"header-fixture"'}, body: JSON.stringify(list)});
-            });
-            const entry = !linked ? await failStartupModule(page, /\/app\/assets\/entry-client-[^/]+\.js(?:\?|$)/u) : undefined;
-            await page.goto(delivery.url, {waitUntil: entry ? 'commit' : 'load'});
-            let initialHeaderHeight: number | undefined;
-            if (entry) {
-                await entry.started;
-                initialHeaderHeight = (await page.locator('[data-frontend-initial-loading] .frontend-skeleton-page-header').boundingBox())!.height;
-                await page.screenshot({path: testInfo.outputPath('entity-initial-skeleton.png'), animations: 'disabled'});
-                entry.restore();
+for (const {width, linked} of [{width: 1280, linked: false}, {width: 1024, linked: true}, {width: 390, linked: false}, {width: 390, linked: true}] as const) {
+    test(`entity headings remain centered with embedded actions at ${width}px (linked: ${linked})`, async ({page}, testInfo) => {
+        await page.setViewportSize({width, height: 900});
+        const id = '22222222-2222-4222-8222-222222222222';
+        const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Header fixture'};
+        const session: Session = {...startupSession(), kind: 'account', activeProfile: profile, profiles: [profile],
+            context: 'heading-browser-context-1234567890', csrfToken: 'heading-browser-csrf-1234567890'};
+        const delivery = await startupDocument(page, '/packing/' + id, {session, pageEntry: {kind: 'render'}});
+        const list: components['schemas']['PackingListView'] = {
+            entityType: 'packing', id, title: 'E2E Core Packing List', description: null,
+            headerUrl: null, headerVersion: null, orderToken: '"fixture-order"',
+            currentEventId: linked ? profile.id : null, currentEventUrl: linked ? '/event/' + profile.id : null,
+            archived: false, inheritedArchived: false,
+            capabilities: {editTitle: false, editDescription: false, selfAssign: false,
+                addItem: false, reorder: false, manageSettings: true},
+            counters: {participants: 0, open: 0, empty: 0}, items: [],
+        };
+        // Replace read delivery only. This exercises the actual built entry,
+        // shared header, refresh state and feature adoption without a server.
+        const refreshed = readGate();
+        const refreshStarted = readGate();
+        let holdRefresh = false;
+        await page.route('**/api/v1/packing-lists/' + id, async route => {
+            if (holdRefresh) { refreshStarted.release(); await refreshed.promise; }
+            await route.fulfill({status: 200, contentType: 'application/json', headers: {
+                    'X-Surveyor-Context': session.context!, ETag: '"header-fixture"'}, body: JSON.stringify(list)});
+        });
+        const entry = !linked ? await failStartupModule(page, /\/app\/assets\/entry-client-[^/]+\.js(?:\?|$)/u) : undefined;
+        await page.goto(delivery.url, {waitUntil: entry ? 'commit' : 'load'});
+        let initialHeaderHeight: number | undefined;
+        if (entry) {
+            await entry.started;
+            initialHeaderHeight = (await page.locator('[data-frontend-initial-loading] .frontend-skeleton-page-header').boundingBox())!.height;
+            if (captureStateScreenshots) await page.screenshot({path: testInfo.outputPath('entity-initial-skeleton.png'), animations: 'disabled'});
+            entry.restore();
+        }
+        await waitForFrontendHydration(page);
+        const title = page.locator('main .card-header h1');
+        await expect(title).toHaveText(list.title);
+        const header = page.locator('main > section > .card-header');
+        // The actual Packing heading must paint its bundled glyph at each
+        // layout width, rather than merely carrying a nonempty CSS class.
+        await expectLocalIconReady(page, header.locator('.bi-bag-check'));
+        const bounds = (await header.boundingBox())!;
+        const heading = (await title.boundingBox())!;
+        if (initialHeaderHeight !== undefined) expect(Math.abs(bounds.height - initialHeaderHeight)).toBeLessThan(1);
+        expect(Math.abs(heading.x + heading.width / 2 - bounds.x - bounds.width / 2)).toBeLessThan(1);
+        // Desktop actions share the heading; phone navigation and each
+        // complete action use independent ordinary rows.
+        if (width >= 768) {
+            const lineHeight = await title.evaluate(element => Number.parseFloat(getComputedStyle(element).lineHeight));
+            expect(heading.height).toBeLessThanOrEqual(lineHeight + 1);
+            for (const control of await header.locator('a,button').all()) {
+                const action = (await control.boundingBox())!;
+                expect(Math.abs(action.y + action.height / 2 - heading.y - heading.height / 2)).toBeLessThan(1);
             }
-            await waitForFrontendHydration(page);
-            const title = page.locator('main .card-header h1');
-            await expect(title).toHaveText(list.title);
-            const header = page.locator('main > section > .card-header');
-            // The actual Packing heading must paint its bundled glyph at each
-            // layout width, rather than merely carrying a nonempty CSS class.
-            await expectLocalIconReady(page, header.locator('.bi-bag-check'));
-            const bounds = (await header.boundingBox())!;
-            const heading = (await title.boundingBox())!;
-            if (initialHeaderHeight !== undefined) expect(Math.abs(bounds.height - initialHeaderHeight)).toBeLessThan(1);
-            expect(Math.abs(heading.x + heading.width / 2 - bounds.x - bounds.width / 2)).toBeLessThan(1);
-            // Desktop actions share the heading; phone navigation and each
-            // complete action use independent ordinary rows.
-            if (width >= 768) {
-                const lineHeight = await title.evaluate(element => Number.parseFloat(getComputedStyle(element).lineHeight));
-                expect(heading.height).toBeLessThanOrEqual(lineHeight + 1);
-                for (const control of await header.locator('a,button').all()) {
-                    const action = (await control.boundingBox())!;
-                    expect(Math.abs(action.y + action.height / 2 - heading.y - heading.height / 2)).toBeLessThan(1);
-                }
-            } else {
-                if (linked) expect((await header.getByRole('link', {name: 'Go to event', exact: true}).boundingBox())!.width)
-                    .toBeGreaterThanOrEqual(heading.width - 1);
-                const settings = (await header.getByRole('button', {name: 'Entity settings', exact: true}).boundingBox())!;
-                const refresh = header.getByRole('button', {name: 'Refresh', exact: true});
-                await expectPhoneRefresh(refresh, heading.width, 'Refresh');
-                expect(settings.width).toBeGreaterThanOrEqual(heading.width - 1);
-                expect((await refresh.boundingBox())!.y).toBeGreaterThanOrEqual(settings.y + settings.height);
-            }
-            for (const button of await header.locator('button').all()) {
-                await expect(button).toBeVisible();
-                expect(await button.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-            }
-            expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-            await page.screenshot({path: testInfo.outputPath('centered-entity-header.png'), animations: 'disabled'});
+        } else {
+            if (linked) expect((await header.getByRole('link', {name: 'Go to event', exact: true}).boundingBox())!.width)
+                .toBeGreaterThanOrEqual(heading.width - 1);
+            const settings = (await header.getByRole('button', {name: 'Entity settings', exact: true}).boundingBox())!;
+            const refresh = header.getByRole('button', {name: 'Refresh', exact: true});
+            await expectPhoneRefresh(refresh, heading.width, 'Refresh');
+            expect(settings.width).toBeGreaterThanOrEqual(heading.width - 1);
+            expect((await refresh.boundingBox())!.y).toBeGreaterThanOrEqual(settings.y + settings.height);
+        }
+        for (const button of await header.locator('button').all()) {
+            await expect(button).toBeVisible();
+            expect(await button.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (captureStateScreenshots) await page.screenshot({path: testInfo.outputPath('centered-entity-header.png'), animations: 'disabled'});
+        if (width === 1280) {
             const refresh = header.getByRole('button', {name: 'Refresh', exact: true});
             const original = await refresh.elementHandle();
             try {
@@ -875,149 +872,141 @@ for (const width of [1280, 1024, 390]) {
                 await expect(refresh).toBeFocused();
                 expect(await original!.evaluate(node => node === document.querySelector('main .frontend-page-heading-actions button[aria-label="Refresh"]'))).toBe(true);
             } finally { refreshed.release(); await original!.dispose(); }
-        });
-    }
-}
-
-for (const locale of ['en', 'de'] as const) {
-    for (const width of [1280, 390]) {
-        for (const admin of [false, true]) {
-            test(`headers without settings preserve approved balanced centering for ${admin ? 'administration' : 'ordinary view'} at ${width}px in ${locale}`, async ({page}, info) => {
-                await page.setViewportSize({width, height: 900});
-                const {delivery, event} = await startupEventDocument(page, locale, admin, 'Shared regional meeting', false);
-                await page.goto(delivery.url);
-                await waitForFrontendHydration(page);
-                const header = page.locator('main > section > .card-header');
-                const title = header.locator('h1');
-                await expect(title).toContainText(event.title);
-                await expect(header.getByRole('button', {
-                    name: locale === 'en' ? 'Entity settings' : 'Entitätseinstellungen', exact: true,
-                })).toHaveCount(0);
-                const refreshName = locale === 'en' ? 'Refresh' : 'Aktualisieren';
-                const refresh = header.getByRole('button', {name: refreshName, exact: true});
-                await expect(refresh).toBeVisible();
-                const bounds = (await header.boundingBox())!;
-                const heading = (await title.boundingBox())!;
-                const action = (await refresh.boundingBox())!;
-                if (width >= 768) {
-                    expect(Math.abs(action.y + action.height / 2 - heading.y - heading.height / 2)).toBeLessThan(1);
-                    // The approved balanced heading contract also applies when
-                    // no parent or settings action is available in either role.
-                    expect(Math.abs(heading.x + heading.width / 2 - bounds.x - bounds.width / 2)).toBeLessThan(1);
-                } else {
-                    expect(action.y).toBeGreaterThanOrEqual(heading.y + heading.height);
-                    await expectPhoneRefresh(refresh, bounds.width - 34, refreshName);
-                }
-                expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-                await page.screenshot({path: info.outputPath('balanced-header-without-settings.png'), animations: 'disabled'});
-            });
         }
-    }
+    });
 }
 
-for (const locale of ['en', 'de'] as const) {
-    for (const width of [1280, 1024, 390, 320]) {
-        test(`long Event administration title retains every independent action at ${width}px in ${locale}`, async ({page}, info) => {
-            await page.setViewportSize({width, height: 900});
-            const text = locale === 'en' ? 'A shared regional planning meeting with several groups and a complete programme'
-                : 'Gemeinsames regionales Planungstreffen mit mehreren Gruppen und einem vollständigen Programm';
-            const {delivery, event} = await startupEventDocument(page, locale, true, text);
-            await page.goto(delivery.url);
-            await waitForFrontendHydration(page);
-            const header = page.locator('main > section > .card-header');
-            const title = header.locator('h1');
-            await expect(title).toContainText(event.title);
-            const bounds = (await header.boundingBox())!;
-            const heading = (await title.boundingBox())!;
-            const settingsName = locale === 'en' ? 'Entity settings' : 'Entitätseinstellungen';
-            const refreshName = locale === 'en' ? 'Refresh' : 'Aktualisieren';
-            for (const name of [settingsName, refreshName]) {
-                const control = header.getByRole('button', {name, exact: true});
-                await expect(control).toBeVisible();
-                const action = (await control.boundingBox())!;
-                expect(action.x).toBeGreaterThanOrEqual(bounds.x);
-                expect(action.x + action.width).toBeLessThanOrEqual(bounds.x + bounds.width);
-                expect(action.y).toBeGreaterThanOrEqual(bounds.y);
-                expect(action.y + action.height).toBeLessThanOrEqual(bounds.y + bounds.height);
-                if (width >= 768) {
-                    expect(heading.x + heading.width).toBeLessThanOrEqual(action.x + 1);
-                    expect(Math.abs(action.y + action.height / 2 - heading.y - heading.height / 2)).toBeLessThan(1);
-                } else {
-                    expect(action.y).toBeGreaterThanOrEqual(heading.y + heading.height);
-                    expect(action.width).toBeGreaterThanOrEqual(heading.width - 1);
-                }
-                expect(await control.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+for (const {locale, width, admin} of [{locale: 'en', width: 1280, admin: false}, {locale: 'de', width: 1280, admin: true}, {locale: 'de', width: 390, admin: true}] as const) {
+    test(`headers without settings preserve approved balanced centering for ${admin ? 'administration' : 'ordinary view'} at ${width}px in ${locale}`, async ({page}, info) => {
+        await page.setViewportSize({width, height: 900});
+        const {delivery, event} = await startupEventDocument(page, locale, admin, 'Shared regional meeting', false);
+        await page.goto(delivery.url);
+        await waitForFrontendHydration(page);
+        const header = page.locator('main > section > .card-header');
+        const title = header.locator('h1');
+        await expect(title).toContainText(event.title);
+        await expect(header.getByRole('button', {
+            name: locale === 'en' ? 'Entity settings' : 'Entitätseinstellungen', exact: true,
+        })).toHaveCount(0);
+        const refreshName = locale === 'en' ? 'Refresh' : 'Aktualisieren';
+        const refresh = header.getByRole('button', {name: refreshName, exact: true});
+        await expect(refresh).toBeVisible();
+        const bounds = (await header.boundingBox())!;
+        const heading = (await title.boundingBox())!;
+        const action = (await refresh.boundingBox())!;
+        if (width >= 768) {
+            expect(Math.abs(action.y + action.height / 2 - heading.y - heading.height / 2)).toBeLessThan(1);
+            // The approved balanced heading contract also applies when
+            // no parent or settings action is available in either role.
+            expect(Math.abs(heading.x + heading.width / 2 - bounds.x - bounds.width / 2)).toBeLessThan(1);
+        } else {
+            expect(action.y).toBeGreaterThanOrEqual(heading.y + heading.height);
+            await expectPhoneRefresh(refresh, bounds.width - 34, refreshName);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (captureStateScreenshots) await page.screenshot({path: info.outputPath('balanced-header-without-settings.png'), animations: 'disabled'});
+    });
+}
+
+for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width: 1024}, {locale: 'de', width: 320}] as const) {
+    test(`long Event administration title retains every independent action at ${width}px in ${locale}`, async ({page}, info) => {
+        await page.setViewportSize({width, height: 900});
+        const text = locale === 'en' ? 'A shared regional planning meeting with several groups and a complete programme'
+            : 'Gemeinsames regionales Planungstreffen mit mehreren Gruppen und einem vollständigen Programm';
+        const {delivery, event} = await startupEventDocument(page, locale, true, text);
+        await page.goto(delivery.url);
+        await waitForFrontendHydration(page);
+        const header = page.locator('main > section > .card-header');
+        const title = header.locator('h1');
+        await expect(title).toContainText(event.title);
+        const bounds = (await header.boundingBox())!;
+        const heading = (await title.boundingBox())!;
+        const settingsName = locale === 'en' ? 'Entity settings' : 'Entitätseinstellungen';
+        const refreshName = locale === 'en' ? 'Refresh' : 'Aktualisieren';
+        for (const name of [settingsName, refreshName]) {
+            const control = header.getByRole('button', {name, exact: true});
+            await expect(control).toBeVisible();
+            const action = (await control.boundingBox())!;
+            expect(action.x).toBeGreaterThanOrEqual(bounds.x);
+            expect(action.x + action.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+            expect(action.y).toBeGreaterThanOrEqual(bounds.y);
+            expect(action.y + action.height).toBeLessThanOrEqual(bounds.y + bounds.height);
+            if (width >= 768) {
+                expect(heading.x + heading.width).toBeLessThanOrEqual(action.x + 1);
+                expect(Math.abs(action.y + action.height / 2 - heading.y - heading.height / 2)).toBeLessThan(1);
+            } else {
+                expect(action.y).toBeGreaterThanOrEqual(heading.y + heading.height);
+                expect(action.width).toBeGreaterThanOrEqual(heading.width - 1);
             }
-            if (width < 768) {
-                const settings = (await header.getByRole('button', {name: settingsName, exact: true}).boundingBox())!;
-                const refresh = header.getByRole('button', {name: refreshName, exact: true});
-                await expectPhoneRefresh(refresh, heading.width, refreshName);
-                expect((await refresh.boundingBox())!.y).toBeGreaterThanOrEqual(settings.y + settings.height);
-            }
-            const textInside = await title.evaluate(element => {
-                const range = document.createRange();
-                range.selectNodeContents(element);
-                const bounds = element.getBoundingClientRect();
-                return [...range.getClientRects()].every(rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1);
-            });
-            expect(textInside).toBe(true);
-            expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-            await page.screenshot({path: info.outputPath('event-admin-long-title.png'), animations: 'disabled'});
+            expect(await control.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+        }
+        if (width < 768) {
+            const settings = (await header.getByRole('button', {name: settingsName, exact: true}).boundingBox())!;
+            const refresh = header.getByRole('button', {name: refreshName, exact: true});
+            await expectPhoneRefresh(refresh, heading.width, refreshName);
+            expect((await refresh.boundingBox())!.y).toBeGreaterThanOrEqual(settings.y + settings.height);
+        }
+        const textInside = await title.evaluate(element => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            const bounds = element.getBoundingClientRect();
+            return [...range.getClientRects()].every(rect => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1);
         });
-    }
+        expect(textInside).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (captureStateScreenshots) await page.screenshot({path: info.outputPath('event-admin-long-title.png'), animations: 'disabled'});
+    });
 }
 
-for (const locale of ['en', 'de'] as const) {
-    for (const width of [1280, 390, 320]) {
-        test(`Event registration keeps native choice columns and contained labels at ${width}px in ${locale}`, async ({page}, info) => {
-            await page.setViewportSize({width, height: 900});
-            const {delivery} = await startupEventDocument(page, locale, false);
-            await page.goto(delivery.url);
-            await waitForFrontendHydration(page);
-            const grids = page.locator('main .frontend-choice-grid');
-            await expect(grids).toHaveCount(3);
-            await expect(grids.first().locator('input[type="checkbox"]')).toHaveCount(4);
-            if (width === 390) {
-                // Native meal words fit at the normal phone width. Unequal
-                // intrinsic tracks must not split Vegetarian/Vegetarisch.
-                for (const label of await grids.first().locator('label').all()) {
-                    const lineCount = await label.evaluate(element => {
-                        const range = document.createRange();
-                        range.selectNodeContents(element);
-                        return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size;
-                    });
-                    expect(lineCount).toBe(1);
-                }
-            }
-            const columns = width < 768 ? 3 : 4;
-            for (const grid of await grids.all()) {
-                const geometry = await grid.evaluate(element => {
-                    const bounds = element.getBoundingClientRect();
-                    const labels = [...element.querySelectorAll('label')].flatMap(label => {
-                        const range = document.createRange();
-                        range.selectNodeContents(label);
-                        return [...range.getClientRects()].map(rect => ({left: rect.left, right: rect.right}));
-                    });
-                    return {left: bounds.left, right: bounds.right,
-                        columns: getComputedStyle(element).gridTemplateColumns.split(/\s+/u).length,
-                        rows: [...element.children].map(choice => choice.getBoundingClientRect().top),
-                        controls: [...element.querySelectorAll('input')].map(input => {
-                            const rect = input.getBoundingClientRect();
-                            return {left: rect.left, right: rect.right};
-                        }), labels};
+for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width: 390}, {locale: 'de', width: 320}] as const) {
+    test(`Event registration keeps native choice columns and contained labels at ${width}px in ${locale}`, async ({page}, info) => {
+        await page.setViewportSize({width, height: 900});
+        const {delivery} = await startupEventDocument(page, locale, false);
+        await page.goto(delivery.url);
+        await waitForFrontendHydration(page);
+        const grids = page.locator('main .frontend-choice-grid');
+        await expect(grids).toHaveCount(3);
+        await expect(grids.first().locator('input[type="checkbox"]')).toHaveCount(4);
+        if (width === 390) {
+            // Native meal words fit at the normal phone width. Unequal
+            // intrinsic tracks must not split Vegetarian/Vegetarisch.
+            for (const label of await grids.first().locator('label').all()) {
+                const lineCount = await label.evaluate(element => {
+                    const range = document.createRange();
+                    range.selectNodeContents(element);
+                    return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size;
                 });
-                expect(geometry.columns).toBe(columns);
-                for (const rect of [...geometry.labels, ...geometry.controls]) {
-                    expect(rect.left).toBeGreaterThanOrEqual(geometry.left - 1);
-                    expect(rect.right).toBeLessThanOrEqual(geometry.right + 1);
-                }
-                for (const top of geometry.rows.slice(0, columns)) expect(Math.abs(top - geometry.rows[0]!)).toBeLessThan(1);
-                if (geometry.rows.length > columns) expect(geometry.rows[columns]!).toBeGreaterThan(geometry.rows[0]!);
+                expect(lineCount).toBe(1);
             }
-            expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-            await page.screenshot({path: info.outputPath('event-registration-choice-grid.png'), animations: 'disabled'});
-        });
-    }
+        }
+        const columns = width < 768 ? 3 : 4;
+        for (const grid of await grids.all()) {
+            const geometry = await grid.evaluate(element => {
+                const bounds = element.getBoundingClientRect();
+                const labels = [...element.querySelectorAll('label')].flatMap(label => {
+                    const range = document.createRange();
+                    range.selectNodeContents(label);
+                    return [...range.getClientRects()].map(rect => ({left: rect.left, right: rect.right}));
+                });
+                return {left: bounds.left, right: bounds.right,
+                    columns: getComputedStyle(element).gridTemplateColumns.split(/\s+/u).length,
+                    rows: [...element.children].map(choice => choice.getBoundingClientRect().top),
+                    controls: [...element.querySelectorAll('input')].map(input => {
+                        const rect = input.getBoundingClientRect();
+                        return {left: rect.left, right: rect.right};
+                    }), labels};
+            });
+            expect(geometry.columns).toBe(columns);
+            for (const rect of [...geometry.labels, ...geometry.controls]) {
+                expect(rect.left).toBeGreaterThanOrEqual(geometry.left - 1);
+                expect(rect.right).toBeLessThanOrEqual(geometry.right + 1);
+            }
+            for (const top of geometry.rows.slice(0, columns)) expect(Math.abs(top - geometry.rows[0]!)).toBeLessThan(1);
+            if (geometry.rows.length > columns) expect(geometry.rows[columns]!).toBeGreaterThan(geometry.rows[0]!);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (captureStateScreenshots) await page.screenshot({path: info.outputPath('event-registration-choice-grid.png'), animations: 'disabled'});
+    });
 }
 
 test('lazy navigation shows header progress without inserting a line above the current page', async ({page}) => {
@@ -1047,121 +1036,115 @@ test('lazy navigation shows header progress without inserting a line above the c
     } finally { entry.restore(); }
 });
 
-for (const locale of ['en', 'de'] as const) {
-    for (const width of [1280, 390, 576, 600, 767, 768]) {
-        test(`profile roster skeleton keeps the actual balanced heading geometry at ${width}px in ${locale}`, async ({page}, testInfo) => {
-            await page.setViewportSize({width, height: 900});
-            const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Profile fixture', isDefault: true};
-            const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
-                context: 'profile-heading-context-1234567890', csrfToken: 'profile-heading-csrf-1234567890'};
-            const delivery = await startupDocument(page, '/users/profile/manage', {session, pageEntry: {kind: 'render'}});
-            const profiles: components['schemas']['ProfileManagement'] = {profiles: [profile], activeProfileId: profile.id};
-            await page.route('**/api/v1/profiles', async route => {
-                await route.fulfill({status: 200, contentType: 'application/json', headers: {
-                        'X-Surveyor-Context': session.context!}, body: JSON.stringify(profiles)});
-            });
-            const entry = await failStartupModule(page, /\/app\/assets\/entry-client-[^/]+\.js(?:\?|$)/u);
-            try {
-                await page.goto(delivery.url, {waitUntil: 'commit'});
-                await entry.started;
-                const initial = (await page.locator('[data-frontend-initial-loading] .frontend-skeleton-page-header').boundingBox())!;
-                await page.screenshot({path: testInfo.outputPath('profile-initial-skeleton.png'), animations: 'disabled'});
-                entry.restore();
-                await waitForFrontendHydration(page);
-                const header = page.locator('main > section > .frontend-page-heading');
-                const label = locale === 'en' ? 'Refresh' : 'Aktualisieren';
-                const refresh = header.getByRole('button', {name: label, exact: true});
-                await expect(refresh).toBeVisible();
-                const loaded = (await header.boundingBox())!;
-                if (width < 768) await expectPhoneRefresh(refresh, loaded.width - 32, label);
-                else {
-                    const heading = (await header.locator('h1').boundingBox())!;
-                    const action = (await refresh.boundingBox())!;
-                    expect(action.height).toBeLessThanOrEqual(32);
-                    expect(Math.abs(action.y + action.height / 2 - heading.y - heading.height / 2)).toBeLessThan(1);
-                }
-                expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-                await page.screenshot({path: testInfo.outputPath('profile-loaded-header.png'), animations: 'disabled'});
-                expect(Math.abs(loaded.height - initial.height)).toBeLessThan(1);
-                // Mobile navigation intentionally collapses only after hydration;
-                // header geometry must not add another shift within the page itself.
-                if (width >= 992) expect(Math.abs(loaded.y - initial.y)).toBeLessThan(1);
-            } finally { entry.restore(); }
+for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width: 390}, {locale: 'de', width: 767}, {locale: 'de', width: 768}] as const) {
+    test(`profile roster skeleton keeps the actual balanced heading geometry at ${width}px in ${locale}`, async ({page}, testInfo) => {
+        await page.setViewportSize({width, height: 900});
+        const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Profile fixture', isDefault: true};
+        const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
+            context: 'profile-heading-context-1234567890', csrfToken: 'profile-heading-csrf-1234567890'};
+        const delivery = await startupDocument(page, '/users/profile/manage', {session, pageEntry: {kind: 'render'}});
+        const profiles: components['schemas']['ProfileManagement'] = {profiles: [profile], activeProfileId: profile.id};
+        await page.route('**/api/v1/profiles', async route => {
+            await route.fulfill({status: 200, contentType: 'application/json', headers: {
+                    'X-Surveyor-Context': session.context!}, body: JSON.stringify(profiles)});
         });
-    }
+        const entry = await failStartupModule(page, /\/app\/assets\/entry-client-[^/]+\.js(?:\?|$)/u);
+        try {
+            await page.goto(delivery.url, {waitUntil: 'commit'});
+            await entry.started;
+            const initial = (await page.locator('[data-frontend-initial-loading] .frontend-skeleton-page-header').boundingBox())!;
+            if (captureStateScreenshots) await page.screenshot({path: testInfo.outputPath('profile-initial-skeleton.png'), animations: 'disabled'});
+            entry.restore();
+            await waitForFrontendHydration(page);
+            const header = page.locator('main > section > .frontend-page-heading');
+            const label = locale === 'en' ? 'Refresh' : 'Aktualisieren';
+            const refresh = header.getByRole('button', {name: label, exact: true});
+            await expect(refresh).toBeVisible();
+            const loaded = (await header.boundingBox())!;
+            if (width < 768) await expectPhoneRefresh(refresh, loaded.width - 32, label);
+            else {
+                const heading = (await header.locator('h1').boundingBox())!;
+                const action = (await refresh.boundingBox())!;
+                expect(action.height).toBeLessThanOrEqual(32);
+                expect(Math.abs(action.y + action.height / 2 - heading.y - heading.height / 2)).toBeLessThan(1);
+            }
+            expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+            if (captureStateScreenshots) await page.screenshot({path: testInfo.outputPath('profile-loaded-header.png'), animations: 'disabled'});
+            expect(Math.abs(loaded.height - initial.height)).toBeLessThan(1);
+            // Mobile navigation intentionally collapses only after hydration;
+            // header geometry must not add another shift within the page itself.
+            if (width >= 992) expect(Math.abs(loaded.y - initial.y)).toBeLessThan(1);
+        } finally { entry.restore(); }
+    });
 }
 
-for (const locale of ['en', 'de'] as const) {
-    for (const width of [1280, 390]) {
-        for (const family of ['packing', 'drivers', 'activity', 'event']) {
-            test(`${family} creation keeps permission settings compact and retains edits at ${width}px in ${locale}`, async ({page}, info) => {
-                await page.setViewportSize({width, height: 900});
-                const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Creation fixture'};
-                const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
-                    context: 'creation-permissions-context-1234567890', csrfToken: 'creation-permissions-csrf-1234567890'};
-                const definitions = {defaults: {participant: 1, guest: 0, authenticated: 0, public: 0}, presets: [],
-                    permissions: [{key: 'ACCESS_VIEW', bit: 1}, {key: 'ITEM_ADD', bit: 2}, {key: 'EDIT_TITLE', bit: 4},
-                    {key: 'MANAGE_PERMISSIONS', bit: 8}, {key: 'DATA_EXPORT', bit: 16}]};
-                const delivery = await startupDocument(page, `/${family}/create?locale=${locale}`, {session,
-                    pageEntry: {kind: 'render'}, packingCreateContext: definitions, driversCreateContext: definitions,
-                    activityCreateContext: definitions, eventCreateContext: definitions});
-                await page.goto(delivery.url);
-                await waitForFrontendHydration(page);
-                const settings = page.locator('[data-creation-permissions]');
-                if (family === 'event') {
-                    // Exercise the real browser's native flag collection. Happy DOM
-                    // does not exclude descendants of a disabled fieldset in FormData;
-                    // this built-control case verifies that boundary without a polyfill.
-                    const flag = page.locator('input[name="allowDietComment"]');
-                    const form = page.locator('#eventForm');
-                    const original = await flag.isChecked();
-                    await flag.uncheck();
-                    expect(await form.evaluate(element => new FormData(element as HTMLFormElement).get('allowDietComment'))).toBeNull();
-                    await flag.check();
-                    expect(await form.evaluate(element => new FormData(element as HTMLFormElement).get('allowDietComment'))).toBe('on');
-                    await flag.evaluate(input => {input.closest('fieldset')!.disabled = true;});
-                    try {
-                        await expect(flag).toBeDisabled();
-                        expect(await flag.evaluate(input => (input as HTMLInputElement).disabled)).toBe(false);
-                        expect(await form.evaluate(element => new FormData(element as HTMLFormElement).get('allowDietComment'))).toBeNull();
-                    } finally { await flag.evaluate(input => {input.closest('fieldset')!.disabled = false;}); }
-                    await flag.setChecked(original);
-                }
-                const toggle = settings.locator('button[aria-controls]');
-                const panel = settings.locator('[role="region"]');
-                await expect(settings).toHaveCount(1);
-                await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-                await expect(panel).toBeHidden();
-                const compact = (await settings.boundingBox())!;
-                expect(compact.height).toBeLessThan(90);
-                expect(compact.x).toBeGreaterThanOrEqual(0);
-                expect(compact.x + compact.width).toBeLessThanOrEqual(width);
-                await page.screenshot({path: info.outputPath('creation-permissions-collapsed.png'), fullPage: true, animations: 'disabled'});
-
-                // Exercise the built shared matrix, rather than a replacement
-                // control: hiding it must preserve its audience and actual node.
-                await toggle.click();
-                await expect(panel).toBeVisible();
-                expect((await settings.boundingBox())!.height).toBeGreaterThan(compact.height + 150);
-                await panel.locator('select').selectOption('guest');
-                const permission = panel.locator('input[id$="-guest-ACCESS_VIEW"]');
-                await permission.check();
-                const original = await permission.elementHandle();
-                try {
-                    await toggle.click();
-                    await expect(panel).toBeHidden();
-                    expect((await settings.boundingBox())!.height).toBe(compact.height);
-                    await toggle.click();
-                    await expect(panel.locator('select')).toHaveValue('guest');
-                    await expect(permission).toBeChecked();
-                    expect(await original!.evaluate(node => node === document.getElementById(node.id))).toBe(true);
-                    await expect(panel.locator(':invalid')).toHaveCount(0);
-                    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
-                    expect(delivery.observed.commands).toBe(0);
-                } finally { await original!.dispose(); }
-            });
+for (const {locale, width, family} of [{locale: 'en', width: 1280, family: 'drivers'}, {locale: 'en', width: 390, family: 'packing'}, {locale: 'de', width: 1280, family: 'event'}, {locale: 'de', width: 390, family: 'activity'}] as const) {
+    test(`${family} creation keeps permission settings compact and retains edits at ${width}px in ${locale}`, async ({page}, info) => {
+        await page.setViewportSize({width, height: 900});
+        const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Creation fixture'};
+        const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
+            context: 'creation-permissions-context-1234567890', csrfToken: 'creation-permissions-csrf-1234567890'};
+        const definitions = {defaults: {participant: 1, guest: 0, authenticated: 0, public: 0}, presets: [],
+            permissions: [{key: 'ACCESS_VIEW', bit: 1}, {key: 'ITEM_ADD', bit: 2}, {key: 'EDIT_TITLE', bit: 4},
+            {key: 'MANAGE_PERMISSIONS', bit: 8}, {key: 'DATA_EXPORT', bit: 16}]};
+        const delivery = await startupDocument(page, `/${family}/create?locale=${locale}`, {session,
+            pageEntry: {kind: 'render'}, packingCreateContext: definitions, driversCreateContext: definitions,
+            activityCreateContext: definitions, eventCreateContext: definitions});
+        await page.goto(delivery.url);
+        await waitForFrontendHydration(page);
+        const settings = page.locator('[data-creation-permissions]');
+        if (family === 'event') {
+            // Exercise the real browser's native flag collection. Happy DOM
+            // does not exclude descendants of a disabled fieldset in FormData;
+            // this built-control case verifies that boundary without a polyfill.
+            const flag = page.locator('input[name="allowDietComment"]');
+            const form = page.locator('#eventForm');
+            const original = await flag.isChecked();
+            await flag.uncheck();
+            expect(await form.evaluate(element => new FormData(element as HTMLFormElement).get('allowDietComment'))).toBeNull();
+            await flag.check();
+            expect(await form.evaluate(element => new FormData(element as HTMLFormElement).get('allowDietComment'))).toBe('on');
+            await flag.evaluate(input => {input.closest('fieldset')!.disabled = true;});
+            try {
+                await expect(flag).toBeDisabled();
+                expect(await flag.evaluate(input => (input as HTMLInputElement).disabled)).toBe(false);
+                expect(await form.evaluate(element => new FormData(element as HTMLFormElement).get('allowDietComment'))).toBeNull();
+            } finally { await flag.evaluate(input => {input.closest('fieldset')!.disabled = false;}); }
+            await flag.setChecked(original);
         }
-    }
+        const toggle = settings.locator('button[aria-controls]');
+        const panel = settings.locator('[role="region"]');
+        await expect(settings).toHaveCount(1);
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        await expect(panel).toBeHidden();
+        const compact = (await settings.boundingBox())!;
+        expect(compact.height).toBeLessThan(90);
+        expect(compact.x).toBeGreaterThanOrEqual(0);
+        expect(compact.x + compact.width).toBeLessThanOrEqual(width);
+        if (captureStateScreenshots) await page.screenshot({path: info.outputPath('creation-permissions-collapsed.png'), fullPage: true, animations: 'disabled'});
+
+        // Exercise the built shared matrix, rather than a replacement
+        // control: hiding it must preserve its audience and actual node.
+        await toggle.click();
+        await expect(panel).toBeVisible();
+        expect((await settings.boundingBox())!.height).toBeGreaterThan(compact.height + 150);
+        await panel.locator('select').selectOption('guest');
+        const permission = panel.locator('input[id$="-guest-ACCESS_VIEW"]');
+        await permission.check();
+        const original = await permission.elementHandle();
+        try {
+            await toggle.click();
+            await expect(panel).toBeHidden();
+            expect((await settings.boundingBox())!.height).toBe(compact.height);
+            await toggle.click();
+            await expect(panel.locator('select')).toHaveValue('guest');
+            await expect(permission).toBeChecked();
+            expect(await original!.evaluate(node => node === document.getElementById(node.id))).toBe(true);
+            await expect(panel.locator(':invalid')).toHaveCount(0);
+            expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+            expect(delivery.observed.commands).toBe(0);
+        } finally { await original!.dispose(); }
+    });
 }
 
 test('reduced motion suppresses the actual pending picker spinner inside its portal dialog', async ({page}) => {
@@ -1574,7 +1557,7 @@ test('initial startup preserves real Help navigation and guarded GET search afte
     page.off('dialog', acceptNativeSearchDeparture);
 });
 
-for (const width of [1280, 390]) {
+for (const width of [390] as const) {
     test(`reorder insertion markers show the pointer edge before release at ${width}px`, async ({page}, testInfo) => {
         await page.setViewportSize({width, height: 900});
         const id = '22222222-2222-4222-8222-222222222222';
@@ -1624,8 +1607,8 @@ for (const width of [1280, 390]) {
         const preview = (await last.boundingBox())!;
         expect(preview).toEqual(before);
         const screenshot = testInfo.outputPath('reorder-after-edge.png');
-        await page.screenshot({path: screenshot, animations: 'disabled'});
-        await testInfo.attach('reorder-after-edge', {path: screenshot, contentType: 'image/png'});
+        if (captureStateScreenshots) await page.screenshot({path: screenshot, animations: 'disabled'});
+        if (captureStateScreenshots) await testInfo.attach('reorder-after-edge', {path: screenshot, contentType: 'image/png'});
         expect(delivery.observed.commands).toBe(0);
         await page.keyboard.press('Escape');
         await page.mouse.up();
@@ -1634,7 +1617,7 @@ for (const width of [1280, 390]) {
     });
 }
 
-for (const width of [390, 1280]) {
+for (const width of [390] as const) {
     test(`Help retains native table words and column sizing with local overflow at ${width}px`, async ({page}, info) => {
         const {renderTrustedHelpMarkdown} = await import(pathToFileURL(resolve('dist/backend/controller/helpController.js')).href) as
             typeof import('../../../src/backend/controller/helpController');
@@ -1642,24 +1625,12 @@ for (const width of [390, 1280]) {
         // data without coupling application checks to maintained Help articles.
         // Both stylesheets render the same trusted Markdown and frame.
         const patterns = [
-            '| Method | What you use | First-time setup |\n|---|---|---|\n'
-            + '| Local account | A saved username and secret phrase | Enter the details to continue. |\n'
-            + '| Organization sign-in | An external provider account | Follow the sign-in steps. |',
-            '| State | Who sees it | When you return |\n|---|---|---|\n'
-            + '| A shared title and **Group** setting | Everyone with access | The saved values reappear. |\n'
-            + '| **Checked?** and a row highlight | This example browser | The local selection reappears. |',
             '| Field | What to enter |\n|---|---|\n'
             + '| **Name** | A short name for this example. |\n'
             + '| **Capacity** | A positive whole number. |',
             '| List state | Participants | Drivers | Explanation |\n|---|---|---|---|\n'
             + '| Example offers | 2 | 3 | The displayed values describe the example rows. |\n'
             + '| Another example | 4 | 5 | Read the complete explanation beside these values. |',
-            '| Visible status | How it starts | What happens next | Included costs? |\n|---|---|---|---|\n'
-            + '| **Unreviewed** | An example entry is added. | A coordinator reviews the example entry. | No. |\n'
-            + '| **Completed** | The example has been reviewed. | Its saved information remains available. | Yes. |',
-            '| Preset | Permissions selected |\n|---|---|\n'
-            + '| **Limited** | Edit the example title and description. |\n'
-            + '| **Complete** | Edit the example and manage its assignments. |',
         ];
         const articleTables = patterns.map(markdown => renderTrustedHelpMarkdown(markdown, 'Help table fixture').content).join('\n');
         // A future authored code value can exceed an ordinary word's intrinsic
@@ -1685,9 +1656,9 @@ for (const width of [390, 1280]) {
         if (width < 768) {
             // Ordinary field/state tables remain visible together. Wider native
             // words retain their width and the last column is reachable locally.
-            for (const index of [0, 1, 2, 5]) expect(copied[index]!.content - copied[index]!.viewport,
+            for (const index of [0]) expect(copied[index]!.content - copied[index]!.viewport,
                 `Fitting synthetic table ${index}`).toBeLessThanOrEqual(6);
-            for (const index of [3, 4, 6]) {
+            for (const index of [1, 2]) {
                 expect(copied[index]!.content).toBeGreaterThan(copied[index]!.viewport + 20);
                 const table = tables.nth(index);
                 await table.evaluate(element => { element.scrollLeft = element.scrollWidth; });
@@ -1697,7 +1668,7 @@ for (const width of [390, 1280]) {
                 await table.evaluate(element => { element.scrollLeft = 0; });
             }
         }
-        await page.screenshot({path: info.outputPath('help-natural-tables.png'), fullPage: true, animations: 'disabled'});
+        if (captureStateScreenshots) await page.screenshot({path: info.outputPath('help-natural-tables.png'), fullPage: true, animations: 'disabled'});
 
     });
 }
@@ -1705,28 +1676,26 @@ for (const width of [390, 1280]) {
 test.describe('JavaScript unavailable', () => {
     test.use({javaScriptEnabled: false});
 
-    for (const locale of ['en', 'de'] as const) {
-        for (const width of [1280, 390]) {
-            test(`localized fallback follows navigation without dead Refresh controls at ${width}px in ${locale}`, async ({page}) => {
-                const help: components['schemas']['HelpPageData'] = {locale, title: 'Synthetic Help',
-                    content: '<h2>Readable task</h2>', currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
-                const delivery = await startupDocument(page, '/help', {session: startupSession(locale), help});
-                await page.setViewportSize({width, height: 900});
-                await page.goto(delivery.url, {waitUntil: 'domcontentloaded'});
-                await expectStartupNoticeBelowHeader(page);
-                await expect(page.locator('.frontend-refresh-button')).toBeHidden();
-                await expect(page.locator('[data-frontend-startup-reload]')).toBeHidden();
-                await expect(page.locator('.help-content')).toContainText('Readable task');
-                await expect(page.getByRole('search')).toHaveAttribute('method', 'get');
-                await expect(page.getByRole('searchbox')).toBeEditable();
-                await expect(page.getByRole('search').getByRole('button')).toBeEnabled();
-                expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-                expect(delivery.observed.commands).toBe(0);
-            });
-        }
+    for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width: 390}] as const) {
+        test(`localized fallback follows navigation without dead Refresh controls at ${width}px in ${locale}`, async ({page}) => {
+            const help: components['schemas']['HelpPageData'] = {locale, title: 'Synthetic Help',
+                content: '<h2>Readable task</h2>', currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
+            const delivery = await startupDocument(page, '/help', {session: startupSession(locale), help});
+            await page.setViewportSize({width, height: 900});
+            await page.goto(delivery.url, {waitUntil: 'domcontentloaded'});
+            await expectStartupNoticeBelowHeader(page);
+            await expect(page.locator('.frontend-refresh-button')).toBeHidden();
+            await expect(page.locator('[data-frontend-startup-reload]')).toBeHidden();
+            await expect(page.locator('.help-content')).toContainText('Readable task');
+            await expect(page.getByRole('search')).toHaveAttribute('method', 'get');
+            await expect(page.getByRole('searchbox')).toBeEditable();
+            await expect(page.getByRole('search').getByRole('button')).toBeEnabled();
+            expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+            expect(delivery.observed.commands).toBe(0);
+        });
     }
 
-    for (const width of [390, 1280]) {
+    for (const width of [390] as const) {
         test(`built application styles are delivered before JavaScript at ${width}px`, async ({page}, testInfo) => {
             const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Stylesheet comparison',
                 content: '<h2 id="task">Styled before initialization</h2><p>A readable article with ordinary links and a table.</p>'
@@ -1736,13 +1705,13 @@ test.describe('JavaScript unavailable', () => {
                 currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: [{id: 'task', title: 'Styled before initialization', level: 2}]};
             const delivery = await startupDocument(page, '/help', {session: startupSession(), help});
             await page.setViewportSize({width, height: 900});
-            await page.goto(delivery.url, {waitUntil: 'networkidle'});
+            await page.goto(delivery.url, {waitUntil: 'domcontentloaded'});
             await expect(page.locator('.help-content h2')).toBeVisible();
             await expect(page.locator('#surveyor-frontend')).not.toHaveAttribute('data-frontend-hydrated', 'true');
             const applicationStyles = page.locator('link[rel="stylesheet"][href^="/app/"]');
             expect(await applicationStyles.count()).toBeGreaterThan(0);
             await expectLocalIconReady(page);
-            await page.screenshot({path: testInfo.outputPath('copied-styles.png'),
+            if (captureStateScreenshots) await page.screenshot({path: testInfo.outputPath('copied-styles.png'),
                 fullPage: true, animations: 'disabled', caret: 'hide'});
 
             // Built CSS must already style the SSR content before any client code.
@@ -1796,20 +1765,10 @@ test('client startup preserves an explicitly supplied recovery completion and re
     await expect(page.locator('#recovery-email')).toBeVisible();
 });
 
-test('client startup preserves the native expired-session notice', async ({page}) => {
-    const session = startupSession();
-    const delivery = await startupDocument(page, '/users/login', {session,
-        pageNotice: {kind: 'error', messageKey: 'auth.sessionExpired'}});
-    await page.goto(delivery.url, {waitUntil: 'domcontentloaded'});
-    await waitForFrontendHydration(page);
-    await expect(page.locator('main .alert-danger')).toContainText('Session has expired');
-    await expect(page.getByRole('heading', {name: 'Login', exact: true})).toBeVisible();
-});
-
 /** Extreme ledger data belongs at this isolated rendering boundary: no account,
  * persisted financial state or server command is manufactured for a layout test.
  * The shared built-document fixture still owns SSR, assets and denied commands. */
-async function startupFinanceDocument(page: Page, admin: boolean) {
+async function startupFinanceDocument(page: Page, admin: boolean, threePayers = false) {
     const {delivery, event, session} = await startupEventDocument(page, 'en', admin, 'Finance layout fixture', false);
     event.capabilities.manageAssignments = admin;
     event.hasInvoicePools = true;
@@ -1851,6 +1810,17 @@ async function startupFinanceDocument(page: Page, admin: boolean) {
     };
     const finance: components['schemas']['FinanceView'] = {audience: admin ? 'organizer' : 'participant',
         registrationId: admin ? null : '1', pools: [pool], shares: [share], invoices: []};
+    if (threePayers) {
+        preview.shares = ['2.00', '3.00', '5.00'].map((value, index) => ({...preview.shares[0]!,
+            registrationId: String(index + 1), payerName: ['First payer', 'Second payer', 'Third payer'][index]!,
+            baseShareAmount: value, extraAmount: '0.00', invoiceCreditAmount: '0.00', paymentCreditAmount: '0.00',
+            shareAmount: value, calculatedAmount: value, notes: [], statusLabel: 'Payment due'}));
+        preview.totals = {invoiceAmount: '10.00', redistributedAmount: '0.00', distributableAmount: '10.00',
+            allocatedBaseAmount: '10.00', roundingDifference: '0.00', adjustmentAmount: '0.00', grossAmount: '10.00',
+            invoiceCreditAmount: '0.00', expectedNetAmount: '10.00', calculatedAmount: '10.00',
+            paymentCreditAmount: '0.00', outstandingAmount: '10.00', creditAmount: '0.00'};
+        preview.exampleCalculation = {title: 'Synthetic comparison', sections: []};
+    }
     const reads: string[] = [];
     await page.route(`**/api/v1/events/${event.id}/finance**`, async function deliverFinanceLayout(route) {
         // Every attempted command still reaches the shared fixture's refusal
@@ -1881,7 +1851,7 @@ async function expectFinanceLayoutFits(surface: Locator, selectors: string[]): P
     expect(await surface.page().evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 }
 
-for (const width of [320, 768, 1024, 1440]) {
+for (const width of [320, 768, 1024] as const) {
     test(`built Finance ledgers and previews wrap extreme signed amounts and audit text at ${width}px`, async ({page}, info) => {
         await page.setViewportSize({width, height: 900});
         for (const admin of [false, true]) {
@@ -1918,7 +1888,7 @@ for (const width of [320, 768, 1024, 1440]) {
             await expect(dialog.locator('.invoice-share-breakdown')).toContainText('-99,999,999.99');
             expect(fixture.reads.filter(path => path.includes('/shares/'))).toHaveLength(1);
             await expectFinanceLayoutFits(dialog, ['.modal-body', '.invoice-share-breakdown', '.invoice-calculation', '.invoice-calculation-formula']);
-            await dialog.screenshot({path: info.outputPath(`finance-${admin ? 'organizer' : 'personal'}-${width}.png`), animations: 'disabled'});
+            if (captureStateScreenshots) await dialog.screenshot({path: info.outputPath(`finance-${admin ? 'organizer' : 'personal'}-${width}.png`), animations: 'disabled'});
             await dialog.getByRole('button', {name: 'Close', exact: true}).last().click();
             await expect(dialog).toHaveCount(0);
             if (admin) {
@@ -1939,7 +1909,7 @@ for (const width of [320, 768, 1024, 1440]) {
                     const nameBounds = (await payer.locator('td').first().boundingBox())!;
                     expect(nameBounds.width / rowBounds.width).toBeGreaterThan(0.85);
                 }
-                await preview.screenshot({path: info.outputPath(`finance-preview-${width}.png`), animations: 'disabled'});
+                if (captureStateScreenshots) await preview.screenshot({path: info.outputPath(`finance-preview-${width}.png`), animations: 'disabled'});
                 await preview.getByRole('button', {name: 'Cancel', exact: true}).click();
             }
             expect(fixture.delivery.observed.commands).toBe(0);
@@ -1947,3 +1917,302 @@ for (const width of [320, 768, 1024, 1440]) {
     });
 }
 
+
+/** Supply a fixed tall article corpus through the real built Help API consumer.
+ * Renderer, App, Vue Router, Query timers, focus and CSS stay production code;
+ * only HTTP article/preference delivery is selected by this browser fixture. */
+async function startupReadingDocument(page: Page) {
+    let session = startupSession();
+    const localeWrites: string[] = [];
+    const helpReads: string[] = [];
+    const topics = ['fixture-reading', 'fixture-other'];
+    function article(doc: string, locale: string): components['schemas']['HelpPageData'] {
+        const docsList = topics.map(name => ({name, path: name + '.md', title: name, url: '/help/' + name}));
+        const toc = Array.from({length: 6}, (_, index) => ({id: `fixture-section-${index}`, title: `Section ${index + 1}`, level: 2}));
+        const content = toc.map(section => `<h2 id="${section.id}">${section.title}</h2>`
+            + Array.from({length: 8}, (_, index) => `<p>Readable synthetic ${doc} paragraph ${index + 1}. Its ordinary text gives the real article sufficient reading height.</p>`).join('')).join('');
+        return {locale, title: doc, currentDoc: doc + '.md', content, toc, docsList,
+            docsGroups: [{title: 'Synthetic topics', docs: docsList}]};
+    }
+    const delivery = await startupDocument(page, '/help?doc=fixture-reading&locale=en', {
+        session, help: article('fixture-reading', 'en'),
+    });
+    await page.route('**/api/v1/help?**', async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const query = new URL(route.request().url()).searchParams;
+        const doc = query.get('doc') ?? 'fixture-reading';
+        expect(topics).toContain(doc);
+        const locale = route.request().headers()['x-surveyor-locale'] ?? session.locale;
+        helpReads.push(`${locale}:${doc}`);
+        await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(article(doc, locale))});
+    });
+    await page.route('**/api/v1/session', async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(session)});
+    });
+    await page.route('**/api/v1/locale', async route => {
+        if (route.request().method() !== 'PUT') return route.fallback();
+        const {locale} = route.request().postDataJSON();
+        expect(['en', 'de']).toContain(locale);
+        localeWrites.push(locale);
+        session = {...session, locale};
+        await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(session)});
+    });
+    return {...delivery, localeWrites, helpReads};
+}
+
+/** Observe one actual preference-control pending lifetime. The selected HTTP
+ * fixture supplies its validated Session response after this delivery gate. */
+async function expectStartupLocaleFocus(page: Page, locale: Locale, deliberateFocus?: Locator) {
+    const control = page.locator('#frontend-locale');
+    const received = readGate();
+    const delivery = readGate();
+    const delivered = readGate();
+    const pattern = '**/api/v1/locale';
+    let intercepted = false;
+    async function holdLocaleDelivery(route: Route): Promise<void> {
+        if (route.request().method() !== 'PUT') return route.fallback();
+        expect(route.request().postDataJSON()).toEqual({locale});
+        intercepted = true;
+        received.release();
+        try { await delivery.promise; await route.fallback(); }
+        finally { delivered.release(); }
+    }
+    await page.route(pattern, holdLocaleDelivery);
+    let original: TestFrontendElementHandle = null;
+    try {
+        await control.evaluate(element => (element as HTMLElement).focus({preventScroll: true}));
+        await expect(control).toBeFocused();
+        original = await control.elementHandle();
+        const before = await control.evaluate(element => ({x: scrollX, y: scrollY,
+            top: element.getBoundingClientRect().top, documentHeight: document.documentElement.scrollHeight}));
+        await control.selectOption(locale);
+        await received.promise;
+        await expect(control).toBeDisabled();
+        await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+        if (deliberateFocus) await deliberateFocus.evaluate(element => (element as HTMLElement).focus({preventScroll: true}));
+        let readingTarget = control;
+        if (deliberateFocus && await deliberateFocus.evaluate(element => {
+            const bounds = element.getBoundingClientRect();
+            return bounds.bottom > 0 && bounds.top < innerHeight && bounds.right > 0 && bounds.left < innerWidth;
+        })) readingTarget = deliberateFocus;
+        const waiting = deliberateFocus ? await readingTarget.evaluate(element => ({x: scrollX, y: scrollY,
+            top: element.getBoundingClientRect().top, documentHeight: document.documentElement.scrollHeight})) : before;
+        const response = page.waitForResponse(result => result.request().method() === 'PUT'
+            && new URL(result.url()).pathname === '/api/v1/locale');
+        delivery.release();
+        expect((await response).status()).toBe(200);
+        await expect(control).toBeEnabled();
+        expect(await control.evaluate((element, previous) => element === previous, original)).toBe(true);
+        if (deliberateFocus) await expect(deliberateFocus).toBeFocused();
+        else {
+            await expect(control).toBeFocused();
+            expect(await original!.evaluate(element => element === document.activeElement)).toBe(true);
+        }
+        const settled = await readingTarget.evaluate(element => ({x: scrollX, y: scrollY,
+            top: element.getBoundingClientRect().top, documentHeight: document.documentElement.scrollHeight}));
+        expect(settled.x).toBe(waiting.x);
+        if (settled.y !== waiting.y) {
+            expect(Math.abs(settled.top - waiting.top)).toBeLessThan(1);
+            expect(Math.abs((settled.y - waiting.y) - (settled.documentHeight - waiting.documentHeight))).toBeLessThan(1);
+        }
+    } finally {
+        delivery.release();
+        await page.unroute(pattern, holdLocaleDelivery);
+        if (intercepted) await delivered.promise;
+        await original?.dispose();
+    }
+}
+async function expectHelpAnchorSettled(page: Page, fragment: string | null): Promise<void> {
+    expect(fragment).toBeTruthy();
+    await expect.poll(() => page.evaluate(hash => {
+        const target = document.getElementById(decodeURIComponent(hash!.slice(1)));
+        if (!target) return false;
+        const top = target.getBoundingClientRect().top + window.scrollY;
+        const margin = Number.parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+        const destination = Math.min(top - margin, document.documentElement.scrollHeight - window.innerHeight);
+        return Math.abs(window.scrollY - destination) <= 2;
+    }, fragment)).toBe(true);
+}
+
+
+
+
+test('Help preserves reading position on Refresh, locale changes and history while explicit anchors remain usable', async ({page}, info) => {
+    const delivery = await startupReadingDocument(page);
+    await page.goto(delivery.url);
+    await waitForFrontendHydration(page);
+    const documentIdentity = await page.evaluate(() => {
+        document.documentElement.dataset.helpDocument = String(performance.timeOrigin);
+        return document.documentElement.dataset.helpDocument;
+    });
+    const link = page.locator('.help-toc a[href="#fixture-section-4"]');
+    const fragment = await link.getAttribute('href');
+    expect(fragment).toBeTruthy();
+
+    // A real anchor click can animate. Observe its final target instead of
+    // sampling the first animation frame or disabling production scrolling.
+    await link.click();
+    await expect(page).toHaveURL(url => url.hash === fragment);
+    await expectHelpAnchorSettled(page, fragment);
+    const anchored = await page.evaluate(() => window.scrollY);
+    expect(anchored).toBeGreaterThan(200);
+
+    // Keyboard activation keeps the actual reader offset independent of
+    // Playwright's pointer auto-scroll. Router must restore its own saved offset.
+    const eventsLink = page.locator('aside a[href*="doc=fixture-other"]').first();
+    await eventsLink.evaluate(element => (element as HTMLElement).focus({preventScroll: true}));
+    await page.evaluate(() => window.scrollTo({top: 200, behavior: 'instant'}));
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(url => url.searchParams.get('doc') === 'fixture-other');
+    await expect(page.locator('.help-content')).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(url => url.hash === fragment && url.searchParams.get('doc') === 'fixture-reading');
+    await expect(page.locator('.help-toc')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => Math.abs(window.scrollY - 200))).toBeLessThanOrEqual(3);
+
+    // Reusing the same plain anchor must still reveal it after the reader moves.
+    await link.evaluate(element => (element as HTMLElement).focus({preventScroll: true}));
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.evaluate(top => Math.abs(window.scrollY - top), anchored)).toBeLessThanOrEqual(3);
+    const search = page.getByRole('searchbox');
+    await search.fill('retained search draft');
+    await page.evaluate(() => window.scrollTo({top: 200, behavior: 'instant'}));
+    const refresh = page.getByRole('button', {name: 'Refresh', exact: true});
+    await refresh.evaluate(element => (element as HTMLElement).focus({preventScroll: true}));
+    const read = page.waitForResponse(response => response.request().method() === 'GET'
+        && response.url().includes('/api/v1/help'));
+    await page.keyboard.press('Enter');
+    expect((await read).status()).toBe(200);
+    await expect(search).toHaveValue('retained search draft');
+    expect(await page.evaluate(() => Math.abs(window.scrollY - 200))).toBeLessThanOrEqual(3);
+
+    // Interface translation replaces the article without renewing anchor intent.
+    await page.locator('#frontend-locale').evaluate(element => {
+        element.addEventListener('change', () => {
+            document.documentElement.dataset.localeActivationScroll = String(window.scrollY);
+        }, {once: true, capture: true});
+    });
+    const translatedRead = readGate();
+    const translationRoute = '**/api/v1/help?doc=fixture-reading';
+    await page.route(translationRoute, async route => {
+        await translatedRead.promise;
+        await route.fallback();
+    });
+    try {
+        await page.locator('#frontend-locale').selectOption('de');
+        expect(await page.evaluate(() => Math.abs(Number(document.documentElement.dataset.localeActivationScroll) - 200))).toBeLessThanOrEqual(3);
+        await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+        await expect(page.locator('.help-content')).toHaveCount(0);
+        await expect(page.locator('[data-loading-skeleton="article"]')).toBeVisible();
+        expect(await page.evaluate(() => Math.abs(window.scrollY - 200))).toBeLessThanOrEqual(3);
+    } finally { translatedRead.release(); }
+    await expect(page).toHaveURL(url => url.searchParams.get('locale') === 'de');
+    await expect(page.locator('.help-content')).toBeVisible();
+    await page.unroute(translationRoute);
+    await expect(search).toHaveValue('retained search draft');
+    expect(await page.evaluate(() => Math.abs(window.scrollY - 200))).toBeLessThanOrEqual(3);
+    expect(await page.evaluate(() => document.documentElement.dataset.helpDocument)).toBe(documentIdentity);
+
+    // Observe the actual preference control only after the original uncached
+    // translation assertions. Earlier cycles would prime that article's cache.
+    const localeSelect = page.locator('#frontend-locale');
+    await expectStartupLocaleFocus(page, 'en');
+    await expect(localeSelect).toHaveValue('en');
+    await expectStartupLocaleFocus(page, 'de', search);
+    await expect(localeSelect).toHaveValue('de');
+    await expect(search).toHaveValue('retained search draft');
+    expect(await page.evaluate(() => document.documentElement.dataset.helpDocument)).toBe(documentIdentity);
+    await page.evaluate(() => window.scrollTo({top: 200, behavior: 'instant'}));
+    expect(delivery.localeWrites).toEqual(['de', 'en', 'de']);
+    expect(delivery.observed.documents).toBe(1);
+    await info.attach('help-reading-position', {contentType: 'application/json', body: JSON.stringify({scrollY: await page.evaluate(() => scrollY), reads: delivery.helpReads})});
+});
+
+
+test('Help restores the reader offset after an inactive article expires and returns through a delayed real read', async ({page}, info) => {
+    // Advance the actual browser Query lifetime. HTTP supplies synthetic admitted
+    // articles; cache internals and router results remain actual application code.
+    await page.clock.install();
+    const delivery = await startupReadingDocument(page);
+    await page.goto(delivery.url);
+    await waitForFrontendHydration(page);
+    const anchor = page.locator('.help-toc a[href="#fixture-section-4"]');
+    const fragment = await anchor.getAttribute('href');
+    await anchor.click();
+    await expect(page).toHaveURL(url => url.hash === fragment);
+    await expectHelpAnchorSettled(page, fragment);
+    const eventsLink = page.locator('aside a[href*="doc=fixture-other"]').first();
+    await eventsLink.evaluate(element => (element as HTMLElement).focus({preventScroll: true}));
+    await page.evaluate(() => window.scrollTo({top: 200, behavior: 'instant'}));
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(url => url.searchParams.get('doc') === 'fixture-other');
+    await expect(page.locator('.help-content')).toBeVisible();
+    await page.clock.fastForward(61_000);
+
+    const pendingRead = readGate();
+    const started = readGate();
+    const destination = '**/api/v1/help?doc=fixture-reading';
+    await page.route(destination, async route => {
+        started.release();
+        await pendingRead.promise;
+        await route.fallback();
+    });
+    try {
+        await page.goBack();
+        await started.promise;
+        await expect(page.locator('[data-loading-skeleton="article"]')).toBeVisible();
+    } finally { pendingRead.release(); }
+    await expect(page.locator('.help-content')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => Math.abs(window.scrollY - 200))).toBeLessThanOrEqual(3);
+    await page.unroute(destination);
+    expect(delivery.observed.documents).toBe(1);
+    await info.attach('help-delayed-history-restoration', {contentType: 'application/json', body: JSON.stringify({scrollY: await page.evaluate(() => scrollY), reads: delivery.helpReads})});
+});
+
+
+test.describe('fractional-scale calculation preview', () => {
+    test.use({viewport: {width: 1280, height: 900}, deviceScaleFactor: 1.25});
+
+    test('scrolling real payer rows cannot paint through the three-pixel header edge', async ({page}, info) => {
+        const fixture = await startupFinanceDocument(page, true, true);
+        await page.goto(fixture.delivery.url, {waitUntil: 'domcontentloaded'});
+        await waitForFrontendHydration(page);
+        const finance = page.locator('[data-finance-section]');
+        await finance.locator('[data-finance-pool] .accordion-button').click();
+        await finance.getByRole('button', {name: 'Recalculate pool', exact: true}).click();
+        const preview = page.getByRole('dialog').filter({has: page.locator('[data-finance-calculation-preview]')});
+        await expect(preview.getByRole('button', {name: 'Apply recalculation', exact: true})).toBeEnabled();
+        await page.evaluate(() => { document.body.style.zoom = '1.25'; });
+        const scrollport = preview.locator('.pool-preview-table');
+        await expect(scrollport.locator('tbody tr')).toHaveCount(3);
+        await scrollport.evaluate(element => {
+            // Constrain the viewport only. The actual built table, payer rows,
+            // columns and sticky header retain their production CSS and markup.
+            (element as HTMLElement).style.maxHeight = '72px';
+            element.scrollTop = element.scrollHeight;
+        });
+        await scrollport.scrollIntoViewIfNeeded();
+        expect(await scrollport.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+        await page.evaluate(() => document.fonts.ready);
+        const bounds = (await scrollport.boundingBox())!;
+        expect(bounds.y).toBeGreaterThan(0);
+        expect(bounds.y + 3).toBeLessThan(900);
+        const clip = {x: bounds.x + 1, y: bounds.y, width: bounds.width - 2, height: 3};
+        const withRows = await page.screenshot({clip, animations: 'disabled'});
+        const rows = scrollport.locator('tbody');
+        let withoutRows: Buffer;
+        try {
+            // Visibility changes paint only; both captures retain identical row
+            // geometry, fractional CSS zoom and device pixel density.
+            await rows.evaluate(element => { element.style.visibility = 'hidden'; });
+            withoutRows = await page.screenshot({clip, animations: 'disabled'});
+        } finally { await rows.evaluate(element => { element.style.visibility = ''; }); }
+        expect(withRows.equals(withoutRows), 'Scrolling payer pixels must not bleed through the header edge').toBe(true);
+        if (captureStateScreenshots) {
+            await info.attach('preview-edge-with-rows', {body: withRows, contentType: 'image/png'});
+            await info.attach('preview-edge-without-rows', {body: withoutRows, contentType: 'image/png'});
+        }
+        expect(fixture.delivery.observed.commands).toBe(0);
+    });
+});

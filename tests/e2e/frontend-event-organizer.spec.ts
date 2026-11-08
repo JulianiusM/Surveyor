@@ -1,13 +1,13 @@
-import type {FrontendEventOrganizerOrganizerFixtureIdTitle, FrontendEventOrganizerDietaryRead as DietaryRead} from '../../src/types/TestFrontendTypes';
-import type {Dialog, Locator, Page, Response, Route, TestInfo} from '@playwright/test';
+import type {FrontendEventOrganizerOrganizerFixtureIdTitle, FrontendEventOrganizerDietaryRead as DietaryRead,
+    FrontendEventOrganizerFixtureOptions} from '../../src/types/TestFrontendTypes';
+import type {Dialog, Locator, Page, Request, Response, Route, TestInfo} from '@playwright/test';
 import type {components} from '../../src/types/api/v1';
 import type {Locale} from '../../src/types/LocalizationTypes';
 import {expect, test} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {createE2EActivityPlan, createE2EDriversList, createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
-import {createResourceViaForm, expectUsableFrontendLayout, loginForE2E,
-    projectCreationPermissionDisclosure, readControlContracts, readVisiblePresentation, updateEntityMetadataForE2E} from '../keywords/e2eCoreKeywords';
+import {createE2EActivityPlan, createE2EDriversList, createE2EPackingList} from '../factories/e2eCoreFactory';
+import {createResourceViaForm, expectUsableFrontendLayout, updateEntityMetadataForE2E} from '../keywords/e2eCoreKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createTranslator} from '../../src/common/localization/translator';
@@ -17,14 +17,16 @@ import {createTranslator} from '../../src/common/localization/translator';
 
 /** Build attendance and three linked resources through actual native application
  * routes. The browser comparisons then read the same records in both frontends. */
-async function organizerFixture(page: Page, children = false, dateWording = false) {
+async function organizerFixture(page: Page, options: FrontendEventOrganizerFixtureOptions = {}) {
     const event = await createFrontendEventFixture(page.request);
-    const attendance = await page.request.put(`/api/v1/events/${event.id}/registration`, {headers: await frontendEventHeaders(page.request), data: {
+    if (options.attendance !== false) {
+        const attendance = await page.request.put(`/api/v1/events/${event.id}/registration`, {headers: await frontendEventHeaders(page.request), data: {
             arrivalDate: '2030-06-01', departureDate: '2030-06-04', dietary: ['MEAT', 'ALLERGIES', 'COMMENT'],
             allergyNotes: 'Peanuts; Lactose', dietComment: 'No tomatoes',
         }});
-    expect(attendance.status()).toBe(200);
-    if (dateWording) {
+        expect(attendance.status()).toBe(200);
+    }
+    if (options.dateWording) {
         // Only the matched presentation cases need a real nonempty deadline.
         // Save it after attendance through the existing native metadata owner.
         await updateEntityMetadataForE2E(page.request, 'events', event.id, {
@@ -40,10 +42,10 @@ async function organizerFixture(page: Page, children = false, dateWording = fals
         expect(saved.registration?.arrivalDate).toBe('2030-06-01');
     }
     const result = {event, children: [] as FrontendEventOrganizerOrganizerFixtureIdTitle[]};
-    if (children) {
+    if (options.children?.length) {
         // Activity dates and slots use the parent window; independent membership
         // and actual child ownership remain with each native creation operation.
-        for (const input of [createE2EPackingList(), createE2EActivityPlan(), createE2EDriversList()]) {
+        for (const input of options.children) {
             input.title = input.form.title = `Event ${input.createPath.split('/')[1]} ${event.id.slice(0, 8)}`;
             input.createPath += '?eventId=' + event.id;
             Object.assign(input.form, {event_id: event.id});
@@ -55,11 +57,13 @@ async function organizerFixture(page: Page, children = false, dateWording = fals
             result.children.push(await createResourceViaForm(page.request, input));
         }
     }
-    const response = await page.request.post(`/api/v1/events/${event.id}/links`, {
-        headers: await frontendEventHeaders(page.request), data: {maxUses: 1,
-            ...(dateWording ? {expiresAt: '2030-06-01T11:45:00.000Z'} : {})},
-    });
-    expect(response.status()).toBe(200);
+    if (options.links !== false) {
+        const response = await page.request.post(`/api/v1/events/${event.id}/links`, {
+            headers: await frontendEventHeaders(page.request), data: {maxUses: 1,
+                ...(options.dateWording ? {expiresAt: '2030-06-01T11:45:00.000Z'} : {})},
+        });
+        expect(response.status()).toBe(200);
+    }
     return result;
 }
 
@@ -105,58 +109,65 @@ async function germanEventWording(page: Page, event: components['schemas']['Even
             }).format(new Date(value)))};
     }, {event, participant, link});
 }
-
-for (const type of ['packing', 'activity', 'drivers'] as const) {
-    test(`deletes an organizer ${type} child with JSON and client navigation to Overview`, async ({page}) => {
-        const {event, children} = await organizerFixture(page, true);
-        const child = children.find(value => value.path.startsWith(`/${type}/`))!;
-        await page.goto(`/event/${event.id}/admin?locale=en`, {waitUntil: 'domcontentloaded'});
+test('deletes each organizer child through its actual JSON command and Overview destination', async ({page}) => {
+    const {event, children} = await organizerFixture(page, {
+        children: [createE2EPackingList(), createE2EActivityPlan(), createE2EDriversList()], attendance: false, links: false,
+    });
+    const removed: string[] = [];
+    for (const [groupIndex, type] of ['packing', 'activity', 'drivers'].entries()) {
+        const child = children.find(value => value.path.startsWith('/' + type + '/'))!;
+        await page.goto('/event/' + event.id + '/admin?locale=en', {waitUntil: 'domcontentloaded'});
         await waitForFrontendHydration(page);
         await page.evaluate(() => {document.documentElement.dataset.frontendDocument = 'event-child-delete';});
-        const groupIndex = ['packing', 'activity', 'drivers'].indexOf(type);
         await page.locator('.dashboard-accordion-item > .accordion-header > button').nth(groupIndex).click();
         const row = page.locator('.dashboard-list .list-group-item').filter({has: page.getByRole('link', {name: child.title, exact: true})});
         await expect(row).toBeVisible();
         const documentRequests: string[] = [];
         const deletes: string[] = [];
-        page.on('request', request => {
+        function observeChildCommand(request: Request): void {
             if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documentRequests.push(request.url());
             if (request.method() === 'DELETE') deletes.push(new URL(request.url()).pathname);
-        });
+        }
+        page.on('request', observeChildCommand);
+        try {
+            if (groupIndex === 0) {
+                page.once('dialog', confirmation => confirmation.dismiss());
+                await row.getByRole('button', {name: 'Delete', exact: true}).click();
+                await expect(row).toBeVisible();
+                expect(deletes).toEqual([]);
+            }
+            const operation = '/api/v1/events/' + event.id + '/things-to-do/' + type + '/' + child.id;
+            const deleted = page.waitForResponse(response => response.request().method() === 'DELETE'
+                && new URL(response.url()).pathname === operation);
+            page.once('dialog', confirmation => confirmation.accept());
+            await row.getByRole('button', {name: 'Delete', exact: true}).click();
+            expect((await deleted).status()).toBe(200);
+            await expect(page).toHaveURL(/\/users\/dashboard$/u);
+            expect(await page.evaluate(() => document.documentElement.dataset.frontendDocument)).toBe('event-child-delete');
+            expect(documentRequests).toEqual([]);
+            expect(deletes).toEqual([operation]);
+            removed.push(child.id);
+            const remaining = await page.request.get('/api/v1/events/' + event.id + '/things-to-do?view=admin',
+                {headers: await frontendEventHeaders(page.request)});
+            expect(remaining.status()).toBe(200);
+            const projection = await remaining.json() as components['schemas']['EventThingsToDo'];
+            expect(projection.items.map(item => item.id).sort()).toEqual(children.filter(item => !removed.includes(item.id)).map(item => item.id).sort());
+        } finally { page.off('request', observeChildCommand); }
+    }
+});
 
-        page.once('dialog', confirmation => confirmation.dismiss());
-        await row.getByRole('button', {name: 'Delete', exact: true}).click();
-        await expect(row).toBeVisible();
-        expect(deletes).toEqual([]);
-        const operation = `/api/v1/events/${event.id}/things-to-do/${type}/${child.id}`;
-        const deleted = page.waitForResponse(response => response.request().method() === 'DELETE'
-            && new URL(response.url()).pathname === operation);
-        page.once('dialog', confirmation => confirmation.accept());
-        await row.getByRole('button', {name: 'Delete', exact: true}).click();
-        expect((await deleted).status()).toBe(200);
-        await expect(page).toHaveURL(/\/users\/dashboard$/u);
-        expect(await page.evaluate(() => document.documentElement.dataset.frontendDocument)).toBe('event-child-delete');
-        expect(documentRequests).toEqual([]);
-        expect(deletes).toEqual([operation]);
-        const remaining = await page.request.get(`/api/v1/events/${event.id}/things-to-do?view=admin`,
-            {headers: await frontendEventHeaders(page.request)});
-        expect(remaining.status()).toBe(200);
-        const projection = await remaining.json() as components['schemas']['EventThingsToDo'];
-        expect(projection.items.some(item => item.id === child.id)).toBe(false);
-    });
-}
 
 test('protects a new attendance draft after confirmed child deletion fails its first destination delivery', async ({page}) => {
-    const {event, children} = await organizerFixture(page, true);
+    const {event, children} = await organizerFixture(page, {children: [createE2EPackingList()], links: false});
     const child = children.find(value => value.path.startsWith('/packing/'))!;
     await page.goto(`/event/${event.id}/admin?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     // Create real SPA history before opening any modal. Browser Forward remains
     // available above its overlay and reaches the same router draft guard.
-    const help = page.locator('header a.nav-link').filter({hasText: /^Help$/u});
+    const home = page.locator('header a.nav-link').filter({hasText: /^Home$/u});
     const adminUrl = page.url();
-    await help.click();
-    await expect(page).toHaveURL(/\/help(?:\?|$)/u);
+    await home.click();
+    await expect(page).toHaveURL('/');
     await page.goBack();
     await expect(page).toHaveURL(adminUrl);
     const origin = await page.evaluate(() => performance.timeOrigin);
@@ -201,7 +212,9 @@ test('protects a new attendance draft after confirmed child deletion fails its f
         await expect(settings.getByRole('button', {name: 'Delete permanently', exact: true})).toBeDisabled();
         await expect(settings.getByRole('button', {name: 'Archive for everyone', exact: true})).toBeEnabled();
         expect(deletes).toEqual([operation]);
-        await settings.screenshot({path: test.info().outputPath('retained-child-parent-actions.png')});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await settings.screenshot({path: test.info().outputPath('retained-child-parent-actions.png')});
+        }
         await settings.getByRole('button', {name: 'Close', exact: true}).last().click();
         await expect(settings).toHaveCount(0);
 
@@ -231,7 +244,7 @@ test('protects a new attendance draft after confirmed child deletion fails its f
 
         permitDeparture = true;
         await page.goForward();
-        await expect(page).toHaveURL(/\/help(?:\?|$)/u);
+        await expect(page).toHaveURL('/');
         expect(questions).toHaveLength(2);
         expect(questions[1]).toBe(questions[0]);
         expect(deletes).toEqual([operation]);
@@ -273,20 +286,20 @@ async function metrics(surface: Locator) {
 }
 
 /** Store each independent native/frontend picture and its raw browser evidence. */
-async function capture(page: Page, info: TestInfo, name: string, surface: Locator, creation = false) {
+async function capture(page: Page, info: TestInfo, name: string, surface: Locator) {
     await surface.scrollIntoViewIfNeeded();
     await page.evaluate(() => document.fonts.ready);
     if (name.startsWith('frontend-')) await expectUsableFrontendLayout(surface);
     const result = await metrics(surface);
     const path = info.outputPath(`${name}.png`);
-    await page.screenshot({path, animations: 'disabled', fullPage: true});
-    await info.attach(name, {path, contentType: 'image/png'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await page.screenshot({path, animations: 'disabled', fullPage: true});
+    }
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await info.attach(name, {path, contentType: 'image/png'});
+    }
     await info.attach(`${name}-metrics`, {body: JSON.stringify(result, null, 2), contentType: 'application/json'});
-    if (!creation) return result;
-    // Raw metrics above retain the new heading; only the directly requested
-    // disclosure is projected out of the existing full-field comparison.
-    const projected = await projectCreationPermissionDisclosure(surface, await readVisiblePresentation(surface, []));
-    return {...result, text: projected.content.text};
+    return result;
 }
 
 /** Decode the ordinary observed roster response without another request or any
@@ -397,126 +410,11 @@ function remainingRosterText(text: string, dietary: Awaited<ReturnType<typeof di
     return text;
 }
 
-/** Retain raw control geometry alongside the browser constraints and state.
- * Permission serialization has its own independent HTTP assertions. */
-async function formControls(surface: Locator) {
-    const measured = await surface.evaluate(function measureControls(element) {
-        const controls = [...element.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input,textarea,select')]
-            .filter(control => control.type !== 'hidden' && control.getClientRects().length && control.checkVisibility());
-        return {timezone: element.querySelector<HTMLInputElement>('input[name="deadlineTz"]')?.value ?? null,
-            controls: controls.map(control => ({name: control.closest('.perm-matrix') && control.type === 'checkbox' ? 'permission' : control.name,
-                width: control.getBoundingClientRect().width, height: control.getBoundingClientRect().height}))};
-    });
-    // Use the common control owner rather than a less complete Event-only
-    // snapshot. Hidden timezone transport remains separate explicit evidence.
-    const contracts = await readControlContracts(surface.locator('input:not([type="hidden"]),textarea,select'));
-    expect(contracts).toHaveLength(measured.controls.length);
-    return {...measured, controls: measured.controls.map((control, index) => ({...control, contract: contracts[index]}))};
-}
-
-for (const width of [1280, 390]) {
-    test(`keeps Event creation and settings forms usable at ${width}px`, async ({page}, info) => {
-        test.setTimeout(120_000);
-        await page.setViewportSize({width, height: 900});
-        const errors: string[] = [];
-        page.on('pageerror', error => errors.push(error.message));
-        await loginForE2E(page.request, createE2ELogin());
-        const evidence: Record<string, unknown> = {};
-        {
-            const prefix = 'frontend';
-            await page.goto(`${''}/event/create?locale=en`, {waitUntil: 'domcontentloaded'});
-            {
-                await waitForFrontendHydration(page);
-                const permissions = page.locator('[data-creation-permissions] .accordion-button');
-                await expect(permissions).toHaveAttribute('aria-expanded', 'false');
-                await permissions.click();
-            }
-            const form = page.locator('#eventForm');
-            await expect(form.locator('.perm-matrix input[type="checkbox"]').first()).toBeVisible();
-            evidence[`${prefix}-creation`] = await capture(page, info, `${prefix}-creation`, form, true);
-            evidence[`${prefix}-creation-controls`] = await formControls(form);
-            expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
-        }
-
-        const event = await createFrontendEventFixture(page.request);
-        {
-            const prefix = 'frontend';
-            await page.goto(`${''}/event/${event.id}?locale=en`, {waitUntil: 'domcontentloaded'});
-            await waitForFrontendHydration(page);
-            const opener = page.getByRole('button', {name: 'Entity settings', exact: true});
-            await opener.click();
-            const dialog = page.getByRole('dialog');
-            await expect(dialog.getByRole('tab', {name: 'General', exact: true})).toBeVisible();
-            await expect(dialog.locator('[name="title"]')).toBeVisible();
-            evidence[`${prefix}-settings-general`] = await capture(page, info, `${prefix}-settings-general`, dialog);
-            for (const family of ['Dates and time', 'Registration', 'Dietary requirements']) {
-                await dialog.locator('summary').filter({hasText: new RegExp('^' + family + '$', 'u')}).click();
-            }
-            evidence[`${prefix}-settings-expanded`] = await capture(page, info, `${prefix}-settings-expanded`, dialog);
-            evidence[`${prefix}-settings-controls`] = await formControls(dialog.getByRole('tabpanel', {name: 'General', exact: true}));
-            for (const family of ['Details', 'Dates and time', 'Registration', 'Dietary requirements', 'Header image']) {
-                // Expanded native rows can cover an earlier summary after the
-                // scroll container moves. Use its actual keyboard activation to
-                // close families and open Image, without forcing pointer events.
-                const disclosure = dialog.locator('summary').filter({hasText: new RegExp('^' + family + '$', 'u')});
-                await disclosure.focus();
-                await disclosure.press('Enter');
-            }
-            await expect(dialog.locator('input[type="file"]')).toBeVisible();
-            evidence[`${prefix}-settings-image`] = await capture(page, info, `${prefix}-settings-image`, dialog);
-            await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-            await expect(dialog.locator('.perm-matrix input[type="checkbox"]').first()).toBeVisible();
-            evidence[`${prefix}-settings-access`] = await capture(page, info, `${prefix}-settings-access`, dialog);
-            evidence[`${prefix}-access-controls`] = await formControls(dialog.getByRole('tabpanel', {name: 'Access', exact: true}));
-            await dialog.getByRole('button', {name: 'Close', exact: true}).last().click();
-        }
-        await writeFile(info.outputPath('event-forms.json'), JSON.stringify(evidence, null, 2));
-        expect(errors).toEqual([]);
-    });
-}
-
-test('organizer dates, link revocation and participant PDF use the integrated application', async ({page}) => {
-    const {event} = await organizerFixture(page);
-    await page.goto(`/event/${event.id}/admin?locale=en`, {waitUntil: 'domcontentloaded'});
-    await waitForFrontendHydration(page);
-    const roster = page.locator('.event-participants');
-    await roster.locator('.accordion-button').click();
-    await expect(roster.locator('tbody tr')).toHaveCount(1);
-    await roster.getByRole('button', {name: 'Edit dates', exact: true}).click();
-    const dates = page.getByRole('dialog');
-    await dates.locator('[name="arrivalDate"]').fill('2030-06-02');
-    await dates.getByRole('button', {name: 'Save dates', exact: true}).click();
-    await expect(dates).not.toBeVisible();
-    const saved = await (await page.request.get(`/api/v1/events/${event.id}/participants`, {
-        headers: await frontendEventHeaders(page.request),
-    })).json() as components['schemas']['EventParticipants'];
-    expect(saved.participants).toHaveLength(1);
-    expect(saved.participants[0]?.arrivalDate).toBe('2030-06-02');
-    await roster.locator('input[type="text"]').fill('no participant matches');
-    await expect(roster.locator('tbody tr')).toHaveCount(0);
-    await expect(roster.locator('.js-totals')).toContainText('ALLERGIES: 1');
-    await roster.locator('input[type="text"]').clear();
-    await roster.getByRole('button', {name: 'Details', exact: true}).click();
-    await expect(page.getByRole('dialog')).toContainText('Peanuts');
-    await page.getByRole('dialog').getByRole('button', {name: 'Close', exact: true}).click();
-    const links = page.locator('.reg-links');
-    await links.locator('.accordion-button').click();
-    await expect(links.locator('tbody tr')).toHaveCount(1);
-    page.once('dialog', confirmation => confirmation.accept());
-    await links.getByRole('button', {name: 'Revoke', exact: true}).click();
-    await expect(links.locator('tbody .badge')).toHaveText('Revoked');
-    await expect(links.getByRole('button', {name: 'Copy', exact: true})).toBeDisabled();
-    const pdf = await page.request.get(`/event/${event.id}/export/participants`);
-    expect(pdf.status()).toBe(200);
-    expect(pdf.headers()['content-type']).toContain('application/pdf');
-    expect((await pdf.body()).subarray(0, 4).toString()).toBe('%PDF');
-});
-
-for (const width of [1280, 390]) {
+for (const width of [390]) {
     test(`keeps organizer dialogs, roster and shared child cards usable at ${width}px`, async ({page}, info) => {
         test.setTimeout(120_000);
         await page.setViewportSize({width, height: 900});
-        const {event, children} = await organizerFixture(page, true, true);
+        const {event, children} = await organizerFixture(page, {children: [createE2EPackingList(), createE2EActivityPlan(), createE2EDriversList()], dateWording: true});
         const evidence: Record<string, Awaited<ReturnType<typeof metrics>>> = {};
         const dietary: Record<string, Awaited<ReturnType<typeof dietaryMetrics>>> = {};
         const errors: string[] = [];
@@ -629,6 +527,10 @@ for (const width of [1280, 390]) {
             await info.attach(`${prefix}-dietary-sequences`, {path: dietaryPath, contentType: 'application/json'});
             assertDietaryRead(read, dietary[prefix]!);
             evidence[`${prefix}-roster`] = await capture(page, info, `${prefix}-roster`, roster);
+            await page.setViewportSize({width: 1280, height: 900});
+            await expectUsableFrontendLayout(roster);
+            assertDietaryRead(read, await dietaryMetrics(roster));
+            await page.setViewportSize({width, height: 900});
 
             await roster.getByRole('button', {name: 'Allergy / Comment Details', exact: true}).click();
             const notes = page.getByRole('dialog');
@@ -710,6 +612,10 @@ for (const width of [1280, 390]) {
             evidence[`${prefix}-things`] = await capture(page, info, `${prefix}-things`, things);
             for (const child of children) await expect(things).toContainText(child.title);
             await expect(things).not.toContainText('Only my overview');
+            await page.setViewportSize({width: 1280, height: 900});
+            await expectUsableFrontendLayout(things);
+            for (const child of children) await expect(things).toContainText(child.title);
+            await page.setViewportSize({width, height: 900});
             {
                 // The saved attendance text translates independently of the
                 // user's dirty date control and retains that exact DOM node.

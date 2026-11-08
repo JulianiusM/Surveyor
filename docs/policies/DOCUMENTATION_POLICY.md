@@ -5,9 +5,9 @@ documentation-metadata
 audience: maintainers; documentation contributors; AI agents
 owner: documentation maintainers
 status: current
-last-verified: 2026-10-30
+last-verified: 2026-11-07
 verification-baseline: docs-baseline-2026-09-06-ci-repair
-verification-scope: universal policy scope and optional-profile ownership clarified; classification, review and final-answer approval provenance retained
+verification-scope: explicit plan/history separation amendment and advisory enforcement; classification, review and final-answer approval provenance retained
 source-anchors: docs/policies/DEVELOPMENT_POLICY.md; scripts/check-documentation.mjs; scripts/tests/documentation-check.test.mjs; repository-tree; src/backend/controller/helpController.ts; src/frontend/features/help/; src/common/locales/; .github/workflows/release.yml; docs/decisions/DEC-004-HELP-MARKDOWN-TRUST-MODEL.md; docs/policies/documentation-check.json; docs/backlog/documentation-remediation.yml; scripts/check-help-documentation.mjs; docs/features/help/HELP_VISUALS.md; tests/unit/help-documentation.spec.ts; tests/unit/help-localization.spec.ts
 next-review: documentation-pipeline-or-help-trust-boundary-change
 -->
@@ -128,6 +128,32 @@ classified into its canonical owner before removing misplaced copies.
 Describe the applicable current implementation and actual authorized target without assuming a migration state.
 Any task-specific baseline, completed phase or preservation exception belongs in the corresponding profile and is
 applied only within its declared scope.
+
+## Implementation plans and historical evidence
+
+**Explicit plan/history amendment (2026-11-07):** the maintainer requires an implementation plan to contain only
+planned steps/phases and concise current status, with at most short implementation detail needed for the next
+action. This supersedes the former practice of keeping review narratives, completed proof and run histories in
+the active plan. Preserve those records as separate files in the task's existing, classified history directory;
+retain source provenance, original decisions and failed or withdrawn acceptance. Relocation grants no new authority.
+
+An active `IMPLEMENTATION_PLAN.md` uses `Current status` and `Planned phases`, with individually numbered phase or
+step subsections. Record each phase's current state, intended action, actual dependencies and applicable constraints
+briefly; link to the existing live requirement/authorization owners instead of copying their specifications. Keep
+all remaining activities, including deferred or conditional phases. A completed phase needs only its present status,
+not its proof transcript. This format does not authorize implementing or activating a pending phase.
+
+Put chronological narratives, review-question answers, run receipts, detailed result tables, measurements and
+superseded implementation descriptions in history. The active plan may link to the history lookup but must not
+reproduce its contents. Before replacing a mixed plan, inventory every old section and preserve its source identity
+and new owner; independently review that no planned activity, prerequisite or authority evidence was lost. Do not
+create a new history location without the applicable classification/authorization.
+
+The advisory documentation checker reports active-plan structure, oversized sections and recognizable historical
+payloads using the policy-owned limits in `documentation-check.json`. Historical plan files are exempt only when
+they are actually inside a history directory and declare historical status. Passing syntax does not establish
+that prose describes the right work or that history was preserved; semantic and root review remain required.
+These diagnostics add no delivery gate, lifecycle hook or application-test prerequisite.
 
 ## Document roles and optional task profiles
 

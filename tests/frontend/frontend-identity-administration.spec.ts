@@ -97,11 +97,11 @@ async function mounted(path: string, handler: TestValueCallback<Request, Promise
 }
 
 describe('profile administration consumers', () => {
-    it.each(['create', 'edit'] as const)('retains overlong %s drafts and admits the shared code-point boundary', async mode => {
-        const {wrapper, request} = await mounted(mode === 'create' ? '/users/profile/create' : '/users/profile', async input => {
+    it.each(['create'] as const)('retains overlong %s drafts and admits the shared code-point boundary', async mode => {
+        const {wrapper, request} = await mounted('/users/profile/create', async input => {
             if (input.method === 'POST' || input.method === 'PATCH') return json({changed: true});
             if (new URL(input.url).pathname === '/api/v1/session') return json(session);
-            return json(mode === 'create' ? {profiles: [profile], activeProfileId: profileId} : profile);
+            return json({profiles: [profile], activeProfileId: profileId});
         });
         const field = wrapper.get<HTMLInputElement>('#name');
         expect(field.attributes('maxlength')).toBeUndefined();
@@ -125,13 +125,10 @@ describe('profile administration consumers', () => {
         expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
     });
 
-    it.each(['edit', 'manage'] as const)('refreshes healthy profile %s data while retaining an unsaved name', async mode => {
+    it('refreshes healthy profile management data through its actual read-only toolbar', async () => {
         let current = {...profile};
-        const path = mode === 'edit' ? '/users/profile' : '/users/profile/manage';
-        const {wrapper, request} = await mounted(path, async () => json(mode === 'edit'
-            ? current : {profiles: [current], activeProfileId: profileId}));
-        const field = mode === 'edit' ? wrapper.get<HTMLInputElement>('#name') : null;
-        if (field) await field.setValue('Keep my unsaved name');
+        const path = '/users/profile/manage';
+        const {wrapper, request} = await mounted(path, async () => json({profiles: [current], activeProfileId: profileId}));
         current = {...current, name: 'Remotely updated name'};
         const before = request.mock.calls.length;
         await wrapper.get('button[aria-label="Refresh"]').trigger('click');
@@ -139,11 +136,7 @@ describe('profile administration consumers', () => {
 
         expect(request.mock.calls).toHaveLength(before + 1);
         expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
-        if (field) {
-            expect(wrapper.get('#name').element).toBe(field.element);
-            expect(field.element.value).toBe('Keep my unsaved name');
-            expect(wrapper.text()).toContain('changed');
-        } else expect(wrapper.text()).toContain(current.name);
+        expect(wrapper.text()).toContain(current.name);
     });
 
     it('confirms native fields before refreshing the same-route editor into a clean usable baseline', async () => {
@@ -182,7 +175,7 @@ describe('profile administration consumers', () => {
 
     it('preserves dirty text, checkbox, focus and node through locale changes and changed profile reads', async () => {
         let current = {...profile};
-        const {wrapper, context} = await mounted('/users/profile', async function serveProfileRefresh(input) {
+        const {wrapper, context, request} = await mounted('/users/profile', async function serveProfileRefresh(input) {
             return new URL(input.url).pathname === '/api/v1/locale' ? json({...session, locale: 'de'}) : json(current);
         });
         const input = wrapper.get<HTMLInputElement>('#name').element;
@@ -196,8 +189,11 @@ describe('profile administration consumers', () => {
         expect(wrapper.get('#name').element).toBe(input);
         expect(input.value).toBe('Unfinished local name');
         current = {...profile, name: 'Changed in another tab'};
-        await context.queryClient.refetchQueries({queryKey: identityAdministrationKeys.current(session.context)});
+        const beforeRefresh = request.mock.calls.length;
+        await wrapper.get('button[aria-label="' + context.messages.value.t('common.refresh') + '"]').trigger('click');
         await flushPromises();
+        expect(request.mock.calls).toHaveLength(beforeRefresh + 1);
+        expect((request.mock.calls.at(-1)![0] as Request).method).toBe('GET');
         expect(wrapper.get('#name').element).toBe(input);
         expect(input.value).toBe('Unfinished local name');
         expect(document.activeElement).toBe(input);

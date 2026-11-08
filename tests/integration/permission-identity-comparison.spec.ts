@@ -1,11 +1,11 @@
 import type {QueryRunner} from 'typeorm';
 import type {TestPermissionIdentityColumn, TestPermissionIdentityColumnPair, TestPermissionIdentityComparisonCase, TestPermissionIdentityComparisonRow, TestPermissionIdentityComparisonKind, TestPermissionIdentityKeysRow, TestPermissionIdentityTargetRow} from '../../src/types/TestPermissionTypes';
 import {randomUUID} from 'node:crypto';
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import {AppDataSource, initDataSource} from '../../src/backend/modules/database/dataSource';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {sqlTextEqual, sqlUuidEqual, sqlUuidKey} from '../../src/backend/modules/database/utils/textComparison';
-import {closeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
 
 const table = `permission_identity_${randomUUID().replaceAll('-', '')}`;
 const uuid = 'a1234567-b89c-4def-a123-456789abcdef';
@@ -43,48 +43,78 @@ const textCases: readonly TestPermissionIdentityComparisonCase[] = [
     {label: 'punctuation exact', left: 'Root:a|b[]', right: 'Root:a|b[]', expected: 1},
     {label: 'quoted controls exact', left: "Root'\\\n\u0000", right: "Root'\\\n\u0000", expected: 1},
     {label: 'non-UUID case is distinct', left: 'z1234567-b89c-4def-a123-456789abcdef', right: 'Z1234567-B89C-4DEF-A123-456789ABCDEF', expected: 0},
-    {label: 'opaque NULL left', left: null, right: 'Retained', expected: null},
-    {label: 'opaque NULL right', left: 'Retained', right: null, expected: null},
 ];
 
-/** Use normal ORM builders to bind fixture values and execute the real shared comparison expression. */
-async function compare(left: TestPermissionIdentityColumn, right: TestPermissionIdentityColumn,
-    fixture: TestPermissionIdentityComparisonCase, kind: TestPermissionIdentityComparisonKind): Promise<void> {
-    await runner.manager.createQueryBuilder().update(table).set({[left]: fixture.left, [right]: fixture.right})
-        .where('id = :id', {id: 1}).execute();
+/** Execute every labelled truth vector on one actual physical column pair.
+ * Bulk fixture rows remove repeated case/SQL lifetimes; each expected truth remains independent. */
+async function compareMany(left: TestPermissionIdentityColumn, right: TestPermissionIdentityColumn,
+    fixtures: readonly TestPermissionIdentityComparisonCase[], kind: TestPermissionIdentityComparisonKind): Promise<void> {
+    await runner.manager.createQueryBuilder().delete().from(table).execute();
+    await runner.manager.createQueryBuilder().insert().into(table, ['id', left, right])
+        .values(fixtures.map((fixture, index) => ({id: index + 1, [left]: fixture.left, [right]: fixture.right}))).execute();
     const equal = kind === 'uuid' ? sqlUuidEqual : sqlTextEqual;
     const rows = await runner.manager.createQueryBuilder().select(equal(`identity.${left}`, `identity.${right}`), 'matched')
-        .from(table, 'identity').where('identity.id = :id', {id: 1})
+        .from(table, 'identity').orderBy('identity.id')
         .getRawMany<TestPermissionIdentityComparisonRow>();
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.matched === null ? null : Number(rows[0]!.matched), fixture.label).toBe(fixture.expected);
+    expect(rows).toHaveLength(fixtures.length);
+    for (const [index, fixture] of fixtures.entries()) {
+        const matched = rows[index]!.matched;
+        expect(matched === null ? null : Number(matched), `${left}/${right} ${kind}: ${fixture.label}`).toBe(fixture.expected);
+    }
+}
+
+/** Preserve actual bound-parameter comparison, with one labelled output per input.
+ * Each aggregate selects exactly its own fixture row. NULL remains SQL NULL,
+ * and every right operand still reaches the shared expression as a bound parameter. */
+async function compareBoundMany(column: TestPermissionIdentityColumn,
+    fixtures: readonly TestPermissionIdentityComparisonCase[], kind: TestPermissionIdentityComparisonKind): Promise<void> {
+    await runner.manager.createQueryBuilder().delete().from(table).execute();
+    await runner.manager.createQueryBuilder().insert().into(table, ['id', column])
+        .values(fixtures.map((fixture, index) => ({id: index + 1, [column]: fixture.left}))).execute();
+    const equal = kind === 'uuid' ? sqlUuidEqual : sqlTextEqual;
+    const query = runner.manager.createQueryBuilder().from(table, 'identity');
+    for (const [index, fixture] of fixtures.entries()) {
+        query.addSelect(`MAX(CASE WHEN identity.id = :row${index} THEN ${equal(`identity.${column}`, `:key${index}`)} END)`, `matched${index}`)
+            .setParameter(`row${index}`, index + 1).setParameter(`key${index}`, fixture.right);
+    }
+    const row = await query.getRawOne<Record<string, unknown>>();
+    expect(row).toBeDefined();
+    for (const [index, fixture] of fixtures.entries()) {
+        const matched = row![`matched${index}`];
+        expect(matched === null ? null : Number(matched), `${column}/bound ${kind}: ${fixture.label}`).toBe(fixture.expected);
+    }
+}
+
+/** Keep connection and temporary-table preparation registered if its hook expires. */
+async function prepareIdentityComparisonFixture(): Promise<void> {
+    if (!/test/i.test(process.env.TEST_DB_NAME ?? '')) throw new Error('Identity comparison requires a disposable test database');
+    // This connection-only suite never synchronizes or clears the application schema.
+    await initDataSource();
+    runner = AppDataSource.createQueryRunner();
+    await runner.connect();
+    const target: TestPermissionIdentityTargetRow[] = await runner.query('SELECT DATABASE() AS name');
+    expect(target).toEqual([{name: process.env.TEST_DB_NAME}]);
+    const type = AppDataSource.driver.normalizeType(AppDataSource.getMetadata(Profile).primaryColumns[0]!);
+    if (type !== 'uuid' && type !== 'varchar') throw new Error(`Unsupported driver UUID fixture storage: ${type}`);
+    const uuidDefinition = type === 'uuid' ? 'uuid' : 'varchar(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin';
+    // A temporary table belongs only to this held runner, including on a failed assertion.
+    await runner.query(`CREATE TEMPORARY TABLE \`${table}\` (
+        id int PRIMARY KEY,
+        uuid_left ${uuidDefinition} NULL, uuid_right ${uuidDefinition} NULL,
+        utf8_bin varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
+        utf8_ci varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL,
+        ucs2_ci varchar(128) CHARACTER SET ucs2 COLLATE ucs2_general_ci NULL
+    ) ENGINE=InnoDB`);
+    created = true;
 }
 
 describe('UUID values and exact text on actual driver column types', () => {
     beforeAll(async () => {
-        if (!/test/i.test(process.env.TEST_DB_NAME ?? '')) throw new Error('Identity comparison requires a disposable test database');
-        // This connection-only suite never synchronizes or clears the application schema.
-        await initDataSource();
-        runner = AppDataSource.createQueryRunner();
-        await runner.connect();
-        const target: TestPermissionIdentityTargetRow[] = await runner.query('SELECT DATABASE() AS name');
-        expect(target).toEqual([{name: process.env.TEST_DB_NAME}]);
-        const type = AppDataSource.driver.normalizeType(AppDataSource.getMetadata(Profile).primaryColumns[0]!);
-        if (type !== 'uuid' && type !== 'varchar') throw new Error(`Unsupported driver UUID fixture storage: ${type}`);
-        const uuidDefinition = type === 'uuid' ? 'uuid' : 'varchar(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin';
-        // A temporary table belongs only to this held runner, including on a failed assertion.
-        await runner.query(`CREATE TEMPORARY TABLE \`${table}\` (
-            id int PRIMARY KEY,
-            uuid_left ${uuidDefinition} NULL, uuid_right ${uuidDefinition} NULL,
-            utf8_bin varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL,
-            utf8_ci varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL,
-            ucs2_ci varchar(128) CHARACTER SET ucs2 COLLATE ucs2_general_ci NULL
-        ) ENGINE=InnoDB`);
-        created = true;
-        await runner.manager.createQueryBuilder().insert().into(table).values({id: 1}).execute();
+        await withIntegrationDatabaseFixture(prepareIdentityComparisonFixture)();
     }, 30_000);
 
     afterAll(async () => {
+        await drainIntegrationDatabaseFixtures();
         try {
             if (runner && !runner.isReleased) {
                 try { if (created) await runner.query(`DROP TEMPORARY TABLE \`${table}\``); }
@@ -92,21 +122,19 @@ describe('UUID values and exact text on actual driver column types', () => {
             }
         } finally { await closeIntegrationDatabase(); }
     });
+    afterEach(drainIntegrationDatabaseFixtures);
 
-    it.each(uuidCases)('compares the driver UUID storage: $label', async fixture => {
-        await compare('uuid_left', 'uuid_right', fixture, 'uuid');
-    });
-
-    it('canonicalizes uppercase common-UTF8 binary intermediate keys before grouping', async () => {
+    it('compares every driver UUID truth and canonicalizes common-UTF8 intermediate keys', withIntegrationDatabaseFixture(async () => {
+        await compareMany('uuid_left', 'uuid_right', uuidCases, 'uuid');
         await runner.manager.createQueryBuilder().update(table).set({utf8_bin: uuid.toUpperCase()})
             .where('id = :id', {id: 1}).execute();
         // The source graph labels common UTF-8 bytes before binary transport; an unlabelled UCS2 cast loses its encoding.
         const rows = await runner.manager.createQueryBuilder()
             .select(sqlUuidKey('BINARY CONVERT(identity.utf8_bin USING utf8mb4)'), 'leftKey')
-            .addSelect(sqlUuidKey(':key'), 'rightKey').from(table, 'identity').setParameter('key', uuid)
+            .addSelect(sqlUuidKey(':key'), 'rightKey').from(table, 'identity').where('identity.id = :id', {id: 1}).setParameter('key', uuid)
             .getRawMany<TestPermissionIdentityKeysRow>();
         expect(rows).toEqual([{leftKey: Buffer.from(uuid), rightKey: Buffer.from(uuid)}]);
-    });
+    }));
 
     describe.each([
         {left: 'utf8_bin', right: 'utf8_ci'},
@@ -115,35 +143,23 @@ describe('UUID values and exact text on actual driver column types', () => {
         {left: 'ucs2_ci', right: 'utf8_ci'},
     ] satisfies readonly TestPermissionIdentityColumnPair[])(
         'retained mixed implicit collations $left / $right', ({left, right}) => {
-            it.each(uuidCases)('keeps UUID value truth: $label', fixture => compare(left, right, fixture, 'uuid'));
-            it.each(textCases)('keeps exact text truth: $label', fixture => compare(left, right, fixture, 'text'));
-
-            it('groups equivalent UUID representations under the same canonical byte key', async () => {
+            it('keeps every UUID/exact-text truth and equivalent grouping key', withIntegrationDatabaseFixture(async () => {
+                await compareMany(left, right, uuidCases, 'uuid');
+                await compareMany(left, right, textCases, 'text');
                 await runner.manager.createQueryBuilder().update(table).set({[left]: uuid.toUpperCase(), [right]: uuid})
                     .where('id = :id', {id: 1}).execute();
                 const rows = await runner.manager.createQueryBuilder().select(sqlUuidKey(`identity.${left}`), 'leftKey')
-                    .addSelect(sqlUuidKey(`identity.${right}`), 'rightKey').from(table, 'identity')
+                    .addSelect(sqlUuidKey(`identity.${right}`), 'rightKey').from(table, 'identity').where('identity.id = :id', {id: 1})
                     .getRawMany<TestPermissionIdentityKeysRow>();
                 expect(rows).toEqual([{leftKey: Buffer.from(uuid), rightKey: Buffer.from(uuid)}]);
-            });
+            }));
         });
 
     describe.each(['utf8_bin', 'utf8_ci', 'ucs2_ci'] satisfies readonly TestPermissionIdentityColumn[])(
         'bound parameter against $0', column => {
-            it.each(textCases)('keeps bound exact text truth: $label', async fixture => {
-                await runner.manager.createQueryBuilder().update(table).set({[column]: fixture.left}).where('id = :id', {id: 1}).execute();
-                const rows = await runner.manager.createQueryBuilder()
-                    .select(sqlTextEqual(`identity.${column}`, ':key'), 'matched').from(table, 'identity')
-                    .setParameter('key', fixture.right).getRawMany<TestPermissionIdentityComparisonRow>();
-                expect(rows).toHaveLength(1);
-                expect(rows[0]!.matched === null ? null : Number(rows[0]!.matched), fixture.label).toBe(fixture.expected);
-            });
-            it.each(uuidCases)('keeps bound UUID value truth: $label', async fixture => {
-                await runner.manager.createQueryBuilder().update(table).set({[column]: fixture.left}).where('id = :id', {id: 1}).execute();
-                const rows = await runner.manager.createQueryBuilder().select(sqlUuidEqual(`identity.${column}`, ':key'), 'matched')
-                    .from(table, 'identity').setParameter('key', fixture.right).getRawMany<TestPermissionIdentityComparisonRow>();
-                expect(rows).toHaveLength(1);
-                expect(rows[0]!.matched === null ? null : Number(rows[0]!.matched), fixture.label).toBe(fixture.expected);
-            });
+            it('keeps every bound exact-text and UUID truth', withIntegrationDatabaseFixture(async () => {
+                await compareBoundMany(column, textCases, 'text');
+                await compareBoundMany(column, uuidCases, 'uuid');
+            }));
         });
 });

@@ -670,6 +670,42 @@ export async function readAccountRegistrationCountsForE2E(usernames: readonly st
     return withBuiltE2EDatabase(readCounts);
 }
 
+/** Observe all rows that retired identity writes could create in one owned
+ * metadata/connection lifetime. Independent Profile counts expose orphan rows. */
+export async function readIdentityRegistrationCountsForE2E(usernames: readonly string[]) {
+    if (!usernames.length || usernames.some(username => !username)) throw new Error('Identity counts require explicit nonempty test names.');
+    return withBuiltE2EDatabase(async function readCounts(datasource, requireBuilt) {
+        const {User} = requireBuilt('./dist/backend/modules/database/entities/user/User.js') as typeof import('../../src/backend/modules/database/entities/user/User');
+        const {Guest} = requireBuilt('./dist/backend/modules/database/entities/user/Guest.js') as typeof import('../../src/backend/modules/database/entities/user/Guest');
+        const {Profile} = requireBuilt('./dist/backend/modules/database/entities/user/Profile.js') as typeof import('../../src/backend/modules/database/entities/user/Profile');
+        const [accounts, guests, profiles] = await Promise.all([
+            datasource.getRepository(User).countBy({username: In([...usernames])}),
+            datasource.getRepository(Guest).countBy({username: In([...usernames])}),
+            datasource.getRepository(Profile).countBy({name: In([...usernames])}),
+        ]);
+        return {accounts, guests, profiles};
+    });
+}
+
+/** Populate an Overview boundary through the actual built Packing writer in one
+ * connection/transaction. These empty roots test discovery and paging; complete
+ * form creation and its grant/default admission remain in the creation journeys. */
+export async function createPackingOverviewRootsForE2E(request: APIRequestContext, titles: readonly string[], eventId?: string): Promise<string[]> {
+    const response = await request.get('/api/v1/session');
+    expect(response.status()).toBe(200);
+    const session = await response.json() as components['schemas']['SessionView'];
+    const owner = session.activeProfile;
+    if (!owner || titles.length === 0 || titles.some(title => !title)) throw new Error('Overview roots require a real active Profile and explicit titles.');
+    return withBuiltE2EDatabase(async function createOverviewRoots(datasource, requireBuilt) {
+        const packing = requireBuilt('./dist/backend/modules/database/services/PackingService.js') as typeof import('../../src/backend/modules/database/services/PackingService');
+        return datasource.transaction(async function persistOverviewCohort(manager) {
+            const ids: string[] = [];
+            for (const title of titles) ids.push(await packing.createPackingListTx(owner.id, title, '', [], eventId, null, manager));
+            return ids;
+        });
+    });
+}
+
 /** Own one connection to the selected built-server schema, with no synchronization/reset.
  * Read-only observations and mutation fixtures use the same metadata/target boundary.
  * Credential restrictions and database disposability belong to test setup: a fixture-only

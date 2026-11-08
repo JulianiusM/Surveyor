@@ -1,7 +1,8 @@
 import type {TestVoidCallback, TestValueFactory} from '../../src/types/TestTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import type {SessionLike} from '../../src/types/PermissionTypes';
-import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
+import {afterAll, beforeAll, describe, expect, it, vi, afterEach} from 'vitest';
+afterEach(drainIntegrationDatabaseFixtures);
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
@@ -13,30 +14,45 @@ import * as eventPoolController from '../../src/backend/controller/eventPoolCont
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import mailer from '../../src/backend/modules/email';
 import {createIntegrationEvent, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
 
-beforeAll(initializeIntegrationDatabase);
-afterAll(closeIntegrationDatabase);
+let sharedOwner: Profile;
+let sharedAdministrator: Profile;
+beforeAll(async () => {
+    await drainIntegrationDatabaseFixtures();
+    await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+        await initializeIntegrationDatabase();
+        sharedOwner = await persistIntegrationProfile({name: 'Finance owner'});
+        sharedAdministrator = await persistIntegrationProfile({name: 'Finance administrator'});
+
+    })();
+});
+afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
 
 function actor(profile: Profile): SessionLike { return {profile, auth: {user: profile.user!}}; }
 
 /** Real grants, Event rows and pool rows establish the same production ownership
  * as an admitted management command; only external SMTP is replaced in its test. */
-async function fixture() {
-    const owner = await persistIntegrationProfile({name: 'Finance owner'});
-    const administrator = await persistIntegrationProfile({name: 'Finance administrator'});
+async function grantFixture() {
+    const owner = sharedOwner;
+    const administrator = sharedAdministrator;
     const eventId = await createIntegrationEvent(owner.id, 'Finance grant serialization');
     const event = (await eventService.getEventById(eventId))!;
     await adminService.updatePerms('event', eventId, {public: 0, authenticated: 0, guest: 0, participant: 0});
     await adminService.addAdmin('event', eventId, administrator.id, PERM.MANAGE_ASSIGNMENTS);
-    const poolId = await eventPoolController.createInvoicePool(event, {name: 'Original pool', distribution: 'EQUAL', assignAll: true});
-    return {eventId, event, poolId, owner, administrator};
+    return {eventId, event, owner, administrator};
+}
+
+async function fixture() {
+    const base = await grantFixture();
+    const poolId = await eventPoolController.createInvoicePool(base.event, {name: 'Original pool', distribution: 'EQUAL', assignAll: true});
+    return {...base, poolId};
 }
 
 /** Observe actual SQL without replacing a query, result, repository or service.
  * Named lock attempts let tests coordinate opposing real transactions without
  * sleeps or claims based on a request merely having started. */
-function observeLocks(eventId: string, poolId: string) {
+function observeLocks(eventId: string, poolId?: string) {
     let eventAttempts = 0;
     let poolAttempt = false;
     const listeners = new Set<TestVoidCallback>();
@@ -44,7 +60,7 @@ function observeLocks(eventId: string, poolId: string) {
     const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, runner) => {
         if (query.includes('FOR UPDATE')) {
             if (query.includes('FROM `events`') && parameters?.includes(eventId)) eventAttempts++;
-            if (query.includes('FROM `event_invoice_pools`') && parameters?.includes(poolId)) poolAttempt = true;
+            if (poolId !== undefined && query.includes('FROM `event_invoice_pools`') && parameters?.includes(poolId)) poolAttempt = true;
             for (const listener of listeners) listener();
         }
         original(query, parameters, runner);
@@ -65,7 +81,7 @@ function observeLocks(eventId: string, poolId: string) {
 }
 
 describe('Finance management authorization under the Event fence', () => {
-    it('rejects a previously admitted write when revocation commits before its Event lock', async () => {
+    it('rejects a previously admitted write when revocation commits before its Event lock', withIntegrationDatabaseFixture(async () => {
         const {eventId, poolId, administrator} = await fixture();
         const blocker = AppDataSource.createQueryRunner();
         await blocker.connect();
@@ -88,9 +104,9 @@ describe('Finance management authorization under the Event fence', () => {
             observed.stop();
             await blocker.release();
         }
-    });
+    }));
 
-    it.each(['standalone', 'active manager'] as const)('holds an authorized write before a later %s revocation', async mode => {
+    it.each(['standalone', 'active manager'] as const)('holds an authorized write before a later %s revocation', withIntegrationDatabaseFixture(async mode => {
         const {eventId, poolId, administrator} = await fixture();
         const blocker = AppDataSource.createQueryRunner();
         await blocker.connect();
@@ -120,10 +136,10 @@ describe('Finance management authorization under the Event fence', () => {
             observed.stop();
             await blocker.release();
         }
-    });
+    }));
 
-    it.each(['add', 'remove', 'update', 'defaults'] as const)('coordinates the %s writer on its supplied active manager', async action => {
-        const {eventId, poolId, administrator} = await fixture();
+    it.each(['add', 'remove', 'update', 'defaults'] as const)('coordinates the %s writer on its supplied active manager', withIntegrationDatabaseFixture(async action => {
+        const {eventId, administrator} = await grantFixture();
         const additional = await persistIntegrationProfile({name: 'Additional Finance administrator'});
         await adminService.updatePerms('event', eventId, {public: PERM.MANAGE_ASSIGNMENTS});
         const entered = Promise.withResolvers<void>();
@@ -132,17 +148,19 @@ describe('Finance management authorization under the Event fence', () => {
             entered.resolve();
             await release.promise;
         });
-        await entered.promise;
-        const observed = observeLocks(eventId, poolId);
-        const written = AppDataSource.transaction(async function writeGrant(manager) {
-            switch (action) {
-                case 'add': return adminService.addAdmin('event', eventId, additional.id, 0, undefined, manager);
-                case 'remove': return adminService.removeAdmin('event', eventId, administrator.id, manager);
-                case 'update': return adminService.updateAdminPerms('event', eventId, administrator.id, 0, manager);
-                case 'defaults': return adminService.updatePerms('event', eventId, {public: 0}, manager);
-            }
-        });
+        let observed: ReturnType<typeof observeLocks> | undefined;
+        let written: Promise<unknown> | undefined;
         try {
+            await Promise.race([entered.promise, held]);
+            observed = observeLocks(eventId);
+            written = AppDataSource.transaction(async function writeGrant(manager) {
+                switch (action) {
+                    case 'add': return adminService.addAdmin('event', eventId, additional.id, 0, undefined, manager);
+                    case 'remove': return adminService.removeAdmin('event', eventId, administrator.id, manager);
+                    case 'update': return adminService.updateAdminPerms('event', eventId, administrator.id, 0, manager);
+                    case 'defaults': return adminService.updatePerms('event', eventId, {public: 0}, manager);
+                }
+            });
             await observed.event(1);
             expect(await adminService.getAdminGrant('event', eventId, additional.id)).toBeNull();
             expect(await adminService.getProfilePerms('event', eventId, administrator.id)).toBe(PERM.MANAGE_ASSIGNMENTS);
@@ -155,13 +173,12 @@ describe('Finance management authorization under the Event fence', () => {
             else expect(await adminService.getProfilePerms('event', eventId, administrator.id)).toBe(0);
         } finally {
             release.resolve();
-            await held;
-            await written;
-            observed.stop();
+            await Promise.allSettled([held, ...(written ? [written] : [])]);
+            observed?.stop();
         }
-    });
+    }));
 
-    it('preserves public management and participant-owned operations as distinct grants', async () => {
+    it('preserves public management and participant-owned operations as distinct grants', withIntegrationDatabaseFixture(async () => {
         const {eventId, event, poolId, owner, administrator} = await fixture();
         await adminService.updatePerms('event', eventId, {public: PERM.MANAGE_ASSIGNMENTS});
         const publicPool = await eventPoolController.createEventFinancePool(eventId, {name: 'Public method pool', distribution: 'EQUAL'}, {});
@@ -181,5 +198,5 @@ describe('Finance management authorization under the Event fence', () => {
             expect((await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!.status).toBe('CLOSED');
             expect((await invoiceService.getPoolWithInvoices(poolId))!.takeovers).toHaveLength(1);
         } finally { delivery.mockRestore(); }
-    });
+    }));
 });

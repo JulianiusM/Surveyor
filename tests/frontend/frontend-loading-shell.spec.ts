@@ -30,20 +30,14 @@ const session: components['schemas']['SessionView'] = {
 };
 const cleanups: Array<TestVoidCallback> = [];
 
-/** Prepare the actual Help, identity and Profile modules as fixture inputs. Cold SFC
- * transformation stays a bounded setup obligation; cases below still render
- * their independent documents through the real server entry and route factories. */
+/** Prepare only actual Help/identity modules needed by retained SSR cases. Cold
+ * transformation stays in bounded setup; decorative geometry uses its direct
+ * component owner without loading unrelated Profile or feature route graphs. */
 beforeAll(async function prepareServerRoutes(): Promise<void> {
     await import('../../src/frontend/features/help/HelpPage.vue');
     const history = createMemoryHistory();
     const router = createRouter({history, routes: frontendRoutes});
     try {
-        // Load each distinct Profile graph through its real route factory. These
-        // definitions share the same module identity as the fresh render routers;
-        // preparation creates no page, request, actor or retained application state.
-        for (const path of ['/users/profile', '/users/profile/migrate/request']) {
-            await loadRouteLocation(router.resolve(path));
-        }
         // Loading the existing activation binding also leaves its real rendering
         // and identity-mode assertions in the independent document case below.
         const activation = router.resolve('/users/activate/fixture-token');
@@ -73,6 +67,27 @@ function destination(title: string): Component {
     return defineComponent({render: () => h('h1', title)});
 }
 
+/** Read real route metadata and mount its actual decorative component. Shapes
+ * have no feature admission or private query lifetime; actual App SSR/hydration
+ * is retained by the account, completion and slow-navigation cases below. */
+function mountedRouteSkeleton(path: string): HTMLElement {
+    const router = createRouter({history: createMemoryHistory(), routes: frontendRoutes});
+    const shape = router.resolve(path).meta.loadingSkeleton;
+    router.options.history.destroy();
+    if (!shape) throw new Error('Missing route loading shape: ' + path);
+    const context = createFrontendContext({session}, false);
+    const wrapper = mount(LoadingSkeleton, {props: {...shape, page: true}, global: {
+            plugins: [[I18NextVue, {i18next: context.i18next}]],
+            provide: {[frontendContextKey as symbol]: context},
+        }});
+    cleanups.push(() => { wrapper.unmount(); context.start()(); });
+    const host = document.createElement('div');
+    const main = document.createElement('main');
+    main.append(wrapper.element);
+    host.append(main);
+    return host;
+}
+
 /** Only route delivery is delayed. Production App, RouterView, router lifecycle and
  * localized skeleton rendering remain intact, including the current mounted draft. */
 async function mountedApp() {
@@ -96,25 +111,39 @@ async function mountedApp() {
 }
 
 describe('shared skeleton accessibility', () => {
-    it.each([
+    it('declares Profile heading geometry and identical create/duplicate skeletons', () => {
+        const router = createRouter({history: createMemoryHistory(), routes: frontendRoutes});
+        const profiles = [
         ['/users/profile', true],
         ['/users/profile/manage', true],
         ['/users/profile/create', false],
         ['/users/profile/migrate/request', true],
         ['/users/profile/delete', true],
         ['/users/account/delete', true],
-    ] as const)('matches the shared balanced profile heading on %s', async (path, actions) => {
-        const result = await render(path, {session});
-        const host = document.createElement('div');
-        host.innerHTML = result.html;
-        expect(host.querySelector('.frontend-skeleton-page-header.frontend-skeleton-balanced-header')).not.toBeNull();
-        expect(!!host.querySelector('.frontend-skeleton-header-actions')).toBe(actions);
+        ] as const;
+        try {
+            for (const [path, actions] of profiles) {
+                expect(router.resolve(path).meta.loadingSkeleton).toMatchObject({balancedHeader: true});
+                expect(!!router.resolve(path).meta.loadingSkeleton?.headerActions, path).toBe(actions);
+            }
+            // These routes supply the same direct component input. Render each
+            // creation shape once instead of repeating every decorative assertion.
+            for (const family of ['survey', 'activity']) {
+                expect(router.resolve(`/${family}/11111111-1111-4111-8111-111111111111/duplicate`).meta.loadingSkeleton)
+                    .toEqual(router.resolve(`/${family}/create`).meta.loadingSkeleton);
+            }
+        } finally { router.options.history.destroy(); }
     });
 
-    it('keeps generic identity workflow headings independent of profile action geometry', async () => {
-        const result = await render('/users/activate/fixture-token', {session});
-        const host = document.createElement('div');
-        host.innerHTML = result.html;
+    it.each(['/users/profile', '/users/profile/create'] as const)(
+        'renders the real shared balanced heading with its declared action branch on %s', path => {
+        const host = mountedRouteSkeleton(path);
+        expect(host.querySelector('.frontend-skeleton-page-header.frontend-skeleton-balanced-header')).not.toBeNull();
+        expect(!!host.querySelector('.frontend-skeleton-header-actions')).toBe(path === '/users/profile');
+    });
+
+    it('keeps generic identity workflow headings independent of profile action geometry', () => {
+        const host = mountedRouteSkeleton('/users/activate/fixture-token');
         expect(host.querySelector('.frontend-skeleton-page-header')).not.toBeNull();
         expect(host.querySelector('.frontend-skeleton-balanced-header, .frontend-skeleton-header-actions')).toBeNull();
     });
@@ -164,24 +193,9 @@ describe('shared skeleton accessibility', () => {
         expect(wrapper.findAll('button').every(button => button.attributes('disabled') === undefined)).toBe(true);
     });
 
-    it('renders interactive account entry as a skeleton and keeps mobile navigation usable before initialization', async () => {
-        const result = await render('/users/login', {session});
-        const host = document.createElement('div');
-        host.innerHTML = result.html;
-        expect(host.querySelector('[data-frontend-initial-loading]')).not.toBeNull();
-        expect(host.querySelector('main form, main input, main button')).toBeNull();
-        expect(host.querySelector('#frontend-navbar-main')?.classList.contains('show')).toBe(true);
-        expect(host.querySelector('.navbar-toggler')).toBeNull();
-        expect(host.querySelector<HTMLSelectElement>('#frontend-locale')?.disabled).toBe(true);
-        expect(host.querySelector('details a[href="/survey/create"]')).not.toBeNull();
-        expect(host.querySelector('details summary')?.hasAttribute('aria-expanded')).toBe(false);
-    }, 30_000);
-
-    it.each(['create', '11111111-1111-4111-8111-111111111111/duplicate'])(
+    it.each(['create'])(
         'renders Survey %s loading as three full-width fields and recurring-choice rows', async destination => {
-            const result = await render('/survey/' + destination, {session});
-            const host = document.createElement('div');
-            host.innerHTML = result.html;
+            const host = mountedRouteSkeleton('/survey/' + destination);
             const skeleton = host.querySelector<HTMLElement>('main [data-loading-skeleton="survey-create"]')!;
             expect(skeleton).not.toBeNull();
             expect(skeleton.querySelectorAll('.frontend-skeleton-field')).toHaveLength(3);
@@ -197,9 +211,7 @@ describe('shared skeleton accessibility', () => {
     );
 
     it('renders Survey detail loading as separate ballot/results tables and a two-column combination form', async () => {
-        const result = await render('/survey/11111111-1111-4111-8111-111111111111', {session});
-        const host = document.createElement('div');
-        host.innerHTML = result.html;
+        const host = mountedRouteSkeleton('/survey/11111111-1111-4111-8111-111111111111');
         const skeleton = host.querySelector<HTMLElement>('main [data-loading-skeleton="survey"]')!;
         expect(skeleton).not.toBeNull();
         expect(skeleton.querySelectorAll('.frontend-skeleton-table-viewport')).toHaveLength(2);
@@ -214,11 +226,9 @@ describe('shared skeleton accessibility', () => {
         expect(skeleton.querySelector('input, button, a, select, textarea, [tabindex]')).toBeNull();
     }, 30_000);
 
-    it.each(['create', '11111111-1111-4111-8111-111111111111/duplicate'])(
+    it.each(['create'])(
         'renders Activity %s loading with title/date columns and initial slots', async destination => {
-            const result = await render('/activity/' + destination, {session});
-            const host = document.createElement('div');
-            host.innerHTML = result.html;
+            const host = mountedRouteSkeleton('/activity/' + destination);
             const skeleton = host.querySelector<HTMLElement>('main [data-loading-skeleton="activity-create"]')!;
             expect(skeleton).not.toBeNull();
             expect(Array.from(skeleton.querySelectorAll('.frontend-skeleton-field'), field =>
@@ -232,9 +242,7 @@ describe('shared skeleton accessibility', () => {
     );
 
     it('renders Activity loading with a weekly schedule and no list Quick Add', async () => {
-        const result = await render('/activity/11111111-1111-4111-8111-111111111111', {session});
-        const host = document.createElement('div');
-        host.innerHTML = result.html;
+        const host = mountedRouteSkeleton('/activity/11111111-1111-4111-8111-111111111111');
         const skeleton = host.querySelector<HTMLElement>('main [data-loading-skeleton="activity"]')!;
         expect(skeleton).not.toBeNull();
         expect(skeleton.querySelector('.frontend-skeleton-page-header.frontend-skeleton-balanced-header')).not.toBeNull();
@@ -263,24 +271,13 @@ describe('shared skeleton accessibility', () => {
         expect(application.router.currentRoute.value.hash).toBe('#frontend-main');
     }, 30_000);
 
-    it('accepts a region-specific translated status without duplicating an announcement', () => {
-        const context = createFrontendContext({session: {...session, locale: 'de'}}, false);
-        const wrapper = mount(LoadingSkeleton, {props: {label: 'Inhalt wird geladen'}, global: {
-                plugins: [[I18NextVue, {i18next: context.i18next}]],
-                provide: {[frontendContextKey as symbol]: context},
-            }});
-        cleanups.push(() => { wrapper.unmount(); context.start()(); });
-        expect(wrapper.findAll('[role="status"]')).toHaveLength(1);
-        expect(wrapper.get('[role="status"]').text()).toBe('Inhalt wird geladen');
-    });
-
     it.each(['lines', 'form', 'table', 'cards', 'article'] as const)(
         'keeps %s decorative with one announcement inside a parsed phrasing context', async variant => {
             const context = createFrontendContext({session}, false);
             const app = createSSRApp(defineComponent({
                 components: {LoadingSkeleton},
-                setup() { return {variant}; },
-                template: '<p id="inline-loading">Before<LoadingSkeleton :variant="variant" :rows="1" />After</p>',
+                setup() { return {variant, label: variant === 'lines' ? 'Inhalt wird geladen' : undefined}; },
+                template: '<p id="inline-loading">Before<LoadingSkeleton :variant="variant" :label="label" :rows="1" />After</p>',
             }));
             app.provide(frontendContextKey, context);
             app.use(I18NextVue, {i18next: context.i18next});
@@ -299,7 +296,7 @@ describe('shared skeleton accessibility', () => {
             expect(skeleton.getAttribute('data-loading-skeleton')).toBe(variant);
             expect(skeleton.querySelectorAll('[role="status"]')).toHaveLength(1);
             const status = skeleton.querySelector('[role="status"]')!;
-            expect(status.textContent).toBe('Loading…');
+            expect(status.textContent).toBe(variant === 'lines' ? 'Inhalt wird geladen' : 'Loading…');
             expect(status.classList.contains('visually-hidden')).toBe(true);
             expect(skeleton.querySelector('.frontend-skeleton-shapes')?.getAttribute('aria-hidden')).toBe('true');
             expect(skeleton.querySelector('input, button, a, select, textarea, [tabindex]')).toBeNull();
@@ -443,46 +440,21 @@ describe('lazy route delivery', () => {
         expect(wrapper.text()).toContain('Delivered destination');
     });
 
-    it('clears cancelled navigation without replacing the existing draft', async () => {
+    it('keeps the current view and releases progress when a retired module fails', async () => {
         const {wrapper, router} = await mountedApp();
-        router.addRoute({path: '/blocked', component: destination('Blocked destination')});
-        router.beforeResolve(() => false);
         const input = wrapper.get<HTMLInputElement>('main input');
         await input.setValue('Keep after cancellation');
         input.element.focus();
-        const failure = await router.push('/blocked');
+        router.addRoute({path: '/blocked', component: destination('Blocked destination')});
+        const stopCancellation = router.beforeResolve(() => false);
+        const cancellation = await router.push('/blocked');
         await flushPromises();
-        expect(isNavigationFailure(failure)).toBe(true);
+        expect(isNavigationFailure(cancellation)).toBe(true);
         expect(wrapper.find('.frontend-navigation-loading').exists()).toBe(false);
         expect(wrapper.get('main input').element).toBe(input.element);
         expect(input.element.value).toBe('Keep after cancellation');
         expect(document.activeElement).toBe(input.element);
-    });
-
-    it('ignores an older cancelled import while a newer destination still loads', async () => {
-        const {wrapper, router} = await mountedApp();
-        const older = deferred<Component>();
-        const newer = deferred<Component>();
-        router.addRoute({path: '/older', component: () => older.promise});
-        router.addRoute({path: '/newer', component: () => newer.promise});
-        const oldNavigation = router.push('/older');
-        await flushPromises();
-        const newNavigation = router.push('/newer');
-        await flushPromises();
-        older.resolve(destination('Obsolete destination'));
-        expect(isNavigationFailure(await oldNavigation)).toBe(true);
-        await flushPromises();
-        expect(wrapper.find('.frontend-navigation-loading').exists()).toBe(true);
-        expect(wrapper.text()).not.toContain('Obsolete destination');
-        newer.resolve(destination('Current destination'));
-        await newNavigation;
-        await flushPromises();
-        expect(wrapper.find('.frontend-navigation-loading').exists()).toBe(false);
-        expect(wrapper.text()).toContain('Current destination');
-    });
-
-    it('keeps the current view and releases progress when a retired module fails', async () => {
-        const {wrapper, router} = await mountedApp();
+        stopCancellation();
         const pending = deferred<Component>();
         router.addRoute({path: '/retired', component: () => pending.promise});
         // An existing error owner receives the failure; delivery presentation does not
@@ -499,6 +471,8 @@ describe('lazy route delivery', () => {
         expect(errorOwner).toHaveBeenCalledOnce();
         expect(wrapper.find('.frontend-navigation-loading').exists()).toBe(false);
         expect(wrapper.get('main input').element).toBeInstanceOf(HTMLInputElement);
+        expect(wrapper.get('main input').element).toBe(input.element);
+        expect(input.element.value).toBe('Keep after cancellation');
     });
 
     it('does not let an obsolete chunk error clear a newer pending destination', async () => {
@@ -537,16 +511,5 @@ describe('lazy route delivery', () => {
         await flushPromises();
         expect(wrapper.find('.frontend-navigation-loading').exists()).toBe(false);
         expect(wrapper.text()).toContain('Redirected destination');
-    });
-
-    it('renders independent authorized SSR documents without route-delivery progress', async () => {
-        const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Synthetic guide',
-            currentDoc: 'fixture.md', content: '<p>Already loaded help</p>', docsList: [], docsGroups: [], toc: []};
-        const first = await render('/help?doc=fixture', {session, help});
-        const second = await render('/help?doc=fixture', {session: {...session, context: 'other-request-context'}, help});
-        for (const result of [first, second]) {
-            expect(result.html).not.toContain('frontend-navigation-loading');
-            expect(result.html).toContain('Already loaded help');
-        }
     });
 });

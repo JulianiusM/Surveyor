@@ -8,7 +8,7 @@ status: current
 last-verified: 2026-09-05
 verification-baseline: docs-baseline-2026-09-05-d00
 verification-scope: feature-specific-static-behavior
-source-anchors: src/backend/controller/driversController.ts; src/backend/modules/database/services/DriverService.ts; src/backend/modules/database/entities/drivers/DriversAssignment.ts; src/backend/modules/database/entities/drivers/DriversItem.ts; tests/integration/controller-smoke-workflows.spec.ts; docs/backlog/documentation-remediation-history.yml; src/frontend/; src/backend/routes/api/v1/
+source-anchors: src/backend/controller/driversController.ts; src/backend/modules/database/services/DriverService.ts; src/backend/modules/database/entities/drivers/DriversAssignment.ts; src/backend/modules/database/entities/drivers/DriversItem.ts; tests/integration/entity-overview.spec.ts; docs/backlog/documentation-remediation-history.yml; src/frontend/; src/backend/routes/api/v1/
 next-review: drivers-participant-count-semantics-change
 -->
 
@@ -36,7 +36,7 @@ The computation and presentation establish one consistent meaning:
   `driverName`; it is never added to the participant set by virtue of owning the item.
 - `drivers-view.pug` (the retired native owner) displays `data.counters.participants` under **Participants** and separately displays
   **Drivers** as the number of driver rows. The two figures intentionally describe different sets.
-- `tests/integration/controller-smoke-workflows.spec.ts` confirms that one assignment produces a participant count of
+- `tests/integration/entity-overview.spec.ts` confirms that one assignment produces a participant count of
   one. The set-based source establishes the multi-row deduplication and driver-exclusion behavior that the current test
   does not exercise directly.
 

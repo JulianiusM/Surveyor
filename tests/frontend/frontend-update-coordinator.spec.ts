@@ -110,6 +110,25 @@ describe('installed release replacement', () => {
             updates.dispose();
         }
         expect(reload).toHaveBeenCalledTimes(1);
+        expect(sessionStorage.getItem('surveyor:reload:original:original')).toBe('1');
+        const deliberateReload = vi.fn();
+        const deliberate = createUpdateCoordinator(original, true, allowsAutomaticReload, deliberateReload);
+        let clean = false;
+        deliberate.registerGuard(() => clean);
+        deliberate.chunkFailed();
+        await Promise.resolve();
+        expect(deliberate.requestReload()).toBe(false);
+        expect(deliberate.requestRecoveryReload()).toBe(false);
+
+        clean = true;
+        const finish = deliberate.commandStarted();
+        expect(deliberate.requestRecoveryReload()).toBe(false);
+        finish();
+        await Promise.resolve();
+        expect(deliberateReload).not.toHaveBeenCalled();
+        expect(deliberate.requestRecoveryReload()).toBe(true);
+        expect(deliberateReload).toHaveBeenCalledTimes(1);
+        deliberate.dispose();
     });
 
     it.each(['getter', 'read', 'write'] as const)(
@@ -141,28 +160,6 @@ describe('installed release replacement', () => {
             deliberate.dispose();
         },
     );
-
-    it('lets a deliberate retry bypass an existing marker while retaining draft and command guards', async () => {
-        sessionStorage.setItem('surveyor:reload:original:original', '1');
-        const reload = vi.fn();
-        const updates = createUpdateCoordinator(original, true, allowsAutomaticReload, reload);
-        let clean = false;
-        updates.registerGuard(() => clean);
-        updates.chunkFailed();
-        await Promise.resolve();
-        expect(updates.requestReload()).toBe(false);
-        expect(updates.requestRecoveryReload()).toBe(false);
-
-        clean = true;
-        const finish = updates.commandStarted();
-        expect(updates.requestRecoveryReload()).toBe(false);
-        finish();
-        await Promise.resolve();
-        expect(reload).not.toHaveBeenCalled();
-        expect(updates.requestRecoveryReload()).toBe(true);
-        expect(reload).toHaveBeenCalledTimes(1);
-        updates.dispose();
-    });
 
     it('allows restoring a fallback copy and never reloads from server rendering', async () => {
         const reload = vi.fn();

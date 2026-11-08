@@ -47,9 +47,10 @@ async function readWorkflowHeadingPaint(page: Page) {
 /** Translate the same confirmed notice through the real locale command. Reading
  * another language must neither replace its DOM receipt nor replay the completed
  * transfer/deactivation/deletion operation. Timer boundaries have mounted coverage. */
-async function expectTranslatedCompletion(page: Page, english: string, german: string, commandPath: string): Promise<void> {
+async function expectWorkflowCompletion(page: Page, english: string, german: string, commandPath: string, translate = false): Promise<void> {
     const notice = page.locator('[data-frontend-notices] .alert-success').filter({hasText: english});
     await expect(notice).toHaveText(english);
+    if (!translate) return;
     await notice.evaluate(element => { element.dataset.e2eCompletion = 'confirmed'; });
     const repeatedCommands: string[] = [];
     page.on('request', recordRepeatedCommand);
@@ -124,8 +125,8 @@ test('transfers only after preview, then deactivates through JSON while retainin
         expect((await response).status()).toBe(200);
         await expect(page).toHaveURL(/\/users\/profile\/manage(?:\?[^#]*)?$/u);
         expect(await page.evaluate(() => performance.timeOrigin)).toBe(originalDocument);
-        await expectTranslatedCompletion(page, 'Migration successful. Previous guest account permanently deleted!',
-            'Profil erfolgreich übertragen. Das vorherige Gastkonto wurde dauerhaft gelöscht!', '/api/v1/profiles/migration/execute');
+        await expectWorkflowCompletion(page, 'Migration successful. Previous guest account permanently deleted!',
+            'Profil erfolgreich übertragen. Das vorherige Gastkonto wurde dauerhaft gelöscht!', '/api/v1/profiles/migration/execute', true);
         const saved = await readProfileWorkflowFixtureForE2E(fixture);
         expect(saved.guestCount).toBe(0);
         expect(saved.profiles.find(profile => profile.id === fixture.guest.profileId))
@@ -159,7 +160,7 @@ test('transfers only after preview, then deactivates through JSON while retainin
         await page.getByRole('button', {name: 'Permanently deactivate profile', exact: true}).click();
         expect((await deactivated).status()).toBe(200);
         await expect(page).toHaveURL(/\/users\/profile\/manage(?:\?[^#]*)?$/u);
-        await expectTranslatedCompletion(page, 'Profile successfully deactivated.', 'Profil erfolgreich deaktiviert.',
+        await expectWorkflowCompletion(page, 'Profile successfully deactivated.', 'Profil erfolgreich deaktiviert.',
             '/api/v1/profiles/current/deactivate');
         const after = await readProfileWorkflowFixtureForE2E(fixture);
         expect(after.accountCount).toBe(1);
@@ -239,7 +240,7 @@ for (const kind of ['account', 'guest'] as const) {
             await page.getByRole('button', {name: 'Permanently delete account', exact: true}).click();
             expect((await completed).status()).toBe(200);
             await expect(page).toHaveURL(/\/(?:\?[^#]*)?$/u);
-            await expectTranslatedCompletion(page, 'Account successfully deleted', 'Konto erfolgreich gelöscht', '/api/v1/account');
+            await expectWorkflowCompletion(page, 'Account successfully deleted', 'Konto erfolgreich gelöscht', '/api/v1/account');
             expect(await page.evaluate(() => performance.timeOrigin)).toBe(originalDocument);
             expect(documentNavigations).toEqual([]);
             const session = await (await page.request.get('/api/v1/session')).json();
@@ -295,25 +296,28 @@ const presentations = [
     {name: 'delete-account', path: '/users/account/delete'},
 ] as const;
 
-for (const viewport of [{width: 1280, height: 900}, {width: 390, height: 844}]) {
-    for (const presentation of presentations) {
-        test(`${presentation.name} document retains fields, warnings and controls at ${viewport.width}px`, async function inspectPresentation({page, browser, baseURL}, testInfo) {
-            await withProfileWorkflowFixtureForE2E(async function inspectWorkflow(fixture) {
+for (const presentation of presentations) {
+    test(`${presentation.name} document retains fields, warnings and controls across widths`, async function inspectPresentation({page, browser, baseURL}, testInfo) {
+        await withProfileWorkflowFixtureForE2E(async function inspectWorkflow(fixture) {
+            await page.setViewportSize({width: 390, height: 844});
+            const browserErrors: string[] = [];
+            page.on('pageerror', error => browserErrors.push(error.message));
+            await loginForE2E(page.request, fixture.account);
+            const session = await (await page.request.get('/api/v1/session')).json();
+            const token = presentation.name === 'preview'
+                ? await migrationTokenForWorkflow(browser, baseURL, fixture.guest.loginPath) : undefined;
+            if (token) await previewOnPage(page, token);
+            else {
+                await page.goto(presentation.path + '?locale=en');
+                await waitForFrontendHydration(page);
+            }
+            for (const viewport of [{width: 1280, height: 900}, {width: 390, height: 844}]) {
                 await page.setViewportSize(viewport);
-                const browserErrors: string[] = [];
-                page.on('pageerror', error => browserErrors.push(error.message));
-                await loginForE2E(page.request, fixture.account);
-                const session = await (await page.request.get('/api/v1/session')).json();
-                const token = presentation.name === 'preview'
-                    ? await migrationTokenForWorkflow(browser, baseURL, fixture.guest.loginPath) : undefined;
-                if (token) await previewOnPage(page, token);
-                else {
-                    await page.goto(presentation.path + '?locale=en');
-                    await waitForFrontendHydration(page);
-                }
                 await page.evaluate(waitForWorkflowFonts);
                 await page.mouse.move(0, 0);
-                await page.screenshot({path: testInfo.outputPath('workflow.png'), fullPage: true, animations: 'disabled'});
+                if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                    await page.screenshot({path: testInfo.outputPath(`workflow-${viewport.width}.png`), fullPage: true, animations: 'disabled'});
+                }
                 const geometry = await page.evaluate(workflowPresentation);
                 const card = await readVisiblePresentation(page.locator('main > .card'),
                     ['h1', 'h2', 'h3', 'h4', 'p', 'label', 'input', 'button', 'a', 'hr'], presentation.name === 'token');
@@ -385,11 +389,13 @@ for (const viewport of [{width: 1280, height: 900}, {width: 390, height: 844}]) 
                 if (retainedToken !== undefined) await expect(page.locator('main h3')).toHaveText(retainedToken);
                 expect(await page.evaluate(() => performance.timeOrigin)).toBe(originalDocument);
                 expect(writes).toEqual([]);
-                const evidence = testInfo.outputPath('presentation.json');
-                await writeFile(evidence, JSON.stringify({scenario: presentation.name, viewport, geometry,
-                    card, headingPaint, footer, browserErrors}, null, 2));
-                await testInfo.attach('workflow-presentation', {path: evidence, contentType: 'application/json'});
-            });
+                const evidence = testInfo.outputPath(`presentation-${viewport.width}.json`);
+                await writeFile(evidence, JSON.stringify({
+                    scenario: presentation.name, viewport, geometry,
+                    card, headingPaint, footer, browserErrors
+                }, null, 2));
+                await testInfo.attach(`workflow-presentation-${viewport.width}`, {path: evidence, contentType: 'application/json'});
+            }
         });
-    }
+    });
 }

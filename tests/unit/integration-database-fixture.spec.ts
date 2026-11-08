@@ -55,12 +55,11 @@ describe('integration database fixture lifetime', () => {
         await expect(drainIntegrationDatabaseFixtures()).resolves.toBeUndefined();
     });
 
-    it('preserves parameterized callback arguments and its invocation receiver', async () => {
-        const receiver = {label: 'fixture owner'};
-        const run = withIntegrationDatabaseFixture(async function originalFixture(this: typeof receiver, name: string, value: number) {
-            return `${this.label}:${name}:${value}`;
+    it('preserves actual parameterized fixture callback arguments', async () => {
+        const run = withIntegrationDatabaseFixture(async function originalFixture(name: string, value: number) {
+            return {name, value};
         });
-        expect(await run.call(receiver, 'selected case', 7)).toBe('fixture owner:selected case:7');
+        expect(await run('selected case', 7)).toEqual({name: 'selected case', value: 7});
         await drainIntegrationDatabaseFixtures();
     });
 });

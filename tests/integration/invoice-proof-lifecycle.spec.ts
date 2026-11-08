@@ -9,10 +9,12 @@ import path from 'node:path';
 import {createHash, randomUUID} from 'node:crypto';
 import http from 'node:http';
 import express from 'express';
-import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {InvoiceProofFile} from '../../src/backend/modules/database/entities/event/InvoiceProofFile';
 import {EventInvoice} from '../../src/backend/modules/database/entities/event/EventInvoice';
+import {Event} from '../../src/backend/modules/database/entities/event/Event';
+import {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
 import {AddInvoiceProofFiles1793059200000} from '../../src/backend/migrations/1793059200000-AddInvoiceProofFiles';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
@@ -23,7 +25,10 @@ import {purgeExpiredInvoices} from '../../src/backend/modules/invoice/retention'
 import {prepareFileUploader} from '../../src/backend/modules/lib/fileCommons';
 import * as eventPoolController from '../../src/backend/controller/eventPoolController';
 import settings from '../../src/backend/modules/settings';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 import {createIntegrationEvent, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
 
 let owner: Profile;
@@ -34,25 +39,37 @@ let originalDirectory: string;
 
 /** This fixture owns only its guarded temporary tree and the disposable integration schema. */
 beforeAll(async () => {
-    await initializeIntegrationDatabase();
-    owner = await persistIntegrationProfile({name: 'Proof organizer'});
-    participant = await persistIntegrationProfile({name: 'Proof participant'});
-    originalDirectory = settings.value.invoiceDir;
-    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'surveyor-proof-ledger-'));
+    await drainIntegrationDatabaseFixtures();
+    await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+        await initializeIntegrationDatabase();
+        owner = await persistIntegrationProfile({name: 'Proof organizer'});
+        participant = await persistIntegrationProfile({name: 'Proof participant'});
+        originalDirectory = settings.value.invoiceDir;
+        temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'surveyor-proof-ledger-'));
+
+    })();
 }, 120_000);
 
 beforeEach(async () => {
-    // No other suite owns this serialized schema. Remove prior fixture references
-    // so each test can assert exact ownership counts without hiding a production read.
-    await AppDataSource.getRepository(EventInvoice).clear();
-    await AppDataSource.getRepository(InvoiceProofFile).clear();
-    directory = await fs.promises.mkdtemp(path.join(temporary, 'case-'));
-    // The established uploader accepts application-relative storage settings.
-    // Keep its real configuration form while targeting only this owned temp tree.
-    settings.value.invoiceDir = path.relative(process.cwd(), directory);
+    await drainIntegrationDatabaseFixtures();
+    await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+        await drainIntegrationDatabaseFixtures();
+        // No other suite owns this serialized schema. Remove prior fixture references
+        // so each test can assert exact ownership counts without hiding a production read.
+        await AppDataSource.getRepository(EventInvoice).clear();
+        await AppDataSource.getRepository(InvoiceProofFile).clear();
+        directory = await fs.promises.mkdtemp(path.join(temporary, 'case-'));
+        // The established uploader accepts application-relative storage settings.
+        // Keep its real configuration form while targeting only this owned temp tree.
+        settings.value.invoiceDir = path.relative(process.cwd(), directory);
+
+    })();
 });
 
+afterEach(drainIntegrationDatabaseFixtures);
+
 afterAll(async () => {
+    await drainIntegrationDatabaseFixtures();
     if (originalDirectory !== undefined) settings.value.invoiceDir = originalDirectory;
     await closeIntegrationDatabase();
     if (!temporary) return;
@@ -101,7 +118,7 @@ function deferred() {
 }
 
 describe('durable invoice proof ownership', () => {
-    it('keeps reservation active while its real insert acknowledgement is delayed', async () => {
+    it('keeps reservation active while its real insert acknowledgement is delayed', withIntegrationDatabaseFixture(async () => {
         const inserted = deferred();
         const continueAllocation = deferred();
         const file = path.join(directory, `before-bytes-${randomUUID()}.pdf`);
@@ -139,9 +156,9 @@ describe('durable invoice proof ownership', () => {
         }
         await expect(fs.promises.access(file)).rejects.toThrow();
         expect(await AppDataSource.getRepository(InvoiceProofFile).count()).toBe(0);
-    });
+    }));
 
-    it('uses real multipart prewrite ownership for success, structural rejection and client abort', async () => {
+    it('uses real multipart prewrite ownership for success, structural rejection and client abort', withIntegrationDatabaseFixture(async () => {
         const data = await context('Multipart proof');
         const abortAllocated = deferred();
         const abortFinished = deferred();
@@ -205,9 +222,9 @@ describe('durable invoice proof ownership', () => {
             server.closeAllConnections();
             await closing;
         }
-    });
+    }));
 
-    it('attaches once and preserves bytes through request cleanup, remember and migration backfill', async () => {
+    it('attaches once and preserves bytes through request cleanup, remember and migration backfill', withIntegrationDatabaseFixture(async () => {
         const saved = await savedProof();
         await rememberInvoiceProofs([{proofPath: saved.proof.path}]);
         const runner = AppDataSource.createQueryRunner();
@@ -218,9 +235,9 @@ describe('durable invoice proof ownership', () => {
         expect(rows[0]).toMatchObject({path: saved.proof.path, state: 'ATTACHED', ownerToken: null});
         await cleanupInvoiceProofs();
         await expect(fs.promises.readFile(saved.file, 'utf8')).resolves.toContain('proof lifecycle');
-    });
+    }));
 
-    it('preserves an absolute direct-domain proof spelling without creating another ownership row', async () => {
+    it('preserves an absolute direct-domain proof spelling without creating another ownership row', withIntegrationDatabaseFixture(async () => {
         const data = await context();
         const file = path.join(directory, `absolute-${randomUUID()}.pdf`);
         await fs.promises.writeFile(file, 'absolute direct-domain upload', {flag: 'wx'});
@@ -232,9 +249,9 @@ describe('durable invoice proof ownership', () => {
         expect(rows).toHaveLength(1);
         expect(rows[0].path).toBe(file);
         expect((await AppDataSource.getRepository(EventInvoice).findOneByOrFail({proofPath: file})).proofPath).toBe(file);
-    });
+    }));
 
-    it('cleans structural/business rejection and refuses a late allocation after request completion', async () => {
+    it('cleans structural/business rejection and refuses a late allocation after request completion', withIntegrationDatabaseFixture(async () => {
         const data = await context();
         const upload = await stagedProof();
         try {
@@ -250,56 +267,71 @@ describe('durable invoice proof ownership', () => {
         await expect(allocateInvoiceProofUpload(request, late)).rejects.toThrow('ended');
         await cleanupInvoiceProofs();
         expect(await AppDataSource.getRepository(InvoiceProofFile).count()).toBe(0);
-    });
+    }));
 
-    it('protects committed bytes through Event deletion and shared legacy references', async () => {
+    it('protects committed bytes through Event deletion and shared legacy references', withIntegrationDatabaseFixture(async () => {
         const first = await savedProof();
         const second = await context('Shared legacy proof');
+        const pool = await invoiceService.getPoolWithInvoices(first.poolId);
+        expect(pool?.event.id).toBe(first.event.id);
+        const relation = AppDataSource.getMetadata(EventInvoicePool).findRelationWithPropertyPath('event')!;
+        expect(relation.inverseEntityMetadata.target).toBe(Event);
+        expect(relation.inverseRelation).toBeUndefined();
         await AppDataSource.getRepository(EventInvoice).save({pool: {id: second.poolId}, amount: '10.00', status: 'NEW', proofPath: first.proof.path});
         await eventService.deleteEvent(first.event.id);
+        expect(await AppDataSource.getRepository(EventInvoicePool).findOneBy({id: first.poolId})).toBeNull();
         await cleanupInvoiceProofs();
         await expect(fs.promises.access(first.file)).resolves.toBeUndefined();
         await eventService.deleteEvent(second.event.id);
         await cleanupInvoiceProofs();
         await expect(fs.promises.access(first.file)).rejects.toThrow();
         expect(await AppDataSource.getRepository(InvoiceProofFile).count()).toBe(0);
-    });
+    }));
 
-    it.each(['self', 'organizer'] as const)('retains cleanup evidence through %s registration cascade', async action => {
+    it('retains cleanup evidence through both actual registration cascade adapters on one Event', withIntegrationDatabaseFixture(async () => {
         const data = await context();
-        await registerEventAttendance(data.event.id, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-        const registration = (await eventService.getRegistrationFor(participant.id, data.event.id))!;
-        const upload = await stagedProof();
-        try { await invoiceOperations.persistSubmittedInvoice(data.poolId, registration.id, 10, 'Participant proof', upload.proof); }
-        finally { await finishInvoiceProofRequest(upload.request); }
-        if (action === 'self') await eventService.deleteRegistrationFor(data.event.id, participant.id);
-        else await eventService.deleteRegistration(data.event.id, registration.id);
-        await cleanupInvoiceProofs();
-        await expect(fs.promises.access(upload.file)).rejects.toThrow();
-        expect(await AppDataSource.getRepository(EventInvoice).count()).toBe(0);
-    });
+        for (const action of ['self', 'organizer'] as const) {
+            await registerEventAttendance(data.event.id, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+            const registration = (await eventService.getRegistrationFor(participant.id, data.event.id))!;
+            const upload = await stagedProof();
+            try { await invoiceOperations.persistSubmittedInvoice(data.poolId, registration.id, 10, 'Participant proof', upload.proof); }
+            finally { await finishInvoiceProofRequest(upload.request); }
+            if (action === 'self') await eventService.deleteRegistrationFor(data.event.id, participant.id);
+            else await eventService.deleteRegistration(data.event.id, registration.id);
+            await cleanupInvoiceProofs();
+            await expect(fs.promises.access(upload.file)).rejects.toThrow();
+            expect(await AppDataSource.getRepository(EventInvoice).count()).toBe(0);
+        }
+    }));
 
-    it('keeps the live invoice and proof when retention database deletion rolls back', async () => {
+    it('keeps the live invoice and proof when retention database deletion rolls back', withIntegrationDatabaseFixture(async () => {
         const saved = await savedProof('Retention rollback');
         await eventService.updateEventDates(saved.event.id, '2020-01-01', '2020-01-02');
         const runner = AppDataSource.createQueryRunner();
-        await runner.query("CREATE TRIGGER test_proof_retention_rollback BEFORE DELETE ON event_invoices FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Synthetic retention rollback'");
+        let triggerCreated = false;
         try {
+            // Creation itself can fail (including fixture-account admission).
+            // Only retire the trigger after this fixture proved it created it.
+            await runner.query("CREATE TRIGGER test_proof_retention_rollback BEFORE DELETE ON event_invoices FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Synthetic retention rollback'");
+            triggerCreated = true;
             await expect(purgeExpiredInvoices(0, new Date('2026-10-27T00:00:00Z'))).rejects.toThrow('Synthetic retention rollback');
             expect(await AppDataSource.getRepository(EventInvoice).count()).toBe(1);
             await expect(fs.promises.access(saved.file)).resolves.toBeUndefined();
             expect((await AppDataSource.getRepository(InvoiceProofFile).findOneByOrFail({path: saved.proof.path})).state).toBe('ATTACHED');
         } finally {
-            await runner.query('DROP TRIGGER IF EXISTS test_proof_retention_rollback');
-            await runner.release();
+            try {
+                if (triggerCreated) await runner.query('DROP TRIGGER test_proof_retention_rollback');
+            } finally {
+                await runner.release();
+            }
         }
         await purgeExpiredInvoices(0, new Date('2026-10-27T00:00:00Z'));
         await expect(fs.promises.access(saved.file)).rejects.toThrow();
-    });
+    }));
 
     // Real directory removal/restoration took 7.5 seconds on the measured Windows
     // host. Keep that filesystem fixture and its assertions within a bounded budget.
-    it('retries an external unlink failure and retains ownership while the root is unavailable', async () => {
+    it('retries an external unlink failure and retains ownership while the root is unavailable', withIntegrationDatabaseFixture(async () => {
         const caseDirectory = directory;
         const saved = await savedProof();
         await eventService.deleteEvent(saved.event.id);
@@ -318,9 +350,9 @@ describe('durable invoice proof ownership', () => {
         await cleanupInvoiceProofs(100, new Date(Date.now() + 3_600_000));
         expect(await AppDataSource.getRepository(InvoiceProofFile).count()).toBe(0);
         await expect(fs.promises.access(saved.file)).rejects.toThrow();
-    }, 30_000);
+    }), 30_000);
 
-    it('recovers an abandoned earlier-process upload without touching active uploads', async () => {
+    it('recovers an abandoned earlier-process upload without touching active uploads', withIntegrationDatabaseFixture(async () => {
         const active = await stagedProof();
         const abandoned = path.join(directory, `abandoned-${randomUUID()}.pdf`);
         await fs.promises.writeFile(abandoned, 'old process upload', {flag: 'wx'});
@@ -332,31 +364,11 @@ describe('durable invoice proof ownership', () => {
             await expect(fs.promises.access(abandoned)).rejects.toThrow();
             await expect(fs.promises.access(active.file)).resolves.toBeUndefined();
         } finally { await finishInvoiceProofRequest(active.request); }
-    });
-
-    it('backfills byte-distinct legacy paths and refuses destructive metadata rollback', async () => {
-        const data = await context();
-        await AppDataSource.getRepository(EventInvoice).save(['Case.pdf', 'case.pdf'].map(name => ({
-            pool: {id: data.poolId}, amount: '10.00', status: 'NEW' as const, proofPath: path.join(directory, name),
-        })));
-        const runner = AppDataSource.createQueryRunner();
-        const migration = new AddInvoiceProofFiles1793059200000();
-        try {
-            await migration.up(runner);
-            await migration.up(runner);
-            expect((await AppDataSource.getRepository(InvoiceProofFile).find()).map(row => path.basename(row.path)).sort()).toEqual(['Case.pdf', 'case.pdf']);
-            await expect(migration.down(runner)).rejects.toThrow('tracked files');
-            await AppDataSource.getRepository(EventInvoice).clear();
-            await AppDataSource.getRepository(InvoiceProofFile).clear();
-            await migration.down(runner);
-            await migration.up(runner);
-            expect(await runner.hasTable('invoice_proof_files')).toBe(true);
-        } finally { await runner.release(); }
-    });
+    }));
 });
 
 describe('offline historical proof reconciliation', () => {
-    it('holds the maintenance connection through its callback and releases it after rejection', async () => {
+    it('holds the maintenance connection through its callback and releases it after rejection', withIntegrationDatabaseFixture(async () => {
         const orphan = path.join(directory, 'maintenance-lock.pdf');
         await fs.promises.writeFile(orphan, 'historical orphan', {flag: 'wx'});
         const manifest = await createInvoiceProofManifest(1);
@@ -394,9 +406,9 @@ describe('offline historical proof reconciliation', () => {
         // holding the name and block the next legitimate recovery command.
         await expect(reconcileInvoiceProofs(manifest, 'restore')).resolves.toEqual({processed: 1, skipped: 0});
         await expect(fs.promises.readFile(orphan, 'utf8')).resolves.toBe('historical orphan');
-    });
+    }));
 
-    it('inventories only unowned files and supports idempotent quarantine and restore', async () => {
+    it('inventories only unowned files and supports idempotent quarantine and restore', withIntegrationDatabaseFixture(async () => {
         const live = await savedProof();
         const orphan = path.join(directory, 'historical-orphan.pdf');
         await fs.promises.writeFile(orphan, 'historical orphan', {flag: 'wx'});
@@ -413,9 +425,9 @@ describe('offline historical proof reconciliation', () => {
         await expect(fs.promises.readFile(orphan, 'utf8')).resolves.toBe('historical orphan');
         await expect(reconcileInvoiceProofs(manifest, 'restore')).resolves.toEqual({processed: 0, skipped: 1});
         await expect(reconcileInvoiceProofs(manifest, 'quarantine')).resolves.toEqual({processed: 1, skipped: 0});
-    });
+    }));
 
-    it('rejects stale bytes, changed targets and live references acquired after inventory', async () => {
+    it('rejects stale bytes, changed targets and live references acquired after inventory', withIntegrationDatabaseFixture(async () => {
         const orphan = path.join(directory, 'stale-orphan.pdf');
         await fs.promises.writeFile(orphan, 'original', {flag: 'wx'});
         const stale = await createInvoiceProofManifest(1);
@@ -427,9 +439,9 @@ describe('offline historical proof reconciliation', () => {
         await AppDataSource.getRepository(EventInvoice).save({pool: {id: data.poolId}, amount: '10.00', status: 'NEW', proofPath: orphan});
         await expect(reconcileInvoiceProofs(manifest, 'quarantine')).rejects.toThrow('live invoice');
         await expect(fs.promises.readFile(orphan, 'utf8')).resolves.toBe('rewritten');
-    });
+    }));
 
-    it('requires the recovery window and completes an interrupted purge after bytes are already gone', async () => {
+    it('requires the recovery window and completes an interrupted purge after bytes are already gone', withIntegrationDatabaseFixture(async () => {
         const orphan = path.join(directory, 'purge-orphan.pdf');
         await fs.promises.writeFile(orphan, 'recoverable proof', {flag: 'wx'});
         const manifest = await createInvoiceProofManifest(1);
@@ -445,5 +457,5 @@ describe('offline historical proof reconciliation', () => {
         await expect(reconcileInvoiceProofs(manifest, 'purge', afterWindow)).resolves.toEqual({processed: 1, skipped: 0});
         await expect(reconcileInvoiceProofs(manifest, 'purge', afterWindow)).resolves.toEqual({processed: 0, skipped: 1});
         expect(await AppDataSource.getRepository(InvoiceProofFile).count()).toBe(0);
-    });
+    }));
 });

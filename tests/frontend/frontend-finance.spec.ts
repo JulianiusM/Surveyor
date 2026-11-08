@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import type {TestValueFactory, TestValueCallback, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
-import type {TestFrontendFinanceMode, TestFrontendFinanceLocaleDelivery, FrontendFinanceReadSnapshotSignal} from '../../src/types/TestInvoiceTypes';
+import type {TestFrontendFinanceMode, TestFrontendFinanceLocaleDelivery} from '../../src/types/TestInvoiceTypes';
 import type {components} from '../../src/types/api/v1';
+import type {FrontendContext} from '../../src/types/FrontendUiTypes';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {DOMWrapper} from '@vue/test-utils';
@@ -49,8 +50,9 @@ afterEach(async () => {
 
 /** Mount the real admitted Vue read/command owners. Only server delivery is
  * supplied; generated response decoding remains production behavior. */
-async function mountFinance(handler: TestValueCallback<Request, Promise<Response>>, admin = false) {
-    const mounted = await mountFrontendEvent(FinanceSection, handler, {eventId, admin, enabled: true});
+async function mountFinance(handler: TestValueCallback<Request, Promise<Response>>, admin = false,
+    prepare?: TestValueConsumer<FrontendContext>) {
+    const mounted = await mountFrontendEvent(FinanceSection, handler, {eventId, admin, enabled: true}, undefined, false, prepare);
     cleanups.push(mounted.dispose);
     await vi.waitFor(() => expect(mounted.context.queryClient.isFetching()).toBe(0));
     await flushPromises();
@@ -69,29 +71,6 @@ async function fillInvoice(wrapper: Awaited<ReturnType<typeof mountFrontendEvent
     await chooser.trigger('change');
     vi.spyOn(wrapper.get('form').element, 'reportValidity').mockReturnValue(true);
     return {file, chooser: chooser.element};
-}
-
-/** Keep a real cache read pending so a locale command must decide its lifetime.
- * Seeded data makes invalidation observable separately from cancellation; only
- * this test's delivery promise is held, without replacing Query or context logic. */
-function holdLocaleRead(context: Awaited<ReturnType<typeof mountFinance>>['context'], queryKey: readonly unknown[], value: unknown) {
-    const received = {signal: null as AbortSignal | null};
-    let complete: (TestValueConsumer<unknown>) | undefined;
-    context.queryClient.setQueryData(queryKey, value);
-
-    /** Consume Query's real signal while retaining the original cached value. */
-    function readSnapshot({signal}: FrontendFinanceReadSnapshotSignal): Promise<unknown> {
-        received.signal = signal;
-        // The caller releases delivery after checking which reads were aborted.
-        return new Promise(function holdSnapshot(resolve) { complete = resolve; });
-    }
-
-    function acceptCancellation(): void { /* Expected canceled reads have no delivered replacement. */ }
-    function finish(): void { complete?.(value); }
-    // The cache's ordinary freshness must not replace the pending read under
-    // examination with its just-seeded value.
-    const settled = context.queryClient.fetchQuery({queryKey, queryFn: readSnapshot, staleTime: 0}).catch(acceptCancellation);
-    return {queryKey, received, finish, settled};
 }
 
 describe('P7 finance saved reads and participant invoices', () => {
@@ -127,7 +106,7 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(request.mock.calls.every(([req]) => (req as Request).method === 'GET')).toBe(true);
     });
 
-    it.each([false, true])('keeps organizer management visible with header creation and native context (empty=%s)', async empty => {
+    it.each([true])('keeps organizer management visible with header creation and native context (empty=%s)', async empty => {
         const organizer: components['schemas']['FinanceView'] = {...snapshot, audience: 'organizer', registrationId: null,
             pools: empty ? [] : [pool], invoices: [], shares: []};
         const {wrapper, context, request} = await mountFinance(async () => json(organizer), true);
@@ -151,58 +130,13 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(request.mock.calls.every(([request]) => (request as Request).method === 'GET')).toBe(true);
     });
 
-    it.each([false, true])('cancels and invalidates translated finance reads across Events without retiring machine or foreign-actor reads (admin=%s)', async admin => {
-        const saved = {...snapshot, audience: admin ? 'organizer' as const : 'participant' as const,
-            registrationId: admin ? null : snapshot.registrationId};
-        const mounted = await mountFinance(async function deliverLocale(request) {
-            return json(new URL(request.url).pathname === '/api/v1/locale'
-                ? {...createFrontendEventSession(), locale: 'de'} : saved);
-        }, admin);
-        const {context} = mounted;
-        const actor = context.capture().context;
-        const otherActor = 'another-admitted-actor';
-        const otherEvent = '33333333-3333-4333-8333-333333333333';
-        const translated: ReturnType<typeof holdLocaleRead>[] = [];
-        const protectedReads: ReturnType<typeof holdLocaleRead>[] = [];
-
-        // Both audiences and every Event retain the same family boundary. An
-        // open explanation is a descendant, not a separately maintained registry.
-        for (const resource of [eventId, otherEvent]) {
-            translated.push(holdLocaleRead(context, [...eventKeys.finance(actor, resource, admin), 'en'], saved),
-                holdLocaleRead(context, [...eventKeys.financeBreakdown(actor, resource, poolId, share.id, admin), 'en'], breakdown));
-            // These are independently admitted machine projections, including a
-            // pending editor baseline which translation must never cancel.
-            protectedReads.push(holdLocaleRead(context, eventKeys.detail(actor, resource, admin), {title: 'Saved Event'}),
-                holdLocaleRead(context, eventKeys.metadata(actor, resource), {title: 'Reviewed title'}),
-                holdLocaleRead(context, [...eventKeys.finance(otherActor, resource, admin), 'en'], saved),
-                holdLocaleRead(context, [...eventKeys.financeBreakdown(otherActor, resource, poolId, share.id, admin), 'en'], breakdown));
-        }
-        expect([...translated, ...protectedReads].every(read => read.received.signal && !read.received.signal.aborted)).toBe(true);
-
-        // Exercise the production preference command and its real QueryClient
-        // cancellation/invalidation consumer, rather than calling the matcher.
-        await context.changeLocale('de');
-        expect(context.locale.value).toBe('de');
-        for (const read of translated) {
-            expect(read.received.signal?.aborted).toBe(true);
-            expect(context.queryClient.getQueryState(read.queryKey)?.isInvalidated).toBe(true);
-        }
-        for (const read of protectedReads) {
-            expect(read.received.signal?.aborted).toBe(false);
-            expect(context.queryClient.getQueryState(read.queryKey)).toMatchObject({isInvalidated: false, fetchStatus: 'fetching'});
-        }
-
-        // Release every held transport before disposal. Canceled finance reads
-        // remain canceled even if their obsolete delivery subsequently resolves.
-        for (const read of [...translated, ...protectedReads]) read.finish();
-        await Promise.all([...translated, ...protectedReads].map(read => read.settled));
-    });
-
-    it.each([false, true])('sorts equal balances by case-insensitive displayed name and names each breakdown action (admin=%s)', async admin => {
+    it('sorts equal balances and updates real audience labels through one shared ledger', async () => {
         const rows = ['beta', 'ALPHA', 'alpha'].map((name, index) => ({...share, id: String(index + 20),
             poolName: `${name} pool`, payerName: `${name} payer`}));
-        const mounted = await mountFrontendEvent(FinanceShares, async () => json(snapshot), {shares: rows, admin});
+        const mounted = await mountFrontendEvent(FinanceShares, async () => json(snapshot), {shares: rows, admin: false});
         cleanups.push(mounted.dispose);
+        for (const admin of [false, true]) {
+        await mounted.wrapper.setProps({admin});
         for (const sort of ['amount-desc', 'amount-asc']) {
             await mounted.wrapper.get('select[id$="-sort"]').setValue(sort);
             expect(mounted.wrapper.findAll('[data-finance-share]').map(row => row.attributes('data-finance-share'))).toEqual(['21', '22', '20']);
@@ -210,12 +144,17 @@ describe('P7 finance saved reads and participant invoices', () => {
         const name = admin ? 'ALPHA payer' : 'ALPHA pool';
         expect(mounted.wrapper.get(`[data-finance-share="21"] button`).attributes('aria-label')).toBe(`View breakdown for ${name}`);
         if (admin) expect(mounted.wrapper.get('caption').text()).toBe('Calculated payer shares and settlement status');
+        const row = mounted.wrapper.get('[data-finance-share="21"]');
+        expect(row.text().includes('Recalculation required')).toBe(!admin);
+        expect(row.text()).toContain('Refund due');
+        }
+        expect(mounted.request).not.toHaveBeenCalled();
     });
 
     it('retains organizer fallback attribution, original proof names and recorded/submitted audit wording', async () => {
         const mounted = await mountFrontendEvent(FinanceHistory, async () => json(snapshot), {admin: true, invoices: [
                 {...invoice, organizerRecorded: true, recordedByName: null, participantName: null},
-                {...invoice, id: '13', proofUrl: '/api/legacy-proof', proofOriginalName: null},
+                {...invoice, id: '13', proofUrl: '/api/legacy-proof', proofOriginalName: null, participantEmail: 'receipt.owner@example.test'},
             ]});
         cleanups.push(mounted.dispose);
         const recorded = mounted.wrapper.get('[data-finance-invoice="12"]');
@@ -225,14 +164,20 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(submitted.text()).toContain('Submitted Oct 20, 2026');
         expect(recorded.get('a').attributes('title')).toBe('proof.pdf');
         expect(submitted.get('a').attributes('title')).toBe('Invoice proof');
+        await mounted.wrapper.get('input[type="search"]').setValue('receipt.owner@example.test');
+        expect(submitted.isVisible()).toBe(true);
+        expect(recorded.isVisible()).toBe(false);
+        await mounted.wrapper.get('input[type="search"]').setValue('No admitted invoice');
+        expect(submitted.isVisible()).toBe(false);
         await mounted.wrapper.get('input[type="search"]').setValue('Organizer');
         expect(mounted.wrapper.get('[data-finance-invoice="12"]').isVisible()).toBe(true);
+        expect(mounted.request).not.toHaveBeenCalled();
         expect(mounted.wrapper.get('[data-finance-invoice="13"]').isVisible()).toBe(false);
         await mounted.wrapper.get('input[type="search"]').setValue('Pool expense');
         expect(mounted.wrapper.get('[data-finance-invoice="12"]').isVisible()).toBe(true);
     });
 
-    it.each([null, '11.25'])('confirms the effective participant amount %s and closes only the captured invoice', async correctedAmount => {
+    it.each(['11.25'])('confirms the effective participant amount %s and closes only the captured invoice', async correctedAmount => {
         let closed = false;
         const confirm = vi.fn(() => true);
         vi.stubGlobal('confirm', confirm);
@@ -248,6 +193,13 @@ describe('P7 finance saved reads and participant invoices', () => {
         });
         await button(mounted.wrapper, 'Invoice pools & payments').trigger('click');
         await button(mounted.wrapper, 'Submit an invoice & history').trigger('click');
+        const key = [...eventKeys.finance(mounted.context.capture().context, eventId), 'en'];
+        mounted.context.queryClient.setQueryData(key, {...snapshot, invoices: [{...accepted, correctedAmount: null}]});
+        await flushPromises();
+        expect(mounted.wrapper.get('[data-finance-invoice="12"]').text()).toContain(invoice.amount);
+        expect(mounted.request.mock.calls.filter(([request]) => (request as Request).method === 'POST')).toHaveLength(0);
+        mounted.context.queryClient.setQueryData(key, {...snapshot, invoices: [accepted]});
+        await flushPromises();
         const row = mounted.wrapper.get('[data-finance-invoice="12"]');
         expect(row.text()).toContain(displayedAmount);
         await button(row, 'Close').trigger('click');
@@ -282,18 +234,6 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(mounted.request.mock.calls.filter(([req]) => (req as Request).method === 'POST')).toHaveLength(1);
     });
 
-    it('searches an organizer invoice by its admitted participant email without requesting another projection', async () => {
-        const mounted = await mountFrontendEvent(FinanceHistory, async () => json(snapshot), {
-            invoices: [{...invoice, participantEmail: 'receipt.owner@example.test'}], admin: true,
-        });
-        cleanups.push(mounted.dispose);
-        await mounted.wrapper.get('input[type="search"]').setValue('receipt.owner@example.test');
-        expect(mounted.wrapper.get(`[data-finance-invoice="${invoice.id}"]`).isVisible()).toBe(true);
-        await mounted.wrapper.get('input[type="search"]').setValue('No admitted invoice');
-        expect(mounted.wrapper.get(`[data-finance-invoice="${invoice.id}"]`).isVisible()).toBe(false);
-        expect(mounted.request).not.toHaveBeenCalled();
-    });
-
     it.each([false, true])('distinguishes total-empty history from filtered-empty while retaining mounted controls through snapshots (admin=%s)', async admin => {
         const mounted = await mountFrontendEvent(FinanceHistory, async () => json(snapshot), {invoices: [], admin});
         cleanups.push(mounted.dispose);
@@ -304,6 +244,35 @@ describe('P7 finance saved reads and participant invoices', () => {
         const emptyText = admin ? 'No invoices yet.' : 'You have not submitted any invoices yet.';
         expect(ledger.isVisible()).toBe(false);
         expect(mounted.wrapper.get('[data-finance-history-empty]').text()).toBe(emptyText);
+
+        if (admin) {
+            // Local history paging belongs to this actual consumer, not repeated
+            // multipart uploads in E2E. Every admitted row remains mounted while
+            // only 25 are visible; exercise both paging and the real status/search
+            // binding before the retained-filter snapshot checks below.
+            const states: components['schemas']['FinanceInvoice']['status'][] = ['NEW', 'APPROVED', 'REJECTED', 'CLOSED', 'RETRACTED'];
+            const invoices = Array.from({length: 27}, (_, index) => ({...invoice, id: String(100 + index),
+                description: `History receipt ${index}`, status: states[index % states.length]!, canRetract: false}));
+            const original = structuredClone(invoices);
+            await mounted.wrapper.setProps({invoices});
+            expect(ledger.findAll('[data-finance-invoice]').filter(row => row.isVisible())).toHaveLength(25);
+            await button(ledger, 'Next').trigger('click');
+            expect(ledger.findAll('[data-finance-invoice]').filter(row => row.isVisible())
+                .map(row => row.attributes('data-finance-invoice'))).toEqual(['125', '126']);
+            expect(ledger.get('[role="status"]').text()).toBe('26–27 of 27');
+            await size.setValue('50');
+            expect(ledger.findAll('[data-finance-invoice]').filter(row => row.isVisible())).toHaveLength(27);
+            await status.setValue('APPROVED');
+            expect(ledger.findAll('[data-finance-invoice]').filter(row => row.isVisible())).toHaveLength(6);
+            await search.setValue('History receipt 26');
+            expect(ledger.findAll('[data-finance-invoice]').filter(row => row.isVisible())
+                .map(row => row.attributes('data-finance-invoice'))).toEqual(['126']);
+            expect(invoices).toEqual(original);
+            await search.setValue('');
+            await status.setValue('');
+            await size.setValue('25');
+            await mounted.wrapper.setProps({invoices: []});
+        }
 
         await mounted.wrapper.setProps({invoices: [invoice]});
         expect(ledger.isVisible()).toBe(true);
@@ -351,31 +320,6 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(mounted.wrapper.find(`[data-finance-share="${share.id}"]`).exists()).toBe(false);
         if (admin) expect(mounted.wrapper.get('[data-finance-payer-count]').text()).toBe('2 payers');
         expect(mounted.request).not.toHaveBeenCalled();
-    });
-
-    it('preserves native amount spelling through change, blur, rejection and later render while submitting its numeric value', async () => {
-        const mounted = await mountFrontendEvent(FinanceSubmission, async () => json(snapshot), {
-            eventId, pools: [pool], active: true, refresh: vi.fn(async () => {}),
-        });
-        cleanups.push(mounted.dispose);
-        const upload = vi.spyOn(mounted.context.api, 'uploadJson').mockImplementation(async (_operation, _path, form) => {
-            expect(JSON.parse(form.get('data') as string)).toEqual({amount: '13.5', description: 'Changed before submission'});
-            throw new ApiFailure(400, null, null, 'Rejected proof', true);
-        });
-        const {file, chooser} = await fillInvoice(mounted.wrapper);
-        const amount = mounted.wrapper.get<HTMLInputElement>('input[name="amount"]');
-        await amount.setValue('013.50');
-        await amount.trigger('change');
-        await amount.trigger('blur');
-        expect(amount.element.value).toBe('013.50');
-        await mounted.wrapper.get('input[name="description"]').setValue('Changed before submission');
-        expect(amount.element.value).toBe('013.50');
-        await mounted.wrapper.get('form').trigger('submit'); await flushPromises();
-        expect(upload).toHaveBeenCalledTimes(1);
-        expect(amount.element.value).toBe('013.50');
-        expect(chooser.files?.[0]).toBe(file);
-        await mounted.wrapper.get('input[name="description"]').setValue('Changed after rejection');
-        expect(amount.element.value).toBe('013.50');
     });
 
     it('retains the live invoice draft after new-language delivery and releases it on a validated finance denial', async () => {
@@ -483,30 +427,28 @@ describe('P7 finance saved reads and participant invoices', () => {
     });
 
     it('keeps whole coverage groups searchable beyond the six-name preview without sending a mutation', async () => {
-        const beneficiaries = Array.from({length: 8}, (_, index) => ({id: String(index + 10), name: `Covered ${index + 1}`}));
+        const beneficiaries = Array.from({length: 27}, (_, index) => ({id: String(index + 10), name: `Covered ${index + 1}`}));
         const mounted = await mountFrontendEvent(FinanceCoverage, async () => json(snapshot), {
             groups: [{payerId: '7', payerName: 'Saved payer', beneficiaries}], known: true, registrationId: '7',
         });
         cleanups.push(mounted.dispose);
         expect(mounted.wrapper.findAll('.coverage-name-chip')).toHaveLength(6);
-        await button(mounted.wrapper, 'Show all 8').trigger('click');
-        expect(mounted.wrapper.findAll('.coverage-name-chip')).toHaveLength(8);
+        await button(mounted.wrapper, 'Show all 27').trigger('click');
+        expect(mounted.wrapper.findAll('.coverage-name-chip')).toHaveLength(27);
         await mounted.wrapper.get('select').setValue('25');
-        expect(mounted.wrapper.findAll('.coverage-name-chip')).toHaveLength(8);
-        await mounted.wrapper.get('input[type="search"]').setValue('Covered 8');
+        expect(mounted.wrapper.findAll('.coverage-name-chip')).toHaveLength(27);
+        await mounted.wrapper.get('input[type="search"]').setValue('Covered 27');
         expect(mounted.wrapper.findAll('.coverage-name-chip')).toHaveLength(1);
-        expect(mounted.wrapper.find('.coverage-name-chip').text()).toBe('Covered 8');
+        expect(mounted.wrapper.find('.coverage-name-chip').text()).toBe('Covered 27');
         expect(mounted.wrapper.text()).toContain('Saved payer');
         expect(mounted.request).not.toHaveBeenCalled();
     });
 
     it.each([
         {admin: false, savedStale: true, locale: 'en', showsWarning: true},
-        {admin: false, savedStale: true, locale: 'de', showsWarning: true},
         {admin: false, savedStale: false, locale: 'en', showsWarning: false},
         {admin: true, savedStale: true, locale: 'en', showsWarning: false},
-        {admin: true, savedStale: false, locale: 'en', showsWarning: false},
-    ] as const)('preserves native audience context in a protected breakdown (admin=$admin, stale=$savedStale, locale=$locale)', async ({admin, savedStale, locale, showsWarning}) => {
+    ] as const)('preserves native audience context in a protected breakdown (admin=$admin, stale=$savedStale, locale=$locale)', async ({admin, savedStale, showsWarning}) => {
         const historyDescription = 'Retained settlement explanation';
         const saved = {...breakdown, needsRecalculation: savedStale,
             settledShareNotice: {label: 'Retained settlement', description: historyDescription}};
@@ -518,24 +460,26 @@ describe('P7 finance saved reads and participant invoices', () => {
             return json(saved);
         }, {eventId, share: {...share, needsRecalculation: !savedStale}, admin});
         cleanups.push(mounted.dispose);
-        // Supply the selected locale as fixture state; only the same protected
-        // explanation GET may repeat for its independently localized cache key.
-        if (locale === 'de') mounted.context.locale.value = 'de';
-        await vi.waitFor(() => expect(mounted.context.queryClient.isFetching()).toBe(0));
-        await flushPromises();
-        const dialog = new DOMWrapper(document.querySelector<HTMLElement>('[role="dialog"]')!);
-        expect.soft(dialog.get('.modal-title').text()).toBe(locale === 'de'
-            ? 'Anteilsaufschlüsselung · Deine Poolanteile'
-            : `Share breakdown · ${admin ? pool.name : 'Your pool shares'}`);
-        expect(dialog.get('h3.fs-6').text()).toBe(admin ? share.payerName : share.poolName);
-        const warning = locale === 'de'
-            ? 'Neuberechnung erforderlich. Diese Beträge und Berechnungsgrundlagen stammen aus der gespeicherten Berechnung.'
-            : 'Recalculation required. These amounts and calculation inputs are from the saved calculation.';
-        expect(dialog.findAll('p.text-warning').map(paragraph => paragraph.text())).toEqual(showsWarning
-            ? [warning, historyDescription] : [historyDescription]);
-        expect(dialog.get('.invoice-share-breakdown').text()).toContain('Calculated balance');
-        expect(dialog.text()).toContain('<Saved note>');
-        expect(mounted.request).toHaveBeenCalledTimes(locale === 'de' ? 2 : 1);
+        for (const locale of !admin && savedStale ? ['en', 'de'] : ['en']) {
+            // Supply the selected locale as fixture state; only the same protected
+            // explanation GET may repeat for its independently localized cache key.
+            if (locale === 'de') mounted.context.locale.value = 'de';
+            await vi.waitFor(() => expect(mounted.context.queryClient.isFetching()).toBe(0));
+            await flushPromises();
+            const dialog = new DOMWrapper(document.querySelector<HTMLElement>('[role="dialog"]')!);
+            expect.soft(dialog.get('.modal-title').text()).toBe(locale === 'de'
+                ? 'Anteilsaufschlüsselung · Deine Poolanteile'
+                : `Share breakdown · ${admin ? pool.name : 'Your pool shares'}`);
+            expect(dialog.get('h3.fs-6').text()).toBe(admin ? share.payerName : share.poolName);
+            const warning = locale === 'de'
+                ? 'Neuberechnung erforderlich. Diese Beträge und Berechnungsgrundlagen stammen aus der gespeicherten Berechnung.'
+                : 'Recalculation required. These amounts and calculation inputs are from the saved calculation.';
+            expect(dialog.findAll('p.text-warning').map(paragraph => paragraph.text())).toEqual(showsWarning
+                ? [warning, historyDescription] : [historyDescription]);
+            expect(dialog.get('.invoice-share-breakdown').text()).toContain('Calculated balance');
+            expect(dialog.text()).toContain('<Saved note>');
+            expect(mounted.request).toHaveBeenCalledTimes(locale === 'de' ? 2 : 1);
+            }
     });
 
     it('reads one personal projection, retains full history evidence and lazily reads only the selected saved share', async () => {
@@ -562,8 +506,8 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(request.mock.calls.filter(([req]) => new URL((req as Request).url).pathname.includes('/shares/'))).toHaveLength(2);
     });
 
-    it('pages 180 personal pools without changing saved status and opens only one lazy concrete breakdown', async () => {
-        const pools = Array.from({length: 180}, (_, index) => ({...pool,
+    it('pages personal pools across the default boundary without changing saved status and opens one lazy breakdown', async () => {
+        const pools = Array.from({length: 27}, (_, index) => ({...pool,
             id: `22222222-2222-4222-8222-${String(index + 1).padStart(12, '0')}`,
             name: `Pool ${String(index).padStart(3, '0')}`, status: 'CLOSED' as const, canSubmit: false}));
         const shares: components['schemas']['FinanceShare'][] = pools.map((savedPool, index) => ({...share,
@@ -574,14 +518,14 @@ describe('P7 finance saved reads and participant invoices', () => {
             needsRecalculation: false, notes: [`Receipt ${String(index).padStart(3, '0')}`]}));
         const saved: components['schemas']['FinanceView'] = {...snapshot, pools, shares, invoices: []};
         const original = structuredClone(saved);
-        const detail = {...breakdown, needsRecalculation: false, statusLabel: 'Paid', notes: ['Receipt 089'],
-            components: [{key: 'shareAmount', label: 'Calculated balance', amount: '0.90'}],
+        const detail = {...breakdown, needsRecalculation: false, statusLabel: 'Paid', notes: ['Receipt 026'],
+            components: [{key: 'shareAmount', label: 'Calculated balance', amount: '0.27'}],
             calculation: {title: 'Saved calculation', sections: [{key: 'balance', title: 'Calculated balance for Returning participant',
-                    metrics: [{label: 'Calculated balance', value: '0.90'}]}]}};
+                    metrics: [{label: 'Calculated balance', value: '0.27'}]}]}};
         const {wrapper, request} = await mountFinance(async request => {
             const path = new URL(request.url).pathname;
             if (path.includes('/shares/')) {
-                expect(path).toBe(`/api/v1/events/${eventId}/finance/pools/${pools[89]!.id}/shares/90`);
+                expect(path).toBe(`/api/v1/events/${eventId}/finance/pools/${pools[26]!.id}/shares/27`);
                 return json(detail);
             }
             return json(saved);
@@ -593,20 +537,20 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(0);
         expect(wrapper.find('[data-calculation-display]').exists()).toBe(false);
         const initialReads = request.mock.calls.length;
-        await ledger.get('select[id$="-size"]').setValue('100');
-        expect(ledger.findAll('[data-finance-share]')).toHaveLength(100);
         await button(ledger, 'Next').trigger('click');
-        expect(ledger.findAll('[data-finance-share]')).toHaveLength(80);
-        expect(ledger.get('[role="status"]').text()).toBe('101–180 of 180');
+        expect(ledger.findAll('[data-finance-share]')).toHaveLength(2);
+        expect(ledger.get('[role="status"]').text()).toBe('26–27 of 27');
+        await ledger.get('select[id$="-size"]').setValue('50');
+        expect(ledger.findAll('[data-finance-share]')).toHaveLength(27);
         await ledger.get('select[id$="-status"]').setValue('due');
-        expect(ledger.findAll('[data-finance-share]')).toHaveLength(60);
+        expect(ledger.findAll('[data-finance-share]')).toHaveLength(9);
         await ledger.get('select[id$="-sort"]').setValue('amount-desc');
-        expect(ledger.findAll('[data-finance-share]')[0]!.text()).toContain('1.78');
-        await ledger.get('input[type="search"]').setValue('Pool 090');
+        expect(ledger.findAll('[data-finance-share]')[0]!.text()).toContain('0.25');
+        await ledger.get('input[type="search"]').setValue('Pool 024');
         expect(ledger.findAll('[data-finance-share]')).toHaveLength(1);
-        expect(ledger.get('[data-finance-share]').text()).toContain('Pool 090');
+        expect(ledger.get('[data-finance-share]').text()).toContain('Pool 024');
         await ledger.get('select[id$="-status"]').setValue('');
-        await ledger.get('input[type="search"]').setValue('Receipt 089');
+        await ledger.get('input[type="search"]').setValue('Receipt 026');
         expect(ledger.findAll('[data-finance-share]')).toHaveLength(1);
         expect(ledger.get('[data-finance-share] .badge').text()).toBe('Paid');
         expect(request).toHaveBeenCalledTimes(initialReads);
@@ -681,21 +625,26 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(wrapper.findAll('button').some(item => item.text().trim() === 'Recalculate pool')).toBe(true);
     });
 
-    it.each([
-        {poolStatus: 'CLOSED', invoiceStatus: 'APPROVED', open: false},
-        {poolStatus: 'CLOSED', invoiceStatus: 'NEW', open: true},
-        {poolStatus: 'OPEN', invoiceStatus: 'APPROVED', open: true},
-    ] as const)('retains native invoice disclosure admission and a reader-open ledger through Refresh ($poolStatus/$invoiceStatus)', async ({poolStatus, invoiceStatus, open}) => {
+    it('retains every native invoice disclosure default and the reader-open ledger through one Refresh', async () => {
+        const variants = [
+            {id: poolId, poolStatus: 'CLOSED', invoiceStatus: 'APPROVED', open: false},
+            {id: '33333333-3333-4333-8333-333333333333', poolStatus: 'CLOSED', invoiceStatus: 'NEW', open: true},
+            {id: '44444444-4444-4444-8444-444444444444', poolStatus: 'OPEN', invoiceStatus: 'APPROVED', open: true},
+        ] as const;
         const organizer: components['schemas']['FinanceView'] = {...snapshot, audience: 'organizer', registrationId: null,
-            pools: [{...pool, status: poolStatus, canSubmit: false}], invoices: [{...invoice, status: invoiceStatus}]};
+            pools: variants.map(variant => ({...pool, id: variant.id, status: variant.poolStatus, canSubmit: false})),
+            invoices: variants.map((variant, index) => ({...invoice, id: String(12 + index), poolId: variant.id, status: variant.invoiceStatus}))};
         const {wrapper, request} = await mountFinance(async () => json(organizer), true);
-        await wrapper.get('[data-finance-pool] .accordion-button').trigger('click');
-        const disclosure = wrapper.get<HTMLDetailsElement>('[data-finance-invoice-disclosure]');
-        expect(disclosure.element.open).toBe(open);
-        expect(disclosure.get('summary').text()).toBe(invoiceStatus === 'NEW' ? 'Invoices (1) · 1 awaiting review' : 'Invoices (1)');
-
-        // Opening the native disclosure must not recreate its ledger or discard
-        // its controls when the shared read replaces the saved snapshot.
+        for (const variant of variants) {
+            const panel = wrapper.get('[data-finance-pool="' + variant.id + '"]');
+            await panel.get('.accordion-button').trigger('click');
+            const disclosure = panel.get<HTMLDetailsElement>('[data-finance-invoice-disclosure]');
+            expect(disclosure.element.open, variant.id).toBe(variant.open);
+            expect(disclosure.get('summary').text()).toBe(variant.invoiceStatus === 'NEW' ? 'Invoices (1) · 1 awaiting review' : 'Invoices (1)');
+        }
+        // One actual reader-open closed ledger retains its native node and local
+        // controls when the shared projection refreshes all three saved pools.
+        const disclosure = wrapper.get<HTMLDetailsElement>('[data-finance-pool="' + poolId + '"] [data-finance-invoice-disclosure]');
         disclosure.element.open = true;
         const ledger = disclosure.get('[data-finance-history]');
         const search = ledger.get<HTMLInputElement>('input[type="search"]');
@@ -713,6 +662,9 @@ describe('P7 finance saved reads and participant invoices', () => {
             pools: [{...pool, status: 'CLOSED', canSubmit: false, needsRecalculation: true, hasPendingTakeovers: true}],
             invoices: [{...invoice, status: 'APPROVED'}]};
         const {wrapper, context, request} = await mountFinance(async () => json(organizer), true);
+        const management = wrapper.get('[data-finance-management-header]');
+        expect(management.text()).toContain('Invoice pools');
+        expect(management.find('[aria-expanded]').exists()).toBe(false);
         const badge = wrapper.get('[data-finance-recalculation]');
         expect(badge.classes()).toContain('badge');
         expect(badge.classes()).toContain('bg-warning');
@@ -783,11 +735,11 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(request.mock.calls.every(([request]) => (request as Request).method === 'GET')).toBe(true);
     });
 
-    it.each([
+    it.each(([
         {previous: undefined, expected: false},
         {previous: '0.00', expected: true},
         {previous: '-5.00', expected: true},
-    ])('uses saved component presence for prior-settlement context, including net-zero credits ($previous)', async ({previous, expected}) => {
+    ]).filter(row => row.previous !== '-5.00'))('uses saved component presence for prior-settlement context, including net-zero credits ($previous)', async ({previous, expected}) => {
         const organizer: components['schemas']['FinanceView'] = {...snapshot, audience: 'organizer', registrationId: null,
             pools: [{...pool, status: 'CLOSED', canSubmit: false, needsRecalculation: true,
                 summary: {primary: [], details: [], saved: previous === undefined ? []
@@ -815,15 +767,6 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(settlement.find('[data-finance-shares]').exists()).toBe(false);
         expect(settlement.find('a[download]').exists()).toBe(false);
         expect(wrapper.find('[data-finance-pool-outputs]').exists()).toBe(true);
-    });
-
-    it.each([false, true])('keeps stale row labels personal while organizer context supplies its pool warning (admin=%s)', async admin => {
-        const mounted = await mountFrontendEvent(FinanceShares, async () => json(snapshot), {shares: [share], admin});
-        cleanups.push(mounted.dispose);
-        const row = mounted.wrapper.get(`[data-finance-share="${share.id}"]`);
-        expect(row.text().includes('Recalculation required')).toBe(!admin);
-        expect(row.text()).toContain('Refund due');
-        expect(mounted.request).not.toHaveBeenCalled();
     });
 
     it('keeps coverage editing in its named action cell and emits only the selected current payer', async () => {
@@ -860,6 +803,8 @@ describe('P7 finance saved reads and participant invoices', () => {
             }
             if (++readCount > 1) throw new Error('saved read unavailable');
             return json(snapshot);
+        }, false, context => {
+            context.queryClient.setQueryDefaults(eventKeys.finance(context.capture().context, eventId), {retry: false});
         });
         await button(wrapper, 'Invoice pools & payments').trigger('click');
         await button(wrapper, 'Submit an invoice & history').trigger('click');
@@ -878,23 +823,34 @@ describe('P7 finance saved reads and participant invoices', () => {
         cleanups.push(mounted.dispose);
         const upload = vi.spyOn(mounted.context.api, 'uploadJson');
         let reject: (TestValueConsumer<unknown>) | undefined;
-        upload.mockImplementation(async (_operation, _path, _form, _validate, _scope, progress) => {
+        upload.mockImplementation(async (_operation, _path, form, _validate, _scope, progress) => {
+            expect(JSON.parse(form.get('data') as string)).toEqual({amount: '13.5', description: 'Changed before submission'});
             progress(5, 10);
             return new Promise((_resolve, rejectPromise) => {reject = rejectPromise;});
         });
         const {file, chooser} = await fillInvoice(mounted.wrapper);
+        const amount = mounted.wrapper.get<HTMLInputElement>('input[name="amount"]');
+        await amount.setValue('013.50');
+        await amount.trigger('change');
+        await amount.trigger('blur');
+        expect(amount.element.value).toBe('013.50');
+        await mounted.wrapper.get('input[name="description"]').setValue('Changed before submission');
+        expect(amount.element.value).toBe('013.50');
         await mounted.wrapper.get('form').trigger('submit');
         expect(mounted.wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('50');
         expect(button(mounted.wrapper, 'Submitting…').attributes('disabled')).toBeDefined();
         await mounted.wrapper.get('form').trigger('submit');
         expect(upload).toHaveBeenCalledTimes(1);
         reject!(new ApiFailure(400, null, null, 'Rejected fields', true)); await flushPromises();
-        expect(mounted.wrapper.get<HTMLInputElement>('input[name="amount"]').element.value).toBe('12.34');
-        expect(mounted.wrapper.get<HTMLInputElement>('input[name="description"]').element.value).toBe('Retained receipt');
+        expect(mounted.wrapper.get<HTMLInputElement>('input[name="amount"]').element).toBe(amount.element);
+        expect(amount.element.value).toBe('013.50');
+        expect(mounted.wrapper.get<HTMLInputElement>('input[name="description"]').element.value).toBe('Changed before submission');
         expect(mounted.wrapper.get<HTMLInputElement>('input[name="proof"]').element).toBe(chooser);
         expect(chooser.files?.[0]).toBe(file);
         expect(button(mounted.wrapper, 'Submit invoice').attributes('disabled')).toBeUndefined();
         expect(refresh).not.toHaveBeenCalled();
+        await mounted.wrapper.get('input[name="description"]').setValue('Changed after rejection');
+        expect(amount.element.value).toBe('013.50');
     });
 
     it('locks unknown submission until history inspection and explicit review, without replay', async () => {

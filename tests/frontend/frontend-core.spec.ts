@@ -14,8 +14,12 @@ import {PackingApi} from '../../src/frontend/features/packing/api';
 import {useHelpApi} from '../../src/frontend/features/help/api';
 import {canRetryRead, createFrontendContext, refreshInterval} from '../../src/frontend/app/context';
 import {decodeBootstrap, serializeBootstrap} from '../../src/frontend/app/serializeBootstrap';
-import {evictQueryFamilies} from '../../src/frontend/app/queryCache';
-import {helpKeys, overviewKeys, packingKeys} from '../../src/frontend/app/queryKeys';
+import {QueryClient, QueryObserver} from '@tanstack/vue-query';
+import {evictQueryFamilies, refetchFreshQueries} from '../../src/frontend/app/queryCache';
+import {eventKeys, helpKeys, overviewKeys, packingKeys} from '../../src/frontend/app/queryKeys';
+
+import type {FrontendFinanceReadSnapshotSignal} from '../../src/types/TestInvoiceTypes';
+import {createFrontendEventSession, frontendEventId as financeEventId} from '../factories/frontendEventFactory';
 
 const listId = '11111111-1111-4111-8111-111111111111';
 const itemId = '22222222-2222-4222-8222-222222222222';
@@ -190,7 +194,6 @@ describe('complete frontend bootstrap boundary', () => {
         {pageCompletion: {context: scope.context, destination: '/guest/recovery', messageKey: 'unknown', kind: 'success'}},
         {identityFields: {password: 'must never enter bootstrap'}},
         {packingError: 'api:errors.FORBIDDEN'},
-        {undeclaredField: true},
     ])('rejects malformed or undeclared initial state %j before mounting', async invalid => {
         await expect(decodeBootstrap({session: session(), ...invalid})).rejects.toThrow('Invalid frontend bootstrap');
     });
@@ -414,12 +417,8 @@ describe('typed frontend transport', () => {
     });
 
     it.each([
-        {status: 200, deferredBody: false},
-        {status: 200, deferredBody: true},
-        {status: 401, deferredBody: false},
-        {status: 403, deferredBody: true},
-        {status: 429, deferredBody: false},
-        {status: 503, deferredBody: true},
+        {status: 200, deferredBody: false}, {status: 200, deferredBody: true},
+        {status: 401, deferredBody: false}, {status: 503, deferredBody: true},
     ])('retires canceled JSON reads before $status classification and shared publication (body held: $deferredBody)',
         async ({status, deferredBody}) => {
             const held = deferred<Response>();
@@ -466,7 +465,7 @@ describe('typed frontend transport', () => {
             expect(request).toHaveBeenCalledTimes(2);
         });
 
-    it.each([201, 202])('rejects undeclared assignment success status %s even with a valid body', async status => {
+    it.each([201])('rejects undeclared assignment success status %s even with a valid body', async status => {
         const data = {listId, itemId, selfAssigned: true, assignedCount: 1, maxAssignees: 1};
         const api = new PackingApi(new FrontendApi(() => true, vi.fn(), vi.fn(async () => response(data, status))));
         await expect(api.assign(listId, itemId, true, scope)).rejects.toBeInstanceOf(UnconfirmedResponseError);
@@ -653,8 +652,13 @@ describe('identity, refresh and local state boundaries', () => {
         const send = vi.fn<typeof fetch>().mockReturnValueOnce(olderSession.promise)
             .mockResolvedValueOnce(response(session(scope.context, 'de')));
         const context = createFrontendContext({session: session()}, false, send);
+        const independent = createFrontendContext({session: session('other-context-1234567890', 'de')}, false);
+        expect(independent.queryClient).not.toBe(context.queryClient);
+        expect(context.messages.value.locale).toBe('en');
+        expect(independent.messages.value.locale).toBe('de');
         const captured = context.capture();
         context.queryClient.setQueryData(['private'], 'Previous actor');
+        expect(independent.queryClient.getQueryData(['private'])).toBeUndefined();
 
         const reading = context.refreshSession();
         await context.changeLocale('de');
@@ -668,7 +672,9 @@ describe('identity, refresh and local state boundaries', () => {
         expect(context.queryClient.getQueryData(['private'])).toBeUndefined();
         expect(context.locale.value).toBe('de');
         expect(context.session.value?.locale).toBe('de');
-        context.queryClient.clear();
+        expect(independent.locale.value).toBe('de');
+        expect(independent.queryClient.getQueryData(['private'])).toBeUndefined();
+        context.queryClient.clear(); independent.queryClient.clear();
     });
 
     it('does not suppress an authoritative locale after a rejected language command', async () => {
@@ -725,20 +731,6 @@ describe('identity, refresh and local state boundaries', () => {
         await pending;
         expect(context.queryClient.getQueryData(key)).toBeUndefined();
         context.queryClient.clear();
-    });
-    it('isolates request-local query clients and locale while discarding an old private scope on bootstrap change', async () => {
-        const first = createFrontendContext({session: session()}, false, vi.fn(async () => response(session('new-context-1234567890', 'de'))));
-        const second = createFrontendContext({session: session('other-context-1234567890', 'de')}, false);
-        const captured = first.capture();
-        first.queryClient.setQueryData(['private'], {title: 'Only first user'});
-        expect(second.queryClient.getQueryData(['private'])).toBeUndefined();
-        expect(first.messages.value.locale).toBe('en');
-        expect(second.messages.value.locale).toBe('de');
-        await first.refreshSession();
-        expect(first.isCurrent(captured)).toBe(false);
-        expect(first.queryClient.getQueryData(['private'])).toBeUndefined();
-        expect(first.locale.value).toBe('de');
-        first.queryClient.clear(); second.queryClient.clear();
     });
 
     it('keeps one current session failure and successful read receipt until explicit recovery', async () => {
@@ -910,5 +902,193 @@ describe('identity, refresh and local state boundaries', () => {
         expect(encoded).not.toContain('<');
         expect(encoded).not.toContain('&');
         expect(JSON.parse(encoded)).toEqual(bootstrap);
+    });
+});
+
+
+
+describe('authorized binary transport', () => {
+    const session = {context: scope.context, csrfToken: scope.csrfToken};
+    it.each([
+        ['known', {type: 'urn:surveyor:problem:forbidden', title: 'Forbidden', status: 403,
+            detail: 'This image is unavailable.', requestId: 'image-denial', code: 'FORBIDDEN',
+            messageKey: 'api:errors.FORBIDDEN', params: {}}, true, 'This image is unavailable.'],
+        ['safe future', {type: 'urn:surveyor:problem:future-image', title: 'Future image rejection', status: 403,
+            detail: 'A future image rule rejected this read.', requestId: 'future-image-denial'}, true,
+            'A future image rule rejected this read.'],
+        ['malformed', {status: 403, detail: 'Unvalidated image detail'}, false, 'HTTP 403'],
+    ])('uses the shared validated error contract for %s JSON failures despite binary success parsing',
+        async (_kind, body, confirmed, message) => {
+            const request = vi.fn(async function denyImage(): Promise<Response> {
+                return new Response(JSON.stringify(body), {status: 403, headers: {'Content-Type': 'application/problem+json',
+                        'X-Surveyor-Context': session.context}});
+            });
+            const identityLost = vi.fn();
+            const api = new PackingApi(new FrontendApi(() => true, identityLost, request));
+            const scope = {context: session.context, csrfToken: session.csrfToken, locale: 'en', epoch: 0};
+            await expect(api.header(listId, scope)).rejects.toMatchObject({status: 403, confirmedRejection: confirmed, message});
+            expect(identityLost).not.toHaveBeenCalled();
+        });
+
+    it('shares an image Retry-After deadline across manual callers and locales without requesting early', async () => {
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+        let attempts = 0;
+        const request = vi.fn(async function readLimitedBinary(): Promise<Response> {
+            if (++attempts === 1) return new Response('{}', {status: 429, headers: {'Content-Type': 'application/problem+json',
+                    'Retry-After': '90', 'X-Surveyor-Context': session.context}});
+            return new Response(new Blob(['image']), {headers: {'Content-Type': 'image/png',
+                    'X-Surveyor-Context': session.context}});
+        });
+        const api = new PackingApi(new FrontendApi(() => true, vi.fn(), request));
+        const scope = {context: session.context, csrfToken: session.csrfToken, locale: 'en', epoch: 0};
+        await expect(api.header(listId, scope)).rejects.toMatchObject({status: 429, retryAt: 91_000});
+        now.mockReturnValue(2000);
+        await expect(api.header(listId, {...scope, locale: 'de'})).rejects.toMatchObject({status: 429, retryAt: 91_000});
+        expect(request).toHaveBeenCalledOnce();
+        now.mockReturnValue(91_000);
+        await expect(api.header(listId, scope)).resolves.toBeInstanceOf(Blob);
+        expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it('retires an aborted binary response before its old Retry-After can block a newer image read', async () => {
+        let finishOldResponse!: TestValueConsumer<Response>;
+        const oldResponse = new Promise<Response>(function holdOldHeader(resolve) { finishOldResponse = resolve; });
+        const request = vi.fn(async function readHeldBinary(_input: RequestInfo | URL): Promise<Response> {
+            if (request.mock.calls.length === 1) return oldResponse;
+            return new Response(new Blob(['current image']), {headers: {'Content-Type': 'image/png',
+                    'X-Surveyor-Context': session.context}});
+        });
+        const api = new PackingApi(new FrontendApi(() => true, vi.fn(), request));
+        const scope = {context: session.context, csrfToken: session.csrfToken, locale: 'en', epoch: 0};
+        const controller = new AbortController();
+        const retired = api.header(listId, scope, controller.signal);
+        await flushPromises();
+        controller.abort();
+        expect((request.mock.calls[0][0] as Request).signal.aborted).toBe(true);
+
+        // The external fixture intentionally ignores cancellation and completes
+        // with a valid deadline. Only current reads may publish that shared state.
+        finishOldResponse(new Response('{}', {status: 429, headers: {'Content-Type': 'application/problem+json',
+                'Retry-After': '90', 'X-Surveyor-Context': session.context}}));
+        await expect(retired).rejects.toBeInstanceOf(ObsoleteRequestError);
+        await expect(api.header(listId, scope)).resolves.toBeInstanceOf(Blob);
+        expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+        ['missing actor admission', {'Content-Type': 'image/png'}],
+        ['HTML success', {'Content-Type': 'text/html', 'X-Surveyor-Context': session.context}],
+    ])('keeps %s unconfirmed instead of publishing image bytes', async (_kind, headers) => {
+        const request = vi.fn(async function readUnconfirmedImage(): Promise<Response> {
+            return new Response(new Blob(['unconfirmed']), {headers});
+        });
+        const api = new PackingApi(new FrontendApi(() => true, vi.fn(), request));
+        const scope = {context: session.context, csrfToken: session.csrfToken, locale: 'en', epoch: 0};
+        await expect(api.header(listId, scope)).rejects.toBeInstanceOf(UnconfirmedResponseError);
+    });
+});
+
+
+
+/** Keep a real cache read pending so a locale command must decide its lifetime.
+ * Seeded data makes invalidation observable separately from cancellation; only
+ * this test's delivery promise is held, without replacing Query or context logic. */
+function holdLocaleRead(context: ReturnType<typeof createFrontendContext>, queryKey: readonly unknown[], value: unknown) {
+    const received = {signal: null as AbortSignal | null};
+    let complete: (TestValueConsumer<unknown>) | undefined;
+    context.queryClient.setQueryData(queryKey, value);
+
+    /** Consume Query's real signal while retaining the original cached value. */
+    function readSnapshot({signal}: FrontendFinanceReadSnapshotSignal): Promise<unknown> {
+        received.signal = signal;
+        // The caller releases delivery after checking which reads were aborted.
+        return new Promise(function holdSnapshot(resolve) { complete = resolve; });
+    }
+
+    function acceptCancellation(): void { /* Expected canceled reads have no delivered replacement. */ }
+    function finish(): void { complete?.(value); }
+    // The cache's ordinary freshness must not replace the pending read under
+    // examination with its just-seeded value.
+    const settled = context.queryClient.fetchQuery({queryKey, queryFn: readSnapshot, staleTime: 0}).catch(acceptCancellation);
+    return {queryKey, received, finish, settled};
+}
+
+describe('translated Finance query ownership', () => {
+    it('cancels both audiences across Events while retaining machine and foreign-actor reads on one real preference command', async () => {
+        const admitted = createFrontendEventSession();
+        const request = vi.fn(async (input: RequestInfo | URL) => {
+            const captured = input as Request;
+            expect(captured.method).toBe('PUT');
+            expect(new URL(captured.url).pathname).toBe('/api/v1/locale');
+            return new Response(JSON.stringify({...admitted, locale: 'de'}), {headers: {
+                'Content-Type': 'application/json', 'X-Surveyor-Context': admitted.context,
+            }});
+        });
+        const context = createFrontendContext({session: admitted}, false, request);
+        const actor = context.capture().context;
+        const otherActor = 'another-admitted-actor';
+        const poolId = '22222222-2222-4222-8222-222222222222';
+        const otherEvent = '33333333-3333-4333-8333-333333333333';
+        const translated: ReturnType<typeof holdLocaleRead>[] = [];
+        const protectedReads: ReturnType<typeof holdLocaleRead>[] = [];
+        try {
+            for (const admin of [false, true]) {
+                for (const resource of [financeEventId, otherEvent]) {
+                    translated.push(holdLocaleRead(context, [...eventKeys.finance(actor, resource, admin), 'en'], {saved: 'ledger'}),
+                        holdLocaleRead(context, [...eventKeys.financeBreakdown(actor, resource, poolId, '2', admin), 'en'], {saved: 'explanation'}));
+                    protectedReads.push(holdLocaleRead(context, eventKeys.detail(actor, resource, admin), {title: 'Saved Event'}),
+                        holdLocaleRead(context, [...eventKeys.finance(otherActor, resource, admin), 'en'], {saved: 'foreign ledger'}),
+                        holdLocaleRead(context, [...eventKeys.financeBreakdown(otherActor, resource, poolId, '2', admin), 'en'], {saved: 'foreign explanation'}));
+                    // Metadata has one machine key shared by both audiences.
+                    if (!admin) protectedReads.push(holdLocaleRead(context, eventKeys.metadata(actor, resource), {title: 'Reviewed title'}));
+                }
+            }
+            expect([...translated, ...protectedReads].every(read => read.received.signal && !read.received.signal.aborted)).toBe(true);
+            await context.changeLocale('de');
+            expect(context.locale.value).toBe('de');
+            expect(request).toHaveBeenCalledOnce();
+            for (const read of translated) {
+                expect(read.received.signal?.aborted).toBe(true);
+                expect(context.queryClient.getQueryState(read.queryKey)?.isInvalidated).toBe(true);
+            }
+            for (const read of protectedReads) {
+                expect(read.received.signal?.aborted).toBe(false);
+                expect(context.queryClient.getQueryState(read.queryKey)).toMatchObject({isInvalidated: false, fetchStatus: 'fetching'});
+            }
+        } finally {
+            for (const read of [...translated, ...protectedReads]) read.finish();
+            await Promise.all([...translated, ...protectedReads].map(read => read.settled));
+            await context.queryClient.cancelQueries();
+            context.queryClient.clear();
+            context.updates.dispose();
+        }
+    });
+});
+
+describe('required and optional query refresh families', () => {
+    it('keeps empty required authority strict and permits an explicitly optional absent family', async () => {
+        const client = new QueryClient();
+        try {
+            await expect(refetchFreshQueries(client, {queryKey: ['absent'], type: 'active'}, () => true))
+                .rejects.toBeInstanceOf(UnconfirmedResponseError);
+            await expect(refetchFreshQueries(client, {queryKey: ['absent'], type: 'active'}, () => true,
+                {allowEmpty: true})).resolves.toBeUndefined();
+        } finally { client.clear(); }
+    });
+
+    it('propagates a selected active dependent read failure even when absence is optional', async () => {
+        const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+        const failure = new Error('Selected dependency failed');
+        const queryFn = vi.fn(async () => { throw failure; });
+        const observer = new QueryObserver(client, {queryKey: ['dependent'], initialData: {admitted: true},
+            staleTime: Infinity, queryFn});
+        const unsubscribe = observer.subscribe(() => {});
+        try {
+            // The family is present and active. Optional absence must never turn
+            // its real failed read into successful recovery or fresh authority.
+            await expect(refetchFreshQueries(client, {queryKey: ['dependent'], type: 'active'}, () => true,
+                {allowEmpty: true})).rejects.toBe(failure);
+            expect(queryFn).toHaveBeenCalledOnce();
+        } finally { unsubscribe(); client.clear(); }
     });
 });

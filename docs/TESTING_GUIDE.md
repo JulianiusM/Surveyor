@@ -132,7 +132,7 @@ npm test
 
 `npm test` runs the routine CI selection across Vitest layers, including real-database integration. It is not a
 database-free shortcut. `npm run test:quick` selects only the routine database-free project. `npm run test:full`
-runs every Vitest file, including the expensive historical/compiler matrices.
+runs every Vitest file; routine CI now includes the retained historical/compiler matrices too.
 
 The shared test orchestrator prepares inputs once: it builds before selected integration fixtures that import
 installed SSR, and only generates inputs for pure feature selections. Unit/frontend layer commands retain their
@@ -142,7 +142,7 @@ Generation prepares `src/backend/modules/database/__index__.ts` together with th
 
 ## Feature bundles, routine CI and complete runs
 
-`tests/suites.json` owns the feature groups, exact nightly exclusions and their reasons. `npm run test:list` lists
+`tests/suites.json` owns the feature groups, feature partition and any explicitly reviewed exclusions. `npm run test:list` lists
 the complete inventory; append `-- --tier ci --group permissions` to inspect a routine group. New files default to
 routine CI unless their exact path is reviewed into a nightly list. Feature groups partition the inventory; they do
 not disable file isolation or permit concurrent resets of one database.
@@ -161,21 +161,56 @@ run complete Vitest, every client-browser and built E2E file, the separate disab
 source-browser integration and executable tooling. Independent stages continue after assertion failures; a failed
 prerequisite stops dependent work. Each browser lifetime retains separate reports, screenshots and traces.
 
+The complete runner overlaps independent work within seven framework-worker reservations. Database-free Vitest uses
+two workers; each integration partition uses one worker and serializes its own files. Required Node files and
+advisory Node/content checks share one sequential lane. A separate browser reservation starts alongside those
+lanes rather than waiting for a schema lane. One browser worker runs client, built, disabled-login,
+advisory browser and source-browser phases in order. Source serving waits for every Vitest, report-replay and
+content cache writer to finish. All admitted children settle before the aggregate closes, including after failures.
+
+For three concurrent integration partitions, set `SURVEYOR_TEST_DATABASES_JSON` to an array of exactly three
+objects with `host`, `port`, `user`, `password`, `database` and `type` (`mysql` or `mariadb`). Provision dedicated
+disposable schemas and schema-scoped accounts first; this runner neither creates targets nor grants privileges.
+Database and account names must differ across all three targets and the explicit `E2E_DB_NAME`/`E2E_DB_USER`,
+including case variants and host aliases. Names alone do not prove disposability. Without these separate targets,
+the complete runner keeps one integration owner and waits for it before any browser schema reset.
+
+Historical per-file case/hook costs balance the integration partitions. Every discovered file is assigned once;
+new or incomplete observations receive the declared scheduling fallback. These costs omit collection/transform
+work and include some failed historical cases, so they are neither wall-time forecasts nor execution limits.
+
+Each native parent, coverage replay and advisory content parent owns separate Vite and module-cache paths below
+its private report tree. Windows complete application lanes use inline module delivery without persistent module
+publication; this retains Vite's in-memory transforms and test isolation while trading warm disk snapshots for
+additional IPC. Linux, focused commands, replay and advisory content retain their normal caching. The net Windows
+speed effect remains unmeasured. A warm development run alone cannot establish cold CI completion time.
+
 Routine CI retains current authorization, authentication, privacy, concurrency, domain and migration behavior,
-all isolated client-browser tests, and integrated critical E2E workflows. Full/nightly additionally retains the
-historical encoding/owner matrices, compiler/watcher mutation and determinism fixtures, detailed E2E variants and
-cold source-runtime checks. Cheap exhaustive permission matrices remain in routine CI. No test assertions, case
+all isolated client-browser tests, and integrated critical E2E workflows. The retained historical encoding/owner
+matrices, compiler/watcher mutation and determinism fixtures, and source-runtime checks also run in routine CI.
+No application file is currently reserved for nightly execution. All retained built E2E workflows run in routine CI; independent literal permission bases
+also remain there. No test assertions, case
 budgets or skip flags are changed merely to fit the CI target.
 
 The workflow builds and checks test contracts once, then shares matching artifacts across isolated project/feature
-jobs and browser verification. Database-free jobs start no database. Each persistence job owns its own service and
+jobs and browser verification. Permissions and migrations use separate feature groups. Client, built/disabled-login
+and source browser stages use separate jobs; the isolated client job starts no database. A parallel MySQL job runs
+the retained `[mysql]` cases with `npm run test:mysql -- --prepared` and explicit `DB_TYPE=mysql`: physical keys,
+migration preservation/refusal, binary ORM round trips, SQL masks and transaction rollback. Those same cases also
+run in the complete MariaDB suite; MySQL does not replay engine-independent domain/browser journeys.
+Advisory tests execute separately on every CI run, with no application job depending on their verdict.
+New disposable CI database containers mount their data directory on tmpfs; SQL, engine defaults and full ORM
+schemas are unchanged. This tests live persistence and transactions, not survival of container loss.
+Database-free jobs start no database. Each persistence job owns its own service and
 serializes its files. Routine CI omits V8 coverage overhead; complete runs produce and merge coverage. Reports replay
 results rather than rerunning tests. The nightly workflow selects the full tier at 02:00 UTC and supports manual runs.
 The 10–20 minute routine-CI goal is a measurement target, not a claimed hosted result or an assertion timeout.
+The complete workload also targets less than twenty minutes; that target remains unmet in the retained execution
+evidence. Cold/warm effects and the net Windows cache tradeoff remain unmeasured.
 
-Executable tooling runs through `test:tooling`; `test:tooling:full` also exercises engineering-checker regressions.
-Documentation tooling stays advisory under `docs:test:tooling`, outside required application jobs and full-run
-acceptance. It is never promoted into a release prerequisite by this selection.
+Executable tooling, including engineering-checker regressions, runs through `test:tooling` and `test:tooling:full`.
+Documentation tooling stays advisory under `docs:test:tooling`; complete execution includes its actual outcomes and
+duration separately from application acceptance. It is never promoted into a release prerequisite by this selection.
 
 Release-publication regressions use Node's test runner: `node --test scripts/tests/release-publication.test.mjs`.
 They create disposable local Git origins and archives to verify tested-source identity, version-only commits,
@@ -204,9 +239,10 @@ reset/restore boundaries; an upgrade must not erase setup evidence merely to obt
 the [official migration guidance](https://vitest.dev/guide/migration/) when changing the runner and keep its V8
 coverage package on the matching release.
 
-The shared Windows fork worker delivers transformed source through Vitest's existing IPC rather than its optional
-per-module temporary-file handoff. This prevents those files and their expensive replacement-style renames; it does
-not replace source transformation, mocking, fork isolation, application/database ordering or hook/assertion budgets.
+The shared Windows fork worker disables Vitest's optional per-module temporary-file handoff. Persistent module
+caching can still publish files and serve warm disk snapshots; the complete Windows application lanes separately
+disable that cache to use inline IPC. Neither delivery mode replaces source transformation, mocking, fork isolation,
+application/database ordering or hook/assertion budgets.
 Atomic publication remains appropriate whenever a file handoff or persistent cache is used. The worker extends the
 public but experimental `ForksPoolWorker` export, changing only handoff selection and matching factory/worker names;
 review that contract on Vitest upgrades. Larger IPC messages trade serialization/memory for the removed filesystem

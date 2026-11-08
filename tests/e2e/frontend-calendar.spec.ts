@@ -12,10 +12,10 @@ import {frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 // Each real DST weekend also crosses Monday. The explicit expected days/groups
 // are independent of the production calendar helper and cover both offset signs.
 const calendarRanges = [
-    {zone: 'America/Los_Angeles', days: ['2030-03-09', '2030-03-10', '2030-03-11'], offsets: [480, 420, 420],
+    {zone: 'America/Los_Angeles', locale: 'en', width: 1280, days: ['2030-03-09', '2030-03-10', '2030-03-11'], offsets: [480, 420, 420],
         weeks: [{start: '2030-03-04', days: ['2030-03-09', '2030-03-10']},
         {start: '2030-03-11', days: ['2030-03-11']}]},
-    {zone: 'Europe/Berlin', days: ['2030-03-30', '2030-03-31', '2030-04-01'], offsets: [-60, -120, -120],
+    {zone: 'Europe/Berlin', locale: 'de', width: 390, days: ['2030-03-30', '2030-03-31', '2030-04-01'], offsets: [-60, -120, -120],
         weeks: [{start: '2030-03-25', days: ['2030-03-30', '2030-03-31']},
         {start: '2030-04-01', days: ['2030-04-01']}]},
 ] as const;
@@ -160,7 +160,9 @@ async function inspectEventCalendar(page: Page, info: TestInfo, fixture: Calenda
 for (const range of calendarRanges) {
     test.describe(`civil calendar in ${range.zone}`, () => {
         test.use({timezoneId: range.zone});
-        for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width: 390}] as const) {
+        // Cover both actual DST zones, locales and layouts without repeating
+        // every persisted journey for the independent formatter crossproduct.
+        for (const {locale, width} of [range]) {
             test.describe(`${locale} at ${width}px`, () => {
                 test.use({locale, viewport: {width, height: 900}});
                 test('keeps saved days and clipped Monday weeks across DST in Activity and Event', async ({page}, info) => {

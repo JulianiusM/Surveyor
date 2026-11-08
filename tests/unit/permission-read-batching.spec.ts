@@ -25,6 +25,8 @@ import {checkPermissions, closePermissionPolicyCache, getPermissionPolicyCacheSt
 const actor: PermissionRecipient = {accountKind: 'fullAccount', profileId: 'abcdef00-0000-4000-8000-000000000001'};
 const otherActor: PermissionRecipient = {accountKind: 'fullAccount', profileId: 'abcdef00-0000-4000-8000-000000000002'};
 const original = {permissionReadBatchSize: settings.value.permissionReadBatchSize,
+    permissionReadConcurrency: settings.value.permissionReadConcurrency,
+    permissionReadWaitMs: settings.value.permissionReadWaitMs,
     permissionReadQueueLimit: settings.value.permissionReadQueueLimit,
     permissionPolicyCacheTtlMs: settings.value.permissionPolicyCacheTtlMs,
     permissionPolicyCacheMaxEntries: settings.value.permissionPolicyCacheMaxEntries,
@@ -203,6 +205,9 @@ describe('ordinary prepared permission batching', () => {
         expect(await third).toEqual({status: 'complete', allowed: false});
         expect(await track(checkPermissions({...firstRequest, pairs: [{capability: 'resource.read', responsibility: 'use'}]})))
             .toEqual({status: 'complete', allowed: true});
+        expect(await track(checkPermissions({...firstRequest, pairs: [
+            {capability: 'resource.read', responsibility: 'use'}, {capability: 'description.read', responsibility: 'use'},
+        ]}))).toEqual({status: 'complete', allowed: false});
         expect(prepare).toHaveBeenCalledOnce();
         expect(source.read).toHaveBeenCalledOnce();
         expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 1, pendingLoads: 0});

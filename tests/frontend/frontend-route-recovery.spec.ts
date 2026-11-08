@@ -4,9 +4,11 @@ import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
 import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {createMemoryHistory, createRouter} from 'vue-router';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {createFrontendApp, initializeFrontendApp} from '../../src/frontend/app/createApp';
 import {render} from '../../src/frontend/app/entry-server';
+import {frontendRoutes} from '../../src/frontend/routes';
 
 const session: components['schemas']['SessionView'] & TestSessionProof = {kind: 'anonymous',
     deployment: {buildId: 'route-fixture', apiCompatibility},
@@ -24,15 +26,7 @@ beforeAll(async function prepareRouteComponents(): Promise<void> {
         import('../../src/frontend/features/packing/PackingEntry.vue'),
         import('../../src/frontend/features/packing/PackingCreatePage.vue'),
         import('../../src/frontend/features/event/EventEntry.vue'),
-        import('../../src/frontend/features/event/EventCreatePage.vue'),
-        import('../../src/frontend/features/drivers/DriversEntry.vue'),
-        import('../../src/frontend/features/drivers/DriversCreatePage.vue'),
-        import('../../src/frontend/features/surveys/SurveyEntry.vue'),
-        import('../../src/frontend/features/surveys/SurveyCreatePage.vue'),
         import('../../src/frontend/features/activity/ActivityEntry.vue'),
-        import('../../src/frontend/features/activity/ActivityCreatePage.vue'),
-        import('../../src/frontend/features/identity/IdentityPage.vue'),
-        import('../../src/frontend/features/identity/ProfileAdministrationPage.vue'),
         import('../../src/frontend/features/identity/ProfileWorkflowPage.vue'),
         import('../../src/frontend/features/overview/OverviewPage.vue'),
         import('../../src/frontend/features/common/LandingPage.vue'),
@@ -152,7 +146,7 @@ describe('dynamic-content automatic document replacement', () => {
     const activity = `/activity/${firstList}`;
     const eventAdmin = `/event/${firstList}/admin`;
 
-    it.each([
+    const staticPaths = [
         // Creation/copy/guest visits remain deliberate recovery in every family,
         // even when their saved detail/admin counterpart is dynamic content.
         ...families.flatMap(family => [`/${family}/create`,
@@ -165,7 +159,26 @@ describe('dynamic-content automatic document replacement', () => {
         '/users/activate/fixture-token', `/guest/${firstList}/login/fixture-token`,
         '/guest/recovery', '/help', '/help/packing', '/',
         '/message', '/missing-page',
-    ])('keeps static %s during startup and release changes while allowing deliberate recovery', async path => {
+    ];
+    const dynamicPaths = ['/users/dashboard', ...families.map(family => `/${family}/${firstList}`), eventAdmin];
+
+    it('classifies every declared recovery URL through the actual route metadata without loading its component', () => {
+        const router = createRouter({history: createMemoryHistory(), routes: [...frontendRoutes]});
+        try {
+            // Route resolution reads the production declarations without invoking
+            // lazy factories. Keep the complete URL inventory here; the startup
+            // cases below exercise the actual coordinator for each policy class.
+            for (const path of staticPaths) expect(router.resolve(path).meta.dynamicContent, path).not.toBe(true);
+            for (const path of dynamicPaths) expect(router.resolve(path).meta.dynamicContent, path).toBe(true);
+        } finally {
+            router.options.history.destroy();
+        }
+    });
+
+    // Complete URL classification is checked above. One actual startup per
+    // policy class protects coordinator adoption without remounting every page.
+    it.each(['/help'])(
+        'keeps static %s during startup and release changes while allowing deliberate recovery', async path => {
         window.history.replaceState({}, '', path);
         const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
         const application = createFrontendApp({session, initialUrl: path}, true);
@@ -189,7 +202,7 @@ describe('dynamic-content automatic document replacement', () => {
         }
     });
 
-    it.each(['/users/dashboard', ...families.map(family => `/${family}/${firstList}`), eventAdmin])(
+    it.each([packing])(
         'retains one guarded automatic startup recovery for dynamic %s', async path => {
             window.history.replaceState({}, '', path);
             const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});

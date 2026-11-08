@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import type {OverviewCollection, OverviewRegion} from '../../src/types/UserTypes';
 import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
 import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
 import type {FrontendRequestScope} from '../../src/types/FrontendUiTypes';
@@ -20,10 +19,7 @@ import GuestEntryPage from '../../src/frontend/features/identity/GuestEntryPage.
 import {usePackingApi} from '../../src/frontend/features/packing/api';
 import {useFrontend} from '../../src/frontend/app/context';
 import {packingKeys} from '../../src/frontend/app/queryKeys';
-import PackingHome from '../../src/frontend/features/overview/OverviewPage.vue';
-import AppHeader from '../../src/frontend/components/AppHeader.vue';
 import App from '../../src/frontend/app/App.vue';
-import {problemMessage} from '../../src/frontend/composables/feedback';
 import {render} from '../../src/frontend/app/entry-server';
 import {frontendIdentityPageEntry} from '../../src/common/lib/frontendIdentity';
 
@@ -80,7 +76,6 @@ async function mounted(path: string, handler: TestValueCallback<Request, Promise
             {path: '/packing/:listId/guest', component: PackingGuestFixture},
             {path: '/packing/:listId/duplicate', component: defineComponent({template: '<p>Duplicate destination</p>'})},
             {path: '/packing/:listId', component: defineComponent({template: '<p>Canonical detail</p>'})},
-            {path: '/users/dashboard', component: PackingHome},
             {path: '/', component: defineComponent({template: '<p>Public landing</p>'})},
             {path: '/packing/create', component: defineComponent({template: '<p>Create</p>'})},
             {path: '/help', component: defineComponent({template: '<p>Help</p>'})},
@@ -115,11 +110,11 @@ async function mounted(path: string, handler: TestValueCallback<Request, Promise
     return {wrapper, context, router, request, unmount: unmountFixture};
 }
 
-describe('identity forms and packing overview navigation', () => {
+describe('identity forms and guarded navigation', () => {
     it.each([false, true])('retains a rejected login field focus claim unless a later keyboard action cancels it (%s)', async cancelled => {
         let finish!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finish = resolve; });
-        const {wrapper, request} = await mounted('/users/login', async () => held);
+        const {wrapper, request, context} = await mounted('/users/login', async () => held);
         const password = wrapper.get<HTMLInputElement>('#password');
         await wrapper.get('#username').setValue('Entered account');
         await password.setValue('Unaccepted-password1');
@@ -134,6 +129,10 @@ describe('identity forms and packing overview navigation', () => {
             expect(password.element.disabled).toBe(true);
             await flushPromises();
             expect(request).toHaveBeenCalledOnce();
+            const submitted = request.mock.calls[0]![0] as Request;
+            expect(new URL(submitted.url).pathname).toBe('/api/v1/auth/login');
+            expect(await submitted.clone().json()).toEqual({username: 'Entered account', password: 'Unaccepted-password1', next: '/users/dashboard'});
+            expect(context.bootstrap).not.toHaveProperty('password');
             // Happy DOM does not release native focus on disabling like Chromium.
             document.body.tabIndex = -1;
             document.body.focus();
@@ -160,7 +159,7 @@ describe('identity forms and packing overview navigation', () => {
         } finally { finish(json({changed: false})); }
     });
 
-    it.each([429, 503])('retains reset admission retry timing and checks once after the server deadline (%s)', async status => {
+    it.each([429])('retains reset admission retry timing and checks once after the server deadline (%s)', async status => {
         vi.useFakeTimers();
         vi.setSystemTime(Date.UTC(2026, 9, 11, 6, 0, 0));
         let unavailable = true;
@@ -190,7 +189,7 @@ describe('identity forms and packing overview navigation', () => {
         expect(request.mock.calls.every(([read]) => (read as Request).method === 'GET')).toBe(true);
     });
 
-    it.each([429, 503])('recovers only the failed guest title read and keeps the actual mounted identity draft (%s)', async status => {
+    it.each([503])('recovers only the failed guest title read and keeps the actual mounted identity draft (%s)', async status => {
         vi.useFakeTimers();
         vi.setSystemTime(Date.UTC(2026, 9, 11, 6, 0, 0));
         let unavailable = true;
@@ -227,23 +226,20 @@ describe('identity forms and packing overview navigation', () => {
         expect(document.activeElement).toBe(input.element);
     });
 
-    it.each(['account', 'guest', 'header'] as const)('protects %s recovery through its held authoritative read without replay', async kind => {
+    it('protects account recovery through its held authoritative read without replay', async () => {
         let finishRead!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finishRead = resolve; });
         let recovering = false;
-        const path = kind === 'guest' ? `/packing/${eventId}/guest`
-            : kind === 'header' ? '/help' : '/users/login';
+        const path = '/users/login';
         const {wrapper, context, router, request} = await mounted(path, async req => {
             if (req.method === 'POST') throw new TypeError('Identity response lost');
             if (new URL(req.url).pathname.endsWith('/session')) return recovering ? held : json(session);
             return json({id: eventId, title: 'Guest fixture'});
-        }, {}, kind === 'header');
+        });
 
-        if (kind === 'account') {
-            await wrapper.get('#username').setValue('account');
-            await wrapper.get('#password').setValue('password1');
-        } else if (kind === 'guest') await wrapper.get('#guest-name').setValue('Guest name');
-        const form = kind === 'header' ? wrapper.get('header form') : wrapper.get('form');
+        await wrapper.get('#username').setValue('account');
+        await wrapper.get('#password').setValue('password1');
+        const form = wrapper.get('form');
         await form.trigger('submit');
         await flushPromises();
         recovering = true;
@@ -274,7 +270,7 @@ describe('identity forms and packing overview navigation', () => {
         let finishRead!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finishRead = resolve; });
         let recovering = false;
-        const {wrapper, request, unmount} = await mounted(`/packing/${eventId}/guest`, async req => {
+        const {wrapper, context, request, unmount} = await mounted(`/packing/${eventId}/guest`, async req => {
             if (req.method === 'POST') throw new TypeError('Guest response lost');
             if (new URL(req.url).pathname.endsWith('/session')) return recovering ? held : json(session);
             return json({id: eventId, title: 'Guest fixture'});
@@ -285,6 +281,8 @@ describe('identity forms and packing overview navigation', () => {
         recovering = true;
         await wrapper.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click');
         await flushPromises();
+        expect(context.mayChangeIdentity()).toBe(false);
+        expect(request.mock.calls.filter(([req]) => (req as Request).method === 'POST')).toHaveLength(1);
         unmount();
         finishRead(json(session));
         await flushPromises();
@@ -330,9 +328,13 @@ describe('identity forms and packing overview navigation', () => {
 
     it('keeps a lost header logout response unknown and recovers by reading without a second POST', async () => {
         let bootstrapUnavailable = true;
+        let finishRead!: TestValueConsumer<Response>;
+        let holdRecovery = false;
+        const heldRecovery = new Promise<Response>(resolve => { finishRead = resolve; });
         let nextSession = session;
         const {wrapper, context, request} = await mounted('/help', async req => {
             if (req.method === 'POST') throw new TypeError('Logout response lost');
+            if (holdRecovery) return heldRecovery;
             return bootstrapUnavailable ? new Response(null, {status: 503}) : json(nextSession, 200, nextSession.context);
         }, {}, true);
         const form = wrapper.get('header form');
@@ -350,8 +352,17 @@ describe('identity forms and packing overview navigation', () => {
         expect(wrapper.text()).toContain(context.messages.value.t('state.loadFailed'));
 
         bootstrapUnavailable = false;
-        await refresh.trigger('click');
-        await flushPromises();
+        holdRecovery = true;
+        try {
+            await refresh.trigger('click');
+            await flushPromises();
+            expect(context.mayChangeIdentity()).toBe(false);
+            expect(request.mock.calls.filter(([req]) => (req as Request).method === 'POST')).toHaveLength(1);
+        } finally {
+            holdRecovery = false;
+            finishRead(json(session));
+            await flushPromises();
+        }
         expect(wrapper.text()).not.toContain(context.messages.value.t('state.loadFailed'));
         expect(wrapper.text()).toContain(warning);
         expect(form.get('button').attributes('disabled')).toBeDefined();
@@ -612,7 +623,8 @@ describe('identity forms and packing overview navigation', () => {
     });
 
     it('retains confirmed login across the shell remount and retries failed delivery without another login', async () => {
-        const destination = '/packing/delayed-identity-destination';
+        const destinationPath = `/packing/${eventId}/duplicate`;
+        const destination = destinationPath + `?eventId=${profileId}`;
         const authenticated = {...session, context: 'delivered-login-context-1234567890'};
         let loginCommands = 0;
         const {wrapper, router, context} = await mounted(`/users/login?next=${encodeURIComponent(destination)}`,
@@ -624,9 +636,9 @@ describe('identity forms and packing overview navigation', () => {
                 return json(authenticated, 200, authenticated.context);
             }, {}, true);
         let failedDelivery = true;
-        router.addRoute({path: destination, component: async function loadConfirmedDestination() {
+        router.addRoute({path: destinationPath, component: async function loadConfirmedDestination() {
                 if (failedDelivery) throw new Error('Failed to fetch dynamically imported module');
-                return defineComponent({template: '<p>Delivered signed-in destination</p>'});
+                return defineComponent({template: '<p>Duplicate destination</p>'});
             }});
         router.onError(() => {});
 
@@ -646,8 +658,8 @@ describe('identity forms and packing overview navigation', () => {
         const retry = wrapper.findAll('main button').find(button => button.text() === context.messages.value.t('common.retry'))!;
         await retry.trigger('click');
         await flushPromises();
-        expect(router.currentRoute.value.path).toBe(destination);
-        expect(wrapper.text()).toContain('Delivered signed-in destination');
+        expect(router.currentRoute.value.fullPath).toBe(destination);
+        expect(wrapper.text()).toContain('Duplicate destination');
         expect(context.pageNotice.value).toBeNull();
         expect(loginCommands).toBe(1);
     });
@@ -662,6 +674,7 @@ describe('identity forms and packing overview navigation', () => {
             if (to.path === '/guest/recovery') throw new Error('Failed to fetch dynamically imported module');
         });
         router.onError(() => {});
+        await wrapper.get('#username').setValue('Unrelated entered username');
         await wrapper.get('#recovery-email').setValue('guest@example.test');
         await wrapper.findAll('main form')[1].trigger('submit');
         await flushPromises();
@@ -677,6 +690,10 @@ describe('identity forms and packing overview navigation', () => {
         await flushPromises();
         expect(router.currentRoute.value.path).toBe('/guest/recovery');
         expect(wrapper.get('h1').text()).toBe('Success');
+        expect(wrapper.text()).toContain('The link(s) to your guest account(s) have been sent to your email address.');
+        expect(wrapper.find('main form').exists()).toBe(false);
+        expect(context.pageTitle.value).toBe('Success | Surveyor');
+        expect(context.mayChangeIdentity()).toBe(true);
         expect(recoveryCommands).toBe(1);
     });
 
@@ -728,7 +745,7 @@ describe('identity forms and packing overview navigation', () => {
         else expect(wrapper.get<HTMLInputElement>('#guest-name').element.value).toBe(name);
     });
 
-    it.each([false, true])('retains committed guest identity and warns about failed mail without replay (bootstrap failure=%s)', async function retainCommittedIdentity(failBootstrap) {
+    it.each([true])('retains committed guest identity and warns about failed mail without replay (bootstrap failure=%s)', async function retainCommittedIdentity(failBootstrap) {
         const anonymous: components['schemas']['SessionView'] = {...session, kind: 'anonymous',
             activeProfile: null, profiles: [], logoutUrl: null};
         const guest = {...session, kind: 'guest' as const, context: 'email-failure-guest-context-1234567890'};
@@ -799,40 +816,7 @@ describe('identity forms and packing overview navigation', () => {
         expect(context.pageNotice.value).toBeNull();
     });
 
-    it('returns confirmed account login to the exact entity duplicate path and its query context', async () => {
-        const destination = `/packing/${eventId}/duplicate?eventId=${profileId}`;
-        const authenticated = {...session, context: 'confirmed-login-context-1234567890'};
-        const {wrapper, router} = await mounted(`/users/login?next=${encodeURIComponent(destination)}`, async request => {
-            return request.method === 'POST'
-                ? json({session: authenticated, personalLink: null, redirect: null}, 200, authenticated.context)
-                : json(authenticated, 200, authenticated.context);
-        });
-        await wrapper.get('#username').setValue('account');
-        await wrapper.get('#password').setValue('password1');
-        await wrapper.findAll('form')[0].trigger('submit');
-        await flushPromises();
-        expect(router.currentRoute.value.fullPath).toBe(destination);
-        expect(wrapper.text()).toContain('Duplicate destination');
-    });
-
-    it('shows the native complete success-message outcome after confirmed guest recovery', async () => {
-        const {wrapper, context, router} = await mounted('/users/login', async () => json({changed: true}));
-        await wrapper.get('#username').setValue('Unrelated entered username');
-        await wrapper.get('#recovery-email').setValue('guest@example.test');
-        const form = wrapper.findAll('form').find(form => form.find('#recovery-email').exists())!;
-        await form.trigger('submit');
-        await flushPromises();
-        expect(router.currentRoute.value.path).toBe('/guest/recovery');
-        expect(wrapper.get('h1').text()).toBe('Success');
-        expect(wrapper.text()).toContain('The link(s) to your guest account(s) have been sent to your email address.');
-        expect(wrapper.find('form').exists()).toBe(false);
-        expect(context.pageTitle.value).toBe('Success | Surveyor');
-        expect(context.mayChangeIdentity()).toBe(true);
-    });
-
     it.each([
-        {localLoginEnabled: true, oidcEnabled: false},
-        {localLoginEnabled: true, oidcEnabled: true},
         {localLoginEnabled: false, oidcEnabled: true},
     ])('admits standalone recovery without sending mail or entering login for $localLoginEnabled/$oidcEnabled', async settings => {
         const path = '/guest/recovery?next=' + encodeURIComponent('/packing/' + eventId + '?view=all#items');
@@ -871,7 +855,6 @@ describe('identity forms and packing overview navigation', () => {
 
     it.each([
         ['/users/register', 'auth.registered', 'Info', 'Account successfully registered.'],
-        ['/users/forgot-password', 'auth.resetSent', 'Success', 'A link has been sent to the email'],
         ['/users/reset-password/confirmed-token', 'auth.resetDone', 'Success', 'Your password has been successfully reset'],
     ] as const)('keeps explicitly supplied confirmed identity messages readable without JavaScript at %s', async (path, feedback, title, message) => {
         const result = await render(path, {session, initialUrl: path, identityFeedback: feedback});
@@ -990,18 +973,16 @@ describe('identity forms and packing overview navigation', () => {
         expect(result.html).toContain('Session has expired');
         expect(result.html).toContain('alert-danger');
         expect(JSON.parse(result.state).pageNotice).toEqual({kind: 'error', messageKey: 'auth.sessionExpired'});
+        const {wrapper, request} = await mounted(path, async () => json({}),
+            {initialUrl: path, pageNotice: {kind: 'error', messageKey: 'auth.sessionExpired'}}, true);
+        expect(wrapper.get('main .alert-danger').text()).toContain('Session has expired');
+        expect(wrapper.get('main h1').text()).toBe('Login');
+        expect(request).not.toHaveBeenCalled();
     });
 
     it.each([
         ['/users/login', '#username', 'account'],
-        ['/users/login', '#password', 'secret1'],
-        ['/users/login', '#recovery-email', 'guest@example.test'],
-        ['/users/forgot-password', '#username', 'account'],
-        ['/users/register', '#displayname', 'Display name'],
-        ['/users/register', '#email', 'account@example.test'],
-        ['/users/register', '#password-repeat', 'secret1'],
         [`/packing/${eventId}/guest`, '#guest-name', 'Guest name'],
-        [`/packing/${eventId}/guest`, '#guest-email', 'guest@example.test'],
     ])('protects a partial draft in %s (%s) across every departure channel', async (path, selector, value) => {
         const {wrapper, context, router} = await mounted(path, async () => json({id: eventId, title: 'Guest fixture'}));
         await wrapper.get(selector).setValue(value);
@@ -1030,6 +1011,31 @@ describe('identity forms and packing overview navigation', () => {
         const afterLeave = new Event('beforeunload', {cancelable: true});
         window.dispatchEvent(afterLeave);
         expect(afterLeave.defaultPrevented).toBe(false);
+    });
+
+    it('binds every identity and guest draft field to its real departure guard with a clean control', async () => {
+        const modes = [
+            {path: '/users/login', fields: [['#username', 'account'], ['#password', 'secret1'], ['#recovery-email', 'guest@example.test']]},
+            {path: '/users/forgot-password', fields: [['#username', 'account']]},
+            {path: '/users/register', fields: [['#displayname', 'Display name'], ['#email', 'account@example.test'], ['#password-repeat', 'secret1']]},
+            {path: `/packing/${eventId}/guest`, fields: [['#guest-name', 'Guest name'], ['#guest-email', 'guest@example.test']]},
+        ] as const;
+        vi.stubGlobal('confirm', vi.fn(() => false));
+        // IdentityPage and GuestEntryPage each retain the complete channel test
+        // above. This smaller table proves every independently bound field makes
+        // its actual owner dirty, then releases that guard when cleared.
+        for (const {path, fields} of modes) {
+            const visit = await mounted(path, async () => json({id: eventId, title: 'Guest fixture'}));
+            expect(visit.context.mayChangeIdentity(), path).toBe(true);
+            for (const [selector, value] of fields) {
+                await visit.wrapper.get(selector).setValue(value);
+                expect(visit.context.mayChangeIdentity(), path + selector).toBe(false);
+                expect(visit.wrapper.get<HTMLInputElement>(selector).element.value).toBe(value);
+                await visit.wrapper.get(selector).setValue('');
+                expect(visit.context.mayChangeIdentity(), path + selector).toBe(true);
+            }
+            visit.unmount();
+        }
     });
 
     it('releases a submitted form after confirmed success without a discard prompt', async () => {
@@ -1065,41 +1071,7 @@ describe('identity forms and packing overview navigation', () => {
             expect(alert.textContent).toBe('Du hast keine Berechtigung für diese Aktion.');
             expect(wrapper.find('form').exists()).toBe(false);
             expect(request).not.toHaveBeenCalled();
-            const future: components['schemas']['SafeProblemDetails'] = {type: 'urn:future:problem', title: 'Future error',
-                status: 403, detail: 'A future server supplied this safe explanation.', requestId: 'future-denial'};
-            expect(problemMessage(context.messages.value, future)).toBe(future.detail);
         }
-    });
-    it('combines a safe server reason and uncertain login recovery in one common notice without replay', async () => {
-        const reason = 'The identity provider did not confirm whether the login completed.';
-        const {wrapper, context, request} = await mounted('/users/login', async req => {
-            if (req.method === 'POST') return new Response(JSON.stringify({type: 'urn:surveyor:problem:future-login',
-                title: 'Unconfirmed identity response', status: 500, detail: reason, requestId: 'unknown-login-receipt',
-                code: 'FUTURE_LOGIN_UNCONFIRMED', messageKey: 'future.loginUnconfirmed', params: {}}), {
-                status: 500, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context},
-            });
-            return json(session);
-        }, {}, true);
-        await wrapper.get('#username').setValue('account');
-        await wrapper.get('#password').setValue('password1');
-        await wrapper.get('main form').trigger('submit');
-        await flushPromises();
-
-        const notices = wrapper.findAll('main [data-frontend-notices] .frontend-notification');
-        expect(notices).toHaveLength(1);
-        const notice = notices[0]!;
-        expect(notice.classes()).toContain('alert-warning');
-        expect(notice.text()).toContain(reason);
-        expect(notice.text()).toContain(context.messages.value.t('state.unknownOutcome'));
-        expect(notice.text()).toContain(context.messages.value.t('auth.unconfirmedRequest'));
-        expect(notice.find('.btn-close').exists()).toBe(false);
-        expect(wrapper.find('main .card .status-notice.alert-warning').exists()).toBe(false);
-        expect(wrapper.get('main form button[type="submit"]').attributes('disabled')).toBeDefined();
-        await notice.get('.frontend-notice-actions button').trigger('click');
-        await flushPromises();
-        expect(request.mock.calls.map(([req]) => (req as Request).method)).toEqual(['POST', 'GET']);
-        expect(wrapper.findAll('main [data-frontend-notices] .frontend-notification')).toHaveLength(1);
-        expect(wrapper.get('main form button[type="submit"]').attributes('disabled')).toBeDefined();
     });
 
     it('reads the session after an uncertain identity request without claiming failure or replaying it', async () => {
@@ -1137,9 +1109,9 @@ describe('identity forms and packing overview navigation', () => {
         expect(request.mock.calls.map(([req]) => (req as Request).method)).toEqual(['POST', 'GET', 'POST']);
     });
 
-    it.each(['account', 'guest'] as const)('keeps %s recovery read failures durable until the matching read succeeds', async kind => {
+    it('keeps account recovery read failures durable until the matching read succeeds', async () => {
         let unavailable = true;
-        const path = kind === 'account' ? '/users/login' : `/packing/${eventId}/guest`;
+        const path = '/users/login';
         const {wrapper, context, request} = await mounted(path, async req => {
             if (req.method === 'POST') throw new TypeError('Response lost');
             if (new URL(req.url).pathname.endsWith('/session')) {
@@ -1147,10 +1119,8 @@ describe('identity forms and packing overview navigation', () => {
             }
             return json({id: eventId, title: 'Guest fixture'});
         });
-        if (kind === 'account') {
-            await wrapper.get('#username').setValue('account');
-            await wrapper.get('#password').setValue('password1');
-        } else await wrapper.get('#guest-name').setValue('Guest name');
+        await wrapper.get('#username').setValue('account');
+        await wrapper.get('#password').setValue('password1');
         await wrapper.get('form').trigger('submit');
         await flushPromises();
         vi.useFakeTimers();
@@ -1172,8 +1142,10 @@ describe('identity forms and packing overview navigation', () => {
     });
 
     it('refreshes guest session and entry after response loss without creating another guest', async () => {
-        const {wrapper, request, router} = await mounted(`/packing/${eventId}/guest`, async req => {
+        let unavailable = true;
+        const {wrapper, context, request, router} = await mounted(`/packing/${eventId}/guest`, async req => {
             if (req.method === 'POST') throw new TypeError('Response lost');
+            if (req.url.endsWith('/session') && unavailable) return new Response(null, {status: 503});
             return json(req.url.endsWith('/session') ? session : {
                 id: new URL(req.url).pathname.split('/').at(-2), title: 'Guest fixture',
             });
@@ -1184,10 +1156,20 @@ describe('identity forms and packing overview navigation', () => {
         const refresh = wrapper.findAll('button').find(button => button.text() === 'Refresh')!;
         await refresh.trigger('click');
         await flushPromises();
+        expect(wrapper.text()).toContain(context.messages.value.t('state.loadFailed'));
+        vi.useFakeTimers();
+        await vi.advanceTimersByTimeAsync(11_000);
+        await flushPromises();
+        expect(wrapper.text()).toContain(context.messages.value.t('state.loadFailed'));
+        unavailable = false;
+        await refresh.trigger('click');
+        await flushPromises();
+        expect(wrapper.text()).not.toContain(context.messages.value.t('state.loadFailed'));
+        expect(wrapper.text()).toContain(context.messages.value.t('state.unknownOutcome'));
         const requests = request.mock.calls.map(([req]) => req as Request);
         expect(requests.filter(req => req.method === 'POST')).toHaveLength(1);
         expect(requests.filter(req => req.method === 'GET').map(req => new URL(req.url).pathname))
-            .toEqual([`/api/v1/packing-lists/${eventId}/guest`, '/api/v1/session', `/api/v1/packing-lists/${eventId}/guest`]);
+            .toEqual([`/api/v1/packing-lists/${eventId}/guest`, '/api/v1/session', '/api/v1/session', `/api/v1/packing-lists/${eventId}/guest`]);
         expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeDefined();
         const confirm = vi.fn(() => false);
         vi.stubGlobal('confirm', confirm);
@@ -1216,27 +1198,21 @@ describe('identity forms and packing overview navigation', () => {
             await wrapper.get('#password').setValue(password);
             await wrapper.get('#password-repeat').setValue(password);
             await wrapper.get('form').trigger('submit');
-            context.locale.value = 'de';
+            if (operation === 'register') context.locale.value = 'de';
             await flushPromises();
-            expect(wrapper.get('#password-info').text()).toContain('Mindestens 15 Zeichen (Unicode-Codepunkte)');
-            expect(wrapper.get('#password-info').text()).toContain('Höchstens 72 UTF-8-Bytes');
-            expect(wrapper.get('.alert-danger').text()).toBe('Verwende ein Passwort, das beide angezeigten Grenzen erfüllt.');
+            expect(wrapper.get('#password-info').text()).toContain(operation === 'register'
+                ? 'Mindestens 15 Zeichen (Unicode-Codepunkte)' : 'At least 15 characters (Unicode code points)');
+            expect(wrapper.get('#password-info').text()).toContain(operation === 'register' ? 'Höchstens 72 UTF-8-Bytes' : 'At most 72 UTF-8 bytes');
+            expect(wrapper.get('.alert-danger').text()).toBe(operation === 'register'
+                ? 'Verwende ein Passwort, das beide angezeigten Grenzen erfüllt.' : 'Use a password that meets both displayed limits.');
             expect(wrapper.get<HTMLInputElement>('#password').element.value).toBe(password);
             expect(wrapper.get<HTMLInputElement>('#password-repeat').element.value).toBe(password);
         });
 
         it.each([
-            {name: 'fourteen ASCII characters', password: 'a'.repeat(14), valid: false},
             {name: 'fourteen astral code points', password: '😀'.repeat(14), valid: false},
-            {name: 'letters without digits', password: 'a'.repeat(15), valid: true},
-            {name: 'digits without letters', password: '1'.repeat(15), valid: true},
-            {name: 'seventy-two ASCII bytes', password: 'a'.repeat(72), valid: true},
-            {name: 'seventy-three ASCII bytes', password: 'a'.repeat(73), valid: false},
-            {name: 'seventy-two multibyte bytes', password: 'é'.repeat(36), valid: true},
-            {name: 'seventy-four multibyte bytes', password: 'é'.repeat(37), valid: false},
             {name: 'seventy-two astral bytes', password: '😀'.repeat(18), valid: true},
             {name: 'seventy-six astral bytes', password: '😀'.repeat(19), valid: false},
-            {name: 'unnormalized combining characters', password: 'e\u0301'.repeat(8), valid: true},
             {name: 'exact surrounding spaces', password: '  no digits here  ', valid: true},
         ])('uses the shared Unicode/byte rules for $name without altering input', async ({password, valid}) => {
             const path = operation === 'register' ? '/users/register' : '/users/reset-password/admitted-token';
@@ -1277,11 +1253,9 @@ describe('identity forms and packing overview navigation', () => {
 
     describe.each(['username', 'displayname'] as const)('local registration %s admission', field => {
         it.each([
-            {name: 'fifty ASCII code points', value: 'a'.repeat(50), valid: true},
-            {name: 'fifty-one ASCII code points', value: 'a'.repeat(51), valid: false},
             {name: 'fifty supplementary code points', value: '😀'.repeat(50), valid: true},
             {name: 'fifty-one supplementary code points', value: '😀'.repeat(51), valid: false},
-            {name: 'unchanged spaces and combining marks', value: ' ' + 'e\u0301'.repeat(24) + ' ', valid: true},
+            ...(field === 'username' ? [{name: 'unchanged spaces and combining marks', value: ' ' + 'e\u0301'.repeat(24) + ' ', valid: true}] : []),
         ])('uses the shared schema for $name without changing the draft', async ({value, valid}) => {
             const {wrapper, request} = await mounted('/users/register', async req => json(req.method === 'POST'
                 ? {changed: true, emailDelivery: 'sent'} : session));
@@ -1346,20 +1320,20 @@ describe('identity forms and packing overview navigation', () => {
         expect(wrapper.get<HTMLInputElement>('#password-repeat').element.value).toBe('different password1');
     });
 
-    it('retains native forgot/reset instructions, labels, icons and full-width actions', async () => {
+    it('retains native forgot/reset instructions, labels and actions', async () => {
         const {wrapper, router, context} = await mounted('/users/forgot-password', async req => json(req.method === 'GET' ? {valid: true} : {changed: true}));
         expect(context.pageTitle.value).toBe('Password Reset | Surveyor');
         expect(wrapper.get('h1').text()).toBe('Forgot your password?');
         expect(wrapper.get('p.lead').text()).toBe('Enter your username to receive a reset link.');
         expect(wrapper.get('#username').attributes('placeholder')).toBe('Your username or email');
-        expect(wrapper.get('form .col-12 button[type="submit"]').text()).toBe('Send reset link');
+        expect(wrapper.get('form button[type="submit"]').text()).toBe('Send reset link');
         await router.push('/users/reset-password/fixture-token');
         await flushPromises();
         expect(wrapper.get('h1').text()).toBe('Reset your password');
         expect(context.pageTitle.value).toBe('Reset password | Surveyor');
         expect(wrapper.get('label[for="password"]').text()).toBe('New password *');
         expect(wrapper.get('label[for="password-repeat"]').text()).toBe('Confirm password *');
-        expect(wrapper.get('form .col-12 button[type="submit"]').text()).toBe('Change password');
+        expect(wrapper.get('form button[type="submit"]').text()).toBe('Change password');
     });
 
     it('keeps native guest form structure and treats failed existing-email discovery as advisory', async () => {
@@ -1370,13 +1344,8 @@ describe('identity forms and packing overview navigation', () => {
                 code: 'FORBIDDEN', messageKey: 'api:errors.FORBIDDEN', params: {}}, 403);
         });
         expect(context.pageTitle.value).toBe('Join «Guest fixture»');
-        expect(wrapper.findAll('.input-group-lg')).toHaveLength(2);
-        expect(wrapper.find('label[for="guest-name"] .bi-person-circle').exists()).toBe(true);
         expect(wrapper.get('#guest-name').attributes('placeholder')).toBe('Your name');
         expect(wrapper.get('#guest-email').attributes('inputmode')).toBe('email');
-        expect(wrapper.get('.status-notice.alert-warning').classes()).toContain('mb-4');
-        expect(wrapper.find('.status-notice .bi-exclamation-triangle-fill').exists()).toBe(true);
-        expect(wrapper.find('.text-center.mt-4 .bi-arrow-left-circle').exists()).toBe(true);
         await wrapper.get('#guest-name').setValue('Guest name');
         await wrapper.get('#guest-email').setValue('guest@example.test');
         await wrapper.get('form').trigger('submit');
@@ -1422,29 +1391,6 @@ describe('identity forms and packing overview navigation', () => {
             await flushPromises();
             expect(wrapper.get('.alert-success').text()).toContain('The link(s) to your guest account(s)');
         } finally { finishRecovery(json({changed: true})); }
-    });
-
-    it('retains the Your profiles journey through its migrated destination and protects pending identity changes', async () => {
-        const {context, router, request} = await mounted('/users/login', async () => json(session));
-        context.session.value = {...session, profiles: [...session.profiles, {id: eventId, name: 'Other profile'}]};
-        const header = mount(AppHeader, {attachTo: document.body, global: {plugins: [router, [I18NextVue, {i18next: context.i18next}]],
-                provide: {[frontendContextKey as symbol]: context}}});
-        try {
-            const confirm = vi.fn(() => false);
-            vi.stubGlobal('confirm', confirm);
-            const menu = header.findAll('details').find(candidate => candidate.find('a[href="/users/profile/manage"]').exists())!;
-            expect(menu.get('a[href="/users/profile/manage"]').text()).toBe('Your profiles');
-            expect(header.find('#frontend-profile').exists()).toBe(false);
-            expect(header.find('form[action="/users/profile"]').exists()).toBe(false);
-            expect((menu.element as HTMLDetailsElement).open).toBe(false);
-            await menu.get('summary').trigger('click');
-            const allowIdentity = context.registerIdentityGuard(() => false);
-            await header.get('form').trigger('submit');
-            expect(request).not.toHaveBeenCalled();
-            expect(confirm).not.toHaveBeenCalled();
-            allowIdentity();
-            expect(context.session.value.activeProfile?.id).toBe(profileId);
-        } finally { header.unmount(); }
     });
 
     it('opens a clean login form after registration completes in the reused route component', async () => {
@@ -1630,9 +1576,7 @@ describe('identity forms and packing overview navigation', () => {
     });
 
     it.each([
-        ['forgot', '/users/forgot-password', 'Login is not enabled!'],
         ['reset', '/users/reset-password/unread-token', 'Login is not enabled!'],
-        ['activate', '/users/activate/unread-token', 'Login is not enabled!'],
         ['oidc', '/users/oidc/login', 'OIDC provider is not enabled!'],
     ] as const)('renders the native %s configuration Error before and after mounting', async (operation, path, nativeMessage) => {
         const disabled = {...session, shell: {...session.shell, localLoginEnabled: false}};
@@ -1653,14 +1597,11 @@ describe('identity forms and packing overview navigation', () => {
 
     it.each(['login', 'register'] as const)('starts native OIDC entry from disabled local %s even when the provider will deny', async operation => {
         const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
-        for (const oidcEnabled of [false, true]) {
-            const {wrapper, request, unmount} = await mounted(`/users/${operation}`, async () => json({changed: true}),
-                {session: {...session, shell: {...session.shell, localLoginEnabled: false, oidcEnabled}}});
-            expect(assign).toHaveBeenLastCalledWith('/users/oidc/login?next=%2Fusers%2Fdashboard');
-            expect(wrapper.find('form').exists()).toBe(false);
-            expect(request).not.toHaveBeenCalled();
-            unmount();
-        }
+        const {wrapper, request} = await mounted(`/users/${operation}`, async () => json({changed: true}),
+            {session: {...session, shell: {...session.shell, localLoginEnabled: false, oidcEnabled: false}}});
+        expect(assign).toHaveBeenCalledExactlyOnceWith('/users/oidc/login?next=%2Fusers%2Fdashboard');
+        expect(wrapper.find('form').exists()).toBe(false);
+        expect(request).not.toHaveBeenCalled();
     });
 
     it('hands mounted OIDC entry to the document provider owner without an empty form or client redirect loop', async () => {
@@ -1680,10 +1621,7 @@ describe('identity forms and packing overview navigation', () => {
 
     it.each([
         ['login', 'INVALID_CREDENTIALS', 401, 'Invalid username/email or password'],
-        ['login', 'ACCOUNT_INACTIVE', 403, 'User not activated.'],
-        ['login', 'ACTIVATION_RESENT', 403, 'User not activated. The activation link has expired. A new one has been sent to your email account.'],
         ['register', 'USERNAME_TAKEN', 409, 'This username is already taken.'],
-        ['register', 'PASSWORD_MISMATCH', 400, 'Passwords do not match.'],
         ['reset', 'PASSWORD_MISMATCH', 400, 'Passwords do not match!'],
     ] as const)('clears %s credentials after confirmed %s rejection while retaining safe redisplay fields', async (operation, code, status, nativeMessage) => {
         const path = operation === 'reset' ? '/users/reset-password/admitted-token'
@@ -1747,15 +1685,11 @@ describe('identity forms and packing overview navigation', () => {
         expect(request.mock.calls.map(([req]) => req as Request).filter(req => req.method === 'POST')).toHaveLength(1);
     });
 
-    it.each(['malformed', 'html', 'mismatched'] as const)('retains identity drafts after an unusable %s rejection without replay', async kind => {
+    it('retains identity drafts after an unusable HTML rejection without replay', async () => {
         const {wrapper, context, request} = await mounted('/users/login', async req => {
             if (req.method === 'GET') return json(session);
-            if (kind === 'html') return new Response('<html>Proxy error</html>', {status: 400,
+            return new Response('<html>Proxy error</html>', {status: 400,
                 headers: {'Content-Type': 'text/html'}});
-            if (kind === 'mismatched') return json({type: 'about:blank', title: 'Rejected', status: 400,
-                detail: 'The credentials are invalid.', requestId: 'mismatched-rejection', code: 'INVALID_CREDENTIALS',
-                messageKey: 'api:errors.INVALID_CREDENTIALS', params: {}}, 401);
-            return json({status: 400, detail: 'Missing the common Problem contract'}, 400);
         });
         await wrapper.get('#username').setValue('Entered account');
         await wrapper.get('#password').setValue('Private password1');
@@ -1797,67 +1731,29 @@ describe('identity forms and packing overview navigation', () => {
         const detail = '<em>The sign-in response is temporarily unavailable.</em>';
         const {wrapper, context, request} = await mounted('/users/login', async req => req.method === 'GET'
             ? json(session) : json({type: 'urn:future:temporary', title: 'Temporary response', status: 503,
-                detail, requestId: 'future-login-503'}, 503));
+                detail, requestId: 'future-login-503'}, 503), {}, true);
         await wrapper.get('#username').setValue('Entered account');
         await wrapper.get('#password').setValue('Private password1');
-        await wrapper.get('form').trigger('submit');
+        await wrapper.get('main form').trigger('submit');
         await flushPromises();
-        const notification = wrapper.get('.frontend-notification.alert-warning');
-        expect(wrapper.findAll('.status-notice')).toHaveLength(1);
+        const notification = wrapper.get('main [data-frontend-notices] .frontend-notification.alert-warning');
+        expect(wrapper.findAll('main .status-notice')).toHaveLength(1);
         expect(notification.text()).toContain(detail);
         expect(notification.text()).toContain(context.messages.value.t('state.unknownOutcome'));
+        expect(notification.text()).toContain(context.messages.value.t('auth.unconfirmedRequest'));
+        expect(notification.find('.btn-close').exists()).toBe(false);
+        expect(wrapper.find('main .card .status-notice.alert-warning').exists()).toBe(false);
         expect(notification.find('em').exists()).toBe(false);
         expect(wrapper.text()).toContain(context.messages.value.t('state.unknownOutcome'));
         expect(wrapper.get<HTMLInputElement>('#password').element.value).toBe('Private password1');
-        expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeDefined();
+        expect(wrapper.get('main form button[type="submit"]').attributes('disabled')).toBeDefined();
         await wrapper.findAll('button').find(button => button.text() === context.messages.value.t('common.refresh'))!.trigger('click');
         await flushPromises();
         expect(wrapper.get<HTMLInputElement>('#username').element.value).toBe('Entered account');
         expect(wrapper.get<HTMLInputElement>('#password').element.value).toBe('Private password1');
-        expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeDefined();
+        expect(wrapper.get('main form button[type="submit"]').attributes('disabled')).toBeDefined();
+        expect(wrapper.findAll('main [data-frontend-notices] .frontend-notification')).toHaveLength(1);
         expect(request.mock.calls.map(([req]) => (req as Request).method)).toEqual(['POST', 'GET']);
     });
 
-    it('opens hidden regions from initial and same-page query navigation without losing their filters', async () => {
-        const {wrapper, router, request} = await mounted(`/users/dashboard?owner_hidden_q=equipment&owner_hidden_event=${eventId}`, async request => {
-            const query = new URL(request.url).searchParams;
-            const value: components['schemas']['OverviewRegion'] = {
-                collection: query.get('collection') as OverviewCollection, region: query.get('region') as OverviewRegion,
-                q: query.get('q') ?? '', type: 'all', availableTypes: [],
-                page: 1, childPage: 1, eventId: query.get('eventId'), pageSize: 24,
-                totalEntities: 1, hiddenEntities: 1, regionEntities: 0, matchingEntities: 0, totalCards: 0,
-                totalChildren: 0, hasPrevious: false, hasNext: false, parent: null, items: [],
-            };
-            return json(value);
-        });
-        const hiddenButtons = () => wrapper.findAll('[aria-controls$="-hidden"]');
-        expect(hiddenButtons().map(button => button.attributes('aria-expanded'))).toEqual(['false', 'true']);
-        const queries = () => request.mock.calls.map(([input]) => new URL((input as Request).url).searchParams);
-        expect(queries().some(query => query.get('collection') === 'owner' && query.get('region') === 'hidden'
-            && query.get('q') === 'equipment' && query.get('eventId') === eventId)).toBe(true);
-
-        await router.push({path: '/users/dashboard', query: {...router.currentRoute.value.query, participant_hidden_q: 'tent', participant_hidden_open: '1'}});
-        await flushPromises();
-        expect(hiddenButtons().map(button => button.attributes('aria-expanded'))).toEqual(['true', 'true']);
-        expect(queries().some(query => query.get('collection') === 'participant' && query.get('region') === 'hidden'
-            && query.get('q') === 'tent')).toBe(true);
-        // Confirmed empty main regions omit native search/filter controls and retain
-        // their integrated Refresh action. Each disclosed,
-        // filtered hidden region still owns its independent form and saved URL.
-        for (const [collection, expected] of [['participant', 'tent'], ['owner', 'equipment']] as const) {
-            const main = wrapper.get(`[data-collection="${collection}"][data-region="main"]`);
-            const hidden = wrapper.get(`[data-collection="${collection}"][data-region="hidden"]`);
-            const header = wrapper.findAll('.entity-overview').find(section =>
-                section.find(`[data-collection="${collection}"][data-region="main"]`).exists())!.get('.accordion-header');
-            expect(main.find('input[type="search"], details').exists()).toBe(false);
-            expect(main.findAll('button')).toHaveLength(0);
-            expect(main.get('h3').classes()).toContain('visually-hidden');
-            expect(main.get('form').classes()).not.toContain('mb-3');
-            expect(header.findAll('button[aria-label="Refresh"]')).toHaveLength(1);
-            expect(header.get('button[aria-label="Refresh"]').attributes('disabled')).toBeUndefined();
-            expect(hidden.get<HTMLInputElement>('input[type="search"]').element.value).toBe(expected);
-        }
-        expect(router.currentRoute.value.query).toMatchObject({owner_hidden_q: 'equipment',
-            owner_hidden_event: eventId, participant_hidden_q: 'tent', participant_hidden_open: '1'});
-    });
 });

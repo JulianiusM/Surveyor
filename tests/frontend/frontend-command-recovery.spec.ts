@@ -142,19 +142,15 @@ describe('reconcile-only commands', () => {
         expect(await recovering).toBe(true);
         expect(kind === 'notice' ? command.feedback.noticeReadError.value : command.feedback.errorReadError.value).toBe(newer);
         expect(kind === 'notice' ? command.notice.value : command.error.value).not.toBeNull();
-    });
-
-    it('renews only its existing causal read receipt when a deliberate Retry fails again', async () => {
-        const {command, refresh} = await mountedCommand();
-        const initial = new Error('Initial failed GET');
-        const repeated = new Error('Retry GET failed');
-        command.setReadNotice('state.savedRefreshFailed', initial);
-        refresh.mockRejectedValueOnce(repeated);
-        expect(await command.feedback.reconcileRead()).toBe(false);
-        expect(command.feedback.noticeReadError.value).toBe(repeated);
-        expect(command.notice.value).toBe('state.savedRefreshFailed');
-        expect(command.recovering.value).toBe(false);
-        expect(command.feedback.readRecoveryAction.disabled.value).toBe(false);
+        if (kind === 'notice') {
+            const repeated = new Error('Retry GET failed');
+            refresh.mockRejectedValueOnce(repeated);
+            expect(await command.feedback.reconcileRead()).toBe(false);
+            expect(command.feedback.noticeReadError.value).toBe(repeated);
+            expect(command.notice.value).toBe('state.savedRefreshFailed');
+            expect(command.recovering.value).toBe(false);
+            expect(command.feedback.readRecoveryAction.disabled.value).toBe(false);
+        }
     });
 
     it('confirms explicitly silent success while retaining ordinary saved feedback by default', async () => {
@@ -551,7 +547,7 @@ describe('reconcile-only commands', () => {
         },
     );
 
-    it('keeps intentional disposal before write confirmation obsolete', async function preservesPreconfirmationDisposal() {
+    it('classifies an obsolete operation before confirmation without manufacturing saved or unknown feedback', async function preservesPreconfirmationDisposal() {
         const {command, context, refresh} = await mountedCommand();
         const scope = context.capture();
 
@@ -678,6 +674,41 @@ describe('reconcile-only commands', () => {
         await router.push('/away');
         expect(router.currentRoute.value.path).toBe('/away');
         expect(confirmation).not.toHaveBeenCalled();
+    });
+
+    it('releases a retired command after a known conditional rejection without reading or replaying', async () => {
+        let rejectWrite!: TestValueConsumer<Error>;
+        const write = new Promise<void>((_resolve, reject) => { rejectWrite = reject; });
+        const refresh = vi.fn(async () => undefined);
+        const {context, command, router, visible} = await mountedRetirableCommand(refresh);
+        const operation = vi.fn(() => write);
+        const rejection = new ApiFailure(412, {type: 'about:blank', title: 'Conflict', status: 412,
+            code: 'PRECONDITION_FAILED', detail: 'Reload the current value.', requestId: 'retired-conflict',
+            messageKey: 'api:errors.PRECONDITION_FAILED', params: {}});
+        const running = command.run(operation);
+        try {
+            visible.value = false;
+            await nextTick();
+            expect(context.mayChangeIdentity()).toBe(false);
+            expect(unloadAttempt().defaultPrevented).toBe(true);
+            await router.push('/away');
+            expect(router.currentRoute.value.path).toBe('/');
+
+            rejectWrite(rejection);
+            expect(await running).toBeUndefined();
+            expect(command.outcome.value).toEqual({confirmation: 'rejected', refresh: 'not-requested'});
+            expect(command.uncertain.value).toBe(false);
+            expect(command.pending.value).toBe(false);
+            expect(refresh).not.toHaveBeenCalled();
+            expect(context.mayChangeIdentity()).toBe(true);
+            expect(unloadAttempt().defaultPrevented).toBe(false);
+            await router.push('/away');
+            expect(router.currentRoute.value.path).toBe('/away');
+            expect(operation).toHaveBeenCalledOnce();
+        } finally {
+            rejectWrite(rejection);
+            await running;
+        }
     });
 
     it('retains a retired unknown command until an accepted departure, without replaying it', async () => {

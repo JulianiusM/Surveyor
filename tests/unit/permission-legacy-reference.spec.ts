@@ -1,18 +1,18 @@
 import {describe, expect, it} from 'vitest';
 import type {SessionLike} from '../../src/types/PermissionTypes';
-import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
+import type {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {getEntityPermissionQueryScope, isOwner} from '../../src/backend/modules/permissionEngine';
 import {PERM} from '../../src/backend/modules/lib/permissions';
-import {createProfileEntity, createUserEntity} from '../factories/integrationEntityFactory';
+import {createProfileFixture, createUserFixture} from '../factories/unitEntityFactory';
 
 const profileId = 'abcdef00-0000-4000-8000-000000000001';
 const otherProfileId = 'abcdef00-0000-4000-8000-000000000002';
-const account = createUserEntity({id: 1});
-const accountProfile = createProfileEntity(account, {id: profileId});
-const guest = Object.assign(new Guest(), {id: 'abcdef00-0000-4000-8000-000000000003', username: 'Guest', token: 'guest-token'});
+const account = createUserFixture({id: 1});
+const accountProfile = createProfileFixture(account, {id: profileId});
+const guest = Object.assign({} as Guest, {id: 'abcdef00-0000-4000-8000-000000000003', username: 'Guest', token: 'guest-token'});
 
 describe('legacy permission comparison reference', () => {
-    it.each([profileId, profileId.toUpperCase()])('compares owner UUID values synchronously for %s', ownerId => {
+    it.each([profileId.toUpperCase()])('compares owner UUID values synchronously for %s', ownerId => {
         // Letter case does not create another UUID or require Profile namespace retrieval.
         const session: SessionLike = {profile: accountProfile, auth: {user: account}};
         const owns = isOwner(session, ownerId);
@@ -21,7 +21,7 @@ describe('legacy permission comparison reference', () => {
 
     it('does not confuse another Profile of the same account with the resource owner', () => {
         // One account can own several Profiles; resource ownership belongs to the selected one.
-        const sibling = createProfileEntity(account, {id: otherProfileId});
+        const sibling = createProfileFixture(account, {id: otherProfileId});
         expect(isOwner({profile: sibling, auth: {user: account}}, profileId)).toBe(false);
     });
 

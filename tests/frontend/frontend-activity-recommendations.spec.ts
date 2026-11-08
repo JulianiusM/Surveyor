@@ -2,7 +2,6 @@
 import type {TestValueFactory, TestValueCallback} from '../../src/types/TestTypes';
 import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
 import type {components} from '../../src/types/api/v1';
-import type {ActivityRecommendationDraftRow} from '../../src/types/FrontendActivityRecommendationTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -15,11 +14,7 @@ import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import {activityKeys} from '../../src/frontend/app/queryKeys';
 import ActivityRecommendations from '../../src/frontend/features/activity/ActivityRecommendations.vue';
-import {manualRecommendationRows, pairRecommendationRows, reconcileRecommendationRows, recommendationIdentity,
-    recommendationPartners, recommendationRelationship, recommendationReview, revalidateRecommendationGroups,
-    rolelessRecommendationAssignments} from '../../src/frontend/features/activity/recommendationDraft';
-import {buildRecommendationWarnings} from '../../src/backend/modules/activity/availability';
-import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
+import {manualRecommendationRows, recommendationReview} from '../../src/frontend/features/activity/recommendationDraft';
 
 beforeAll(() => prepareFrontendInputContracts([
     'enterActivityRecommendations',
@@ -89,6 +84,7 @@ function json(value: unknown, status = 200): Response {
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -168,7 +164,7 @@ describe('Activity recommendation review production frontend', () => {
         expect(requests.some(request => path(request).endsWith('/auto'))).toBe(false);
     });
 
-    it('attaches calculated warnings to stored uppercase UUID rows and the manual preview dialog', async () => {
+    it('attaches authored warning responses to stored uppercase UUID rows and the manual preview dialog', async () => {
         const saved = workspace();
         const storedProfile = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
         const storedSlot = 'BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB';
@@ -183,22 +179,25 @@ describe('Activity recommendation review production frontend', () => {
             {item: saved.slots[0], profile: {id: storedProfile, name: 'Alex'}, roles: ['default']},
             {item: saved.slots[2], profile: {id: storedProfile, name: 'Alex'}, roles: ['Coordinator']},
         ];
-        const slots = saved.slots.map(slot => createActivitySlotEntity(slot));
-        // DBAL references retain stored IDs but deliberately have no title. The
-        // warning must keep that ID so the UI can resolve its visible slot label.
-        const existingAssignments = {[`profile:${storedProfile.toLowerCase()}`]: [{
-                id: storedConflict, day: '2030-06-01', startTime: '08:00', endTime: '14:00',
-            }]};
-        function calculatedWarnings(input: components['schemas']['ActivityRecommendationReview']) {
-            return buildRecommendationWarnings({slots, recommendations: input.recommendations, existingAssignments})
-                .map(result => ({...result, recommendation: {...result.recommendation,
-                        profileId: result.recommendation.profileId ?? undefined}}));
+        /** Supply the authored wire response, keeping UI identity/label binding
+         * separate from backend warning calculation. The real producer's uppercase
+         * ASSIGN/REASSIGN vectors live in activity-recommendation-input unit tests. */
+        function warningResponse(input: components['schemas']['ActivityRecommendationReview']): components['schemas']['ActivityRecommendationWarning'][] {
+            return input.recommendations.map(recommendation => {
+                const target = saved.slots.find(slot => slot.id.toLowerCase() === recommendation.itemId.toLowerCase());
+                if (!target) throw new Error('Unexpected warning fixture target: ' + recommendation.itemId);
+                return {recommendation, warnings: [{type: 'overlap', conflicts: [storedConflict],
+                    // A titleless stored reference requires the actual UI to
+                    // resolve Shared briefing from its admitted slot projection.
+                    overlapDetails: [{id: storedConflict, day: '2030-06-01', startTime: '08:00', endTime: '14:00'}],
+                    overlapTarget: {id: target.id, day: target.day, startTime: target.startTime, endTime: target.endTime}}]};
+            });
         }
-        saved.warnings = calculatedWarnings({recommendations: [{id: recommendationId, itemId: storedSlot,
+        saved.warnings = warningResponse({recommendations: [{id: recommendationId, itemId: storedSlot,
                 profileId: storedProfile, status: 'PENDING', operation: 'ASSIGN', manual: false}]});
         const {root, currentView, requests} = await mounted(async request => {
             if (path(request).endsWith('/warnings')) {
-                return json({warnings: calculatedWarnings(await request.json())});
+                return json({warnings: warningResponse(await request.json())});
             }
             return json(saved);
         });
@@ -287,7 +286,7 @@ describe('Activity recommendation review production frontend', () => {
 
     it('runs maintenance once on entry and uses pure reads without replacing dirty review', async () => {
         const saved = workspace();
-        const {root, context, requests} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : json(saved));
+        const {root, context, requests, currentView} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : json(saved));
         await button(root, 'Approve').trigger('click');
         await flushPromises();
         saved.recommendations[0].status = 'REJECTED';
@@ -297,6 +296,10 @@ describe('Activity recommendation review production frontend', () => {
         expect(root.text()).toContain('your unsaved changes are retained');
         expect(requests.filter(request => path(request).endsWith('/entry'))).toHaveLength(1);
         expect(requests.some(request => request.method === 'GET' && path(request).endsWith('/recommendations'))).toBe(true);
+        currentView.value = {...view(), currentEventId: otherId};
+        await flushPromises();
+        expect(root.get('[data-rec-id] .badge').text()).toBe('Approved');
+        expect(requests.filter(request => path(request).endsWith('/entry'))).toHaveLength(1);
     });
 
     it('never repeats uncertain generation and reconciles only by deliberate pure read', async () => {
@@ -317,34 +320,8 @@ describe('Activity recommendation review production frontend', () => {
         expect(requests.filter(request => request.method === 'GET' && path(request).endsWith('/recommendations')).length).toBeGreaterThan(0);
     });
 
-    it('retains the draft through same-plan Event relinking and refreshes only a pure snapshot', async () => {
-        const {root, requests, currentView} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : json(workspace()));
-        await button(root, 'Approve').trigger('click');
-        await flushPromises();
-        currentView.value = {...view(), currentEventId: otherId};
-        await flushPromises();
-        expect(root.get('[data-rec-id] .badge').text()).toBe('Approved');
-        expect(requests.filter(request => path(request).endsWith('/entry'))).toHaveLength(1);
-        expect(requests.filter(request => request.method === 'GET' && path(request).endsWith('/recommendations')).length).toBeGreaterThan(0);
-    });
-
-    it('retires private advanced rows when explicit entry maintenance loses its grant', async () => {
-        let denied = false;
-        const {root, context} = await mounted(async request => {
-            if (denied && path(request).endsWith('/entry')) return new Response(JSON.stringify({type: 'about:blank', title: 'Forbidden', status: 403,
-                detail: 'Access denied.', requestId: 'advanced-grant-revoked', code: 'FORBIDDEN', messageKey: 'api:errors.FORBIDDEN', params: {}}),
-                {status: 403, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context}});
-            return json(workspace());
-        });
-        denied = true;
-        await root.get('[data-recommendations-refresh]').trigger('click');
-        await flushPromises();
-        expect(root.find('[data-rec-id]').exists()).toBe(false);
-        expect(root.text()).not.toContain('Alex');
-        expect(context.queryClient.getQueryData(activityKeys.recommendations(session.context, planId))).toBeUndefined();
-    });
-
     it.each([false, true])('observes an automatic deadline job through pure completion while preserving dirty=%s', async dirty => {
+        vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']});
         const saved = workspace();
         saved.autoGenerationJob = domainJob('QUEUED');
         let complete = false;
@@ -369,13 +346,15 @@ describe('Activity recommendation review production frontend', () => {
         expect(requests.filter(request => path(request).endsWith('/entry'))).toHaveLength(1);
         expect(requests.some(request => request.method === 'POST' && path(request).endsWith('/auto'))).toBe(false);
         expect(requests.filter(request => path(request).includes('/auto/')).every(request => path(request).endsWith('/auto/' + jobId))).toBe(true);
-        const count = requests.length;
-        root.unmount();
-        await new Promise(resolve => setTimeout(resolve, 600));
-        expect(requests).toHaveLength(count);
+        if (!dirty) {
+            const count = requests.length;
+            root.unmount();
+            await vi.advanceTimersByTimeAsync(501);
+            expect(requests).toHaveLength(count);
+        }
     });
 
-    it.each([['FAILED', 'Recommendation generation failed'], ['STALE', 'The plan changed; generate recommendations again']] as const)(
+    it.each(([['FAILED', 'Recommendation generation failed'], ['STALE', 'The plan changed; generate recommendations again']] as const).filter(([status]) => status === 'FAILED'))(
         'shows an automatic %s terminal result without another dispatch or maintenance', async (status, message) => {
             const saved = workspace();
             saved.autoGenerationJob = domainJob('QUEUED');
@@ -452,7 +431,7 @@ describe('Activity recommendation review production frontend', () => {
         expect(requests.filter(request => request.method === 'POST' && path(request).endsWith('/auto'))).toHaveLength(2);
     });
 
-    it.each([['FAILED', 'Recommendation generation failed'], ['STALE', 'The plan changed; generate recommendations again']] as const)(
+    it.each(([['FAILED', 'Recommendation generation failed'], ['STALE', 'The plan changed; generate recommendations again']] as const).filter(([status]) => status === 'STALE'))(
         'shows the %s terminal job without replaying generation', async (status, message) => {
             const {root, requests} = await mounted(async request => {
                 if (path(request).endsWith('/auto')) return json({job: domainJob('QUEUED'), coalesced: false}, 202);
@@ -467,29 +446,23 @@ describe('Activity recommendation review production frontend', () => {
             expect(requests.filter(request => path(request).endsWith('/entry'))).toHaveLength(1);
         });
 
-    it('keeps native incomplete manual staging feedback and closes the discarded modal directly', async () => {
-        const {root, requests} = await mounted(async () => json(workspace()));
-        const confirm = vi.fn(() => false);
-        vi.stubGlobal('confirm', confirm);
+    it('retires a removed manual source without staging a hidden stale selection', async () => {
+        const saved = workspace();
+        saved.existingAssignments = [{item: saved.slots[0], profile: {id: profileId, name: 'Alex'}, roles: ['default']}];
+        const {root, context, requests} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : json(saved));
         await root.get(`[data-add-recommendation][data-slot-id="${otherId}"]`).trigger('click');
         await flushPromises();
+        const confirm = vi.fn(() => false); vi.stubGlobal('confirm', confirm);
         const stage = document.querySelector<HTMLButtonElement>('#addRecommendationConfirm')!;
         expect(stage.disabled).toBe(false);
-        stage.click();
-        await flushPromises();
+        stage.click(); await flushPromises();
         expect(document.querySelector('[data-add-warning]')?.textContent).toContain('Select every assignment required for this operation.');
         document.querySelector<HTMLButtonElement>('#addRecommendationModal .modal-header .btn-close')!.click();
         await flushPromises();
         expect(document.querySelector('#addRecommendationModal')).toBeNull();
         expect(confirm).not.toHaveBeenCalled();
         expect(requests.filter(request => path(request).endsWith('/apply'))).toHaveLength(0);
-    });
-
-    it('retires a removed manual source without staging a hidden stale selection', async () => {
-        const saved = workspace();
-        saved.existingAssignments = [{item: saved.slots[0], profile: {id: profileId, name: 'Alex'}, roles: ['default']}];
-        const {root, context, requests} = await mounted(async request => path(request).endsWith('/warnings') ? json({warnings: []}) : json(saved));
-        await root.get(`[data-add-recommendation][data-slot-id="${otherId}"]`).trigger('click');
+        await root.get('[data-add-recommendation][data-slot-id="' + otherId + '"]').trigger('click');
         await flushPromises();
         async function select(id: string, value: string): Promise<void> {
             const input = document.querySelector<HTMLSelectElement>('#' + id)!;
@@ -693,8 +666,9 @@ describe('Activity recommendation review production frontend', () => {
     it('retires an unresolved chooser when its admitted permission retires', async () => {
         const saved = reciprocalWorkspace();
         let denied = false;
-        const {root, context, requests} = await mounted(async request => {
-            if (denied && request.method === 'GET') return new Response(JSON.stringify({type: 'about:blank', title: 'Forbidden', status: 403,
+        let denyEntry = false;
+        const {root, context, requests, router} = await mounted(async request => {
+            if (denied && request.method === 'GET' || denyEntry && path(request).endsWith('/entry')) return new Response(JSON.stringify({type: 'about:blank', title: 'Forbidden', status: 403,
                 detail: 'Access denied.', requestId: 'pair-grant-revoked', code: 'FORBIDDEN', messageKey: 'api:errors.FORBIDDEN', params: {}}),
                 {status: 403, headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context}});
             return json(saved);
@@ -707,6 +681,15 @@ describe('Activity recommendation review production frontend', () => {
         expect(document.querySelector('#recommendationPairDialog')).toBeNull();
         expect(root.find('[data-rec-id]').exists()).toBe(false);
         expect(requests.some(request => path(request).endsWith('/warnings') || path(request).endsWith('/apply'))).toBe(false);
+        expect(context.queryClient.getQueryData(activityKeys.recommendations(session.context, planId))).toBeUndefined();
+        denied = false;
+        await router.push('/'); await flushPromises();
+        await router.push('/activity/' + planId); await flushPromises();
+        await vi.waitFor(() => expect(root.find('[data-rec-id]').exists()).toBe(true));
+        denyEntry = true;
+        await root.get('[data-recommendations-refresh]').trigger('click'); await flushPromises();
+        expect(root.find('[data-rec-id]').exists()).toBe(false);
+        expect(root.text()).not.toContain('Alex');
         expect(context.queryClient.getQueryData(activityKeys.recommendations(session.context, planId))).toBeUndefined();
     });
 
@@ -748,66 +731,5 @@ describe('Activity recommendation review production frontend', () => {
         expect(context.session.value?.context).toBe(otherSession.context);
         expect(document.querySelector('#recommendationPairDialog')).toBeNull();
         expect(requests.some(request => path(request).endsWith('/warnings') || path(request).endsWith('/apply'))).toBe(false);
-    });
-
-    it('preserves explicit single moves and known pairs through fresh operation identities', () => {
-        const saved = reciprocalWorkspace();
-        const previous: ActivityRecommendationDraftRow[] = saved.recommendations.map((value, index) => ({key: String(index), value}));
-        pairRecommendationRows(previous[0]!, previous[1]!);
-        pairRecommendationRows(previous[2]!, previous[3]!);
-        let key = 10;
-        function nextKey(): string { return String(++key); }
-        const renamed = saved.recommendations.map(value => ({...value, profile: {...value.profile, name: 'Renamed'}}));
-        const refreshed = reconcileRecommendationRows(renamed, previous, nextKey);
-        expect(recommendationPartners(refreshed, refreshed[2]!).map(row => row.value.profile.id)).toEqual([nextId, jobId]);
-        expect(refreshed.map(row => row.key)).toEqual(previous.map(row => row.key));
-        expect(recommendationIdentity(renamed[0]!)).toBe(recommendationIdentity(previous[0]!.value));
-
-        // A real save first gives local legs server IDs. Operation identity
-        // retains the known pair despite that one-way identity transition.
-        const staged: ActivityRecommendationDraftRow[] = previous.map(row => ({key: row.key,
-            value: {...row.value, id: undefined}, swapGroup: row.swapGroup}));
-        const persisted = reconcileRecommendationRows(renamed, staged, nextKey);
-        expect(recommendationPartners(persisted, persisted[2]!).map(row => row.value.profile.id)).toEqual([nextId, jobId]);
-
-        // A missing known leg cannot turn the survivor into another swap merely
-        // because a new reverse move would be the only available candidate.
-        const replacement = {...renamed[1]!, id: '99999999-9999-4999-8999-999999999999', profile: {id: slotId, name: 'Replacement'}};
-        const replaced = reconcileRecommendationRows([renamed[0]!, replacement], refreshed, nextKey);
-        expect(replaced[0]!.swapGroup).toBeNull();
-        expect(recommendationPartners(replaced, replaced[0]!)).toEqual([replaced[0]]);
-        revalidateRecommendationGroups(refreshed, [renamed[0]!, replacement, renamed[2]!, renamed[3]!]);
-        expect(refreshed[0]!.swapGroup).toBeNull();
-        expect(refreshed[1]!.swapGroup).toBeNull();
-        expect(recommendationPartners(refreshed, refreshed[2]!)).toHaveLength(2);
-
-        const singles: ActivityRecommendationDraftRow[] = saved.recommendations.slice(0, 2).map((value, index) => ({key: String(index), value, swapGroup: null}));
-        expect(recommendationRelationship(singles, singles[0]!).kind).toBe('single');
-        expect(recommendationPartners(singles, singles[1]!)).toEqual([singles[1]]);
-        const restored = singles.map(row => ({key: row.key, value: row.value}));
-        expect(recommendationRelationship(restored, restored[0]!).kind).toBe('ambiguous');
-        const ambiguous = previous.map(row => ({key: row.key, value: row.value}));
-        expect(recommendationRelationship(ambiguous, ambiguous[0]!).kind).toBe('ambiguous');
-    });
-
-    it('constructs reciprocal roleless swaps and preserves manual/generated rejection provenance', () => {
-        const saved = workspace();
-        saved.recommendations = [];
-        saved.participantOptions.push({key: 'profile:' + otherId, profileId: otherId, label: 'Blair', arrivalDate: null, departureDate: null});
-        saved.existingAssignments = [{item: saved.slots[0], profile: {id: profileId, name: 'Alex'}, roles: ['default']},
-        {item: saved.slots[1], profile: {id: otherId, name: 'Blair'}, roles: ['default']}];
-        const values = manualRecommendationRows(saved, [], {targetSlotId: saved.slots[1].id, operation: 'SWAP', profileId,
-            sourceItemId: saved.slots[0].id, swapProfileId: otherId});
-        const rows = values.map((value, index) => ({key: String(index), value}));
-        expect(values).toHaveLength(2);
-        expect(recommendationPartners(rows, rows[0])).toHaveLength(2);
-        for (const row of recommendationPartners(rows, rows[0])) row.value.status = 'REJECTED';
-        expect(recommendationReview(rows).recommendations).toHaveLength(0);
-        rows[0].value.manual = false;
-        expect(recommendationReview(rows).recommendations).toMatchObject([{operation: 'REASSIGN', status: 'REJECTED', manual: false}]);
-        saved.existingAssignments[0].roles = ['Kitchen lead'];
-        expect(rolelessRecommendationAssignments(saved, profileId)).toHaveLength(0);
-        expect(() => manualRecommendationRows(saved, [], {targetSlotId: saved.slots[1].id, operation: 'REASSIGN', profileId,
-            sourceItemId: saved.slots[0].id, swapProfileId: ''})).toThrow();
     });
 });

@@ -2,7 +2,8 @@ import type {TestVoidCallback} from '../../src/types/TestTypes';
 import {getRecommendations, applyRecommendations} from '../../src/backend/modules/activity/recommendations';
 import {buildPlanRecommendationContext, saveGeneratedRecommendations} from '../../src/backend/modules/activity/autoAssignment';
 
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
+afterEach(drainIntegrationDatabaseFixtures);
 import * as activityController from '../../src/backend/controller/activityController';
 import {changeEntityEvent} from '../../src/backend/modules/event/linkage';
 
@@ -22,22 +23,26 @@ import {
     persistIntegrationProfile,
     registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
 
 let owner: Profile;
 let previousParticipant: Profile;
 let currentParticipant: Profile;
 
 beforeAll(async function prepareDatabase() {
-    await initializeIntegrationDatabase();
-    owner = await persistIntegrationProfile();
-    previousParticipant = await persistIntegrationProfile();
-    currentParticipant = await persistIntegrationProfile();
+    await drainIntegrationDatabaseFixtures();
+    await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+        await initializeIntegrationDatabase();
+        owner = await persistIntegrationProfile();
+        previousParticipant = await persistIntegrationProfile();
+        currentParticipant = await persistIntegrationProfile();
+
+    })();
 });
-afterAll(closeIntegrationDatabase);
+afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
 
 describe('activity property and relationship integrity', () => {
-    it('removes only explicitly named former-event overrides through the versioned shared settings operation', async () => {
+    it('removes only explicitly named former-event overrides through the versioned shared settings operation', withIntegrationDatabaseFixture(async () => {
         const oldEventId = await createIntegrationEvent(owner.id, 'Override original event');
         const newEventId = await createIntegrationEvent(owner.id, 'Override destination event');
         await registerEventAttendance(oldEventId, previousParticipant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -77,9 +82,9 @@ describe('activity property and relationship integrity', () => {
         expect((await requirementService.getRequirementConfiguration(planId))!.overrides).toEqual([
             expect.objectContaining({id: Number(retainedId), profileId: currentParticipant.id, requiredShifts: 1}),
         ]);
-    });
+    }));
 
-    it('saves a property patch atomically and refuses dates excluding committed slots', async () => {
+    it('saves a property patch atomically and refuses dates excluding committed slots', withIntegrationDatabaseFixture(async () => {
         const planId = await createActivityPlanWithSlot(owner.id);
         const plan = (await activityService.getActivityPlanById(planId))!;
         const [slot] = await activityService.getActivitySlotsFlat(planId);
@@ -96,9 +101,9 @@ describe('activity property and relationship integrity', () => {
         });
         expect(await activityService.getActivitySlotsFlat(planId)).toEqual([expect.objectContaining({id: slot.id, day: slot.day})]);
         expect(await activityService.getActivitySlotAssignments(planId, previousParticipant.id)).toEqual([slot.id]);
-    });
+    }));
 
-    it('preserves old-event overrides, assignments, manual drafts and review history while recalculating eligibility', async () => {
+    it('preserves old-event overrides, assignments, manual drafts and review history while recalculating eligibility', withIntegrationDatabaseFixture(async () => {
         const oldEventId = await createIntegrationEvent(owner.id, 'Original activity event');
         const newEventId = await createIntegrationEvent(owner.id, 'Destination activity event');
         await registerEventAttendance(oldEventId, previousParticipant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -161,9 +166,9 @@ describe('activity property and relationship integrity', () => {
         await activityController.updateRequirements(planId, {...settings, overrides: [], allowExternalAssignees: true});
         expect((await buildPlanRecommendationContext(planId)).participants.map(function profileId(participant) { return participant.profileId; }))
             .toEqual(expect.arrayContaining([previousParticipant.id, currentParticipant.id]));
-    });
+    }));
 
-    it('rejects a generation result queued behind relinking under the same plan lock', async () => {
+    it('rejects a generation result queued behind relinking under the same plan lock', withIntegrationDatabaseFixture(async () => {
         const oldEventId = await createIntegrationEvent(owner.id, 'Job original event');
         const newEventId = await createIntegrationEvent(owner.id, 'Job destination event');
         const planId = await createEventActivityPlan(owner.id, oldEventId);
@@ -182,18 +187,33 @@ describe('activity property and relationship integrity', () => {
             await release;
             await lifecycleService.updateEventAssociation(manager, {type: 'activity', id: planId}, newEventId);
         });
-        await locked;
-        const staleWrite = saveGeneratedRecommendations(planId, [{itemId: slot.id, profileId: currentParticipant.id}], {
-            eventId: oldEventId, startDate: plan.startDate, endDate: plan.endDate,
-        });
-        const rejected = expect(staleWrite).rejects.toMatchObject({status: 409, data: {reason: 'activity-context-changed'}});
-        releaseLink();
-        await linking;
-        await rejected;
-        expect(await recommendationService.getRecommendations(planId)).toEqual([]);
-    });
+        let rejected: Promise<void> | undefined;
+        try {
+            await Promise.race([locked, linking]);
+            const staleWrite = saveGeneratedRecommendations(planId, [{itemId: slot.id, profileId: currentParticipant.id}], {
+                eventId: oldEventId, startDate: plan.startDate, endDate: plan.endDate,
+            });
+            rejected = expect(staleWrite).rejects.toMatchObject({status: 409, data: {reason: 'activity-context-changed'}});
+            releaseLink();
+            await linking;
+            await rejected;
+            expect(await recommendationService.getRecommendations(planId)).toEqual([]);
 
-    it('invalidates generated work on date changes while retaining manual work and lifecycle settings', async () => {
+            // A cancelled job remains refused even when all its captured context now
+            // matches the committed plan. Reuse the same actual plan and slot.
+            const current = (await activityService.getActivityPlanById(planId))!;
+            await expect(saveGeneratedRecommendations(planId, [{itemId: slot.id, profileId: currentParticipant.id}], {
+                eventId: current.eventId ?? null, startDate: current.startDate, endDate: current.endDate,
+                isCurrent: function cancelledJob() { return false; },
+            })).rejects.toMatchObject({status: 409, data: {reason: 'activity-context-changed'}});
+            expect(await recommendationService.getRecommendations(planId)).toEqual([]);
+        } finally {
+            releaseLink();
+            await Promise.allSettled([linking, ...(rejected ? [rejected] : [])]);
+        }
+    }));
+
+    it('invalidates generated work on date changes while retaining manual work and lifecycle settings', withIntegrationDatabaseFixture(async () => {
         const planId = await createActivityPlanWithSlot(owner.id);
         const [slot] = await activityService.getActivitySlotsFlat(planId);
         const archivedAt = new Date('2026-08-01T00:00:00Z');
@@ -206,18 +226,6 @@ describe('activity property and relationship integrity', () => {
         await activityController.updateProperties(plan, {endDate: '2027-06-04'});
         expect(await recommendationService.getRecommendations(planId)).toEqual([expect.objectContaining({manual: true})]);
         expect(await activityService.getActivityPlanById(planId)).toMatchObject({archivedAt, autoArchivePaused: true});
-    });
+    }));
 
-    it('refuses a cancelled job even when its original relationship and dates match again', async () => {
-        const planId = await createActivityPlanWithSlot(owner.id);
-        const plan = (await activityService.getActivityPlanById(planId))!;
-        const [slot] = await activityService.getActivitySlotsFlat(planId);
-        await expect(saveGeneratedRecommendations(planId, [
-            {itemId: slot.id, profileId: currentParticipant.id},
-        ], {
-            eventId: null, startDate: plan.startDate, endDate: plan.endDate,
-            isCurrent: function cancelledJob() { return false; },
-        })).rejects.toMatchObject({status: 409, data: {reason: 'activity-context-changed'}});
-        expect(await recommendationService.getRecommendations(planId)).toEqual([]);
-    });
 });

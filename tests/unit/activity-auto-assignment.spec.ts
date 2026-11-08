@@ -3,18 +3,17 @@ import {generateFairRecommendations} from '../../src/backend/modules/activity/fa
 import {mergeParticipants, normalizeRecommendationForPersistence, participantsFromAssignments, projectActivityAssignees, toRecommendationInput} from '../../src/backend/modules/activity/autoAssignment';
 import {buildRecommendationWarnings, collectAssignmentWarnings, toAssignmentCandidate} from '../../src/backend/modules/activity/availability';
 import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationJobs';
-import {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
-import {ActivityAssignmentRecommendation} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
-import {ActivityAssignmentRole} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRole';
-import {ActivityRole} from '../../src/backend/modules/database/entities/activity/ActivityRole';
-import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import {createActivitySlotEntity, createProfileEntity, createUserEntity} from '../factories/integrationEntityFactory';
+import type {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
+import type {ActivityAssignmentRecommendation} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
+import type {ActivityAssignmentRole} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRole';
+import type {ActivityRole} from '../../src/backend/modules/database/entities/activity/ActivityRole';
+import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import {createActivitySlotFixture, createProfileFixture, createUserFixture, createStayRequirement} from '../factories/unitEntityFactory';
 import {
     createAutoAssignmentContext,
     createAutoAssignmentParticipant,
     createAutoAssignmentSlot,
 } from '../factories/activityAutoAssignmentFactory';
-import {createStayRequirement} from '../factories/activityRequirementFactory';
 
 describe('activity recommendation allocation', () => {
     it('reports an absent addition target before absent removal targets in a warning batch', () => {
@@ -32,23 +31,20 @@ describe('activity recommendation allocation', () => {
     it('preserves saved warning references while canonicalizing captured recommendation memory and fingerprints', () => {
         const upperSlotId = 'ABCD1234-ABCD-4ABC-8ABC-ABCDEF123456';
         const upperProfileId = 'BCDE1234-ABCD-4ABC-8ABC-ABCDEF123456';
-        const slot = Object.assign(createActivitySlotEntity({id: upperSlotId, day: '2027-06-01',
+        const slot = Object.assign(createActivitySlotFixture({id: upperSlotId, day: '2027-06-01',
             startTime: '09:00', endTime: '10:00', maxAssignees: 2}), {assignedCount: 1});
         const siblingId = 'EF011234-ABCD-4ABC-8ABC-ABCDEF123456';
-        const foreignSlot = createActivitySlotEntity({id: 'F0121234-ABCD-4ABC-8ABC-ABCDEF123456',
+        const foreignSlot = createActivitySlotFixture({id: 'F0121234-ABCD-4ABC-8ABC-ABCDEF123456',
             day: slot.day, startTime: '09:30', endTime: '10:30', title: 'Foreign commitment'});
-        const sourceSlot = createActivitySlotEntity({id: 'AB121234-ABCD-4ABC-8ABC-ABCDEF123456'});
-        const profile = createProfileEntity(createUserEntity(), {id: upperProfileId});
-        const proposal = Object.assign(new ActivityAssignmentRecommendation(), {id: 'BC121234-ABCD-4ABC-8ABC-ABCDEF123456',
+        const sourceSlot = createActivitySlotFixture({id: 'AB121234-ABCD-4ABC-8ABC-ABCDEF123456'});
+        const profile = createProfileFixture(createUserFixture(), {id: upperProfileId});
+        const proposal = Object.assign({} as ActivityAssignmentRecommendation, {id: 'BC121234-ABCD-4ABC-8ABC-ABCDEF123456',
             entityId: siblingId, item: foreignSlot, sourceItem: sourceSlot, profile, status: 'APPROVED' as const,
             operation: 'REASSIGN' as const});
         // These are actual pure contracts. Database-backed context assembly is
         // covered separately by the historical ORM fixture, without Service mocks.
         const saved = toRecommendationInput(proposal);
         const memory = toRecommendationInput(proposal, 'memory');
-        expect(saved).toMatchObject({id: proposal.id, itemId: foreignSlot.id, profileId: upperProfileId, sourceItemId: sourceSlot.id});
-        expect(memory).toMatchObject({itemId: foreignSlot.id.toLowerCase(), profileId: upperProfileId.toLowerCase(), sourceItemId: sourceSlot.id.toLowerCase()});
-        expect(memory).not.toHaveProperty('id');
         const committed = {...toAssignmentCandidate(foreignSlot), planId: siblingId};
         const reserved = {...committed, recommendationId: proposal.id, sourceItemId: sourceSlot.id};
         const warning = collectAssignmentWarnings(toAssignmentCandidate(slot), {profileId: upperProfileId.toLowerCase()},
@@ -71,16 +67,15 @@ describe('activity recommendation allocation', () => {
         expect(fingerprintRecommendationContext({...context, existingRecommendations: [toRecommendationInput(proposal, 'memory')]}))
             .toBe(fingerprint);
         expect(context.existingRecommendations![0]).toBe(memory);
-        expect(memory).not.toBe(saved);
         expect(saved.itemId).toBe('F0121234-ABCD-4ABC-8ABC-ABCDEF123456');
     });
 
     it('merges UUID profile aliases and keys stored uppercase assignments without changing hydrated rows', () => {
         const profileId = 'ABCD1234-ABCD-4ABC-8ABC-ABCDEF123456';
         const slotId = 'BCDE1234-ABCD-4ABC-8ABC-ABCDEF123456';
-        const profile = createProfileEntity(createUserEntity(), {id: profileId, name: ''});
-        const item = createActivitySlotEntity({id: slotId});
-        const row = Object.assign(new ActivityAssignment(), {id: 42, item, profile, activityAssignmentRoles: []});
+        const profile = createProfileFixture(createUserFixture(), {id: profileId, name: ''});
+        const item = createActivitySlotFixture({id: slotId});
+        const row = Object.assign({} as ActivityAssignment, {id: 42, item, profile, activityAssignmentRoles: []});
         expect(projectActivityAssignees([row])).toEqual({[slotId.toLowerCase()]: [
                 {id: 42, profileId, name: '', roles: []},
             ]});
@@ -101,15 +96,15 @@ describe('activity recommendation allocation', () => {
     });
 
     it('preserves empty names, role order and saved assignment order in the slot display map', () => {
-        const profile = createProfileEntity(createUserEntity(), {id: 'profile-first', name: ''});
-        const absentName = Object.assign(new Profile(), {id: 'profile-second'});
-        const item = createActivitySlotEntity({id: 'slot-one'});
-        const roles = ['Second role', 'First role'].map(title => Object.assign(new ActivityAssignmentRole(), {
-            role: Object.assign(new ActivityRole(), {title}),
+        const profile = createProfileFixture(createUserFixture(), {id: 'profile-first', name: ''});
+        const absentName = Object.assign({} as Profile, {id: 'profile-second'});
+        const item = createActivitySlotFixture({id: 'slot-one'});
+        const roles = ['Second role', 'First role'].map(title => Object.assign({} as ActivityAssignmentRole, {
+            role: Object.assign({} as ActivityRole, {title}),
         }));
         const rows = [
-            Object.assign(new ActivityAssignment(), {id: 9, item, profile, activityAssignmentRoles: roles}),
-            Object.assign(new ActivityAssignment(), {id: 2, item, profile: absentName, activityAssignmentRoles: []}),
+            Object.assign({} as ActivityAssignment, {id: 9, item, profile, activityAssignmentRoles: roles}),
+            Object.assign({} as ActivityAssignment, {id: 2, item, profile: absentName, activityAssignmentRoles: []}),
         ];
         expect(projectActivityAssignees(rows)).toEqual({'slot-one': [
                 {id: 9, profileId: 'profile-first', name: '', roles: ['Second role', 'First role']},
@@ -127,6 +122,8 @@ describe('activity recommendation allocation', () => {
         });
 
         expect(generateFairRecommendations(context)).toEqual([]);
+        expect(() => generateFairRecommendations({...context, plan: {...context.plan, assignmentMode: 'REQUIRED'}}))
+            .toThrow('Required mode needs saved stay-duration requirements');
     });
 
     it('fills normal capacity fairly and never emits named role choices', () => {

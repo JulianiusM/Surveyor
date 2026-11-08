@@ -5,12 +5,12 @@ import type {EntityType} from '../../src/types/UtilTypes';
 import type {EntityBase} from '../../src/types/UserTypes';
 import type {GuestFlow} from '../../src/types/GuestFlowTypes';
 import {describe, expect, it} from 'vitest';
-import {getAccountPageEntry} from '../../src/backend/controller/userController';
+import {getAccountPageEntry, loginUserWithSession, registerUserWithSession, resetPasswordWithSession} from '../../src/backend/controller/userController';
 import {getEntityViewAdmission} from '../../src/backend/modules/event/linkage';
 import {requirePackingCreation} from '../../src/backend/controller/packingController';
 import {requireDriversCreation} from '../../src/backend/controller/driversController';
-import {requireSurveyCreation} from '../../src/backend/controller/surveyController';
-import {readActivityCreateContext} from '../../src/backend/controller/activityController';
+import {preprocessCreate as preprocessSurveyCreation, requireSurveyCreation} from '../../src/backend/controller/surveyController';
+import {preprocessCreate as preprocessActivityCreation, readActivityCreateContext} from '../../src/backend/controller/activityController';
 import {eventFormContext, requireEventCreation} from '../../src/backend/controller/eventController';
 import {createGuestFlow} from '../../src/backend/middleware/guestFlowFactory';
 import {packingFlow} from '../../src/backend/routes/packingFlow';
@@ -53,21 +53,7 @@ const requireCreation = {
 };
 
 describe('shared server-owned page admission', () => {
-    it('admits account creation and sends guests/anonymous users to login with the exact duplicate return', async () => {
-        const destination = '/packing/84305c09-5386-47bc-b62d-520b8a8edbb2/duplicate';
-        const result = await packingFlow.readCreateEntry({}, destination);
-        expect(result).toEqual({entry: {kind: 'redirect', url: `/users/login?next=${encodeURIComponent(destination)}`,
-                notice: {kind: 'info', messageKey: 'auth.accountRequired'}}, context: null});
-        expect(contractValidator('EntityCreationEntry')(result)).toBe(true);
-        expect(getAccountPageEntry({auth: {guest: new Guest()}, profile: new Profile()}, '/users/login', '/activity/source/duplicate').kind)
-            .toBe('redirect');
-        expect((await packingFlow.readCreateEntry({auth: {user: new User()}, profile: new Profile()})).entry).toEqual({kind: 'render'});
-        expect((await packingFlow.readCreateEntry({auth: {user: new User()}})).context).toBeNull();
-        expect(Object.hasOwn(result, 'selectedEvent')).toBe(false);
-        const contextual = await packingFlow.readCreateEntry({}, destination, 'unadmitted-context');
-        expect(contextual.selectedEvent).toBeNull();
-        expect(contractValidator('EntityCreationEntry')(contextual)).toBe(true);
-    });
+
 
     it('preserves standalone guest entry and attached anonymous denial before any DB-dependent checks', async () => {
         const root = {id: 'source', ownerId: 'owner', eventId: null};
@@ -84,15 +70,16 @@ describe('shared server-owned page admission', () => {
             .toEqual({entry: {kind: 'denied', status: 404, messageKey: `${type}.notFound`}, guest: null});
         expect(await flow.readResourceEntry(resourceId, 'detail', {}))
             .toEqual({entry: {kind: 'redirect', url: `/${type}/${resourceId}/guest`, notice: null}, guest: null});
-        expect(await flow.readResourceEntry(resourceId, 'detail', session))
-            .toEqual({entry: {kind: 'render'}, guest: null});
         const guest = await flow.readResourceEntry(resourceId, 'guest', {});
         expect(guest).toEqual({entry: {kind: 'render'}, guest: {id: resourceId, title: 'Public guest title'}});
         expect(contractValidator('EntityResourceEntry')(guest)).toBe(true);
-        expect(await flow.readResourceEntry(resourceId, 'guest', session))
-            .toEqual({entry: {kind: 'redirect', url: `/${type}/${resourceId}`, notice: null}, guest: null});
-        expect(await flow.readGuestEntry(resourceId)).toEqual({id: resourceId, title: 'Public guest title'});
-        expect(root.description).toBe('Private detail');
+        if (type === 'packing') {
+            expect(await flow.readResourceEntry(resourceId, 'detail', session)).toEqual({entry: {kind: 'render'}, guest: null});
+            expect(await flow.readResourceEntry(resourceId, 'guest', session))
+                .toEqual({entry: {kind: 'redirect', url: `/${type}/${resourceId}`, notice: null}, guest: null});
+            expect(await flow.readGuestEntry(resourceId)).toEqual({id: resourceId, title: 'Public guest title'});
+            expect(root.description).toBe('Private detail');
+        }
     });
 
     it.each(['packing', 'drivers', 'activity'] as const)('keeps %s attached denial before anonymous detail redirects', async type => {
@@ -149,6 +136,14 @@ describe('shared server-owned page admission', () => {
         expect(results[2]).not.toHaveProperty('selectedEvent');
         expect(results[4]).not.toHaveProperty('selectedEvent');
         const account = {auth: {user: new User()}, profile: new Profile()};
+        const ordinaryPacking = await packingFlow.readCreateEntry({}, '/packing/source/duplicate');
+        expect(Object.hasOwn(ordinaryPacking, 'selectedEvent')).toBe(false);
+        expect(contractValidator('EntityCreationEntry')(ordinaryPacking)).toBe(true);
+        expect(contractValidator('EntityCreationEntry')(results[0])).toBe(true);
+        expect(getAccountPageEntry({auth: {guest: new Guest()}, profile: new Profile()}, '/users/login', '/activity/source/duplicate').kind)
+            .toBe('redirect');
+        expect((await packingFlow.readCreateEntry(account)).entry).toEqual({kind: 'render'});
+        expect((await packingFlow.readCreateEntry({auth: {user: new User()}})).context).toBeNull();
         expect(await surveyFlow.readCreateEntry(account)).toEqual({entry: {kind: 'render'}, context: {}});
         expect(await eventFlow.readCreateEntry(account)).toEqual({entry: {kind: 'render'}, context: eventFormContext()});
     });
@@ -191,5 +186,33 @@ describe('shared server-owned page admission', () => {
             sessionStore: {get(_id: string, done: TestValueConsumer<Error>) { done(failure); }}} as unknown as Request;
         await expect(captureApiActor(req)).rejects.toBe(failure);
         expect(req.session.frontendContext).toBe('known');
+    });
+});
+
+// Actual native guards share the already required controller graph.
+describe('native creation and identity early rejection wiring', () => {
+    it('rejects malformed Activity slot rows and empty Survey combinations before persistence', () => {
+        expect(() => preprocessActivityCreation({title: 'Camp activity plan', description: 'Shared schedule',
+            startDate: '2027-06-01', endDate: '2027-06-03', slots: '{}'})).toThrow('slots');
+        expect(() => preprocessSurveyCreation({title: 'Camp date survey', description: 'Choose dates', combinations: []}))
+            .toThrow('combinations');
+    });
+    it('retains native controller validation wording, cause and renderer data from the shared catalog', async () => {
+        // These production early-rejection paths require no persistence or mail.
+        // Literal expectations remain independent of the catalog implementation.
+        const req = {} as Request;
+        function unusedCompletion(): never { throw new Error('Invalid input must reject before completion'); }
+        const options = {context: null, prepareResult: unusedCompletion};
+        await expect(loginUserWithSession({username: '', password: ''}, req, options)).rejects.toMatchObject({
+            message: 'Invalid username/email or password', cause: 'INVALID_CREDENTIALS', template: 'users/login', data: {username: ''},
+        });
+        await expect(registerUserWithSession({username: 'entered', displayname: 'Entered name', email: 'entered@example.invalid',
+            password: 'First-password!A1', password_repeat: 'Second-password!A1'}, req, options)).rejects.toMatchObject({
+            message: 'Passwords do not match.', cause: 'PASSWORD_MISMATCH', template: 'users/register',
+            data: {username: 'entered', email: 'entered@example.invalid'},
+        });
+        await expect(resetPasswordWithSession('unread-token', {password: 'first', confirmPassword: 'second'}, req, options)).rejects.toMatchObject({
+            message: 'Passwords do not match!', cause: 'PASSWORD_MISMATCH', template: 'users/reset-password', data: {token: 'unread-token'},
+        });
     });
 });

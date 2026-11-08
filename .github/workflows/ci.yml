@@ -86,7 +86,7 @@ jobs:
       fail-fast: false
       matrix:
         project: [database-free, integration]
-        group: [permissions, domains, web]
+        group: [permissions, migrations, domains, web]
     services:
       mariadb:
         # Database-free shards neither start a database nor initialize a schema.
@@ -98,6 +98,7 @@ jobs:
           MYSQL_PASSWORD: surveyor
         ports: ['3306:3306']
         options: >-
+          --tmpfs /var/lib/mysql:rw,size=2g
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
           --health-interval=5s --health-timeout=5s --health-retries=20
     env:
@@ -202,12 +203,16 @@ jobs:
           path: test-reports-${{ matrix.project }}-${{ matrix.group }}.tar
 
   browser:
-    name: Verify client and integrated browser workflows
+    name: Verify browser (${{ matrix.layer }})
     needs: build
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        layer: [client, e2e, source]
     services:
-      mariadb:
-        image: mariadb:10.11
+      mariadb: &browser-database
+        image: ${{ matrix.layer != 'client' && 'mariadb:10.11' || '' }}
         env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: surveyor_test
@@ -215,10 +220,89 @@ jobs:
           MYSQL_PASSWORD: surveyor
         ports: ['3306:3306']
         options: >-
+          --tmpfs /var/lib/mysql:rw,size=2g
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
           --health-interval=5s --health-timeout=5s --health-retries=20
     env:
       CI: true
+      TEST_DATABASE_ENABLED: ${{ matrix.layer != 'client' && 'true' || 'false' }}
+    steps:
+      - *checkout
+      - *setup-node
+      - *install-dependencies
+      - name: Download this run's application build
+        uses: actions/download-artifact@v4
+        with: *build-artifact
+      - *verify-build
+      - *prepare-database
+      - &cache-playwright
+        name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+      - &install-playwright
+        name: Install Playwright browsers
+        id: playwright-install
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+      - name: Run every isolated client browser check
+        if: matrix.layer == 'client'
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright-frontend.xml
+          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-frontend-report
+        run: npm run test:frontend:browser --ignore-scripts -- --workers=2
+      - name: Run selected built workflows and separate disabled-login configuration
+        # Independent system checks still execute after a client assertion failure.
+        if: ${{ !cancelled() && matrix.layer == 'e2e' && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright.xml
+          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-report
+        shell: bash
+        run: |
+          suite_runner=e2e:ci
+          if [ "$SURVEYOR_TEST_TIER" = full ]; then suite_runner=e2e:full; fi
+          npm run "$suite_runner" -- --prepared --workers=2 --retries=0
+      - name: Run source-runtime browser integration
+        if: ${{ !cancelled() && matrix.layer == 'source' && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright-source.xml
+          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-source-report
+        run: npm run test:source-browser -- --prepared --retries=0
+      - name: Archive browser diagnostics with repository-relative paths
+        if: always()
+        run: |
+          mkdir -p artifacts test-results
+          tar -cf "test-reports-browser-${{ matrix.layer }}.tar" artifacts test-results
+      - name: Upload browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-browser-${{ matrix.layer }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: test-reports-browser-${{ matrix.layer }}.tar
+
+  mysql:
+    name: Verify MySQL physical and SQL compatibility
+    needs: build
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: surveyor_test
+          MYSQL_USER: surveyor
+          MYSQL_PASSWORD: surveyor
+        ports: ['3306:3306']
+        options: >-
+          --tmpfs /var/lib/mysql:rw,size=2g
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_TYPE: mysql
       TEST_DATABASE_ENABLED: 'true'
     steps:
       - *checkout
@@ -229,51 +313,20 @@ jobs:
         with: *build-artifact
       - *verify-build
       - *prepare-database
-      - name: Cache Playwright browsers
-        id: playwright-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
-      - name: Install Playwright browsers
-        id: playwright-install
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: npx playwright install --with-deps chromium
-      - name: Run every isolated client browser check
-        env:
-          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright-frontend.xml
-          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-frontend-report
-        run: npm run test:frontend:browser --ignore-scripts -- --workers=2
-      - name: Run selected built workflows and separate disabled-login configuration
-        # Independent system checks still execute after a client assertion failure.
-        if: ${{ !cancelled() && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
-        env:
-          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright.xml
-          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-report
-        shell: bash
-        run: |
-          suite_runner=e2e:ci
-          if [ "$SURVEYOR_TEST_TIER" = full ]; then suite_runner=e2e:full; fi
-          npm run "$suite_runner" -- --prepared --workers=2 --retries=0
-      - name: Run complete source-runtime browser integration
-        if: ${{ !cancelled() && inputs.tier == 'full' && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
-        env:
-          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright-source.xml
-          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-source-report
-        run: npm run test:source-browser -- --prepared --retries=0
-      - name: Archive browser diagnostics with repository-relative paths
+      - name: Exercise retained engine-sensitive cases without replaying domain journeys
+        run: npm run test:mysql -- --prepared --reporter=default --reporter=junit --outputFile.junit=artifacts/junit-mysql.xml
+      - name: Archive MySQL diagnostics
         if: always()
         run: |
-          mkdir -p artifacts test-results
-          tar -cf test-reports-browser.tar artifacts test-results
-      - name: Upload browser diagnostics
+          mkdir -p artifacts
+          tar -cf test-reports-mysql.tar artifacts
+      - name: Upload MySQL diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports-browser
+          name: test-reports-mysql
           retention-days: 7
-          if-no-files-found: warn
-          path: test-reports-browser.tar
+          path: test-reports-mysql.tar
 
   tooling:
     name: Verify executable tooling
@@ -302,9 +355,45 @@ jobs:
           path: test-reports-tooling.tar
           retention-days: 7
 
+  advisory:
+    name: Complete advisory test workload
+    needs: build
+    # No application job depends on this job; findings and test failures retain
+    # their advisory status while complete-run time includes their actual work.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    services:
+      mariadb: *browser-database
+    env:
+      CI: true
+      TEST_DATABASE_ENABLED: 'true'
+    steps:
+      - *checkout
+      - *setup-node
+      - *install-dependencies
+      - name: Download this run's application build
+        uses: actions/download-artifact@v4
+        with: *build-artifact
+      - *verify-build
+      - *prepare-database
+      - *cache-playwright
+      - *install-playwright
+      - name: Execute every advisory Node, content and browser test once
+        run: npm run docs:test:all -- --output-dir artifacts/advisory-tests
+      - name: Preserve actual advisory verdicts and output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: advisory-test-reports
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            artifacts/advisory-tests
+            test-results
+
   reports:
     name: Collect reports and analyze
-    needs: [build, test, browser, tooling]
+    needs: [build, test, browser, tooling, mysql]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -335,7 +424,7 @@ jobs:
         if: needs.test.result == 'success'
         run: |
           for project in database-free integration; do
-            for group in permissions domains web; do
+            for group in permissions migrations domains web; do
               test -f "artifacts/vitest-blobs/$project-$group.json"
             done
           done
@@ -366,13 +455,13 @@ jobs:
           if-no-files-found: warn
           path: test-reports.tar
       - name: Read package version
-        if: needs.test.result == 'success' && needs.browser.result == 'success' && needs.tooling.result == 'success'
+        if: needs.test.result == 'success' && needs.browser.result == 'success' && needs.tooling.result == 'success' && needs.mysql.result == 'success'
         id: package
         run: |
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
           echo "version=$PACKAGE_VERSION" >> "$GITHUB_OUTPUT"
       - name: SonarQube Scan
-        if: ${{ needs.test.result == 'success' && needs.browser.result == 'success' && needs.tooling.result == 'success' && (github.event_name == 'workflow_call' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/ts-migration') }}
+        if: ${{ needs.test.result == 'success' && needs.browser.result == 'success' && needs.tooling.result == 'success' && needs.mysql.result == 'success' && (github.event_name == 'workflow_call' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/ts-migration') }}
         uses: SonarSource/sonarqube-scan-action@master
         with:
           args: >-

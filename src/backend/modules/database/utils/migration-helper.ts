@@ -18,7 +18,7 @@ import {TableForeignKey} from 'typeorm';
 import type {QueryRunner, Table, TableColumn} from 'typeorm';
 import type {
     IdColumnMetadata, MigrationCheckMetadata, MigrationCheckRow, MigrationColumnStorage, MigrationEngineRow,
-    MigrationObjectRow, MigrationPrimaryColumnRow, MigrationReference, MigrationReferencePlan,
+    MigrationObjectRow, MigrationPrimaryColumnRow, MigrationIndexColumnRow, MigrationReference, MigrationReferencePlan,
 } from '../../../../types/MigrationTypes';
 
 /** Quote only migration-authored identifiers, never arbitrary SQL fragments. */
@@ -249,6 +249,26 @@ export async function migrationIndexesHavePrefixes(queryRunner: QueryRunner, tab
         WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = BINARY ?
             AND INDEX_NAME IN (${indexes.map(() => '?').join(',')}) AND SUB_PART IS NOT NULL LIMIT 1`, [table, ...indexes]);
     return rows.length > 0;
+}
+
+/** Compare a complete physical index with migration-owned full ascending columns.
+ * A different/absent, prefix, expression or non-BTREE index is not an exact match;
+ * the caller retains its original migration path rather than silently accepting it. */
+export async function migrationIndexMatches(queryRunner: QueryRunner, table: string, index: string,
+    columns: readonly string[], unique: boolean): Promise<boolean> {
+    migrationIdentifier(table);
+    migrationIdentifier(index);
+    for (const column of columns) migrationIdentifier(column);
+    if (!columns.length) return false;
+    // ORM TableIndex hydration omits prefix lengths and does not explicitly order
+    // every driver's metadata rows. Read all components with their real ordinals.
+    const rows: MigrationIndexColumnRow[] = await queryRunner.query(`SELECT COALESCE(COLUMN_NAME, '') AS columnName,
+        NON_UNIQUE AS nonUnique, SUB_PART AS prefixLength, COLLATION AS direction, INDEX_TYPE AS indexType
+        FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = BINARY ?
+            AND INDEX_NAME = ? ORDER BY SEQ_IN_INDEX`, [table, index]);
+    return rows.length === columns.length && rows.every((row, ordinal) => row.columnName === columns[ordinal]
+        && Number(row.nonUnique) === (unique ? 0 : 1) && row.prefixLength === null
+        && row.direction === 'A' && row.indexType === 'BTREE');
 }
 
 /** Read primary-key order from index ordinals, independent of Table.columns ordering. */

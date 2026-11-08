@@ -32,18 +32,22 @@ export async function drainIntegrationDatabaseFixtures(): Promise<void> {
     while (integrationDatabaseFixtures.size) await Promise.allSettled([...integrationDatabaseFixtures]);
 }
 
-/**
- * Initializes the production TypeORM DataSource against the disposable test
- * schema. Rebuilding the schema once per integration suite keeps tests close
- * to production while avoiding mocks and cross-run state.
- */
-export async function initializeIntegrationDatabase(): Promise<void> {
+/** Connect the production ORM only after admitting the disposable test target.
+ * Historical migration fixtures construct their real predecessor themselves;
+ * connecting must not first create a modern schema they immediately discard. */
+export async function connectIntegrationDatabase(): Promise<void> {
     const databaseName = process.env.TEST_DB_NAME ?? '';
     if (!/test/i.test(databaseName)) {
         throw new Error(`Refusing to reset non-test database "${databaseName}"`);
     }
 
     await initDataSource();
+}
+
+/** Initialize the guarded production ORM and rebuild the current entity schema.
+ * Ordinary integration suites retain their existing clean-schema boundary. */
+export async function initializeIntegrationDatabase(): Promise<void> {
+    await connectIntegrationDatabase();
     await AppDataSource.synchronize(true);
 }
 

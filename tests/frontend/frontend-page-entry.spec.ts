@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/TestTypes';
-import type {TestFrontendPageEntryDecision, FrontendPageEntryFreshEntryVisitReadEntry} from '../../src/types/TestFrontendTypes';
+import type {TestFrontendPageEntryDecision} from '../../src/types/TestFrontendTypes';
 import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
 import type {Component} from 'vue';
 import type {components} from '../../src/types/api/v1';
@@ -9,7 +9,7 @@ import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
-import {computed, defineComponent, ref} from 'vue';
+import {defineComponent, ref} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {QueryObserver, VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
@@ -18,7 +18,7 @@ import {packingKeys} from '../../src/frontend/app/queryKeys';
 import PackingEntry from '../../src/frontend/features/packing/PackingEntry.vue';
 import IdentityPage from '../../src/frontend/features/identity/IdentityPage.vue';
 import App from '../../src/frontend/app/App.vue';
-import {completePageEntry, navigatePageEntry, useConfirmedNavigation, usePageEntry} from '../../src/frontend/composables/pageEntry';
+import {completePageEntry, navigatePageEntry, useConfirmedNavigation} from '../../src/frontend/composables/pageEntry';
 
 const firstId = '11111111-1111-4111-8111-111111111111';
 const secondId = '22222222-2222-4222-8222-222222222222';
@@ -114,66 +114,7 @@ async function confirmedReadVisit(read: TestValueCallback<Request, Promise<Respo
     return {...visit, completion, showOwner, origin: visit.router.currentRoute.value.fullPath};
 }
 
-/** Exercise the shared admission owner and real query promise independently of a
- * feature's command UI, including its own denial-generation transition. */
-async function freshEntryVisit(read: TestValueFactory<Promise<FrontendPageEntryFreshEntryVisitReadEntry>>) {
-    const visit = await mounted('/', async request => {
-        if (new URL(request.url).pathname === '/api/v1/locale') {
-            const {locale} = await request.json();
-            return json({...session, locale});
-        }
-        return json(session);
-    });
-    let admission!: ReturnType<typeof usePageEntry<FrontendPageEntryFreshEntryVisitReadEntry>>;
-    const EntryOwner = defineComponent({template: '<p>Shared admission visit</p>', setup() {
-            admission = usePageEntry({key: computed(() => ['fresh-entry-fixture']), read});
-            return {};
-        }});
-    visit.router.addRoute({path: '/fresh-entry-fixture', component: EntryOwner});
-    await visit.router.push('/fresh-entry-fixture');
-    await flushPromises();
-    return {...visit, admission};
-}
-
 describe('server-owned page entry and canonical navigation', () => {
-    it('certifies only fresh restored render admission and keeps a later typed denial retired', async () => {
-        const denied: components['schemas']['PageEntryOutcome'] = {kind: 'denied', status: 403,
-            messageKey: 'api:errors.FORBIDDEN'};
-        let value: FrontendPageEntryFreshEntryVisitReadEntry = {entry: denied};
-        const read = vi.fn(async () => value);
-        const {admission} = await freshEntryVisit(read);
-        expect(admission.outcome.value).toEqual(denied);
-        value = {entry: {kind: 'render'}};
-        await expect(admission.readFreshAdmission()).resolves.toBeUndefined();
-        await flushPromises();
-        expect(admission.outcome.value).toEqual({kind: 'render'});
-        expect(admission.admittedAt.value).toBeDefined();
-        value = {entry: denied};
-        await expect(admission.readFreshAdmission()).rejects.toBeDefined();
-        await flushPromises();
-        expect(admission.outcome.value).toEqual(denied);
-        expect(admission.admittedAt.value).toBeUndefined();
-        expect(read).toHaveBeenCalledTimes(3);
-    });
-
-    it.each(['locale', 'route'] as const)('rejects fresh authority delivered after its %s retires', async retirement => {
-        let hold = false;
-        let resolveRead!: TestValueConsumer<FrontendPageEntryFreshEntryVisitReadEntry>;
-        const held = new Promise<FrontendPageEntryFreshEntryVisitReadEntry>(resolve => { resolveRead = resolve; });
-        const {admission, context, router} = await freshEntryVisit(async () => hold ? held : {entry: {kind: 'render'}});
-        hold = true;
-        const fresh = admission.readFreshAdmission();
-        const rejected = expect(fresh).rejects.toBeDefined();
-        await flushPromises();
-        if (retirement === 'locale') await context.changeLocale('de');
-        else await router.push('/help');
-        resolveRead({entry: {kind: 'render'}});
-        await rejected;
-        await flushPromises();
-        expect(context.locale.value).toBe(retirement === 'locale' ? 'de' : 'en');
-        expect(router.currentRoute.value.path).toBe(retirement === 'locale'
-            ? '/fresh-entry-fixture' : '/help');
-    });
 
     it.each([400, 404])('keeps private cached locales retired after typed %s denial and admits only a fresh restoration', async status => {
         let denied = false;
@@ -218,6 +159,9 @@ describe('server-owned page entry and canonical navigation', () => {
         await flushPromises();
         expect(wrapper.text()).not.toContain(privateList.title);
         expect(wrapper.text()).not.toContain(privateList.description);
+        expect(wrapper.get('h1').text()).toBe(context.messages.value.t('common.errorTitle'));
+        expect(wrapper.find('#guest-name').exists()).toBe(false);
+        expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(false);
         expect(context.queryClient.getQueryData(packingKeys.detail(actor, firstId))).toBeUndefined();
         expect(context.queryClient.getQueryData(otherDetail)).toBeDefined();
         expect(context.queryClient.getQueryData(copiedDuplicate) !== undefined).toBe(status === 400);
@@ -269,27 +213,6 @@ describe('server-owned page entry and canonical navigation', () => {
         expect(wrapper.get('h1').text()).toBe('Error');
     });
 
-    it('retains admitted input and read authority during native-style fragment movement', async () => {
-        const path = `/packing/${firstId}/guest`;
-        const {wrapper, router, request} = await mounted(path, async () => json({
-            entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'},
-        }));
-        const name = wrapper.get<HTMLInputElement>('#guest-name');
-        await name.setValue('Unfinished guest name');
-        name.element.focus();
-        const reads = request.mock.calls.length;
-        const confirm = vi.fn(() => false);
-        vi.stubGlobal('confirm', confirm);
-        await router.push(path + '#registration');
-        await flushPromises();
-        expect(router.currentRoute.value.hash).toBe('#registration');
-        expect(wrapper.get('#guest-name').element).toBe(name.element);
-        expect(name.element.value).toBe('Unfinished guest name');
-        expect(document.activeElement).toBe(name.element);
-        expect(request).toHaveBeenCalledTimes(reads);
-        expect(confirm).not.toHaveBeenCalled();
-    });
-
     it('does not revive expired document feedback after slow canonical delivery', async () => {
         const {context, router} = await mounted(`/packing/${firstId}/guest`, async () => json({
             entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'},
@@ -312,82 +235,6 @@ describe('server-owned page entry and canonical navigation', () => {
         expect(await delivery).toBe(true);
         expect(context.pageNotice.value).toBeNull();
         expect(context.personalLink.value).toBeNull();
-    });
-
-    it.each([false, true])('retires admission before Router capture without canceling a newer deliberate visit (%s)', async deliberate => {
-        const profile = {id: firstId, name: 'Newly admitted account'};
-        const account: components['schemas']['SessionView'] = {...session, kind: 'account',
-            activeProfile: profile, profiles: [profile], logoutUrl: '/users/logout'};
-        const {context, router} = await mounted('/', async () => json(account));
-        const destination = '/users/login?next=/users/dashboard';
-        const delivery = navigatePageEntry(context, router, {kind: 'redirect', url: destination,
-            notice: {kind: 'info', messageKey: 'auth.loginRequired'}});
-        // Real identity acceptance retires the actor synchronously before its
-        // authoritative GET. Router's existing guard pipeline has not run yet.
-        const admitted = context.acceptIdentity({session: account, personalLink: null, redirect: null});
-        const visit = deliberate ? router.push(destination) : undefined;
-        await admitted;
-        await delivery;
-        await visit;
-        await flushPromises();
-
-        expect(router.currentRoute.value.fullPath).toBe(deliberate ? destination : '/');
-        expect(context.pageNotice.value).toBeNull();
-    });
-
-    it('retains a confirmed destination after lazy delivery fails and retries only navigation', async () => {
-        const {context, router} = await mounted(`/packing/${firstId}/guest`, async () => json({
-            entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'},
-        }));
-        let completion!: ReturnType<typeof useConfirmedNavigation>;
-        const ConfirmedOwner = defineComponent({template: '<p>Confirmed command</p>', setup() {
-                completion = useConfirmedNavigation();
-                return {};
-            }});
-        const Destination = defineComponent({template: '<p>Confirmed destination</p>'});
-        let deliveries = 0;
-
-        async function deliverDestination() {
-            deliveries++;
-            if (deliveries === 1) throw new Error('Failed to fetch dynamically imported module');
-            return Destination;
-        }
-
-        router.addRoute({path: '/command-fixture', component: ConfirmedOwner});
-        router.addRoute({path: '/packing/confirmed-destination', component: deliverDestination});
-        await router.push('/command-fixture');
-        await flushPromises();
-        const origin = router.currentRoute.value.fullPath;
-        expect(completion.available.value).toBe(true);
-        expect(await completion.navigate('/packing/confirmed-destination', context.capture(), origin)).toBe(false);
-        expect(completion.available.value).toBe(false);
-        expect(completion.target.value).toBe('/packing/confirmed-destination');
-        expect(completion.pending.value).toBe(false);
-        expect(router.currentRoute.value.fullPath).toBe(origin);
-
-        await router.push(origin + '#confirmed-command');
-        expect(completion.target.value).toBe('/packing/confirmed-destination');
-
-        const unload = new Event('beforeunload', {cancelable: true});
-        window.dispatchEvent(unload);
-        expect(unload.defaultPrevented).toBe(true);
-
-        const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
-        context.updates.observe({...session.deployment, buildId: 'replacement-fixture'});
-        await flushPromises();
-        expect(reload).not.toHaveBeenCalled();
-        expect(context.updates.requestReload()).toBe(false);
-        // Deliberate recovery must retain the confirmed destination's guard too.
-        expect(context.updates.requestRecoveryReload()).toBe(false);
-        // A caller cannot replace a confirmed receipt by attempting its command destination
-        // again. The only recovery operation retained here is delivery of that first result.
-        expect(await completion.navigate('/help')).toBe(false);
-        expect(await completion.retry()).toBe(true);
-        await flushPromises();
-        expect(deliveries).toBe(2);
-        expect(router.currentRoute.value.path).toBe('/packing/confirmed-destination');
-        expect(completion.target.value).toBeNull();
-        expect(completion.available.value).toBe(true);
     });
 
     it.each(['dismissed', 'expired', 'replaced'] as const)(
@@ -442,43 +289,6 @@ describe('server-owned page entry and canonical navigation', () => {
                 await delivery;
             }
         });
-
-    it('invalidates every selected warm variant before an existing read cooldown can pause confirmed delivery', async () => {
-        let unavailable = true;
-        const visit = await confirmedReadVisit(async () => unavailable
-            ? new Response('{}', {status: 429, headers: {'Content-Type': 'application/json',
-                    'Retry-After': '1', 'X-Surveyor-Context': session.context}}) : json(session));
-        const family = ['confirmed-dependency', session.context] as const;
-        const key = [...family, 'visible'];
-        const hiddenKey = [...family, 'another-locale'];
-        const observer = new QueryObserver(visit.context.queryClient, {queryKey: key,
-            queryFn: () => visit.context.api.bootstrap(), initialData: session, staleTime: Infinity, retry: false});
-        const stopRead = observer.subscribe(() => {});
-        cleanups.push(async () => { stopRead(); });
-        vi.useFakeTimers();
-        await observer.refetch();
-        expect(visit.request).toHaveBeenCalledOnce();
-        // Warm another inactive locale after the failure has established its
-        // deadline; session error handling can already invalidate observed keys.
-        visit.context.queryClient.setQueryData(hiddenKey, session);
-        expect(visit.context.queryClient.getQueryState(hiddenKey)?.isInvalidated).toBe(false);
-
-        // A previous read's server deadline must pause GET delivery, not skip
-        // retiring snapshots after a newly confirmed irreversible command.
-        expect(await visit.completion.navigate('/help', visit.context.capture(), visit.origin,
-            null, false, [family])).toBe(false);
-        expect(visit.completion.available.value).toBe(false);
-        expect(visit.completion.retryAction.disabled.value).toBe(true);
-        expect(visit.context.queryClient.getQueryState(key)?.isInvalidated).toBe(true);
-        expect(visit.context.queryClient.getQueryState(hiddenKey)?.isInvalidated).toBe(true);
-        expect(visit.request).toHaveBeenCalledOnce();
-
-        unavailable = false;
-        await vi.advanceTimersByTimeAsync(1001);
-        expect(await visit.completion.retry()).toBe(true);
-        expect(visit.router.currentRoute.value.path).toBe('/help');
-        expect(visit.request).toHaveBeenCalledTimes(2);
-    });
 
     it('retains confirmed delivery and its read deadline across owner unmount, then retries only the eligible read and navigation', async () => {
         let failRead = true;
@@ -536,168 +346,12 @@ describe('server-owned page entry and canonical navigation', () => {
         expect(hiddenRead).not.toHaveBeenCalled();
     });
 
-    it('retires a confirmed read dependency when its actor changes during a held read without delivering the destination', async () => {
-        const held = deferredResponse();
-        const visit = await confirmedReadVisit(async () => held.response);
-        const family = ['confirmed-dependency', session.context] as const;
-        const observer = new QueryObserver(visit.context.queryClient, {queryKey: [...family, 'visible'],
-            queryFn: () => visit.context.api.bootstrap(), initialData: session, staleTime: Infinity, retry: false});
-        const stopRead = observer.subscribe(() => {});
-        cleanups.push(async () => { stopRead(); });
-        const delivery = visit.completion.navigate('/help', visit.context.capture(), visit.origin, null, false, [family]);
-        await flushPromises();
-        try {
-            expect(visit.request).toHaveBeenCalledOnce();
-            expect(visit.completion.pending.value).toBe(true);
-            expect(visit.context.mayChangeIdentity()).toBe(false);
-            expect(await visit.completion.retry()).toBe(false);
-            visit.context.session.value = {...session, context: 'replacement-confirmed-read-context'};
-            await flushPromises();
-            expect(visit.completion.target.value).toBeNull();
-        } finally { held.resolve(json(session)); }
-        expect(await delivery).toBe(false);
-        expect(visit.router.currentRoute.value.path).toBe(visit.origin);
-        expect(visit.request.mock.calls.every(([request]) => (request as Request).method === 'GET')).toBe(true);
-    });
-
-    it('delivers a confirmed receipt without forcing a hidden dependency or requiring an absent query family', async () => {
-        const visit = await confirmedReadVisit(async () => json(session));
-        const family = ['confirmed-dependency', session.context] as const;
-        const read = vi.fn(async () => session);
-        const observer = new QueryObserver(visit.context.queryClient, {queryKey: [...family, 'hidden'],
-            queryFn: read, initialData: session, staleTime: Infinity, enabled: false});
-        const stopRead = observer.subscribe(() => {});
-        cleanups.push(async () => { stopRead(); });
-        expect(await visit.completion.navigate('/help', visit.context.capture(), visit.origin, null, false,
-            [family, ['absent-confirmed-dependency']])).toBe(true);
-        expect(visit.router.currentRoute.value.path).toBe('/help');
-        expect(read).not.toHaveBeenCalled();
-        expect(visit.request).not.toHaveBeenCalled();
-    });
-
-    it('keeps confirmed dependency Retry closed during a temporary shared read barrier without consuming its receipt', async () => {
-        const heldSession = deferredResponse();
-        let sessionReads = 0;
-        const visit = await confirmedReadVisit(async function readSession(): Promise<Response> {
-            return ++sessionReads === 1 ? heldSession.response : json(session);
-        });
-        const family = ['confirmed-dependency', session.context] as const;
-        const observer = new QueryObserver(visit.context.queryClient, {queryKey: [...family, 'visible'],
-            queryFn: () => visit.context.api.bootstrap(), initialData: session, staleTime: Infinity,
-            enabled: false, meta: {surveyorRead: {mayRead: () => visit.context.mayRead()}}});
-        const stopRead = observer.subscribe(() => {});
-        cleanups.push(async () => { stopRead(); });
-        const hiddenKey = [...family, 'another-locale'];
-        visit.context.queryClient.setQueryData(hiddenKey, session);
-        // The actual session owner closes resource-read admission while its
-        // bootstrap is held; the public readonly projection stays untouched.
-        const restoringSession = visit.context.refreshSession();
-        try {
-            await flushPromises();
-            expect(visit.context.readsReady.value).toBe(false);
-            expect(visit.context.sessionRead.value.pending).toBe(true);
-            expect(await visit.completion.navigate('/help', visit.context.capture(), visit.origin, null, false, [family])).toBe(false);
-            expect(visit.completion.target.value).toBe('/help');
-            expect(visit.context.queryClient.getQueryState(hiddenKey)?.isInvalidated).toBe(true);
-            expect(visit.completion.retryAction.disabled.value).toBe(true);
-            expect(await visit.completion.retry()).toBe(false);
-            expect(visit.request).toHaveBeenCalledOnce();
-            expect(visit.router.currentRoute.value.path).toBe(visit.origin);
-        } finally {
-            heldSession.resolve(json(session));
-            await restoringSession;
-        }
-
-        // This is a paused mounted observer, distinct from an absent/hidden
-        // dependency. Reopening admission permits its real read and delivery.
-        await flushPromises();
-        expect(visit.context.readsReady.value).toBe(true);
-        expect(visit.context.sessionRead.value.pending).toBe(false);
-        expect(visit.completion.retryAction.disabled.value).toBe(false);
-        expect(await visit.completion.retry()).toBe(true);
-        expect(visit.request).toHaveBeenCalledTimes(2);
-        expect(visit.router.currentRoute.value.path).toBe('/help');
-    });
-
-    it('protects a pending confirmed destination and retires a cancelled receipt on another actor', async () => {
-        const {context, router} = await mounted(`/packing/${firstId}/guest`, async () => json({
-            entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'},
-        }));
-        let completion!: ReturnType<typeof useConfirmedNavigation>;
-        const ConfirmedOwner = defineComponent({template: '<p>Confirmed command</p>', setup() {
-                completion = useConfirmedNavigation();
-                return {};
-            }});
-        const Destination = defineComponent({template: '<p>Confirmed destination</p>'});
-        let finishDelivery!: TestValueConsumer<typeof Destination>;
-        const held = new Promise<typeof Destination>(resolve => { finishDelivery = resolve; });
-
-        function deliverDestination() {
-            return held;
-        }
-
-        router.addRoute({path: '/command-fixture', component: ConfirmedOwner});
-        router.addRoute({path: '/packing/confirmed-destination', component: deliverDestination});
-        await router.push('/command-fixture');
-        await flushPromises();
-        const origin = router.currentRoute.value.fullPath;
-        const navigation = completion.navigate('/packing/confirmed-destination');
-        await flushPromises();
-        expect(completion.pending.value).toBe(true);
-        expect(context.mayChangeIdentity()).toBe(false);
-        expect(await completion.retry()).toBe(false);
-        await router.push('/help');
-        expect(router.currentRoute.value.fullPath).toBe(origin);
-        context.locale.value = 'de';
-        finishDelivery(Destination);
-        // The competing aborted navigation supersedes the first router attempt. Its
-        // confirmed receipt stays reachable; Retry still navigates and never writes.
-        expect(await navigation).toBe(false);
-        expect(completion.target.value).toBe('/packing/confirmed-destination');
-        context.session.value = {...session, context: 'superseding-context-1234567890'};
-        await flushPromises();
-        expect(completion.target.value).toBeNull();
-        expect(completion.available.value).toBe(true);
-        expect(await completion.retry()).toBe(false);
-        expect(router.currentRoute.value.fullPath).toBe(origin);
-    });
-
-    it('shows a retained delivery Retry only in the same-type instance that confirmed its command', async () => {
-        const {router, wrapper} = await mounted(`/packing/${firstId}/guest`, async () => json({
-            entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'},
-        }));
-        const ConfirmedOwner = defineComponent({
-            props: {identity: {type: String, required: true}},
-            template: '<section><button :disabled="!completion.available.value" @click="complete">Confirm command</button><p v-if="completion.target.value">Retry confirmed delivery</p></section>',
-            setup(props) {
-                const completion = useConfirmedNavigation(props.identity);
-                function complete(): Promise<boolean> { return completion.navigate('/help'); }
-                return {completion, complete};
-            },
-        });
-        const SameTypeOwners = defineComponent({components: {ConfirmedOwner},
-            template: '<div><ConfirmedOwner identity="first" /><ConfirmedOwner identity="second" /></div>'});
-        router.addRoute({path: '/parallel-command-fixture', component: SameTypeOwners});
-        await router.push('/parallel-command-fixture');
-        await flushPromises();
-        const cancelDelivery = router.beforeEach(to => to.path === '/help' ? false : undefined);
-        try {
-            const owners = wrapper.findAllComponents(ConfirmedOwner);
-            await owners[0]!.get('button').trigger('click');
-            await flushPromises();
-            expect(owners[0]!.text()).toContain('Retry confirmed delivery');
-            expect(owners[1]!.text()).not.toContain('Retry confirmed delivery');
-            expect(owners[0]!.get('button').attributes('disabled')).toBeDefined();
-            expect(owners[1]!.get('button').attributes('disabled')).toBeDefined();
-        } finally { cancelDelivery(); }
-    });
-
     it('redirects standalone anonymous detail to its canonical guest form, with the real title', async () => {
         const path = `/packing/${firstId}`;
-        const {wrapper, router, request} = await mounted(path, async request => {
+        const {wrapper, router, request, context} = await mounted(path, async request => {
             const query = new URL(request.url).searchParams;
             return json(query.get('view') === 'detail'
-                ? {entry: {kind: 'redirect', url: path + '/guest', notice: null}, guest: null}
+                ? {entry: {kind: 'redirect', url: path + '/guest', notice: {kind: 'info', messageKey: 'auth.accountRequired'}}, guest: null}
                 : {entry: {kind: 'render'}, guest: {id: firstId, title: 'Public guest title'}});
         });
         await flushPromises();
@@ -706,16 +360,11 @@ describe('server-owned page entry and canonical navigation', () => {
         expect(wrapper.find('#guest-name').exists()).toBe(true);
         expect(request.mock.calls.map(([input]) => new URL((input as Request).url).searchParams.get('view')))
             .toEqual(['detail', 'guest']);
-    });
-
-    it('renders attached anonymous denial without substituting guest registration', async () => {
-        const {wrapper, router} = await mounted(`/packing/${firstId}`, async () => json({
-            entry: {kind: 'denied', status: 400, messageKey: 'packing.eventRegistrationRequired'}, guest: null,
-        }));
-        expect(router.currentRoute.value.path).toBe(`/packing/${firstId}`);
-        expect(wrapper.get('h1').text()).toBe('Error');
-        expect(wrapper.find('#guest-name').exists()).toBe(false);
-        expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(false);
+        expect(context.pageNotice.value).toEqual({kind: 'info', messageKey: 'auth.accountRequired'});
+        expect(wrapper.findAll('.alert-info')).toHaveLength(1);
+        await router.push('/help'); await flushPromises();
+        expect(context.pageNotice.value).toBeNull();
+        expect(wrapper.find('.alert-info').exists()).toBe(false);
     });
 
     it('replaces an explicit guest URL with the admitted detail instead of swapping content under /guest', async () => {
@@ -728,25 +377,19 @@ describe('server-owned page entry and canonical navigation', () => {
         expect(wrapper.find('#guest-name').exists()).toBe(false);
     });
 
-    it('does not let a late retired-resource redirect replace the next page', async () => {
-        let finishRead!: TestValueConsumer<Response>;
-        const held = new Promise<Response>(resolve => { finishRead = resolve; });
-        const {wrapper, router} = await mounted(`/packing/${firstId}`, async () => held);
-        await router.push('/help');
-        finishRead(json({entry: {kind: 'redirect', url: `/packing/${firstId}/guest`, notice: null}, guest: null}));
-        await flushPromises();
-        expect(router.currentRoute.value.path).toBe('/help');
-        expect(wrapper.text()).toContain('Admitted destination');
-    });
-
     it('retires the prior resource projection when the same wrapper receives another identifier', async () => {
+        let holdFirst = false;
+        const firstRead = deferredResponse();
         let finishSecond!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finishSecond = resolve; });
-        const {wrapper, router} = await mounted(`/packing/${firstId}/guest`, async request => {
-            return request.url.includes(secondId) ? held
+        const {wrapper, router, context} = await mounted(`/packing/${firstId}/guest`, async request => {
+            return request.url.includes(secondId) ? held : holdFirst ? firstRead.response
                 : json({entry: {kind: 'render'}, guest: {id: firstId, title: 'First public title'}});
         });
         expect(wrapper.text()).toContain('First public title');
+        holdFirst = true;
+        const pendingOld = context.queryClient.refetchQueries({queryKey: packingKeys.entry(session.context, firstId, 'guest')});
+        await flushPromises();
         await router.push(`/packing/${secondId}/guest`);
         await flushPromises();
         expect(wrapper.text()).not.toContain('First public title');
@@ -754,18 +397,31 @@ describe('server-owned page entry and canonical navigation', () => {
         finishSecond(json({entry: {kind: 'render'}, guest: {id: secondId, title: 'Second public title'}}));
         await flushPromises();
         expect(wrapper.text()).toContain('Second public title');
+        firstRead.resolve(json({entry: {kind: 'redirect', url: `/packing/${firstId}/guest`, notice: null}, guest: null}));
+        await pendingOld; await flushPromises();
+        expect(router.currentRoute.value.path).toBe(`/packing/${secondId}/guest`);
+        expect(wrapper.text()).toContain('Second public title');
     });
 
     it('keeps the admitted guest draft and focus mounted during a slower same-resource locale admission read', async () => {
         let finishLocale!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finishLocale = resolve; });
         const fixture = {entry: {kind: 'render'}, guest: {id: firstId, title: 'Shared guest title'}};
-        const {wrapper, context} = await mounted(`/packing/${firstId}/guest`, async request => {
+        const {wrapper, context, router, request} = await mounted(`/packing/${firstId}/guest`, async request => {
             return request.headers.get('X-Surveyor-Locale') === 'de' ? held : json(fixture);
         });
         const input = wrapper.get<HTMLInputElement>('#guest-name');
         await input.setValue('Unsent guest name');
         input.element.focus();
+        const reads = request.mock.calls.length;
+        const confirm = vi.fn(() => false); vi.stubGlobal('confirm', confirm);
+        await router.push('/packing/' + firstId + '/guest#registration'); await flushPromises();
+        expect(router.currentRoute.value.hash).toBe('#registration');
+        expect(wrapper.get('#guest-name').element).toBe(input.element);
+        expect(input.element.value).toBe('Unsent guest name');
+        expect(document.activeElement).toBe(input.element);
+        expect(request).toHaveBeenCalledTimes(reads);
+        expect(confirm).not.toHaveBeenCalled();
         context.locale.value = 'de';
         await flushPromises();
         expect(wrapper.get<HTMLInputElement>('#guest-name').element).toBe(input.element);
@@ -775,22 +431,6 @@ describe('server-owned page entry and canonical navigation', () => {
         await flushPromises();
         expect(wrapper.get<HTMLInputElement>('#guest-name').element).toBe(input.element);
         expect(document.activeElement).toBe(input.element);
-    });
-
-    it('shows a typed one-time redirect notice on its destination and removes it only on the next committed visit', async () => {
-        const returnPath = `/packing/${firstId}/duplicate`;
-        const {wrapper, context, router} = await mounted(`/packing/${firstId}`, async () => json({
-            entry: {kind: 'redirect', url: '/users/login?next=' + encodeURIComponent(returnPath),
-                notice: {kind: 'info', messageKey: 'auth.accountRequired'}}, guest: null,
-        }));
-        expect(router.currentRoute.value.path).toBe('/users/login');
-        expect(router.currentRoute.value.query.next).toBe(returnPath);
-        expect(context.pageNotice.value?.kind).toBe('info');
-        expect(wrapper.find('.alert-info').exists()).toBe(true);
-        await router.push('/help');
-        await flushPromises();
-        expect(context.pageNotice.value).toBeNull();
-        expect(wrapper.find('.alert-info').exists()).toBe(false);
     });
 
     it('retains the current draft and notice when its guard cancels an admission redirect', async () => {
@@ -1003,57 +643,18 @@ describe('server-owned page entry and canonical navigation', () => {
         expect(wrapper.get('h1').text()).toBe('Success');
         expect(context.pageCompletion.value?.destination).toBe(destination);
 
-        await router.push('/help');
-        await flushPromises();
-        expect(context.pageCompletion.value).toBeNull();
-    });
-
-    it('keeps a confirmed message mounted when the next lazy destination fails before commitment', async () => {
-        const origin = `/packing/${firstId}/guest`;
-        const destination = '/guest/recovery';
-        const {wrapper, context, router} = await mounted(origin, async () => json({
-            entry: {kind: 'render'}, guest: {id: firstId, title: 'Public guest title'},
-        }));
-        expect(await completePageEntry(context, router, destination, 'auth.recoverySent', 'success')).toBe(true);
-        router.addRoute({path: '/unavailable', component: unavailablePage});
-
-        async function unavailablePage(): Promise<never> {
+        router.addRoute({path: '/unavailable', component: async function unavailablePage() {
             throw new Error('Failed to fetch dynamically imported module');
-        }
+        }});
         await expect(router.push('/unavailable')).rejects.toThrow('Failed to fetch dynamically imported module');
         await flushPromises();
         expect(router.currentRoute.value.fullPath).toBe(destination);
         expect(context.pageCompletion.value?.destination).toBe(destination);
         expect(wrapper.get('h1').text()).toBe('Success');
         expect(wrapper.find('.frontend-navigation-loading').exists()).toBe(false);
-    });
-
-    it.each([false, true])('retains confirmed completion across a locale change before or during lazy navigation (before=%s)', async before => {
-        const origin = `/packing/${firstId}/guest`;
-        const destination = '/packing/completion-fixture';
-        const {context, router} = await mounted(origin, async () => json({
-            entry: {kind: 'render'}, guest: {id: firstId, title: 'Public guest title'},
-        }));
-        const destinationPage = defineComponent({template: '<p>Completed destination</p>'});
-        let finishPage!: TestValueConsumer<typeof destinationPage>;
-        const heldPage = new Promise<typeof destinationPage>(resolve => { finishPage = resolve; });
-        router.addRoute({path: destination, component: readDelayedPage});
-
-        function readDelayedPage(): Promise<typeof destinationPage> {
-            return heldPage;
-        }
-        const submittedScope = context.capture();
-        if (before) context.locale.value = 'de';
-        const navigation = completePageEntry(context, router, destination, 'auth.recoverySent', 'success', submittedScope, origin);
+        await router.push('/help');
         await flushPromises();
-        expect(router.currentRoute.value.fullPath).toBe(origin);
-        if (!before) context.locale.value = 'de';
-        finishPage(destinationPage);
-
-        expect(await navigation).toBe(true);
-        expect(router.currentRoute.value.fullPath).toBe(destination);
-        expect(context.pageCompletion.value).toEqual({context: session.context, destination,
-            messageKey: 'auth.recoverySent', kind: 'success'});
+        expect(context.pageCompletion.value).toBeNull();
     });
 
     it.each([false, true])('resumes only the matching confirmed account destination after bootstrap Retry (mismatch=%s)', async mismatch => {

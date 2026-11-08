@@ -4,9 +4,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
+import {performance} from 'node:perf_hooks';
+import {randomUUID} from 'node:crypto';
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const suitePolicy = JSON.parse(fs.readFileSync(path.join(repository, 'tests/suites.json'), 'utf8'));
+const testTiers = new Set(['ci', 'full']);
+const browserControls = new Set(['--workers', '--retries', '--output']);
 
 /** Assign each file to one test concern; unmatched/new files stay in the infrastructure bundle. */
 export function featureForTest(filename) {
@@ -36,7 +40,7 @@ export function testInventory() {
                 const nightlyReason = suitePolicy.nightlyVitest[filename];
                 // Exact exclusions preserve new files, including nested files with a familiar basename.
                 const ci = layer === 'e2e' ? !suitePolicy.nightlyE2E.includes(filename.slice('tests/e2e/'.length))
-                    : layer === 'source-browser' ? false : !nightlyReason;
+                    : !nightlyReason;
                 entries.push({path: filename, layer, feature: featureForTest(filename), ci,
                     reason: nightlyReason ?? (layer === 'e2e' && !ci ? suitePolicy.ciE2EReason : undefined)});
             }
@@ -47,26 +51,86 @@ export function testInventory() {
 }
 
 /** Selection never drops an unknown/new Vitest file; only exact reviewed nightly entries leave routine CI. */
-export function selectTests({tier = 'full', feature, group, layers} = {}) {
+export function selectTests({tier = 'full', feature, group, layers, complete = false} = {}) {
     // Reject misspelled selection before it can produce a misleading successful empty run.
-    if (!['ci', 'full'].includes(tier)) throw new RangeError('Test tier must be ci or full');
+    if (!testTiers.has(tier)) throw new RangeError('Test tier must be ci or full');
     if (feature && !Object.hasOwn(suitePolicy.features, feature)) throw new RangeError('Unknown test feature: ' + feature);
     if (group && !Object.hasOwn(suitePolicy.groups, group)) throw new RangeError('Unknown test group: ' + group);
     const features = feature ? [feature] : group ? suitePolicy.groups[group] : undefined;
-    return testInventory().filter(entry => (tier === 'full' || entry.ci)
-        && (!features || features.includes(entry.feature)) && (!layers || layers.includes(entry.layer)));
+    return (complete ? completeTestInventory() : testInventory()).filter(entry => (tier === 'full' || entry.ci)
+        && (!features || features.includes(entry.feature)
+            || feature && suitePolicy.sharedFeatureFiles?.[entry.path]?.includes(feature))
+        && (!layers || layers.includes(entry.layer)));
 }
 
-/** Run one actual tool with inherited output; failed independent stages remain failed in the aggregate result. */
-async function runNode(label, arguments_, environment) {
+/** Enumerate the whole workload while keeping advisory results outside application acceptance. */
+export function completeTestInventory() {
+    const entries = testInventory();
+    const advisoryFiles = new Set(suitePolicy.advisoryToolingFiles);
+    const nightlyTooling = new Set(suitePolicy.nightlyTooling);
+    function visit(directory) {
+        if (!fs.existsSync(path.join(repository, directory))) return;
+        for (const entry of fs.readdirSync(path.join(repository, directory), {withFileTypes: true})) {
+            const filename = directory + '/' + entry.name;
+            if (entry.isDirectory()) visit(filename);
+            else if (entry.isFile() && (filename.endsWith('.test.mjs') || filename.endsWith('.spec.ts'))) {
+                const documentation = filename.startsWith('tests/documentation/');
+                const advisory = documentation || advisoryFiles.has(filename);
+                entries.push({path: filename, layer: documentation
+                    ? filename.includes('/browser/') ? 'documentation-browser' : 'documentation-vitest' : 'node-tooling',
+                    feature: featureForTest(filename), ci: !advisory && !nightlyTooling.has(filename), advisory,
+                    reason: advisory ? 'Advisory suite: included in the complete workload, never an application delivery gate.'
+                        : nightlyTooling.has(filename) ? 'Complete tooling regression corpus.' : undefined});
+            }
+        }
+    }
+    visit('scripts/tests');
+    visit('tests/documentation');
+    return entries.sort((left, right) => left.path.localeCompare(right.path));
+}
+
+/** Await natural child close, recording launch failure without dropping other admitted complete-run lanes. */
+async function runNode(label, arguments_, environment, execution) {
     console.log('\nRunning ' + label);
-    // Argument arrays preserve literal paths/options; no shell evaluates a forwarded test filter.
-    const child = spawn(process.execPath, arguments_, {cwd: repository, env: environment,
-        stdio: 'inherit', windowsHide: true});
-    return new Promise((resolve, reject) => {
-        child.once('error', reject);
-        child.once('close', (code, signal) => resolve(code === 0 && signal === null));
+    const began = performance.now();
+    const startedAt = new Date().toISOString();
+    return new Promise(function ownChildCompletion(resolve) {
+        let child;
+        let launchError;
+        /** Record failure only after the child and inherited output have closed. */
+        function complete(code, signal) {
+            const stage = {label, command: ['node', ...arguments_], startedAt, finishedAt: new Date().toISOString(),
+                elapsedMs: Math.round(performance.now() - began), exitCode: code, signal,
+                ...(launchError ? {spawnError: {code: launchError.code ?? null, message: launchError.message}} : {})};
+            execution?.stages.push(stage);
+            let reportFailed = false;
+            if (execution) {
+                try { persistExecution(execution); }
+                catch (error) { stage.reportError = error.message; reportFailed = true; }
+            }
+            resolve(!launchError && !reportFailed && code === 0 && signal === null);
+        }
+        try {
+            child = spawn(process.execPath, arguments_, {cwd: repository, env: environment,
+                stdio: 'inherit', windowsHide: true});
+        } catch (error) {
+            launchError = error;
+            complete(null, null);
+            return;
+        }
+        // Node emits close after a failed spawn as well. Retain that lifetime;
+        // an error event must not release a slot while a started child can write.
+        child.once('error', error => { launchError = error; });
+        child.once('close', complete);
     });
+}
+
+/** Preserve completed stages without treating an advisory finding as application failure. */
+function persistExecution(execution) {
+    const {reportFile, monotonicStart, ...report} = execution;
+    report.elapsedMs = Math.round(performance.now() - monotonicStart);
+    fs.mkdirSync(path.dirname(reportFile), {recursive: true});
+    fs.writeFileSync(reportFile, JSON.stringify(report, null, 2) + '\n');
 }
 
 /** Npm supplies its own portable CLI path; never guess its installation layout or shell-quote user arguments. */
@@ -109,19 +173,372 @@ function browserArguments(options, layer) {
         else arguments_.push(argument);
     }
     if (!output) throw new Error('Browser output root is required');
+    if (options.mode === 'all') {
+        output = path.join(output, options.runId);
+        arguments_.push('--workers=1');
+    }
     return [...arguments_, '--output', path.join(output, layer)];
+}
+
+/** Browser controls have no Vitest meaning; keep them out of mixed runs. */
+function vitestArguments(options) {
+    const result = [];
+    for (let index = 0; index < options.forward.length; index++) {
+        const argument = options.forward[index];
+        const key = argument.split('=')[0];
+        if (browserControls.has(key)) {
+            if (!argument.includes('=')) index++;
+        } else result.push(argument);
+    }
+    return result;
+}
+
+/** Bound framework workers across complete-run lanes; waiting never cancels an admitted child. */
+function createWorkerCapacity(limit) {
+    let used = 0;
+    const waiting = [];
+    function admit() {
+        for (let index = 0; index < waiting.length;) {
+            const next = waiting[index];
+            if (used + next.weight > limit) { index++; continue; }
+            waiting.splice(index, 1);
+            used += next.weight;
+            let released = false;
+            next.resolve(() => {
+                if (released) return;
+                released = true;
+                used -= next.weight;
+                admit();
+            });
+        }
+    }
+    return {acquire(weight) {
+        if (!Number.isInteger(weight) || weight < 1 || weight > limit) throw new RangeError('Invalid framework-worker reservation');
+        return new Promise(function queueWorkerReservation(resolve) { waiting.push({weight, resolve}); admit(); });
+    }};
+}
+
+/** Balance historical case/hook costs; collection/transform time remains unresolved, and every selected file appears once. */
+function integrationPartitions(files, count) {
+    const costs = suitePolicy.integrationFileCostMs ?? {};
+    const fallback = suitePolicy.integrationUnknownFileCostMs ?? 30_000;
+    if (typeof costs !== 'object' || costs === null || Array.isArray(costs)
+        || !Number.isFinite(fallback) || fallback <= 0) throw new Error('Invalid integration scheduling estimates');
+    const ranked = files.map(function estimateSelectedFile(file) {
+        const cost = Object.hasOwn(costs, file.path) ? costs[file.path] : fallback;
+        if (!Number.isFinite(cost) || cost <= 0) throw new Error('Invalid scheduling estimate for ' + file.path);
+        return {file, cost};
+    }).sort((left, right) => right.cost - left.cost || (left.file.path < right.file.path ? -1 : left.file.path > right.file.path ? 1 : 0));
+    const partitions = Array.from({length: count}, (_, index) => ({index, caseHookMs: 0, files: []}));
+    for (const {file, cost} of ranked) {
+        const destination = partitions.reduce((best, candidate) => candidate.caseHookMs < best.caseHookMs ? candidate : best);
+        destination.files.push(file);
+        destination.caseHookMs += cost;
+    }
+    return partitions.filter(partition => partition.files.length);
+}
+
+/** Validate externally owned targets without connecting, granting privileges or serializing credentials. */
+function integrationTargets(environment) {
+    const raw = environment.SURVEYOR_TEST_DATABASES_JSON;
+    if (raw === undefined) return null;
+    let targets;
+    try { targets = JSON.parse(raw); } catch { throw new Error('SURVEYOR_TEST_DATABASES_JSON must be valid JSON'); }
+    if (!Array.isArray(targets) || targets.length !== 3) throw new Error('Complete execution requires exactly three declared integration targets');
+    const expected = ['database', 'host', 'password', 'port', 'type', 'user'];
+    const identities = new Set();
+    const accounts = new Set();
+    const browserDatabase = environment.E2E_DB_NAME;
+    const browserUser = environment.E2E_DB_USER;
+    if (typeof browserDatabase !== 'string' || !browserDatabase || typeof browserUser !== 'string' || !browserUser)
+        throw new Error('Private integration targets require explicit separate E2E_DB_NAME and E2E_DB_USER');
+    const databaseNames = new Set([browserDatabase.toLowerCase()]);
+    const accountNames = new Set([browserUser.toLowerCase()]);
+    const browserHost = environment.E2E_DB_HOST ?? environment.DB_HOST ?? '127.0.0.1';
+    const browserPort = String(environment.E2E_DB_PORT ?? environment.DB_PORT ?? '3306');
+    return targets.map(function admitIntegrationTarget(target) {
+        if (!target || typeof target !== 'object' || Array.isArray(target)
+            || JSON.stringify(Object.keys(target).sort()) !== JSON.stringify(expected)
+            || typeof target.host !== 'string' || !target.host || target.host !== target.host.trim()
+            || typeof target.user !== 'string' || !target.user || typeof target.password !== 'string' || !target.password
+            || typeof target.database !== 'string' || !/^[A-Za-z0-9_]+$/u.test(target.database) || !/test/iu.test(target.database)
+            || !['mysql', 'mariadb'].includes(target.type)
+            || !/^[0-9]+$/u.test(String(target.port)) || Number(target.port) < 1 || Number(target.port) > 65535) {
+            throw new Error('Invalid private integration target; expected host, port, user, password, database and type');
+        }
+        const identity = JSON.stringify([target.host.toLowerCase(), String(Number(target.port)), target.database]);
+        const account = JSON.stringify([target.host.toLowerCase(), String(Number(target.port)), target.user]);
+        const browser = JSON.stringify([browserHost.toLowerCase(), String(Number(browserPort)), browserDatabase]);
+        const databaseName = target.database.toLowerCase();
+        const accountName = target.user.toLowerCase();
+        // Host aliases must not turn the same physical schema/account into two
+        // concurrent owners. Global folded names are deliberately conservative.
+        if (identities.has(identity) || accounts.has(account) || identity === browser
+            || databaseNames.has(databaseName) || accountNames.has(accountName))
+            throw new Error('Integration schemas/accounts must be distinct and separate from the browser target');
+        identities.add(identity); accounts.add(account);
+        databaseNames.add(databaseName); accountNames.add(accountName);
+        return {...target, port: String(Number(target.port))};
+    });
+}
+
+/** Give each settings/upload writer a private retained directory; the outer owner retires it after process drain. */
+function runtimeEnvironment(environment, reportDirectory, name, execution) {
+    const directory = path.join(reportDirectory, 'runtime', name);
+    const headers = path.join(directory, 'headers');
+    const invoices = path.join(directory, 'invoices');
+    execution.ownedRuntimeDirectories.push(directory);
+    persistExecution(execution);
+    fs.mkdirSync(headers, {recursive: true});
+    fs.mkdirSync(invoices, {recursive: true});
+    return {...environment, SETTINGS_FILE: path.join(directory, 'settings.csv'),
+        HEADER_IMG_DIR: path.relative(repository, headers), INVOICE_DIR: path.relative(repository, invoices),
+        E2E_HEADER_IMG_DIR: path.relative(repository, headers), E2E_INVOICE_DIR: path.relative(repository, invoices)};
+}
+
+/** Isolate both Vite result/optimizer caches and Vitest's independent persistent module cache. */
+function privateVitestCache(label, environment, reportDirectory, execution) {
+    const directory = path.join(reportDirectory, 'vitest-cache', label);
+    const vite = path.join(directory, 'vite');
+    const modules = path.join(directory, 'modules');
+    execution.cacheDirectories.push({label, vite, modules});
+    return {environment: {...environment, SURVEYOR_VITEST_CACHE_DIR: vite}, modules};
+}
+
+/** Reuse the ordinary browser configuration and report owners for both single and complete execution. */
+async function runBrowserLayer(options, mode, selection, environment, execution, reportDirectory) {
+    const results = [];
+    const files = selection.filter(entry => entry.layer === mode && !entry.path.endsWith('/frontend-authentication-disabled.spec.ts'));
+    const configuration = mode === 'e2e' ? 'playwright.config.ts'
+        : mode === 'client-browser' ? 'playwright.frontend.config.ts' : 'playwright.integration.config.ts';
+    const mixed = options.mode === 'all' || options.mode === 'feature';
+    const browserEnvironment = {...environment, ...(mode === 'source-browser' ? {SURVEYOR_MANAGED_SOURCE_TEST: '1'} : {})};
+    if (mixed) {
+        const privateReports = options.mode === 'all';
+        browserEnvironment.PLAYWRIGHT_JUNIT_OUTPUT = !privateReports && environment.PLAYWRIGHT_JUNIT_OUTPUT
+            ? environment.PLAYWRIGHT_JUNIT_OUTPUT.replace(/(\.xml)?$/, '-' + mode + '.xml')
+            : path.join(reportDirectory, mode, 'junit.xml');
+        browserEnvironment.PLAYWRIGHT_HTML_OUTPUT_DIR = !privateReports && environment.PLAYWRIGHT_HTML_OUTPUT_DIR
+            ? environment.PLAYWRIGHT_HTML_OUTPUT_DIR + '-' + mode : path.join(reportDirectory, mode, 'html');
+        browserEnvironment.PLAYWRIGHT_JSON_OUTPUT_FILE = path.join(reportDirectory, mode + '.json');
+    }
+    if (files.length) {
+        if (browserEnvironment.PLAYWRIGHT_JSON_OUTPUT_FILE) execution.frameworkReports.push({runner: mode, report: browserEnvironment.PLAYWRIGHT_JSON_OUTPUT_FILE});
+        results.push(await runNode(mode, ['node_modules/@playwright/test/cli.js', 'test', '--config', configuration,
+            ...files.map(entry => entry.path), ...browserArguments(options, mode)], browserEnvironment, execution));
+    }
+    if (mode === 'e2e' && selection.some(entry => entry.path.endsWith('/frontend-authentication-disabled.spec.ts'))) {
+        const disabledEnvironment = {...browserEnvironment};
+        if (browserEnvironment.PLAYWRIGHT_JUNIT_OUTPUT) disabledEnvironment.PLAYWRIGHT_JUNIT_OUTPUT
+            = browserEnvironment.PLAYWRIGHT_JUNIT_OUTPUT.replace(/(\.xml)?$/, '-authentication-disabled.xml');
+        if (browserEnvironment.PLAYWRIGHT_HTML_OUTPUT_DIR) disabledEnvironment.PLAYWRIGHT_HTML_OUTPUT_DIR
+            = browserEnvironment.PLAYWRIGHT_HTML_OUTPUT_DIR + '-authentication-disabled';
+        if (browserEnvironment.PLAYWRIGHT_JSON_OUTPUT_FILE) {
+            disabledEnvironment.PLAYWRIGHT_JSON_OUTPUT_FILE = path.join(reportDirectory, 'authentication-disabled.json');
+            execution.frameworkReports.push({runner: 'authentication-disabled', report: disabledEnvironment.PLAYWRIGHT_JSON_OUTPUT_FILE});
+        }
+        results.push(await runNode('disabled authentication', ['node_modules/@playwright/test/cli.js', 'test',
+            '--config', 'playwright.authentication-disabled.config.ts', ...browserArguments(options, 'authentication-disabled')], disabledEnvironment, execution));
+    }
+    return results;
+}
+
+/** Preserve the actual advisory verdict independently from application exit and from other concurrent advisory modes. */
+async function runAdvisoryMode(mode, reportRoot, environment, execution) {
+    const report = path.join(reportRoot, `summary-${mode === '--tool-tests' ? 'tooling' : mode.slice(2)}.json`);
+    execution.advisoryReports.push(report);
+    try {
+        if (fs.existsSync(report)) fs.unlinkSync(report);
+        const completed = await runNode('advisory ' + mode,
+            ['scripts/report-documentation.mjs', mode, '--output-dir', reportRoot], environment, execution);
+        const result = JSON.parse(fs.readFileSync(report, 'utf8'));
+        if (result.advisory !== true || typeof result.reviewNeeded !== 'boolean' || !Array.isArray(result.checks)
+            || !result.checks.length || result.checks.some(check => !['clean', 'findings', 'failed', 'tool-error'].includes(check.status)
+                || !(Number.isInteger(check.childExitCode) || check.childExitCode === null))) {
+            throw new Error('Missing or malformed actual advisory check verdicts');
+        }
+        execution.advisoryChecks.push({report, checks: result.checks,
+            reviewNeeded: !completed || result.reviewNeeded || result.checks.some(check => check.status !== 'clean' || check.childExitCode !== 0),
+            ...(!completed ? {toolingError: 'The advisory wrapper did not complete successfully'} : {})});
+    } catch (error) {
+        execution.advisoryChecks.push({report, checks: [], reviewNeeded: true, toolingError: error.message});
+    }
+}
+
+/** Record a finished workload without treating retained/advisory evidence as successful application behavior. */
+function finishExecution(execution, results) {
+    execution.applicationStatus = results.some(result => !result) ? 'failed' : 'passed';
+    execution.advisoryStatus = execution.advisoryChecks?.some(report => report.reviewNeeded) ? 'review-needed' : 'clean';
+    execution.status = execution.applicationStatus === 'failed' ? 'failed'
+        : execution.advisoryStatus === 'review-needed' ? 'advisory-review-needed' : 'passed';
+    persistExecution(execution);
+    console.log('Execution report: ' + execution.reportFile);
+    if (execution.applicationStatus === 'failed') process.exitCode = 1;
+}
+
+/** Run all selected files once across bounded independent owners, then replay their Vitest blobs without executing tests. */
+async function runCompleteExecution(options, selection, environment, execution, reportDirectory, targets) {
+    // Reserve the browser alongside the two client, three schema and one tooling
+    // workers; it must not wait for an unrelated disk-heavy schema lane to finish.
+    const capacity = createWorkerCapacity(7);
+    const databaseFreeWorkers = options.databaseFreeWorkers;
+    const safeEnvironment = {...environment};
+    delete safeEnvironment.SURVEYOR_TEST_DATABASES_JSON;
+    const vitest = selection.filter(entry => ['database-free', 'integration'].includes(entry.layer));
+    const freeFiles = vitest.filter(entry => entry.layer === 'database-free');
+    const partitions = integrationPartitions(vitest.filter(entry => entry.layer === 'integration'), targets?.length ?? 1);
+    const blobDirectory = path.join(reportDirectory, 'vitest-blobs');
+    fs.mkdirSync(blobDirectory, {recursive: true});
+    execution.lanes = []; execution.maximumFrameworkWorkers = 7;
+    execution.ownedRuntimeDirectories = []; execution.advisoryReports = []; execution.advisoryChecks = [];
+    execution.cacheDirectories = [];
+    // Windows complete runs use fresh private parents. Avoid publishing their
+    // disposable module files; the existing IPC pool retains actual transforms
+    // and isolation, trading the warm disk snapshot for per-module delivery.
+    const inlineWindowsModules = process.platform === 'win32';
+    execution.nativeModuleCacheEnabled = !inlineWindowsModules;
+    execution.integrationIsolation = targets ? 'declared-separate-targets' : 'serialized-before-browser-resetters';
+    execution.schedulingCostBasis = 'Historical Vitest JSON case/hook durations and an explicit fallback for unknown files; collection/transform cost is unresolved. These sums do not predict wall time.';
+    execution.vitestAssignments = [{label: 'database-free', files: freeFiles.map(file => file.path)},
+        ...partitions.map(partition => ({label: 'integration-' + partition.index, estimatedCaseHookMs: partition.caseHookMs,
+            files: partition.files.map(file => file.path)}))];
+    const isolated = runtimeEnvironment(safeEnvironment, reportDirectory, 'database-free', execution);
+    Object.assign(isolated, {NODE_ENV: 'test', DB_HOST: '127.0.0.1', DB_PORT: '1', DB_USER: 'unconnected_fixture',
+        DB_PASSWORD: 'unconnected_fixture', DB_NAME: 'surveyor_unconnected_test', TEST_DB_HOST: '127.0.0.1', TEST_DB_PORT: '1',
+        TEST_DB_USER: 'unconnected_fixture', TEST_DB_PASSWORD: 'unconnected_fixture', TEST_DB_NAME: 'surveyor_unconnected_test',
+        E2E_DB_HOST: '127.0.0.1', E2E_DB_PORT: '1', E2E_DB_USER: 'unconnected_fixture',
+        E2E_DB_PASSWORD: 'unconnected_fixture', E2E_DB_NAME: 'surveyor_unconnected_test'});
+    const reportRoot = path.join(path.dirname(execution.reportFile), path.basename(execution.reportFile, '.json') + '-advisory');
+    const advisoryLayers = new Set(selection.filter(entry => entry.advisory).map(entry => entry.layer));
+
+    /** Retain one reservation through the complete lane and every natural child close. */
+    async function lane(label, weight, action) {
+        const release = await capacity.acquire(weight);
+        const record = {label, workers: weight, startedAt: new Date().toISOString(), status: 'running'};
+        execution.lanes.push(record);
+        try {
+            persistExecution(execution);
+            const passed = await action();
+            record.status = passed ? 'passed' : 'failed';
+            return passed;
+        } catch (error) {
+            record.status = 'failed'; record.orchestrationError = error.message;
+            return false;
+        } finally {
+            record.finishedAt = new Date().toISOString();
+            release(); persistExecution(execution);
+        }
+    }
+    const blobs = [];
+    /** Keep each native verdict and coverage/blob output private before later replay. */
+    async function runVitestLane(label, project, files, childEnvironment, workers) {
+        if (!files.length) return true;
+        const report = path.join(reportDirectory, label + '.json');
+        const blob = path.join(blobDirectory, label + '.json');
+        const cache = privateVitestCache(label, childEnvironment, reportDirectory, execution);
+        blobs.push(blob);
+        execution.frameworkReports.push({runner: 'vitest', kind: 'vitest', role: 'shard', report,
+            expectedFiles: files.map(file => file.path)});
+        persistExecution(execution);
+        return runNode('Vitest ' + label, ['node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.config.mts',
+            '--project', project, '--maxWorkers=' + workers, ...files.map(file => file.path),
+            '--reporter=default', '--reporter=json', '--outputFile.json=' + report,
+            '--reporter=blob', '--outputFile.blob=' + blob, '--coverage', '--fsModuleCachePath=' + cache.modules,
+            ...(inlineWindowsModules ? ['--fsModuleCache=false'] : []),
+            '--coverage.reportsDirectory=' + path.join(reportDirectory, 'coverage-' + label)], cache.environment, execution);
+    }
+    const databaseFree = lane('database-free', databaseFreeWorkers,
+        () => runVitestLane('database-free', 'database-free', freeFiles, isolated, databaseFreeWorkers));
+    const integration = partitions.map(function startIntegrationPartition(partition) {
+        return lane('integration-' + partition.index, 1, function executeIntegrationPartition() {
+            const childEnvironment = runtimeEnvironment(safeEnvironment, reportDirectory, 'integration-' + partition.index, execution);
+            const target = targets?.[partition.index];
+            if (target) Object.assign(childEnvironment, {NODE_ENV: 'test', DB_TYPE: target.type, TEST_DB_TYPE: target.type,
+                DB_HOST: target.host, DB_PORT: target.port, DB_USER: target.user, DB_PASSWORD: target.password, DB_NAME: target.database,
+                TEST_DB_HOST: target.host, TEST_DB_PORT: target.port, TEST_DB_USER: target.user, TEST_DB_PASSWORD: target.password,
+                TEST_DB_NAME: target.database, TEST_DB_LOGGING: 'false', PERMISSION_REVIEW_DISPOSABLE_DB: target.database,
+                E2E_DB_TYPE: target.type, E2E_DB_HOST: target.host, E2E_DB_PORT: target.port,
+                E2E_DB_USER: target.user, E2E_DB_PASSWORD: target.password, E2E_DB_NAME: target.database});
+            return runVitestLane('integration-' + partition.index, 'integration', partition.files, childEnvironment, 1);
+        });
+    });
+    const vitestFinished = Promise.allSettled([databaseFree, ...integration]);
+    // Keep required and advisory Node/content work in one reserved lane. Source
+    // serving still waits for every cache writer, including these children.
+    const tooling = lane('tooling and advisory content', 1, async function executeToolingAndContent() {
+        let passed = true;
+        const files = selection.filter(entry => entry.layer === 'node-tooling' && !entry.advisory).map(entry => entry.path);
+        if (files.length) {
+            const report = path.join(reportDirectory, 'tooling.xml');
+            execution.frameworkReports.push({runner: 'node-tooling', report});
+            passed = await runNode('application tooling', ['--test', '--test-concurrency=1', '--test-reporter=tap',
+                '--test-reporter-destination=stdout', '--test-reporter=junit', '--test-reporter-destination=' + report, ...files], isolated, execution);
+        }
+        if (advisoryLayers.has('node-tooling')) await runAdvisoryMode('--tool-tests', reportRoot, isolated, execution);
+        if (advisoryLayers.has('documentation-vitest')) await runAdvisoryMode('--content', reportRoot, isolated, execution);
+        return passed;
+    });
+    const merged = vitestFinished.then(function beginCompletedVitestReplay() {
+        return lane('Vitest report replay', 1, async function replayCompletedVitestBlobs() {
+            const missing = blobs.filter(blob => !fs.existsSync(blob));
+            execution.missingVitestBlobs = missing;
+            if (!blobs.length || missing.length === blobs.length) return false;
+            const report = path.join(reportDirectory, 'vitest.json');
+            const cache = privateVitestCache('replay', safeEnvironment, reportDirectory, execution);
+            execution.frameworkReports.push({runner: 'vitest', kind: 'vitest', role: 'merged', report,
+                expectedFiles: vitest.map(file => file.path)});
+            persistExecution(execution);
+            const replayed = await runNode('Vitest report replay', ['node_modules/vitest/vitest.mjs', 'run', '--config', 'vitest.config.mts',
+                '--merge-reports=' + blobDirectory, '--reporter=default', '--reporter=json', '--outputFile.json=' + report,
+                '--coverage', '--fsModuleCachePath=' + cache.modules,
+                '--coverage.reportsDirectory=' + path.join(reportDirectory, 'coverage')], cache.environment, execution);
+            return replayed && !missing.length;
+        });
+    });
+    const browsers = lane('browsers', 1, async function executeBrowserLane() {
+        const results = await runBrowserLayer(options, 'client-browser', selection, safeEnvironment, execution, reportDirectory);
+        // Without independently declared targets, preserve the old resetter
+        // serialization even if dotenv would otherwise select the same schema.
+        if (!targets) await Promise.allSettled(integration);
+        results.push(...await runBrowserLayer(options, 'e2e', selection, safeEnvironment, execution, reportDirectory));
+        if (advisoryLayers.has('documentation-browser')) await runAdvisoryMode('--browser', reportRoot, safeEnvironment, execution);
+        // Source-serving Vite must not share live transform/cache writers with
+        // the Vitest children or their no-reexecution coverage replay.
+        await vitestFinished;
+        await merged;
+        await tooling;
+        results.push(...await runBrowserLayer(options, 'source-browser', selection, safeEnvironment, execution, reportDirectory));
+        return results.every(Boolean);
+    });
+    const completed = await Promise.allSettled([databaseFree, ...integration, tooling, merged, browsers]);
+    finishExecution(execution, completed.map(result => result.status === 'fulfilled' && result.value === true));
 }
 
 /** Execute explicit tiers through the existing runners; full/nightly overrides any inherited CI selection. */
 async function main(arguments_) {
     const options = parseArguments(arguments_);
-    const selection = selectTests(options);
+    if (!testTiers.has(options.tier)) throw new RangeError('Test tier must be ci or full');
+    // A complete run cannot inherit or explicitly select a smaller CI tier.
+    if (options.mode === 'all') options.tier = 'full';
+    const selection = selectTests({...options, complete: ['list', 'all', 'feature', 'tooling'].includes(options.mode)})
+        .filter(entry => options.mode !== 'mysql' || entry.layer === 'integration'
+            && fs.readFileSync(path.join(repository, entry.path), 'utf8').includes('[mysql]'));
+    if (options.mode === 'mysql' && process.env.DB_TYPE !== 'mysql') {
+        throw new Error('MySQL compatibility requires explicit DB_TYPE=mysql');
+    }
     const environment = {...process.env, SURVEYOR_TEST_TIER: options.tier};
+    const targets = options.mode === 'all' ? integrationTargets(environment) : null;
+    delete environment.SURVEYOR_TEST_DATABASES_JSON;
+    if (options.mode === 'all') {
+        const workers = environment.SURVEYOR_DATABASE_FREE_WORKERS ?? '2';
+        if (!['2', '3'].includes(workers)) throw new Error('SURVEYOR_DATABASE_FREE_WORKERS must explicitly be 2 or 3');
+        options.databaseFreeWorkers = Number(workers);
+    }
     if (options.mode === 'list') {
         console.log(JSON.stringify(selection, null, 2));
         return;
     }
-    if (!['feature', 'vitest', 'all', 'e2e', 'client-browser', 'source-browser', 'tooling'].includes(options.mode)) {
+    if (!['feature', 'vitest', 'mysql', 'all', 'e2e', 'client-browser', 'source-browser', 'tooling'].includes(options.mode)) {
         throw new Error('Unknown test mode: ' + options.mode);
     }
     const projects = [];
@@ -131,6 +548,29 @@ async function main(arguments_) {
         if (argument === '--project') projects.push(options.forward[++index]);
         else if (argument.startsWith('--project=')) projects.push(argument.slice('--project='.length));
     }
+    if (options.mode === 'all' && (options.feature || options.group || projects.length)) {
+        throw new Error('A whole run cannot narrow features, groups or projects; use a feature or layer command.');
+    }
+    if (options.mode === 'all' || options.mode === 'feature' && projects.length === 0) {
+        // Reject mixed-run filters before preparation or any test starts. An
+        // aggregate named whole must never quietly report a smaller selection.
+        for (let index = 0; index < options.forward.length; index++) {
+            const argument = options.forward[index];
+            if (!browserControls.has(argument.split('=')[0])) {
+                throw new Error('Mixed runs accept browser worker/retry/output controls; select a Vitest project for runner-specific flags.');
+            }
+            const value = argument.includes('=') ? argument.slice(argument.indexOf('=') + 1) : options.forward[++index];
+            if (!value || value.startsWith('--')) throw new Error('Missing browser control value');
+        }
+    }
+    if (options.mode === 'all') {
+        for (let index = 0; index < options.forward.length; index++) {
+            const argument = options.forward[index];
+            const key = argument.split('=')[0];
+            const value = argument.includes('=') ? argument.slice(argument.indexOf('=') + 1) : options.forward[++index];
+            if (key === '--workers' && value !== '1') throw new Error('Complete execution owns one browser worker; use a browser-layer command for other worker counts.');
+        }
+    }
     const browserLayer = ['e2e', 'client-browser', 'source-browser'].includes(options.mode) ? options.mode : undefined;
     if (browserLayer && !selection.some(entry => entry.layer === browserLayer)) {
         throw new Error('No tests selected for ' + browserLayer);
@@ -139,52 +579,74 @@ async function main(arguments_) {
         && (!projects.length || projects.includes(entry.layer)));
     if (['feature', 'vitest', 'all'].includes(options.mode) && !vitest.length) throw new Error('No Vitest files selected');
     const needsRenderer = vitest.some(entry => /frontend-profile-(administration|workflows)\.spec\.ts$/.test(entry.path));
+    const featureBrowsers = options.mode === 'feature' && projects.length === 0;
+    const execution = {mode: options.mode, tier: options.tier, status: 'running', startedAt: new Date().toISOString(),
+        monotonicStart: performance.now(), reportFile: path.join(repository, 'artifacts', 'test-runs', `${options.mode}-${randomUUID()}.json`),
+        selectedFiles: selection.map(entry => ({path: entry.path, layer: entry.layer, advisory: entry.advisory === true})), stages: [], frameworkReports: []};
+    const reportDirectory = path.join(path.dirname(execution.reportFile), path.basename(execution.reportFile, '.json'));
+    if (options.mode === 'all') options.runId = path.basename(execution.reportFile, '.json');
+    fs.mkdirSync(reportDirectory, {recursive: true});
+    persistExecution(execution);
+    console.log('Execution report: ' + execution.reportFile);
     // One build supplies every installed-server/browser phase; focused pure features only need generation.
     if (!options.prepared && !['tooling'].includes(options.mode)) {
-        const command = options.mode === 'all' || ['e2e', 'client-browser', 'source-browser'].includes(options.mode)
+        const command = options.mode === 'all' || featureBrowsers && selection.some(entry => ['e2e', 'client-browser', 'source-browser'].includes(entry.layer))
+            || ['e2e', 'client-browser', 'source-browser'].includes(options.mode)
             || needsRenderer ? 'build' : 'generate';
-        if (!await runNode(command, npmArguments(command), environment)) { process.exitCode = 1; return; }
+        if (!await runNode(command, npmArguments(command), environment, execution)) {
+            execution.status = 'prerequisite-failed'; persistExecution(execution); process.exitCode = 1; return;
+        }
+        if (options.mode === 'all' && !await runNode('test contracts', [...npmArguments('typecheck:tests'), '--ignore-scripts'], environment, execution)) {
+            execution.status = 'prerequisite-failed'; persistExecution(execution); process.exitCode = 1; return;
+        }
+    }
+    if (options.mode === 'all') {
+        await runCompleteExecution(options, selection, environment, execution, reportDirectory, targets);
+        return;
     }
     const results = [];
-    if (['feature', 'vitest', 'all'].includes(options.mode)) {
-        results.push(await runNode('Vitest ' + options.tier, ['node_modules/vitest/vitest.mjs', 'run', '--config',
-            'vitest.config.mts', ...vitest.map(entry => entry.path), ...options.forward], environment));
+    if (options.mode === 'mysql') {
+        // Run the same retained engine-sensitive cases on the second driver.
+        // The complete first-engine run still exercises every case in these files.
+        if (!selection.length) throw new Error('No MySQL compatibility witnesses selected');
+        execution.testNamePattern = '\\[mysql\\]';
+        results.push(await runNode('MySQL compatibility', ['node_modules/vitest/vitest.mjs', 'run', '--config',
+            'vitest.config.mts', '--project=integration', ...selection.map(entry => entry.path),
+            '--testNamePattern=\\[mysql\\]', ...vitestArguments(options)], environment, execution));
     }
-    const browserModes = options.mode === 'all' ? ['client-browser', 'e2e', 'source-browser']
+    if (['feature', 'vitest', 'all'].includes(options.mode)) {
+        const report = path.join(reportDirectory, 'vitest.json');
+        const diagnostics = options.mode === 'all' || featureBrowsers
+            ? ['--reporter=default', '--reporter=json', '--outputFile.json=' + report] : [];
+        if (diagnostics.length) execution.frameworkReports.push({runner: 'vitest', report});
+        const coverage = options.mode === 'all'
+            ? ['--coverage', '--coverage.reportsDirectory=' + path.join(reportDirectory, 'coverage')] : [];
+        results.push(await runNode('Vitest ' + options.tier, ['node_modules/vitest/vitest.mjs', 'run', '--config',
+            'vitest.config.mts', ...vitest.map(entry => entry.path), ...diagnostics, ...coverage, ...vitestArguments(options)], environment, execution));
+    }
+    const browserModes = options.mode === 'all' || featureBrowsers ? ['client-browser', 'e2e', 'source-browser']
         : ['e2e', 'client-browser', 'source-browser'].includes(options.mode) ? [options.mode] : [];
     for (const mode of browserModes) {
-        const files = selection.filter(entry => entry.layer === mode && !entry.path.endsWith('/frontend-authentication-disabled.spec.ts'));
-        const configuration = mode === 'e2e' ? 'playwright.config.ts'
-            : mode === 'client-browser' ? 'playwright.frontend.config.ts' : 'playwright.integration.config.ts';
-        const browserEnvironment = {...environment, ...(mode === 'source-browser' ? {SURVEYOR_MANAGED_SOURCE_TEST: '1'} : {})};
-        if (options.mode === 'all') {
-            // Aggregate runs preserve each layer's diagnostics, including default HTML roots.
-            browserEnvironment.PLAYWRIGHT_JUNIT_OUTPUT = environment.PLAYWRIGHT_JUNIT_OUTPUT
-                ? environment.PLAYWRIGHT_JUNIT_OUTPUT.replace(/(\.xml)?$/, '-' + mode + '.xml')
-                : 'artifacts/test-runs/' + mode + '/junit.xml';
-            browserEnvironment.PLAYWRIGHT_HTML_OUTPUT_DIR = environment.PLAYWRIGHT_HTML_OUTPUT_DIR
-                ? environment.PLAYWRIGHT_HTML_OUTPUT_DIR + '-' + mode : 'playwright-report/' + mode;
-        }
-        if (files.length) results.push(await runNode(mode, ['node_modules/@playwright/test/cli.js', 'test', '--config',
-            configuration, ...files.map(entry => entry.path), ...browserArguments(options, mode)],
-            browserEnvironment));
-        // Opposite login configuration owns a separate sequential server/schema lifetime.
-        if (mode === 'e2e' && selection.some(entry => entry.path.endsWith('/frontend-authentication-disabled.spec.ts'))) {
-            const disabledEnvironment = {...browserEnvironment};
-            // Preserve both server lifetimes' reports instead of overwriting ordinary E2E evidence.
-            if (browserEnvironment.PLAYWRIGHT_JUNIT_OUTPUT) disabledEnvironment.PLAYWRIGHT_JUNIT_OUTPUT
-                = browserEnvironment.PLAYWRIGHT_JUNIT_OUTPUT.replace(/(\.xml)?$/, '-authentication-disabled.xml');
-            if (browserEnvironment.PLAYWRIGHT_HTML_OUTPUT_DIR) disabledEnvironment.PLAYWRIGHT_HTML_OUTPUT_DIR
-                = browserEnvironment.PLAYWRIGHT_HTML_OUTPUT_DIR + '-authentication-disabled';
-            results.push(await runNode('disabled authentication', ['node_modules/@playwright/test/cli.js',
-                'test', '--config', 'playwright.authentication-disabled.config.ts', ...browserArguments(options, 'authentication-disabled')], disabledEnvironment));
+        results.push(...await runBrowserLayer(options, mode, selection, environment, execution, reportDirectory));
+    }
+    if (['tooling', 'all'].includes(options.mode) || featureBrowsers) {
+        const files = selection.filter(entry => entry.layer === 'node-tooling' && !entry.advisory).map(entry => entry.path);
+        if (files.length) {
+            const report = path.join(reportDirectory, 'tooling.xml');
+            execution.frameworkReports.push({runner: 'node-tooling', report});
+            results.push(await runNode('application tooling', ['--test', '--test-reporter=tap', '--test-reporter-destination=stdout',
+                '--test-reporter=junit', '--test-reporter-destination=' + report, ...files], environment, execution));
         }
     }
-    if (['tooling', 'all'].includes(options.mode)) {
-        const files = [...suitePolicy.tooling, ...(options.tier === 'full' ? suitePolicy.nightlyTooling : [])];
-        results.push(await runNode('application tooling', ['--test', ...files], environment));
+    if (options.mode === 'all' || featureBrowsers) {
+        const layers = new Set(selection.filter(entry => entry.advisory).map(entry => entry.layer));
+        const modes = [layers.has('node-tooling') && '--tool-tests', layers.has('documentation-vitest') && '--content',
+            layers.has('documentation-browser') && '--browser'].filter(Boolean);
+        const reportRoot = path.join(path.dirname(execution.reportFile), path.basename(execution.reportFile, '.json') + '-advisory');
+        execution.advisoryReports = []; execution.advisoryChecks = [];
+        for (const mode of modes.length === 3 ? ['--all-tests'] : modes) await runAdvisoryMode(mode, reportRoot, environment, execution);
     }
-    if (results.some(result => !result)) process.exitCode = 1;
+    finishExecution(execution, results);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

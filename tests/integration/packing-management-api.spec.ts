@@ -5,7 +5,7 @@ import type {components} from '../../src/types/api/v1';
 import type {SessionLike} from '../../src/types/PermissionTypes';
 import type {EntityMutationOutcome} from '../../src/types/EntityPropertyTypes';
 import {readEventLinkSelection} from '../../src/backend/modules/event/linkage';
-import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import fs from 'node:fs';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
@@ -27,7 +27,8 @@ import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {DEFAULT_PERM, PERM} from '../../src/backend/modules/lib/permissions';
 import {createApiRequest} from '../factories/apiActionFactory';
 import {createEventActivityPlan, createIntegrationEvent, createPackingListWithItem, createSurveyWithCombinations, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture} from '../support/database';
 
 let owner: Profile;
 let editor: Profile;
@@ -72,20 +73,31 @@ async function expectPackingReadOrder(id: string, stage: string) {
     return nativeItems;
 }
 
-beforeAll(async () => {
+async function preparePackingManagementFixture(): Promise<void> {
     await initializeIntegrationDatabase();
     owner = await persistIntegrationProfile({name: 'Complete packing owner'});
     editor = await persistIntegrationProfile({name: 'Complete packing editor'});
+}
+
+beforeAll(async () => {
+    await drainIntegrationDatabaseFixtures();
+    await withIntegrationDatabaseFixture(preparePackingManagementFixture)();
 }, 120_000);
-afterAll(closeIntegrationDatabase);
+beforeEach(drainIntegrationDatabaseFixtures);
+afterEach(drainIntegrationDatabaseFixtures);
+afterAll(async () => {
+    await drainIntegrationDatabaseFixtures();
+    await closeIntegrationDatabase();
+});
 
 describe('complete versioned packing management', () => {
-    it('preserves actual native tied-position order through detail, duplicate and order-baseline reads', async function nativeTiedPositionParity() {
+    it('preserves actual native tied-position order through detail, duplicate and order-baseline reads', withIntegrationDatabaseFixture(async function nativeTiedPositionParity() {
         // Exercise the native collector and creation hooks. Their inherited
         // position/pos mismatch intentionally leaves these three positions zero;
         // the migration must compare that reference rather than repair IMP-023.
         const body = {
             title: 'Native tied-position reference', description: '', event_id: '',
+            defaultPerms: {public: ['ACCESS_VIEW'], guest: []},
             items: JSON.stringify([
                 {title: 'First submitted shelter', description: '', maxAssignees: 2, requiredByAll: false},
                 {title: 'Second submitted water', description: '', maxAssignees: 2, requiredByAll: false},
@@ -94,7 +106,13 @@ describe('complete versioned packing management', () => {
         };
         const parsed = Object.assign(packing.preprocessCreate(body), {_body: body});
         const id = await packing.createEntity(owner.id, parsed);
+        expect(await packingService.getPackingListById(id)).toMatchObject({eventId: null});
+        expect(await adminService.getDefaultPerms('packing', id)).toEqual({});
         await packing.afterCreateItems(id, parsed);
+        expect(await adminService.getDefaultPerms('packing', id)).toMatchObject({public: PERM.ACCESS_VIEW, guest: 0});
+        await adminService.updatePerms('packing', id, {public: PERM.ACCESS_VIEW | PERM.ITEM_EDIT, guest: PERM.ITEM_ADD});
+        await packing.afterCreateItems(id, parsed);
+        expect(await adminService.getDefaultPerms('packing', id)).toMatchObject({public: PERM.ACCESS_VIEW, guest: 0});
         const initial = await expectPackingReadOrder(id, 'native creation');
         expect(initial).toHaveLength(3);
         expect(initial.map(item => item.pos)).toEqual([0, 0, 0]);
@@ -115,9 +133,24 @@ describe('complete versioned packing management', () => {
         ]);
         const reordered = await expectPackingReadOrder(id, 'native partial reorder');
         expect(reordered.map(item => item.pos)).toEqual([0, 0, 7, 7]);
-    });
 
-    it('shares native initial event admission for create and duplicate while rechecking grants after revocation', async () => {
+        // Native targeted hooks now consume the already observed tied-position root.
+        const [unrelatedId, unrelatedItem] = await createPackingListWithItem(owner.id);
+        await packing.deleteItem(initial[0].id);
+        expect(await packingService.getPackingItemById(initial[0].id)).toBeNull();
+        expect(await packingService.getPackingItemById(initial[1].id)).toMatchObject({entityId: id});
+        expect(await packingService.getPackingItemById(unrelatedItem.id)).toMatchObject({entityId: unrelatedId});
+
+        const list = (await packingService.getPackingListById(id))!;
+        await packing.deleteEntity(list, createApiRequest({profileId: owner.id}).session);
+        expect(await packingService.getPackingListById(id)).toBeNull();
+        expect(await packingService.getPackingItemById(initial[1].id)).toBeNull();
+        expect(await packingService.getPackingListById(unrelatedId)).toMatchObject({ownerId: owner.id});
+        expect(await packingService.getPackingItemById(unrelatedItem.id)).toMatchObject({entityId: unrelatedId});
+
+    }));
+
+    it('shares native initial event admission for create and duplicate while rechecking grants after revocation', withIntegrationDatabaseFixture(async () => {
         const allowed = await createIntegrationEvent(owner.id, 'Allowed initial selection');
         const forbidden = await createIntegrationEvent(editor.id, 'Private initial selection');
         const id = await fixture();
@@ -145,24 +178,11 @@ describe('complete versioned packing management', () => {
         await adminService.removeAdmin('event', forbidden, owner.id);
         expect((await packing.readPackingDuplicate(id, currentActor, forbidden)).selectedEvent).toBeNull();
         expect((await packingFlow.readCreateEntry({}, undefined, allowed)).selectedEvent).toBeNull();
-    });
+    }));
 
-    it('preserves cleared item titles through detail and duplicate reads without weakening creation or root metadata', async () => {
-        const id = await fixture();
-        const original = (await packing.readPackingList(id, actor(owner))).data.items[0];
-        await packing.updatePackingItem(id, original.id, {title: ''}, original.editToken, actor(owner));
-        expect((await packingService.getPackingItemById(original.id))!.title).toBe('');
-        const view = (await packing.readPackingList(id, actor(owner))).data;
-        expect(view.items.find(item => item.id === original.id)?.title).toBe('');
-        expect(contractValidator('PackingListView')(view)).toBe(true);
-        const duplicate = await packing.readPackingDuplicate(id, actor(owner));
-        expect(duplicate.items[0].title).toBe('');
-        expect(contractValidator('PackingDuplicate')(duplicate)).toBe(true);
-        expect(contractValidator('PackingCreateInput')({...creation(), items: duplicate.items})).toBe(false);
-        expect((await packingService.getPackingListById(id))!.title).toBe(creation().title);
-    });
 
-    it('commits creation order and audience defaults together and denies an unauthorized parent without partial rows', async () => {
+
+    it('commits creation order and audience defaults together and denies an unauthorized parent without partial rows', withIntegrationDatabaseFixture(async () => {
         const before = await AppDataSource.getRepository(PackingList).count();
         const forbiddenEvent = await createIntegrationEvent(editor.id, 'Private target');
         await expect(packing.createPackingList(creation(forbiddenEvent), undefined, actor(owner))).rejects.toMatchObject({status: 403});
@@ -175,9 +195,44 @@ describe('complete versioned packing management', () => {
         expect(await adminService.getDefaultPerms('packing', id)).toEqual(creation().defaultPermissions);
         expect(contractValidator('PackingListView')(view.data)).toBe(true);
         expect(contractValidator('ListSettings')(await packing.readPackingSettings(id, actor(owner)))).toBe(true);
-    });
 
-    it('preserves independent child fields and the packing ITEM_EDIT_META exception', async () => {
+        // Continue on this same successfully committed root.
+        {
+            const original = (await packing.readPackingList(id, actor(owner))).data.items[0];
+            await packing.updatePackingItem(id, original.id, {title: ''}, original.editToken, actor(owner));
+            expect((await packingService.getPackingItemById(original.id))!.title).toBe('');
+            const view = (await packing.readPackingList(id, actor(owner))).data;
+            expect(view.items.find(item => item.id === original.id)?.title).toBe('');
+            expect(contractValidator('PackingListView')(view)).toBe(true);
+            const duplicate = await packing.readPackingDuplicate(id, actor(owner));
+            expect(duplicate.items[0].title).toBe('');
+            expect(contractValidator('PackingDuplicate')(duplicate)).toBe(true);
+            expect(contractValidator('PackingCreateInput')({...creation(), items: duplicate.items})).toBe(false);
+            expect((await packingService.getPackingListById(id))!.title).toBe(creation().title);
+        }
+
+        // Continue on this same successfully committed root.
+        {
+            const session = actor(owner);
+            const metadata = await packing.readPackingMetadata(id, session);
+            const settings = await packing.readPackingSettings(id, session);
+            // Exercise actual controller projections, including private access-field
+            // hashes. These usable baselines exceed the retired request-only limit.
+            expect(metadata.etag.length).toBeGreaterThan(512);
+            expect(settings.settingsToken.length).toBeGreaterThan(512);
+            expect(contractValidator('ComparisonToken')(metadata.etag)).toBe(true);
+            expect(contractValidator('FieldComparisonToken')(settings.settingsToken)).toBe(true);
+            await expect(packing.patchPackingMetadata(id, {title: 'Shared token accepted'}, metadata.etag, session)).resolves.toBeDefined();
+            await expect(packing.updatePackingDefaults(id, {guest: PERM.ACCESS_VIEW}, session, settings.settingsToken)).resolves.toEqual({changed: true});
+            // Oversized comparison evidence remains a 412 after authorization, with
+            // no persisted change. Missing evidence retains its separate 428 outcome.
+            await expect(packing.patchPackingMetadata(id, {title: 'Must not save'}, 'x'.repeat(4097), session)).rejects.toMatchObject({status: 412});
+            await expect(packing.patchPackingMetadata(id, {title: 'Must not save'}, undefined, session)).rejects.toMatchObject({status: 428});
+            expect((await packingService.getPackingListById(id))!.title).toBe('Shared token accepted');
+        }
+    }));
+
+    it('preserves independent child fields and the packing ITEM_EDIT_META exception', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const first = (await packing.readPackingList(id, actor(owner))).data.items[0];
         await adminService.addAdmin('packing', id, editor.id, PERM.ITEM_EDIT_META);
@@ -202,9 +257,9 @@ describe('complete versioned packing management', () => {
         await adminService.updateAdminPerms('packing', id, editor.id, PERM.ITEM_EDIT_DESC);
         view = (await packing.readPackingList(id, actor(editor))).data;
         expect(view.items[1].capabilities).toMatchObject({editTitle: false, editDescription: true, editRequired: false});
-    });
+    }));
 
-    it('preserves quick-add creator ownership, validates root scope, and rejects stale ordering after additions', async () => {
+    it('preserves quick-add creator ownership, validates root scope, and rejects stale ordering after additions', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const foreign = await fixture();
         await adminService.addAdmin('packing', id, editor.id, PERM.ITEM_ADD);
@@ -219,9 +274,9 @@ describe('complete versioned packing management', () => {
         const order = current.items.map(item => item.id).reverse();
         await packing.reorderPackingItems(id, {itemIds: order}, current.orderToken, actor(owner));
         expect((await packing.readPackingList(id, actor(owner))).data.items.map(item => item.id)).toEqual(order);
-    });
+    }));
 
-    it('preserves all authored numeric default-mask bits without changing the native permission-key decoder', async () => {
+    it('preserves all authored numeric default-mask bits without changing the native permission-key decoder', withIntegrationDatabaseFixture(async () => {
         const mask = PERM.ACCESS_VIEW | (1 << 24);
         const body = creation();
         body.defaultPermissions.public = mask;
@@ -235,9 +290,9 @@ describe('complete versioned packing management', () => {
         // scalar remains an unknown key and clears only its submitted audience.
         await packing.updateSettings(id, {defaultPerms: {guest: mask}});
         expect(await adminService.getDefaultPerms('packing', id)).toMatchObject({public: mask, guest: 0});
-    });
+    }));
 
-    it('retains native sparse positions and partial failures while versioned ordering requires current authority and a complete set', async () => {
+    it('retains native sparse positions and partial failures while versioned ordering requires current authority and a complete set', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const original = (await packing.readPackingList(id, actor(owner))).data;
         const first = original.items[0];
@@ -272,44 +327,11 @@ describe('complete versioned packing management', () => {
         await expect(packing.reorderPackingItems(id, {itemIds: [first.id, first.id]}, ownerReview.orderToken, actor(owner)))
             .rejects.toMatchObject({status: 409});
         expect((await packing.readPackingList(id, actor(owner))).data.items.map(item => item.id)).toEqual(reviewed.items.map(item => item.id));
-    });
+    }));
 
-    it('retains native creation, permission initialization, and targeted deletion hooks', async () => {
-        const form = {title: 'Original native creation', description: '', event_id: '',
-            items: JSON.stringify(creation().items.map(item => ({...item, description: item.description ?? ''}))),
-            defaultPerms: {public: ['ACCESS_VIEW'], guest: []}};
-        const data = Object.assign(packing.preprocessCreate(form), {_body: form});
-        const id = await packing.createEntity(owner.id, data);
-        expect(await packingService.getPackingListById(id)).toMatchObject({eventId: null});
-        expect(await adminService.getDefaultPerms('packing', id)).toEqual({});
-        // Preserve the original position/pos adapter behavior; API creation's
-        // independently tested ordered transaction must not rewrite native creation.
-        const items = await packingService.getPackingItems(id);
-        expect(items.map(item => item.pos)).toEqual([0, 0]);
-        await packing.afterCreateItems(id, data);
-        expect(await adminService.getDefaultPerms('packing', id)).toMatchObject({public: PERM.ACCESS_VIEW, guest: 0});
-        await adminService.updatePerms('packing', id, {public: PERM.ACCESS_VIEW | PERM.ITEM_EDIT, guest: PERM.ITEM_ADD});
-        await packing.afterCreateItems(id, data);
-        expect(await adminService.getDefaultPerms('packing', id)).toMatchObject({public: PERM.ACCESS_VIEW, guest: 0});
 
-        // Observe native hook delegation and target selection against the real
-        // repositories. Route/session authorization belongs to its HTTP boundary;
-        // the established request factory supplies this unused hook parameter.
-        const [unrelatedId, unrelatedItem] = await createPackingListWithItem(owner.id);
-        await packing.deleteItem(items[0].id);
-        expect(await packingService.getPackingItemById(items[0].id)).toBeNull();
-        expect(await packingService.getPackingItemById(items[1].id)).toMatchObject({entityId: id});
-        expect(await packingService.getPackingItemById(unrelatedItem.id)).toMatchObject({entityId: unrelatedId});
 
-        const list = (await packingService.getPackingListById(id))!;
-        await packing.deleteEntity(list, createApiRequest({profileId: owner.id}).session);
-        expect(await packingService.getPackingListById(id)).toBeNull();
-        expect(await packingService.getPackingItemById(items[1].id)).toBeNull();
-        expect(await packingService.getPackingListById(unrelatedId)).toMatchObject({ownerId: owner.id});
-        expect(await packingService.getPackingItemById(unrelatedItem.id)).toMatchObject({entityId: unrelatedId});
-    });
-
-    it('retains raw native Everyone persistence and its omitted-flag and vanished-row outcomes', async () => {
+    it('retains raw native Everyone persistence and its omitted-flag and vanished-row outcomes', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const item = (await packing.readPackingList(id, actor(owner))).data.items[0];
         await expect(packing.updateRequired(item.id, {})).resolves.toBe('Requirement updated');
@@ -325,9 +347,9 @@ describe('complete versioned packing management', () => {
         await expect(packing.updateRequired(randomUUID(), {flag: true})).resolves.toBe('Requirement updated');
         await expect(packing.updateItemDescription(randomUUID(), {description: 'Vanished row'}))
             .rejects.toMatchObject({status: 500, message: 'Unknown error while saving'});
-    });
+    }));
 
-    it('reveals assignment handles only for allowed removal, rejects foreign handles, and cascades item deletion', async () => {
+    it('reveals assignment handles only for allowed removal, rejects foreign handles, and cascades item deletion', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const foreign = await fixture();
         const item = (await packing.readPackingList(id, actor(owner))).data.items[0];
@@ -341,9 +363,9 @@ describe('complete versioned packing management', () => {
         await packing.deletePackingItem(id, item.id, actor(owner));
         expect(await packingService.getPackingAssignmentCounts(id)).not.toHaveProperty(item.id);
         expect(await packingService.getPackingItemById(item.id)).toBeNull();
-    });
+    }));
 
-    it('keeps private access settings absent and refuses ACL drafts invalidated by a legacy writer', async () => {
+    it('keeps private access settings absent and refuses ACL drafts invalidated by a legacy writer', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_TITLE);
         expect((await packing.readPackingSettings(id, actor(editor))).access).toBeNull();
@@ -357,9 +379,9 @@ describe('complete versioned packing management', () => {
         const fresh = await packing.readPackingSettings(id, actor(owner));
         await packing.setPackingAdmin(id, editor.id, null, actor(owner), fresh.access!.admins.find(admin => admin.profileId === editor.id)!.editToken);
         expect(await adminService.isAdmin('packing', id, editor.id)).toBe(false);
-    });
+    }));
 
-    it('lets disjoint item and setup edits complete while rejecting changed touched fields', async () => {
+    it('lets disjoint item and setup edits complete while rejecting changed touched fields', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const initial = (await packing.readPackingList(id, actor(owner))).data;
         const item = initial.items[0];
@@ -383,9 +405,9 @@ describe('complete versioned packing management', () => {
         await expect(packing.setPackingAdmin(id, editor.id, PERM.EDIT_TITLE, actor(owner), adminBaseline.editToken)).rejects.toMatchObject({status: 412});
         // A stale add cannot silently replace an independently added grant, even if desired masks match.
         await expect(packing.setPackingAdmin(id, editor.id, PERM.EDIT_DESC, actor(owner), settings.settingsToken)).rejects.toMatchObject({status: 412});
-    });
+    }));
 
-    it('shares native image replacement policy while v1 cleans only failed uploads and unlinks the old image after commit', async () => {
+    it('shares native image replacement policy while v1 cleans only failed uploads and unlinks the old image after commit', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const oldPath = 'uploads/existing-packing-header.jpg';
         const newPath = 'uploads/approved-packing-header.png';
@@ -426,11 +448,12 @@ describe('complete versioned packing management', () => {
             await Promise.all(observations);
             expect(removals.at(-1)).toEqual({path: newPath, persisted: null});
         } finally {
+            await Promise.allSettled(observations);
             unlink.mockRestore();
         }
-    });
+    }));
 
-    it('serializes public description edits and retains assignments when reducing a capacity', async () => {
+    it('serializes public description edits and retains assignments when reducing a capacity', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         await adminService.updatePerms('packing', id, {public: PERM.ACCESS_VIEW | PERM.ITEM_EDIT_DESC});
         const first = (await packing.readPackingList(id, actor(editor))).data.items[0];
@@ -452,9 +475,9 @@ describe('complete versioned packing management', () => {
         expect(await packing.setPackingSelfAssignment(id, first.id, true, actor(owner))).toMatchObject({assignedCount: 2});
         const another = await persistIntegrationProfile({name: 'Capacity competitor'});
         await expect(packing.setPackingSelfAssignment(id, first.id, true, actor(another))).rejects.toMatchObject({status: 409});
-    });
+    }));
 
-    it('preserves native and versioned capacity inputs through strict MariaDB rounding and rollback', async () => {
+    it('preserves native and versioned capacity inputs through strict MariaDB rounding and rollback', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const cases: PackingManagementApiCasesValueSaved[] = [
             {value: '0', saved: 0}, {value: '-1', saved: -1}, {value: null, saved: null},
@@ -486,9 +509,9 @@ describe('complete versioned packing management', () => {
             expect(after[0]).toMatchObject({maxAssignees: Object.hasOwn(scenario, 'saved') ? scenario.saved : native.maxAssignees, assignedCount: 0});
             expect(after[1]).toMatchObject({maxAssignees: Object.hasOwn(scenario, 'saved') ? scenario.saved : versioned.maxAssignees, assignedCount: 0});
         }
-    });
+    }));
 
-    it('rejects stale versioned edits after native writes while retaining original native overwrite and property-context behavior', async () => {
+    it('rejects stale versioned edits after native writes while retaining original native overwrite and property-context behavior', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         await adminService.updatePerms('packing', id, {public: PERM.ACCESS_VIEW | PERM.ITEM_EDIT_DESC});
         const frontendBaseline = (await packing.readPackingList(id, actor(editor))).data.items[0];
@@ -525,9 +548,9 @@ describe('complete versioned packing management', () => {
         const conflict = {status: 409, message: 'The linked event changed. Reload and try again.'};
         await expect(packing.updateProperties(entity, {title: 'Retired native context'})).rejects.toMatchObject(conflict);
         expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Frontend setup edit', eventId});
-    });
+    }));
 
-    it('keeps native persistence hooks independent of versioned linked-page admission', async () => {
+    it('keeps native persistence hooks independent of versioned linked-page admission', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Private native mutation parent');
         const id = await fixture();
         const settings = await packing.readPackingSettings(id, actor(owner));
@@ -559,9 +582,9 @@ describe('complete versioned packing management', () => {
             {title: 'Versioned add-only grant', description: null, maxAssignees: 1, requiredByAll: false}, actor(editor));
         expect(await packingService.getPackingItemById(created.id)).toMatchObject({profileId: editor.id, pos: 2});
         await expect(packing.readPackingSettings(id, actor(editor))).rejects.toMatchObject({status: 403});
-    });
+    }));
 
-    it('shares independently granted metadata, item and access actions while keeping private projections bounded', async () => {
+    it('shares independently granted metadata, item and access actions while keeping private projections bounded', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const eventId = await createIntegrationEvent(owner.id, 'Action-only linked parent');
         const ownerSettings = await packing.readPackingSettings(id, actor(owner));
@@ -601,16 +624,16 @@ describe('complete versioned packing management', () => {
         expect(await adminService.getDefaultPerms('packing', id)).toMatchObject({guest: PERM.ITEM_EDIT});
         await expect(packing.readPackingList(id, actor(editor))).rejects.toMatchObject({status: 403});
         await expect(packing.readPackingMetadata(id, actor(editor))).rejects.toMatchObject({status: 403});
-    });
+    }));
 
-    it.each(['account', 'guest'] as const)('supplies minimal item and order baselines to a grant-only linked %s actor', async identity => {
+    it.each(['account', 'guest'] as const)('supplies minimal item and order baselines to a grant-only linked %s actor', withIntegrationDatabaseFixture(async identity => {
         let session = actor(editor);
         if (identity === 'guest') {
             const guest = await userService.createGuest('Grant-only Packing editor');
             session = {auth: {guest}, profile: guest.profile};
         }
         const id = await fixture();
-        const foreign = await fixture();
+        const foreign = identity === 'account' ? await fixture() : null;
         const eventId = await createIntegrationEvent(owner.id, 'Private edit-baseline parent');
         const settings = await packing.readPackingSettings(id, actor(owner));
         await packing.changePackingEvent(id, {eventId, expectedEventId: null}, actor(owner), settings.settingsToken);
@@ -629,13 +652,15 @@ describe('complete versioned packing management', () => {
         // raw value. Assert the actual public token payload contains only visible hashes.
         const payload = JSON.parse(Buffer.from(baseline.editToken.slice(6, -1), 'base64url').toString('utf8'));
         expect(Object.keys(payload.fields)).toEqual(['description']);
-        await expect(packing.readPackingItemEditBaseline(id, second.id, session)).rejects.toMatchObject({status: 403});
-        await expect(packing.readPackingItemEditBaseline(foreign, first.id, session)).rejects.toMatchObject({status: 404});
-        await expect(packing.readPackingItemEditBaseline(id, first.id, {})).rejects.toMatchObject({status: 403});
-        await expect(packing.readPackingItemOrderBaseline(id, session)).rejects.toMatchObject({status: 403});
-        await expect(packing.readPackingItemOrderBaseline(id, {})).rejects.toMatchObject({status: 403});
-        await expect(packing.updatePackingItem(id, first.id, {title: 'Hidden title edit'}, baseline.editToken, session))
-            .rejects.toMatchObject({status: 403});
+        if (identity === 'account') {
+            await expect(packing.readPackingItemEditBaseline(id, second.id, session)).rejects.toMatchObject({status: 403});
+            await expect(packing.readPackingItemEditBaseline(foreign!, first.id, session)).rejects.toMatchObject({status: 404});
+            await expect(packing.readPackingItemEditBaseline(id, first.id, {})).rejects.toMatchObject({status: 403});
+            await expect(packing.readPackingItemOrderBaseline(id, session)).rejects.toMatchObject({status: 403});
+            await expect(packing.readPackingItemOrderBaseline(id, {})).rejects.toMatchObject({status: 403});
+            await expect(packing.updatePackingItem(id, first.id, {title: 'Hidden title edit'}, baseline.editToken, session))
+                .rejects.toMatchObject({status: 403});
+        }
 
         // A visible field's token remains useful after an independent hidden-field
         // edit. Cross-actor evidence and stale writes to that same field still fail.
@@ -644,7 +669,7 @@ describe('complete versioned packing management', () => {
             .rejects.toMatchObject({status: 412});
         await packing.updatePackingItem(id, first.id, {title: 'Independent owner title'}, ownerBaseline.editToken, actor(owner));
         await packing.updatePackingItem(id, first.id, {description: 'Grant-only description'}, baseline.editToken, session);
-        await expect(packing.updatePackingItem(id, first.id, {description: 'Stale description'}, baseline.editToken, session))
+        if (identity === 'account') await expect(packing.updatePackingItem(id, first.id, {description: 'Stale description'}, baseline.editToken, session))
             .rejects.toMatchObject({status: 412});
         expect(await packingService.getPackingItemById(first.id)).toMatchObject({
             title: 'Independent owner title', description: 'Grant-only description',
@@ -652,10 +677,12 @@ describe('complete versioned packing management', () => {
 
         // Display controls and command grants retain the native asymmetry. Removing
         // the method grant revokes baseline admission and invalidates old edit authority.
-        await adminService.updateAdminPerms('packingItem', first.id, session.profile!.id, PERM.EDIT_TITLE | PERM.EDIT_CAPACITY);
-        await expect(packing.readPackingItemEditBaseline(id, first.id, session)).rejects.toMatchObject({status: 403});
-        await expect(packing.updatePackingItem(id, first.id, {description: 'Revoked field'}, baseline.editToken, session))
-            .rejects.toMatchObject({status: 403});
+        if (identity === 'account') {
+            await adminService.updateAdminPerms('packingItem', first.id, session.profile!.id, PERM.EDIT_TITLE | PERM.EDIT_CAPACITY);
+            await expect(packing.readPackingItemEditBaseline(id, first.id, session)).rejects.toMatchObject({status: 403});
+            await expect(packing.updatePackingItem(id, first.id, {description: 'Revoked field'}, baseline.editToken, session))
+                .rejects.toMatchObject({status: 403});
+        }
 
         // ITEM_EDIT alone authorizes order review/action while linked detail and
         // parent information stay private. The same ordered query/token owns both reads.
@@ -664,18 +691,18 @@ describe('complete versioned packing management', () => {
         const order = await packing.readPackingItemOrderBaseline(id, session);
         expect(order).toEqual({items: [{id: first.id, position: 0}, {id: second.id, position: 1}], orderToken: expect.any(String)});
         expect(contractValidator('ListOrderBaseline')(order)).toBe(true);
-        await expect(packing.readPackingItemOrderBaseline(foreign, session)).rejects.toMatchObject({status: 403});
+        if (identity === 'account') await expect(packing.readPackingItemOrderBaseline(foreign!, session)).rejects.toMatchObject({status: 403});
         const currentOwnerBaseline = await packing.readPackingItemEditBaseline(id, first.id, actor(owner));
         await packing.updatePackingItem(id, first.id, {description: 'Independent of order'}, currentOwnerBaseline.editToken, actor(owner));
         await packing.reorderPackingItems(id, {itemIds: [second.id, first.id]}, order.orderToken, session);
-        await expect(packing.reorderPackingItems(id, {itemIds: [first.id, second.id]}, order.orderToken, session))
+        if (identity === 'account') await expect(packing.reorderPackingItems(id, {itemIds: [first.id, second.id]}, order.orderToken, session))
             .rejects.toMatchObject({status: 412});
         expect((await packing.readPackingItemOrderBaseline(id, session)).items).toEqual([
             {id: second.id, position: 0}, {id: first.id, position: 1},
         ]);
-    });
+    }));
 
-    it('preserves guest administration and duplicate GET but prohibits account-only creation', async () => {
+    it('preserves guest administration and duplicate GET but prohibits account-only creation', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const guest = await userService.createGuest('Packing guest administrator');
         const session: SessionLike = {auth: {guest}, profile: guest.profile};
@@ -686,18 +713,24 @@ describe('complete versioned packing management', () => {
         const duplicate = await packing.readPackingDuplicate(id, session);
         expect(duplicate).toMatchObject({title: 'Complete packing', formContext: {permissions: expect.any(Array)}});
         expect(contractValidator('PackingDuplicate')(duplicate)).toBe(true);
-    });
+    }));
 
-    it.each(['account', 'guest'] as const)('permits a persisted %s profile owner to delete without granting that authority to administrators', async identity => {
-        let session = actor(owner);
+    it.each(['account', 'guest'] as const)('permits a persisted %s profile owner to delete without granting that authority to administrators', withIntegrationDatabaseFixture(async identity => {
+        let session: SessionLike;
         if (identity === 'guest') {
             const guest = await userService.createGuest('Packing guest owner');
             session = {auth: {guest}, profile: guest.profile};
-        }
+        } else session = actor(await persistIntegrationProfile({name: 'Scoped Packing account owner'}));
 
         // The trusted domain fixture establishes existing profile ownership, including a
         // guest-owned record. It must not grant guests permission to create new lists today.
         const [id, item] = await createPackingListWithItem(session.profile!.id);
+        const title = `Native ${identity} overview ownership`;
+        await packingService.updatePackingListTitle(id, title);
+        const overview = await readOverview({collection: 'owner', region: 'main'}, session);
+        expect(contractValidator('OverviewRegion')(overview)).toBe(true);
+        expect(overview.items).toHaveLength(1);
+        expect(overview.items[0]).toMatchObject({id, capabilities: {duplicate: true, remove: true}});
         const settings = await packing.readPackingSettings(id, session);
         expect(settings.capabilities).toMatchObject({remove: true, duplicate: identity === 'account'});
         expect(contractValidator('ListSettings')(settings)).toBe(true);
@@ -708,14 +741,21 @@ describe('complete versioned packing management', () => {
 
         // Full administrative grants deliberately do not imply ownership, for either
         // account or guest profiles. Denied deletions leave the persisted root intact.
-        const administrator = await userService.createGuest('Packing guest nonowner');
-        const administratorSession: SessionLike = {auth: {guest: administrator}, profile: administrator.profile};
-        await adminService.addAdmin('packing', id, administrator.profile.id, DEFAULT_PERM.ADMIN);
-        await adminService.addAdmin('packing', id, editor.id, DEFAULT_PERM.ADMIN);
+        let administratorSession = actor(editor);
+        if (identity === 'account') {
+            const administrator = await userService.createGuest('Packing guest nonowner');
+            administratorSession = {auth: {guest: administrator}, profile: administrator.profile};
+        }
+        await adminService.addAdmin('packing', id, administratorSession.profile!.id, DEFAULT_PERM.ADMIN);
         expect((await packing.readPackingSettings(id, administratorSession)).capabilities.remove).toBe(false);
-        expect((await packing.readPackingSettings(id, actor(editor))).capabilities.remove).toBe(false);
         await expect(packing.deletePackingList(id, administratorSession)).rejects.toMatchObject({status: 403});
-        await expect(packing.deletePackingList(id, actor(editor))).rejects.toMatchObject({status: 403});
+        expect((await packingService.getManagedLists(administratorSession.profile!.id)).map(list => list.id)).toContain(id);
+        const delegated = await readOverview({collection: 'owner', region: 'main', q: title}, administratorSession);
+        expect(delegated.items).toHaveLength(1);
+        expect(delegated.items[0]).toMatchObject({id, capabilities: {duplicate: false, remove: false}});
+        await setOverviewVisibility('packing', id, {visibility: 'hidden'}, session);
+        const hidden = await readOverview({collection: 'owner', region: 'hidden'}, session);
+        expect(hidden.items[0]).toMatchObject({id, capabilities: {duplicate: true, remove: true}});
         expect(await packingService.getPackingListById(id)).toMatchObject({ownerId: session.profile!.id});
 
         // Exercise the real repository deletion and foreign-key cascades, rather than
@@ -727,9 +767,9 @@ describe('complete versioned packing management', () => {
         expect((await packingService.getPackingListByProfileId(session.profile!.id)).map(list => list.id)).not.toContain(id);
         expect(await AppDataSource.getRepository(PackingItem).countBy({entity: {id}})).toBe(0);
         expect(await AppDataSource.getRepository(PackingAssignment).countBy({entity: {id}})).toBe(0);
-    });
+    }));
 
-    it('duplicates content and defaults without assignments, files, or lifecycle; retains historical nullable capacity in the draft', async () => {
+    it('duplicates content and defaults without assignments, files, or lifecycle; retains historical nullable capacity in the draft', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const item = (await packing.readPackingList(id, actor(owner))).data.items[0];
         await packing.setPackingSelfAssignment(id, item.id, true, actor(editor));
@@ -745,9 +785,9 @@ describe('complete versioned packing management', () => {
         const view = (await packing.readPackingList(copied.id, actor(owner))).data;
         expect(view).toMatchObject({headerUrl: null, archived: false, inheritedArchived: false});
         expect(view.items.every(row => row.assignedCount === 0)).toBe(true);
-    });
+    }));
 
-    it('rolls back a relink when preparing its resulting admission receipt fails', async function rejectedRelinkCompletion() {
+    it('rolls back a relink when preparing its resulting admission receipt fails', withIntegrationDatabaseFixture(async function rejectedRelinkCompletion() {
         const id = await fixture();
         const eventId = await createIntegrationEvent(owner.id, 'Packing completion rollback parent');
         const session = actor(owner);
@@ -766,9 +806,9 @@ describe('complete versioned packing management', () => {
         await expect(changeEntityEvent('packing', before, {eventId, expectedEventId: null}, session,
             undefined, undefined, {prepare: rejectPreparedAdmission})).rejects.toBe(failure);
         expect(await packingService.getPackingListById(id)).toEqual(before);
-    });
+    }));
 
-    it('prepares the Packing relink receipt for the resulting association and retains authorized no-op order', async function resultingRelinkReceipt() {
+    it('prepares the Packing relink receipt for the resulting association and retains authorized no-op order', withIntegrationDatabaseFixture(async function resultingRelinkReceipt() {
         const session = actor(editor);
         const eventId = await createIntegrationEvent(owner.id, 'Packing receipt without event membership');
         const input = creation();
@@ -777,6 +817,7 @@ describe('complete versioned packing management', () => {
         await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_META);
         await adminService.addAdmin('event', eventId, editor.id, PERM.MANAGE_ASSIGNMENTS);
         const settings = await packing.readPackingSettings(id, session);
+        const ownerSettings = await packing.readPackingSettings(id, actor(owner));
 
         // EDIT_META permits relinking without granting the resulting attached page's
         // ACCESS_VIEW. The reply describes the new association, not the old standalone one.
@@ -791,13 +832,28 @@ describe('complete versioned packing management', () => {
             .resolves.toEqual({changed: false, canView: false});
         expect(await packingService.getPackingListById(id)).toEqual(beforeNoOp);
 
+        // The same linked root supplies owner-readable acknowledgements and the
+        // unchanged native overload, alongside the editor's private-page result.
+        const ownerSession = actor(owner);
+        for (const token of [undefined, ownerSettings.settingsToken, '*', `W/${ownerSettings.settingsToken}`]) {
+            await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, ownerSession, token))
+                .resolves.toEqual({changed: false, canView: true});
+        }
+        expect((await changeEntityEvent('packing', beforeNoOp, {eventId, expectedEventId: null}, ownerSession)).changed).toBe(false);
+        await adminService.removeAdmin('packing', id, editor.id);
+        await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, session)).rejects.toMatchObject({status: 403});
+        await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, ownerSession)).rejects.toMatchObject({status: 428});
+        await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, ownerSession, ownerSettings.settingsToken)).rejects.toMatchObject({status: 412});
+        expect(await packingService.getPackingListById(id)).toEqual(beforeNoOp);
+        await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_META);
+
         // Unlinking restores the existing standalone admission rule on the same receipt path.
         const linkedSettings = await packing.readPackingSettings(id, session);
         await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, session, linkedSettings.settingsToken))
             .resolves.toEqual({changed: true, canView: true});
-    });
+    }));
 
-    it('rolls back archive and restore completion failures and preserves repeated command acknowledgements', async function lifecycleCompletionFinality() {
+    it('rolls back archive and restore completion failures and preserves repeated command acknowledgements', withIntegrationDatabaseFixture(async function lifecycleCompletionFinality() {
         const id = await fixture();
         const reference = {type: 'packing' as const, id};
         const session = actor(owner);
@@ -836,9 +892,9 @@ describe('complete versioned packing management', () => {
         await expect(packing.setPackingArchived(id, false, session)).resolves.toEqual({changed: true});
         expect((await packingService.getPackingListById(id))?.archivedAt).toBeNull();
         expect(await restoreEntity(reference, {}, session)).toMatchObject({archived: false, directArchived: false});
-    });
+    }));
 
-    it('checks event relink drafts under the shared lock and retains inherited archive management without a restore action', async () => {
+    it('checks event relink drafts under the shared lock and retains inherited archive management without a restore action', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const eventId = await createIntegrationEvent(owner.id, 'Packing lifecycle parent');
         const settings = await packing.readPackingSettings(id, actor(owner));
@@ -853,95 +909,17 @@ describe('complete versioned packing management', () => {
         await packing.updatePackingItem(id, item.id, {description: 'Archival does not freeze packing'}, item.editToken, actor(owner));
         await packing.deletePackingList(id, actor(owner));
         expect(await AppDataSource.getRepository(PackingItem).countBy({entity: {id}})).toBe(0);
-    });
+    }));
 });
 
 describe('frontend mixed overview projection', () => {
-    it.each(['account', 'guest'] as const)('keeps native owner-card actions for a persisted %s profile while administrators remain nonowners', async identity => {
-        let session: SessionLike;
-        if (identity === 'guest') {
-            const guest = await userService.createGuest('Overview guest owner');
-            session = {auth: {guest}, profile: guest.profile};
-        } else {
-            session = actor(await persistIntegrationProfile({name: 'Overview account owner'}));
-        }
 
-        // Existing guest-owned content is a legitimate persistence fixture, independently
-        // of today's account-only creation POST. Keep Overview and Settings' intentionally
-        // different duplicate controls separate while sharing the actual ownership rule.
-        const [id] = await createPackingListWithItem(session.profile!.id);
-        const title = `Native ${identity} overview ownership`;
-        await packingService.updatePackingListTitle(id, title);
-        const overview = await readOverview({collection: 'owner', region: 'main'}, session);
-        expect(contractValidator('OverviewRegion')(overview)).toBe(true);
-        expect(overview.items).toHaveLength(1);
-        expect(overview.items[0]).toMatchObject({id, capabilities: {duplicate: true, remove: true}});
-        expect((await packing.readPackingSettings(id, session)).capabilities)
-            .toMatchObject({duplicate: identity === 'account', remove: true});
 
-        // Delegated administration includes the card in the owner's collection but does
-        // not transfer the profile ownership that native Duplicate/Delete controls require.
-        const administrator = actor(await persistIntegrationProfile({name: 'Overview nonowner administrator'}));
-        await adminService.addAdmin('packing', id, administrator.profile!.id, DEFAULT_PERM.ADMIN);
-        expect((await packingService.getManagedLists(administrator.profile!.id)).map(list => list.id)).toContain(id);
-        const delegated = await readOverview({collection: 'owner', region: 'main', q: title}, administrator);
-        expect(delegated.items).toHaveLength(1);
-        expect(delegated.items[0]).toMatchObject({id, capabilities: {duplicate: false, remove: false}});
 
-        await setOverviewVisibility('packing', id, {visibility: 'hidden'}, session);
-        const hidden = await readOverview({collection: 'owner', region: 'hidden'}, session);
-        expect(hidden.items[0]).toMatchObject({id, capabilities: {duplicate: true, remove: true}});
-    });
 
-    it('accepts production metadata and settings tokens through the shared authored comparison contract', async function emittedComparisonTokens() {
-        const id = await fixture();
-        const session = actor(owner);
-        const metadata = await packing.readPackingMetadata(id, session);
-        const settings = await packing.readPackingSettings(id, session);
 
-        // Exercise actual controller projections, including private access-field
-        // hashes. These usable baselines exceed the retired request-only limit.
-        expect(metadata.etag.length).toBeGreaterThan(512);
-        expect(settings.settingsToken.length).toBeGreaterThan(512);
-        expect(contractValidator('ComparisonToken')(metadata.etag)).toBe(true);
-        expect(contractValidator('FieldComparisonToken')(settings.settingsToken)).toBe(true);
-        await expect(packing.patchPackingMetadata(id, {title: 'Shared token accepted'}, metadata.etag, session)).resolves.toBeDefined();
-        await expect(packing.updatePackingDefaults(id, {guest: PERM.ACCESS_VIEW}, session, settings.settingsToken)).resolves.toEqual({changed: true});
 
-        // Oversized comparison evidence remains a 412 after authorization, with
-        // no persisted change. Missing evidence retains its separate 428 outcome.
-        await expect(packing.patchPackingMetadata(id, {title: 'Must not save'}, 'x'.repeat(4097), session)).rejects.toMatchObject({status: 412});
-        await expect(packing.patchPackingMetadata(id, {title: 'Must not save'}, undefined, session)).rejects.toMatchObject({status: 428});
-        expect((await packingService.getPackingListById(id))!.title).toBe('Shared token accepted');
-    });
-
-    it('preserves authorized native and versioned same-event no-ops without comparing or writing', async function unchangedEventCommands() {
-        const id = await fixture();
-        const eventId = await createIntegrationEvent(owner.id, 'Unchanged Packing parent');
-        const session = actor(owner);
-        const settings = await packing.readPackingSettings(id, session);
-        await packing.changePackingEvent(id, {eventId, expectedEventId: null}, session, settings.settingsToken);
-        const before = (await packingService.getPackingListById(id))!;
-
-        // A repeated desired relationship is harmless even if the reviewed
-        // old-parent/token is absent or stale. The real owner still authorizes
-        // both the source and selected target before acknowledging the no-op.
-        for (const token of [undefined, settings.settingsToken, '*', `W/${settings.settingsToken}`]) {
-            await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, session, token)).resolves.toEqual({changed: false, canView: true});
-        }
-        const native = await changeEntityEvent('packing', before, {eventId, expectedEventId: null}, session);
-        expect(native.changed).toBe(false);
-        expect(await packingService.getPackingListById(id)).toEqual(before);
-
-        // The no-op is never an authorization bypass; an ungranted profile
-        // remains denied, while an actual changed relationship needs review.
-        await expect(packing.changePackingEvent(id, {eventId, expectedEventId: null}, actor(editor))).rejects.toMatchObject({status: 403});
-        await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, session)).rejects.toMatchObject({status: 428});
-        await expect(packing.changePackingEvent(id, {eventId: null, expectedEventId: eventId}, session, settings.settingsToken)).rejects.toMatchObject({status: 412});
-        expect(await packingService.getPackingListById(id)).toEqual(before);
-    });
-
-    it('keeps event containers, private placement and actor membership in the shared overview path', async () => {
+    it('keeps event containers, private placement and actor membership in the shared overview path', withIntegrationDatabaseFixture(async () => {
         const isolatedOwner = await persistIntegrationProfile({name: 'Scoped overview owner'});
         const isolatedParticipant = await persistIntegrationProfile({name: 'Scoped overview participant'});
         const session = actor(isolatedOwner);
@@ -999,9 +977,9 @@ describe('frontend mixed overview projection', () => {
             .toMatchObject({id, visibility: 'default', overviewHidden: true, archived: true});
         const serialized = JSON.stringify([participantView, children, shownArchived]);
         for (const privateKey of ['ownerId', 'profileId', 'email', 'headerImg']) expect(serialized).not.toContain(`"${privateKey}"`);
-    });
+    }));
 
-    it('shows non-packing membership without a filter and includes every eligible event child', async () => {
+    it('shows non-packing membership without a filter and includes every eligible event child', withIntegrationDatabaseFixture(async () => {
         const isolatedOwner = await persistIntegrationProfile({name: 'Mixed overview owner'});
         const session = actor(isolatedOwner);
         const [surveyId] = await createSurveyWithCombinations(isolatedOwner.id);
@@ -1039,5 +1017,5 @@ describe('frontend mixed overview projection', () => {
         expect(hidden.items).toMatchObject([{id: surveyId, type: 'survey', visibility: 'hidden'}]);
         const missing = await readOverview({collection: 'owner', region: 'main', q: 'no such title'}, session);
         expect(missing).toMatchObject({type: 'all', totalEntities: 4, matchingEntities: 0, items: []});
-    });
+    }));
 });

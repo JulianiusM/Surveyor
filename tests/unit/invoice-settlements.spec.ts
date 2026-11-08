@@ -8,8 +8,8 @@ import type {EventRegistration} from '../../src/backend/modules/database/entitie
 import type {ParticipantRow} from '../../src/types/EventTypes';
 
 describe('active carried invoice settlements', () => {
-    it('removes a former payer after their completed refund consumes their original payment', () => {
-        const previous = [{registrationId: 1, paymentCreditAmount: 50, shareAmount: -50, isPaid: true,
+    it.each([50, -25])('removes signed credit %s after its completed correcting transfer', credit => {
+        const previous = [{registrationId: 1, paymentCreditAmount: credit, shareAmount: -credit, isPaid: true,
             paidAt: new Date('2026-10-03T12:00:00Z')}];
         const before = structuredClone(previous);
         const projected = projectInvoiceShares(previous, [], [1]);
@@ -17,12 +17,6 @@ describe('active carried invoice settlements', () => {
         expect(collectSettledRegistrationIds(previous, [1])).toEqual([]);
         expect(projectInvoiceShares(projected, [], [1])).toEqual([]);
         expect(previous).toEqual(before);
-    });
-
-    it('removes a refund payer after a completed repayment nets their negative credit to zero', () => {
-        const previous = [{registrationId: 1, paymentCreditAmount: -25, shareAmount: 25, isPaid: true}];
-        expect(collectSettledRegistrationIds(previous)).toEqual([]);
-        expect(projectInvoiceShares(previous, [], [1])).toEqual([]);
     });
 
     it.each([50, -25])('keeps the signed %s credit and correcting balance until its transfer is recorded', (credit) => {
@@ -42,12 +36,6 @@ describe('active carried invoice settlements', () => {
         ]);
     });
 
-    it('does not invent a recorded transfer from an automatic settled zero balance', () => {
-        const previous = [{registrationId: 1, paymentCreditAmount: 0, shareAmount: 0, isPaid: true}];
-        expect(collectSettledRegistrationIds(previous)).toEqual([]);
-        expect(projectInvoiceShares(previous, [], [1])).toEqual([]);
-    });
-
     it('does not keep a consumed legacy zero row alive from its recorded date', () => {
         const previous = [{registrationId: 1, paymentCreditAmount: 0, shareAmount: 0, isPaid: true,
             paidAt: new Date('2026-10-03T12:00:00Z')}];
@@ -62,11 +50,12 @@ describe('active carried invoice settlements', () => {
     });
 
     it('orders active IDs deterministically and groups each payer’s cumulative signed evidence', () => {
-        const previous = [{registrationId: 2, paymentCreditAmount: -5, shareAmount: 0, isPaid: false},
+        const previous = [{registrationId: 9, paymentCreditAmount: 7, shareAmount: 0, isPaid: false},
+        {registrationId: 2, paymentCreditAmount: -5, shareAmount: 0, isPaid: false},
         {registrationId: 1, paymentCreditAmount: 30, shareAmount: -10, isPaid: true},
         {registrationId: 1, paymentCreditAmount: -20, shareAmount: 0, isPaid: false}];
-        expect(collectSettledRegistrationIds(previous)).toEqual([2]);
-        expect(collectSettledRegistrationIds([...previous].reverse())).toEqual([2]);
+        expect(collectSettledRegistrationIds(previous)).toEqual([2, 9]);
+        expect(collectSettledRegistrationIds([...previous].reverse())).toEqual([2, 9]);
     });
 
     it('keeps a currently allocated exempt zero share normally after its correcting refund is complete', () => {

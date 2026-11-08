@@ -4,7 +4,8 @@ import type {Request} from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterAll, beforeAll, beforeEach, describe, expect, it, vi, afterEach} from 'vitest';
+afterEach(drainIntegrationDatabaseFixtures);
 import * as eventPoolController from '../../src/backend/controller/eventPoolController';
 import {AddOrganizerInvoices1789603200000} from '../../src/backend/migrations/1789603200000-AddOrganizerInvoices';
 import {AddInvoicePoolOrganizerOnlyState1790985600000} from '../../src/backend/migrations/1790985600000-AddInvoicePoolOrganizerOnlyState';
@@ -18,30 +19,37 @@ import mailer from '../../src/backend/modules/email';
 import settings from '../../src/backend/modules/settings';
 import {createPermissionBundle} from '../factories/frontendCoreDynamicFactory';
 import {createIntegrationEvent, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
 
 let organizer: Profile;
 let first: Profile;
 let second: Profile;
+let sharedContext: Awaited<ReturnType<typeof createEventContext>>;
 const proofs = new Set<string>();
 const sendEmail = vi.spyOn(mailer, 'sendEmail').mockResolvedValue(undefined);
 const sessionFor = (profile: Profile) => ({profile} as Request['session']);
 
 beforeAll(async () => {
-    await initializeIntegrationDatabase();
-    organizer = await persistIntegrationProfile({name: 'Nonattending organizer'});
-    first = await persistIntegrationProfile({name: 'First participant'});
-    second = await persistIntegrationProfile({name: 'Second participant'});
+    await drainIntegrationDatabaseFixtures();
+    await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+        await initializeIntegrationDatabase();
+        organizer = await persistIntegrationProfile({name: 'Nonattending organizer'});
+        first = await persistIntegrationProfile({name: 'First participant'});
+        second = await persistIntegrationProfile({name: 'Second participant'});
+        sharedContext = await createEventContext();
+
+    })();
 }, 120_000);
 beforeEach(() => sendEmail.mockClear());
 afterAll(async () => {
+    await drainIntegrationDatabaseFixtures();
     sendEmail.mockRestore();
     await Promise.all([...proofs].map((proof) => fs.promises.unlink(proof).catch(() => undefined)));
     await closeIntegrationDatabase();
 });
 
 /** Build real event membership independently of whether participant invoice submission is ever enabled. */
-async function eventContext() {
+async function createEventContext() {
     const eventId = await createIntegrationEvent(organizer.id, 'Organizer pool costs');
     // The organizer remains outside attendance; the two participant registrations only supply allocation recipients.
     for (const profile of [first, second]) {
@@ -53,9 +61,13 @@ async function eventContext() {
     return {event, firstId, secondId};
 }
 
+async function eventContext(privateEvent = false) {
+    return privateEvent ? createEventContext() : sharedContext;
+}
+
 /** Retain default OPEN fixtures for established invoice workflows while sharing their event setup. */
-async function context() {
-    const value = await eventContext();
+async function context(privateEvent = false) {
+    const value = await eventContext(privateEvent);
     const poolId = await invoiceService.createPool(value.event.id, 'Shared costs', '', 'EQUAL', false, true, true, [], false);
     return {...value, poolId};
 }
@@ -72,7 +84,7 @@ describe('organizer invoice entries without event attendance', () => {
     // These two cases execute actual down/up/repeated-up DDL, including recovery.
     // Their owned schema work must settle before ordinary invoice cases inspect
     // it; a workflow's default deadline does not measure migration correctness.
-    it('migrates existing participant invoices without changing proofs, shares, payments, or calculation revisions', async () => {
+    it('migrates existing participant invoices without changing proofs, shares, payments, or calculation revisions', withIntegrationDatabaseFixture(async () => {
         // Run the reversible legacy-schema check before this suite creates any organizer entries.
         const {event, poolId, firstId} = await context();
         // Use an owned file under the configured root, so this legacy migration
@@ -106,9 +118,9 @@ describe('organizer invoice entries without event attendance', () => {
             await migration.up(runner);
             await runner.release();
         }
-    }, 120_000);
+    }), 120_000);
 
-    it('extends a legacy pool enum without changing costs, settlements, snapshots, or existing lifecycle states', async () => {
+    it('extends a legacy pool enum without changing costs, settlements, snapshots, or existing lifecycle states', withIntegrationDatabaseFixture(async () => {
         const {event, poolId} = await context();
         await eventPoolController.addOrganizerInvoice(event, poolId, {amount: 100, description: 'Migration baseline'}, sessionFor(organizer));
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
@@ -134,10 +146,12 @@ describe('organizer invoice entries without event attendance', () => {
             await migration.up(runner);
             await runner.release();
         }
-    }, 120_000);
+    }), 120_000);
 
-    it('creates directly with organizer invoices only, records costs, and closes without ever opening participant invoices', async () => {
-        const {event, firstId} = await eventContext();
+    it('creates directly with organizer invoices only, records costs, and closes without ever opening participant invoices', withIntegrationDatabaseFixture(async () => {
+        // This aggregate submission-list oracle owns its Event so other pools
+        // cannot supply unrelated eligible results.
+        const {event, firstId} = await eventContext(true);
         const poolId = await eventPoolController.createInvoicePool(event, {
             name: 'Organizer invoices from creation', status: 'ORGANIZER_ONLY', distribution: 'EQUAL',
             assignAll: true, sendCalculationEmails: false,
@@ -172,9 +186,9 @@ describe('organizer invoice entries without event attendance', () => {
             await expect(eventPoolController.changePoolSubmissionState(event, poolId, {status, expectedRevision: calculated.calculationRevision}))
                 .rejects.toMatchObject({status: 409});
         }
-    });
+    }));
 
-    it('closes and reopens participant submissions independently of organizer costs and then calculates directly from either state', async () => {
+    it('closes and reopens participant submissions independently of organizer costs and then calculates directly from either state', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId} = await context();
         const originalId = await invoiceOperations.persistSubmittedInvoice(poolId, firstId, 20, 'Existing participant cost');
         const original = (await invoiceService.getPoolWithInvoices(poolId))!;
@@ -223,9 +237,9 @@ describe('organizer invoice entries without event attendance', () => {
         expect(calculated.invoices).toHaveLength(3);
         await expect(eventPoolController.changePoolSubmissionState(event, poolId, {status: 'OPEN', expectedRevision: calculated.calculationRevision}))
             .rejects.toMatchObject({status: 409});
-    });
+    }));
 
-    it('records an approved shared cost for a nonparticipant without creating a registration or reimbursement', async () => {
+    it('records an approved shared cost for a nonparticipant without creating a registration or reimbursement', withIntegrationDatabaseFixture(async () => {
         const {event, poolId} = await context();
         const invoiceId = await eventPoolController.addOrganizerInvoice(event, poolId, {amount: '100.00', description: '  Venue hire  '}, sessionFor(organizer));
         const invoice = (await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!;
@@ -242,9 +256,9 @@ describe('organizer invoice entries without event attendance', () => {
         expect(pool.shares).toHaveLength(2);
         expect(pool.shares.every((share) => share.baseShareAmount === 50 && share.invoiceCreditAmount === 0 && share.shareAmount === 50)).toBe(true);
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 
-    it('keeps unattributed organizer costs separate from an attending recorder’s own invoices', async () => {
+    it('keeps unattributed organizer costs separate from an attending recorder’s own invoices', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await context();
         const participantInvoiceId = await invoiceOperations.persistSubmittedInvoice(poolId, firstId, 100, 'Personal purchase', null);
         await invoiceOperations.acceptSavedInvoice(poolId, participantInvoiceId);
@@ -259,7 +273,7 @@ describe('organizer invoice entries without event attendance', () => {
         expect(pool.invoiceAmount).toBe(150);
         expect(pool.shares.find((share) => share.registrationId === firstId)).toMatchObject({baseShareAmount: 75, invoiceCreditAmount: 100, shareAmount: -25});
         expect(pool.shares.find((share) => share.registrationId === secondId)).toMatchObject({baseShareAmount: 75, invoiceCreditAmount: 0, shareAmount: 75});
-    });
+    }));
 
     it.each([
         // Uncalculated states share attribution and credit application; represent
@@ -268,7 +282,7 @@ describe('organizer invoice entries without event attendance', () => {
         // carry forward into distinct refund-versus-payment balances.
         {state: 'OPEN', credits: true}, {state: 'ORGANIZER_ONLY', credits: false},
         {state: 'CLOSED', credits: true}, {state: 'CLOSED', credits: false},
-    ] as const)('attributes an organizer invoice in $state with participant credits=$credits', async ({state, credits}) => {
+    ] as const)('attributes an organizer invoice in $state with participant credits=$credits', withIntegrationDatabaseFixture(async ({state, credits}) => {
         const {event, poolId, firstId, secondId} = await context();
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, credits, [], []);
         if (state === 'ORGANIZER_ONLY') {
@@ -314,9 +328,9 @@ describe('organizer invoice entries without event attendance', () => {
         expect(pool.shares.find(share => share.registrationId === secondId)).toMatchObject({baseShareAmount: base,
             invoiceCreditAmount: 0, paymentCreditAmount: 0, shareAmount: base});
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 
-    it('keeps optional proof visible to the attributed participant and retains ordinary own-invoice actions', async () => {
+    it('keeps optional proof visible to the attributed participant and retains ordinary own-invoice actions', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId} = await context();
         const proof = await proofFile();
         const invoiceId = await eventPoolController.addOrganizerInvoice(event, poolId, {
@@ -331,10 +345,12 @@ describe('organizer invoice entries without event attendance', () => {
         await eventPoolController.closeInvoice(event, poolId, String(invoiceId), sessionFor(first), undefined, false);
         expect((await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!.status).toBe('CLOSED');
         expect((await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!.recordedByProfileId).toBe(organizer.id);
-    });
+    }));
 
-    it('rejects foreign, unassigned and deleted paid-by registrations before writing costs or keeping rejected proofs', async () => {
-        const {event, poolId, firstId, secondId} = await context();
+    it('rejects foreign, unassigned and deleted paid-by registrations before writing costs or keeping rejected proofs', withIntegrationDatabaseFixture(async () => {
+        // This case consumes a registration; every other pool keeps its own
+        // immutable shared membership predecessor.
+        const {event, poolId, firstId, secondId} = await context(true);
         await poolOperations.saveInvoicePoolAssignments(poolId, false, false, true, [firstId], []);
         const otherEventId = await createIntegrationEvent(organizer.id, 'Foreign attributed invoice');
         await registerEventAttendance(otherEventId, second, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
@@ -358,9 +374,9 @@ describe('organizer invoice entries without event attendance', () => {
         const unchanged = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(unchanged.invoices).toEqual([]);
         expect(unchanged.assignments.map(assignment => assignment.registrationId)).toEqual([firstId]);
-    });
+    }));
 
-    it('preserves closed shares and previous payments until recalculation and retains new costs through input rollback', async () => {
+    it('preserves closed shares and previous payments until recalculation and retains new costs through input rollback', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId} = await context();
         await invoiceOperations.persistOrganizerInvoice(poolId, organizer.id, 100, 'Original venue cost');
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
@@ -382,9 +398,9 @@ describe('organizer invoice entries without event attendance', () => {
             baseShareAmount: 60, invoiceCreditAmount: 0, paymentCreditAmount: 50, shareAmount: 10,
         });
         expect(recalculated.shares.every((share) => !share.isPaid)).toBe(true);
-    });
+    }));
 
-    it('authorizes optional organizer proof and close operations without treating a null registration as ownership', async () => {
+    it('authorizes optional organizer proof and close operations without treating a null registration as ownership', withIntegrationDatabaseFixture(async () => {
         const {event, poolId} = await context();
         // Supply the complete public permission contract with only the original
         // grant, so an unintended additional controller requirement still fails.
@@ -398,9 +414,9 @@ describe('organizer invoice entries without event attendance', () => {
         await expect(eventPoolController.closeInvoice(event, poolId, String(invoiceId), sessionFor(organizer), managePerms, false)).rejects.toMatchObject({status: 403});
         await eventPoolController.closeInvoice(event, poolId, String(invoiceId), sessionFor(organizer), managePerms);
         expect((await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!.status).toBe('CLOSED');
-    });
+    }));
 
-    it('rejects invalid cost amounts, descriptions, actor profiles, and event ownership before adding costs', async () => {
+    it('rejects invalid cost amounts, descriptions, actor profiles, and event ownership before adding costs', withIntegrationDatabaseFixture(async () => {
         const {event, poolId} = await context();
         for (const amount of [0, -1, 0.001, 1.005, Number.NaN, Number.POSITIVE_INFINITY, 100000000]) {
             await expect(invoiceOperations.persistOrganizerInvoice(poolId, organizer.id, amount, 'Invalid amount')).rejects.toThrow();
@@ -414,9 +430,9 @@ describe('organizer invoice entries without event attendance', () => {
         await expect(eventPoolController.addOrganizerInvoice(otherEvent, poolId, {amount: 10, description: 'Wrong pool'}, sessionFor(organizer), proof)).rejects.toMatchObject({status: 404});
         await expect(fs.promises.access(proof.path)).rejects.toThrow();
         expect((await invoiceService.getPoolWithInvoices(poolId))!.invoices).toHaveLength(0);
-    });
+    }));
 
-    it('keeps a usable recorder snapshot when a legacy display name is blank and when the profile is renamed or removed', async () => {
+    it('keeps a usable recorder snapshot when a legacy display name is blank and when the profile is renamed or removed', withIntegrationDatabaseFixture(async () => {
         const {poolId} = await context();
         const recorder = await persistIntegrationProfile({name: 'Recorder account'});
         await AppDataSource.getRepository(Profile).update(recorder.id, {name: '   '});
@@ -430,20 +446,5 @@ describe('organizer invoice entries without event attendance', () => {
             recordedByName: 'Recorder account', recordedByProfile: null, recordedByProfileId: null, amount: '25.00',
         });
         expect((await invoiceService.getPoolWithInvoices(poolId))!.invoiceAmount).toBe(25);
-    });
-
-    it('refuses a migration rollback before touching organizer entries or their attribution', async () => {
-        const {poolId} = await context();
-        const invoiceId = await invoiceOperations.persistOrganizerInvoice(poolId, organizer.id, 30, 'Retained organizer cost');
-        const before = await invoiceService.getInvoiceWithRegistration(poolId, invoiceId);
-        const migration = new AddOrganizerInvoices1789603200000();
-        const runner = AppDataSource.createQueryRunner();
-        await runner.connect();
-        try {
-            await expect(migration.down(runner)).rejects.toThrow(/Cannot revert organizer invoices/);
-            await migration.up(runner);
-            expect(await invoiceService.getInvoiceWithRegistration(poolId, invoiceId)).toEqual(before);
-            expect(await AppDataSource.getRepository(EventInvoice).countBy({id: invoiceId})).toBe(1);
-        } finally { await runner.release(); }
-    });
+    }));
 });

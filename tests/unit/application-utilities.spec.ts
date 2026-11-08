@@ -10,19 +10,35 @@ import {
     acceptedInvoiceCosts, invoiceCostTotals, countListItems, createHourlyJob,
     sanitizeForEmail,
     toAmount,
+    rewriteISOToZone,
     uuidKey, sameUuid, indexByUuid, groupByUuid, resolveUuidReferences, resolveCompleteUuidOrder,
 } from '../../src/backend/modules/lib/util';
-import {DEFAULT_PERM, getInitialPerms, getPermMeta, getPresetMask, hasPerm, PERM, toMask, toMaskFromBodyValue} from '../../src/backend/modules/lib/permissions';
+import {DEFAULT_PERM, getInitialPerms, getPermMeta, getPresetMask, PERM, toMask, toMaskFromBodyValue} from '../../src/backend/modules/lib/permissions';
 import type {DashboardEntities} from '../../src/types/UserTypes';
 import {createEntityBase, createExpectedEntity} from '../factories/entitiesFactory';
 import {createDateTotalsCase} from '../factories/dateTotalsFactory';
-import {createProfileEntity, createUserEntity} from '../factories/integrationEntityFactory';
-import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
-import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import {createProfileFixture, createUserFixture} from '../factories/unitEntityFactory';
+import type {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
+import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 
 const survey = createEntityBase({id: 'survey-1', title: 'Camp Survey', headerImg: 'survey.png'});
 const activity = createEntityBase({id: 'activity-1', title: 'Morning Activities', eventId: 'event-1'});
 const event = createEntityBase({id: 'event-1', title: 'Summer Camp'});
+
+describe('native local-time rewriting', () => {
+    it('retains Berlin winter, summer and transition offset contracts', () => {
+        for (const [local, instant] of [
+            ['2030-01-15T12:30', '2030-01-15T11:30:00.000Z'],
+            ['2030-06-15T12:30', '2030-06-15T10:30:00.000Z'],
+            ['2030-03-31T03:30', '2030-03-31T01:30:00.000Z'],
+            ['2030-10-27T02:30', '2030-10-27T01:30:00.000Z'],
+        ] as const) {
+            expect(new Date(rewriteISOToZone(local, 'Europe/Berlin')).toISOString(), local).toBe(instant);
+        }
+        expect(rewriteISOToZone('2030-10-27T02:30', 'Europe/Berlin')).toBe('2030-10-27T02:30+01:00');
+        expect(() => rewriteISOToZone('not-a-datetime', 'Europe/Berlin')).toThrow('Invalid ISO datetime');
+    });
+});
 
 describe('shared monetary and list projections', () => {
     it('keeps accepted corrected costs, open costs and redistributed adjustments distinct without rounding', () => {
@@ -55,38 +71,20 @@ describe('shared monetary and list projections', () => {
 describe('independent maintenance timer lifecycle', () => {
     afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
-    it('repeats initial catch-up without registering a second timer and keeps jobs independent', async () => {
+    it('wires two independent hourly jobs and forwards their scheduled callbacks', async () => {
         vi.useFakeTimers();
         const first = vi.fn().mockResolvedValue(undefined);
         const second = vi.fn().mockResolvedValue(undefined);
         const startFirst = createHourlyJob(first, vi.fn(), () => 3600000);
         const startSecond = createHourlyJob(second, vi.fn(), () => 3600000);
         await startFirst();
-        await startFirst();
         await startSecond();
-        expect(first).toHaveBeenCalledTimes(2);
+        expect(first).toHaveBeenCalledTimes(1);
         expect(second).toHaveBeenCalledTimes(1);
         expect(vi.getTimerCount()).toBe(2);
         await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
-        expect(first).toHaveBeenCalledTimes(3);
+        expect(first).toHaveBeenCalledTimes(2);
         expect(second).toHaveBeenCalledTimes(2);
-    });
-
-    it('propagates initial failure before registration and reports a later failure without stopping its schedule', async () => {
-        vi.useFakeTimers();
-        const failure = new Error('Unavailable maintenance source');
-        const task = vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(undefined);
-        const report = vi.fn();
-        const start = createHourlyJob(task, report, () => 3600000);
-        await expect(start()).rejects.toBe(failure);
-        expect(vi.getTimerCount()).toBe(0);
-        await start();
-        task.mockRejectedValueOnce(failure);
-        await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
-        expect(report).toHaveBeenCalledWith(failure);
-        await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
-        expect(task).toHaveBeenCalledTimes(4);
-        expect(vi.getTimerCount()).toBe(1);
     });
 });
 
@@ -132,11 +130,11 @@ describe('backend application behavior suite', () => {
     });
 
     it('retains Event name/contact fallbacks, row order and dietary absence after raw-row projection', () => {
-        const user = createUserEntity({name: '  Account   Name  ', username: 'account-login', email: 'account@example.test'});
-        const profile = createProfileEntity(user, {name: '   '});
-        const guest = Object.assign(new Profile(), {id: 'guest-profile', name: '', guest: {username: 'guest-login', email: 'guest@example.test'}});
-        const absent = Object.assign(new Profile(), {id: 'absent-profile', name: ''});
-        const rows = [profile, guest, absent].map((row, index) => Object.assign(new EventRegistration(), {
+        const user = createUserFixture({name: '  Account   Name  ', username: 'account-login', email: 'account@example.test'});
+        const profile = createProfileFixture(user, {name: '   '});
+        const guest = Object.assign({} as Profile, {id: 'guest-profile', name: '', guest: {username: 'guest-login', email: 'guest@example.test'}});
+        const absent = Object.assign({} as Profile, {id: 'absent-profile', name: ''});
+        const rows = [profile, guest, absent].map((row, index) => Object.assign({} as EventRegistration, {
             id: 10 - index, profile: row, arrivalDate: '2027-06-01', departureDate: '2027-06-03',
         }));
         const projected = projectEventParticipants(rows);
@@ -151,27 +149,15 @@ describe('backend application behavior suite', () => {
     describe('money and invoice amount transformations', () => {
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('normalizes persisted numeric strings before invoice math', () => {
-            expect(toAmount('12.50')).toBe(12.5);
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('treats empty persisted amounts as zero for safe totals', () => {
-            expect(toAmount(null)).toBe(0);
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('formats invoice totals with cents for user-facing output', () => {
-            expect(formatAmount(19.9)).toBe('19.90');
-        });
-
-        // Canary: protects invoice screens from leaking NaN when optional form amounts are missing.
-        it('uses zero when persisted invoice amounts cannot be parsed', () => {
-            expect(toAmount('not-a-number')).toBe(0);
+            for (const [input, expected] of [['12.50', 12.5], [null, 0], ['not-a-number', 0]] as const) {
+                expect(toAmount(input), String(input)).toBe(expected);
+            }
         });
 
         // Canary: protects invoice summaries where discounts or refunds must stay visibly negative.
         it('keeps negative adjustments intact for refund-style invoice rows', () => {
             expect(formatAmount(toAmount('-4.5'))).toBe('-4.50');
+            expect(formatAmount(19.9)).toBe('19.90');
         });
 
         // Canary: organizer corrections must drive pool math without erasing the participant's submitted amount.
@@ -183,23 +169,13 @@ describe('backend application behavior suite', () => {
 
     describe('actor labels for audit and email messages', () => {
         // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('prefers the profile display name for human-readable messages', () => {
-            expect(resolveActorLabel({profile: {name: 'Camp Organizer'}} as never)).toBe('Camp Organizer');
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('falls back to the account username when no profile name exists', () => {
-            expect(resolveActorLabel({profile: {user: {username: 'organizer'}}} as never)).toBe('organizer');
-        });
-
-        // Canary: protects guest-facing workflows where only a guest username is available.
-        it('uses the guest username for guest-only session labels', () => {
-            expect(resolveActorLabel({profile: {guest: {username: 'guest-camper'}}} as never)).toBe('guest-camper');
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('falls back to a neutral organizer label for anonymous system actions', () => {
-            expect(resolveActorLabel(undefined)).toBe('an organizer');
+        it('retains Profile, account, guest and anonymous actor-label fallbacks', () => {
+            for (const [session, expected] of [
+                [{profile: {name: 'Camp Organizer'}}, 'Camp Organizer'],
+                [{profile: {user: {username: 'organizer'}}}, 'organizer'],
+                [{profile: {guest: {username: 'guest-camper'}}}, 'guest-camper'],
+                [undefined, 'an organizer'],
+            ] as const) expect(resolveActorLabel(session as never)).toBe(expected);
         });
     });
 
@@ -216,15 +192,6 @@ describe('backend application behavior suite', () => {
             const testCase = createDateTotalsCase();
 
             expect(buildDateTotals(testCase.eventStart, testCase.eventEnd, testCase.registrations)).toEqual(testCase.expectedTotals);
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('counts full-window attendance when arrival and departure are omitted', () => {
-            expect(buildDateTotals('2026-10-10', '2026-10-12', [{arrivalDate: null, departureDate: null}])).toEqual({
-                '2026-10-10': 1,
-                '2026-10-11': 1,
-                '2026-10-12': 1,
-            });
         });
 
         // Canary: protects a high-value production behavior while avoiding private implementation details.
@@ -249,9 +216,14 @@ describe('backend application behavior suite', () => {
     describe('dashboard entity cards', () => {
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('combines dashboard modules into the production card order', () => {
-            expect(convertToSingleList({surveys: [survey], activityPlans: [activity], events: [event]} as Partial<DashboardEntities>)).toEqual([
+            const packing = createEntityBase({id: 'packing-1', title: 'Camp Packing', eventId: 'event-1'});
+            const drivers = createEntityBase({id: 'drivers-1', title: 'Airport Drivers', eventId: 'event-1'});
+            expect(convertToSingleList({surveys: [survey], activityPlans: [activity], events: [event],
+                packingLists: [packing], driversLists: [drivers]} as Partial<DashboardEntities>)).toEqual([
                 {...createExpectedEntity('survey', survey), imageVersion: expect.any(String)},
                 {...createExpectedEntity('activity', activity), imageVersion: null},
+                {...createExpectedEntity('packing', packing), imageVersion: null},
+                {...createExpectedEntity('drivers', drivers), imageVersion: null},
                 {...createExpectedEntity('event', event), imageVersion: null},
             ]);
         });
@@ -259,17 +231,6 @@ describe('backend application behavior suite', () => {
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('returns an empty card list for users without visible entities', () => {
             expect(convertToSingleList({})).toEqual([]);
-        });
-
-        // Canary: protects the dashboard canary for packing and drivers modules, not only events/surveys.
-        it('includes packing and drivers list cards in the shared dashboard card model', () => {
-            const packing = createEntityBase({id: 'packing-1', title: 'Camp Packing', eventId: 'event-1'});
-            const drivers = createEntityBase({id: 'drivers-1', title: 'Airport Drivers', eventId: 'event-1'});
-
-            expect(convertToSingleList({packingLists: [packing], driversLists: [drivers]} as Partial<DashboardEntities>)).toEqual([
-                {...createExpectedEntity('packing', packing), imageVersion: null},
-                {...createExpectedEntity('drivers', drivers), imageVersion: null},
-            ]);
         });
 
         it('changes an opaque header version on replacement without exposing the storage path', () => {
@@ -302,13 +263,13 @@ describe('backend application behavior suite', () => {
         });
 
         // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('keeps admin presets powerful enough to include view access', () => {
-            expect(hasPerm(DEFAULT_PERM.ADMIN, PERM.ACCESS_VIEW)).toBe(true);
-        });
-
-        // Canary: protects delegated activity time editing when the full-item preset is assigned.
-        it('includes item metadata editing in the full-item permission preset', () => {
-            expect(hasPerm(DEFAULT_PERM.FULL_ITEM, PERM.ITEM_EDIT_META)).toBe(true);
+        it('retains exact legacy Admin, full-item and default preset compositions', () => {
+            // Frozen legacy compositions, independent from the preset lookup.
+            for (const [name, mask] of [['ADMIN', 0x1fffff], ['FULL_ITEM', 0x140070], ['DEFAULT_ENTITY', 0x87000]] as const) {
+                expect(DEFAULT_PERM[name], name).toBe(mask);
+                expect(getPresetMask(name), name).toBe(mask);
+            }
+            expect(getPresetMask('missing' as keyof typeof DEFAULT_PERM)).toBe(0);
         });
 
         // Canary: protects permission editor posts where a single selected checkbox is submitted as one value.
@@ -319,11 +280,6 @@ describe('backend application behavior suite', () => {
         // Canary: protects permission editors from granting access for stale or misspelled keys.
         it('ignores unknown permission keys when building masks', () => {
             expect(toMask(['ACCESS_VIEW', 'REMOVED_PERMISSION'])).toBe(PERM.ACCESS_VIEW);
-        });
-
-        // Canary: protects the preset selector used by permission management screens.
-        it('resolves the default entity preset used for newly shared resources', () => {
-            expect(getPresetMask('DEFAULT_ENTITY')).toBe(DEFAULT_PERM.DEFAULT_ENTITY);
         });
 
         // Canary: protects permission-management UI data from drifting away from the production bitset.

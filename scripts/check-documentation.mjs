@@ -1266,6 +1266,99 @@ function validateDocumentClassification(root, config, discovery) {
     return errors;
 }
 
+/** Check active-plan syntax without interpreting decisions or modifying documents.
+ * The same advisory report covers every named plan; historical exemptions require
+ * both their physical history location and explicit historical metadata. */
+function collectImplementationPlanErrors(root, config, markdownFiles) {
+    const rules = config.implementationPlans;
+    const errors = [];
+    const plans = [];
+    if (!rules || typeof rules.fileName !== 'string' || path.posix.basename(rules.fileName) !== rules.fileName
+        || typeof rules.historyDirectoryName !== 'string' || !rules.historyDirectoryName
+        || path.posix.basename(rules.historyDirectoryName) !== rules.historyDirectoryName
+        || !Array.isArray(rules.sectionHeadings) || rules.sectionHeadings.length !== 2
+        || rules.sectionHeadings.some(heading => typeof heading !== 'string' || !heading.trim())
+        || new Set(rules.sectionHeadings).size !== 2
+        || !Number.isSafeInteger(rules.maxSectionWords) || rules.maxSectionWords < 1
+        || typeof rules.phaseHeadingPattern !== 'string') {
+        return {plans, errors: [{type: 'invalid-implementation-plan-config',
+            message: 'Implementation-plan review requires explicit filename, history owner, section format and short-section limit'}]};
+    }
+    let phaseHeading;
+    try { phaseHeading = new RegExp(rules.phaseHeadingPattern, 'u'); }
+    catch {
+        return {plans, errors: [{type: 'invalid-implementation-plan-config',
+            message: 'Implementation-plan phase heading pattern must be a valid regular expression'}]};
+    }
+    const [statusHeading, phasesHeading] = rules.sectionHeadings;
+    for (const file of markdownFiles) {
+        if (path.posix.basename(file) !== rules.fileName) continue;
+        const text = fs.readFileSync(path.join(root, file), 'utf8');
+        const metadata = parseMetadataBlock(text);
+        if (file.split('/').slice(0, -1).includes(rules.historyDirectoryName)
+            && metadata?.metadata.status === 'historical') continue;
+        plans.push(file);
+        // Remove only the actual metadata block, retaining line positions. Other
+        // comments cannot hide a transcript from the active-plan review.
+        const body = metadata ? text.slice(0, metadata.start)
+            + metadata.content.replace(/[^\r\n]/gu, ' ') + text.slice(metadata.end) : text;
+        const sections = [];
+        const topLevel = [];
+        let parent = '';
+        let section;
+        function finding(type, line, detail) {
+            errors.push({type, path: file, line, message: `${file}:${line} ${detail}`});
+        }
+        for (const [index, line] of body.split(/\r?\n/u).entries()) {
+            const number = index + 1;
+            const heading = /^(#{1,6})\s+(.+?)\s*$/u.exec(line);
+            if (heading) {
+                const level = heading[1].length;
+                const title = heading[2];
+                if (level === 1 && !topLevel.length) continue;
+                if (level === 2) {
+                    parent = title;
+                    topLevel.push(title);
+                    if (!rules.sectionHeadings.includes(title)) {
+                        finding('implementation-plan-structure', number, 'keeps retrospective/specification material outside the allowed current-status and planned-phase sections');
+                    }
+                } else if (level !== 3 || parent !== phasesHeading || !phaseHeading.test(title)) {
+                    finding('implementation-plan-structure', number, 'requires a numbered phase/step directly inside the planned phases');
+                }
+                section = {title, line: number, words: 0};
+                sections.push(section);
+                continue;
+            }
+            if (!line.trim()) continue;
+            if (!section || section.title === phasesHeading) {
+                finding('implementation-plan-structure', number, 'places prose only in current status or an individual planned phase/step');
+            } else section.words += line.trim().split(/\s+/u).length;
+            // Recognize concrete retrospective payloads, not vague words such as
+            // "verify" that also belong in legitimate future actions.
+            const retrospectiveArtifact = /\b(?:prior|earlier|previous|completed|historical|original)\s+(?:run|execution|receipt|report|results?|evidence)\b[^\r\n]{0,80}\bartifacts\//iu.test(line);
+            if (/^\s*(?:```|~~~)|<!--/u.test(line) || retrospectiveArtifact
+                || /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/u.test(line)
+                || /\b\d[\d,.]*\s+(?:passed|failed|skipped|pending|cancelled)\b/iu.test(line)
+                || /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/u.test(line)) {
+                finding('implementation-plan-history', number, 'moves run receipts, result tables and historical transcripts to the classified history owner');
+            }
+        }
+        if (JSON.stringify(topLevel) !== JSON.stringify([statusHeading, phasesHeading])) {
+            finding('implementation-plan-structure', 1, 'requires current status followed by planned phases, each exactly once');
+        }
+        if (!sections.some(candidate => phaseHeading.test(candidate.title))) {
+            finding('implementation-plan-structure', 1, 'requires at least one individually numbered planned phase/step');
+        }
+        for (const candidate of sections) {
+            if (candidate.words > rules.maxSectionWords) {
+                finding('implementation-plan-detail', candidate.line,
+                    `limits each status/phase section to ${rules.maxSectionWords} words; move detailed proof/specification to its existing owner`);
+            }
+        }
+    }
+    return {plans, errors};
+}
+
 function validateCurrentBaseline(config, fingerprint) {
     const errors = [];
     const baselines = config.baselines ?? [];
@@ -1325,6 +1418,7 @@ function buildReport(root, config, strict, referenceRoot = null) {
     const canonicalErrors = validateCanonicalUserGuide(root, config, markdownFiles);
     const releaseErrors = validateReleaseBundle(root, config);
     const classificationErrors = validateDocumentClassification(root, config, profiles);
+    const implementationPlans = collectImplementationPlanErrors(root, config, markdownFiles);
     const baseline = validateCurrentBaseline(config, fingerprint);
 
     const errors = [
@@ -1338,6 +1432,7 @@ function buildReport(root, config, strict, referenceRoot = null) {
         ...canonicalErrors,
         ...releaseErrors,
         ...classificationErrors,
+        ...implementationPlans.errors,
     ];
 
     return {
@@ -1366,6 +1461,8 @@ function buildReport(root, config, strict, referenceRoot = null) {
             stagedDeltas: profiles.deltasBySource.size,
             profileErrors: profiles.errors.length,
             classificationErrors: classificationErrors.length,
+            implementationPlans: implementationPlans.plans.length,
+            implementationPlanErrors: implementationPlans.errors.length,
             staleTermOccurrences: staleTerms.occurrences.length,
             deferredStaleTermOccurrences: staleTerms.deferred.length,
             totalErrors: errors.length,
@@ -1378,6 +1475,7 @@ function buildReport(root, config, strict, referenceRoot = null) {
                 counts: repositoryPaths.projection}} : {}),
         allowlistedMissingDocumentedPaths: repositoryPaths.allowlisted,
         metadata: metadata.records,
+        implementationPlans: implementationPlans.plans,
         sourceFingerprintFiles: fingerprint.files,
     };
 }

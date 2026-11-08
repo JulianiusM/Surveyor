@@ -11,6 +11,7 @@ const reporters: ReporterDescription[] = [[isCi ? 'line' : 'list'], ['html', {
 if (process.env.PLAYWRIGHT_JUNIT_OUTPUT) {
     reporters.push(['junit', {outputFile: process.env.PLAYWRIGHT_JUNIT_OUTPUT}]);
 }
+if (process.env.PLAYWRIGHT_JSON_OUTPUT_FILE) reporters.push(['json', {outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_FILE}]);
 
 export default defineConfig({
     testDir: 'tests/frontend/browser',
@@ -19,6 +20,7 @@ export default defineConfig({
     timeout: 30_000,
     expect: {timeout: 5_000},
     fullyParallel: true,
+    workers: process.platform === 'win32' ? 1 : 2,
     reporter: reporters,
     use: {
         baseURL: 'http://surveyor-client.test',

@@ -46,10 +46,13 @@ afterEach(async function disposeRoutingFixtures(): Promise<void> {
 /** Exercise real HTTP, Session/context middleware, generated contracts and shared routing.
  * Feature persistence is an injected callback outside this component boundary. A supplied
  * captured actor represents prior ORM hydration; it makes no account/permission claim. */
-async function routingFixture(configure: TestValueConsumer<express.Express>, capturedActor?: ApiActor) {
+async function routingFixture(configure: TestValueConsumer<express.Express>, capturedActor?: ApiActor, uploads = false) {
     const temporaryRoot = path.resolve('.temp');
-    await fs.mkdir(temporaryRoot, {recursive: true});
-    const directory = await fs.mkdtemp(path.join(temporaryRoot, 'surveyor-shared-routing-'));
+    let directory: string | undefined;
+    if (uploads) {
+        await fs.mkdir(temporaryRoot, {recursive: true});
+        directory = await fs.mkdtemp(path.join(temporaryRoot, 'surveyor-shared-routing-'));
+    }
     const store = new session.MemoryStore();
     const app = express();
     const server = http.createServer(app);
@@ -70,7 +73,7 @@ async function routingFixture(configure: TestValueConsumer<express.Express>, cap
     if (!address || typeof address === 'string') throw new Error('The routing fixture listener has no port.');
     const origin = `http://127.0.0.1:${address.port}`;
     vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value, rootUrl: origin,
-        headerImgDir: path.relative(process.cwd(), directory)});
+        ...(directory ? {headerImgDir: path.relative(process.cwd(), directory)} : {})});
     configure(app);
     app.use(handleApiProblem);
 
@@ -85,15 +88,20 @@ async function routingFixture(configure: TestValueConsumer<express.Express>, cap
             await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
         }
         await new Promise<void>((resolve, reject) => store.clear(error => error ? reject(error) : resolve()));
-        const actualRoot = await fs.realpath(temporaryRoot);
-        const actualDirectory = await fs.realpath(directory);
-        if (path.dirname(actualDirectory) !== actualRoot || !path.basename(actualDirectory).startsWith('surveyor-shared-routing-')) {
-            throw new Error('Refusing to remove an unexpected shared-routing fixture directory.');
+        if (directory) {
+            const actualRoot = await fs.realpath(temporaryRoot);
+            const actualDirectory = await fs.realpath(directory);
+            if (path.dirname(actualDirectory) !== actualRoot || !path.basename(actualDirectory).startsWith('surveyor-shared-routing-')) {
+                throw new Error('Refusing to remove an unexpected shared-routing fixture directory.');
+            }
+            await fs.rm(actualDirectory, {recursive: true, force: true});
         }
-        await fs.rm(actualDirectory, {recursive: true, force: true});
     }
 
-    return {origin, directory, headers};
+    return {origin, headers, get directory() {
+            if (!directory) throw new Error('This routing fixture did not admit uploads');
+            return directory;
+        }};
 }
 
 /** Real multipart reception writes these request-owned bytes inside the isolated upload directory. */
@@ -114,6 +122,7 @@ function documentRoutingError(error: unknown, _req: express.Request, res: expres
 describe('shared entity routing components', () => {
     it('keeps malformed document Root addresses at 404 across actual flows while JSON retains generated validation', async () => {
         const enteredRead = vi.fn(() => { throw new Error('Malformed Root address reached a feature read'); });
+        const load = vi.fn(async (id: string) => id.toLowerCase() === entityId ? {id: entityId, event: {id: itemId}} : null);
 
         /** Mount the real route registration while keeping feature persistence
          * outside this HTTP boundary and observable if syntax admission fails. */
@@ -139,6 +148,14 @@ describe('shared entity routing components', () => {
             app.use('/api/v1/packing-lists', createGuestFlowApiRouter(packingFlow), createGuestFlowGuestRouter(packingFlow));
             // The actual Packing renderer remains covered by built E2E. This
             // fixture observes the shared known-error boundary without SSR.
+            const loaded = express.Router();
+            paramHandler('id', loaded, load, 'packing');
+            loaded.get('/:id', (req: Request, res) => res.json(req.resource));
+            app.use('/loaded', loaded);
+            const scoped = express.Router();
+            paramHandler('id', scoped, undefined, 'activity');
+            scoped.get('/:id', (req, res) => res.json({id: req.params.id}));
+            app.use('/scoped', scoped);
             app.use(documentRoutingError);
         });
 
@@ -157,24 +174,6 @@ describe('shared entity routing components', () => {
             expect((await response.json()).code).toBe('VALIDATION_FAILED');
         }
         expect(enteredRead).not.toHaveBeenCalled();
-    });
-
-    it('retains valid UUID spelling, optional preloading and ordinary absent-Root outcomes', async () => {
-        const load = vi.fn(async (id: string) => id.toLowerCase() === entityId ? {id: entityId, event: {id: itemId}} : null);
-        const fixture = await routingFixture(app => {
-            const loaded = express.Router();
-            paramHandler('id', loaded, load, 'packing');
-            loaded.get('/:id', (req: Request, res) => res.json(req.resource));
-            app.use('/loaded', loaded);
-
-            // Syntax-only admission preserves the requested spelling and leaves
-            // existence/current permission reads with the feature controller.
-            const scoped = express.Router();
-            paramHandler('id', scoped, undefined, 'activity');
-            scoped.get('/:id', (req, res) => res.json({id: req.params.id}));
-            app.use('/scoped', scoped);
-            app.use(documentRoutingError);
-        });
 
         const uppercase = entityId.toUpperCase();
         const loaded = await fetch(`${fixture.origin}/loaded/${uppercase}`);
@@ -209,14 +208,32 @@ describe('shared entity routing components', () => {
                     res.json({changed: true});
                 }));
             }
-        });
-        for (const [filename, mime] of [['forged.txt', 'image/png'], ['image.svg', 'image/svg+xml']] as const) {
+
+            const media = prepareFileUploader(directory, true, true).single('file');
+            app.post('/media', asyncHandler(async function receiveReviewedMedia(req, res) {
+                await receiveApiUpload(req, res, media);
+                res.json({name: req.file?.filename, mime: req.file?.mimetype});
+            }));
+        }, undefined, true);
+        for (const [filename, mime, status] of [
+            ['image.JPG', 'image/jpeg', 200], ['image.png', 'image/png', 200], ['image.gif', 'image/gif', 200],
+            ['proof.pdf', 'application/pdf', 200], ['image.svg', 'image/svg+xml', 400],
+            ['forged.txt', 'image/png', 400], ['unknown.png', 'application/octet-stream', 400],
+        ] as const) {
             const form = new FormData();
-            form.set('image', new Blob(['fixture'], {type: mime}), filename);
-            const reply = await fetch(fixture.origin + '/ordinary', {method: 'POST', body: form});
-            expect(reply.status).toBe(400);
-            expect(await reply.json()).toMatchObject({code: 'UPLOAD_INVALID'});
+            form.set('file', new Blob(['retained upload bytes'], {type: mime}), filename);
+            const result = await fetch(fixture.origin + '/media', {method: 'POST', body: form});
+            expect(result.status, filename).toBe(status);
+            if (status === 200) {
+                const saved = await result.json() as SharedEntityRoutingSavedNameMime;
+                expect(saved.mime).toBe(mime);
+                expect(path.extname(saved.name)).toBe(path.extname(filename).toLowerCase());
+                expect(await fs.readFile(path.join(fixture.directory, saved.name), 'utf8')).toBe('retained upload bytes');
+            } else {
+                expect(await result.json()).toMatchObject({code: 'UPLOAD_INVALID'});
+            }
         }
+        expect(await fs.readdir(fixture.directory)).toHaveLength(4);
         const malformed = await fetch(fixture.origin + '/ordinary', {method: 'POST',
             headers: {'Content-Type': 'multipart/form-data'}, body: 'Missing boundary'});
         expect(malformed.status).toBe(400);
@@ -235,6 +252,8 @@ describe('shared entity routing components', () => {
         }
         expect(JSON.stringify(diagnostics.mock.calls)).not.toContain(fixture.directory);
         expect(JSON.stringify(diagnostics.mock.calls)).not.toContain('Private database');
+
+        expect((await fs.readdir(fixture.directory, {withFileTypes: true})).filter(entry => entry.isFile())).toHaveLength(4);
     });
 
     it('keeps full Morgan request diagnostics with only secrets redacted on success, error and missing routes', async () => {
@@ -263,40 +282,6 @@ describe('shared entity routing components', () => {
         expect(logs.join('')).toContain('500');
         expect(logs.join('')).toContain('404');
         expect(logs.every(line => line.includes(' ms'))).toBe(true);
-    });
-
-    it('retains the real uploader media, extension and rejected-file boundary', async function admitsReviewedUploadMedia() {
-        const fixture = await routingFixture(app => {
-            const upload = prepareFileUploader(settings.value.headerImgDir, true, true).single('file');
-            app.post('/media', function receiveFixtureUpload(req, res) {
-                // The real parser and disk storage run unchanged; only this
-                // fixture's final response is outside the production boundary.
-                upload(req, res, function completeFixtureUpload(error) {
-                    if (error) { res.status(400).json({rejected: true}); return; }
-                    res.json({name: req.file?.filename, mime: req.file?.mimetype});
-                });
-            });
-        });
-
-        // Matching accepted media retain case-normalized extensions. Filename
-        // and MIME rejection must not leave an additional stored file behind.
-        for (const [filename, mime, status] of [
-            ['image.JPG', 'image/jpeg', 200], ['image.png', 'image/png', 200], ['image.gif', 'image/gif', 200],
-            ['proof.pdf', 'application/pdf', 200], ['image.svg', 'image/svg+xml', 400],
-            ['forged.txt', 'image/png', 400], ['unknown.png', 'application/octet-stream', 400],
-        ] as const) {
-            const form = new FormData();
-            form.set('file', new Blob(['retained upload bytes'], {type: mime}), filename);
-            const result = await fetch(fixture.origin + '/media', {method: 'POST', body: form});
-            expect(result.status, filename).toBe(status);
-            if (status === 200) {
-                const saved = await result.json() as SharedEntityRoutingSavedNameMime;
-                expect(saved.mime).toBe(mime);
-                expect(path.extname(saved.name)).toBe(path.extname(filename).toLowerCase());
-                expect(await fs.readFile(path.join(fixture.directory, saved.name), 'utf8')).toBe('retained upload bytes');
-            }
-        }
-        expect(await fs.readdir(fixture.directory)).toHaveLength(4);
     });
 
     it('admits and validates scoped searches before spending the shared limiter budget', async () => {
@@ -373,7 +358,7 @@ describe('shared entity routing components', () => {
                 throw new ApiProblem('FORBIDDEN');
             },
         });
-        const fixture = await routingFixture(app => app.use('/api/v1/activity-plans', createGuestFlowApiRouter(flow)), actor);
+        const fixture = await routingFixture(app => app.use('/api/v1/activity-plans', createGuestFlowApiRouter(flow)), actor, true);
         const invalidForm = imageUpload();
         invalidForm.set('data', '{invalid json');
         const invalid = await fetch(`${fixture.origin}/api/v1/activity-plans`, {
@@ -492,7 +477,7 @@ describe('shared entity routing components', () => {
                     }},
             });
             app.use('/api/v1/packing-lists', router);
-        });
+        }, undefined, true);
         const url = `${fixture.origin}/api/v1/packing-lists/${entityId}/header`;
         const denied = await fetch(url, {method: 'PUT', headers: fixture.headers(), body: imageUpload()});
         expect(denied.status).toBe(403);

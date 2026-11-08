@@ -1,18 +1,30 @@
 import type {ItemOwnerReferenceMigrationColumnStorageTypeCharset} from '../../src/types/TestMigrationTypes';
 import type {QueryRunner} from 'typeorm';
+import {RdbmsSchemaBuilder} from 'typeorm/schema-builder/RdbmsSchemaBuilder';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {AddItemOwners1785163809347} from '../../src/backend/migrations/1785163809347-AddItemOwners';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
+import {
+    closeIntegrationDatabase, connectIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
 
 const migration = new AddItemOwners1785163809347();
 let runner: QueryRunner;
 
+/** Use the installed ORM's own schema for native generated-column discovery. */
+class ItemOwnerMetadataFixtureBuilder extends RdbmsSchemaBuilder {
+    async prepareGeneratedColumnMetadata(queryRunner: QueryRunner): Promise<void> {
+        await this.createTypeormMetadataTable(queryRunner);
+    }
+}
+
 /** Create the migration's actual preceding tables in the guarded disposable schema.
  * Minimal real tables isolate identifier compatibility from unrelated application DDL. */
-async function prepareItemOwners(guestType = 'uuid', userType = 'int unsigned'): Promise<void> {
-    // The suite's normal initializer has verified TEST_DB_NAME. Clearing here is
+async function prepareItemOwners(guestType = physicalUuidType(), userType = 'int unsigned'): Promise<void> {
+    // The suite's connection owner has verified TEST_DB_NAME. Clearing here is
     // fixture preparation only, on that same dedicated connection and database.
     await runner.clearDatabase();
     await runner.query(`CREATE TABLE users (id ${userType} NOT NULL PRIMARY KEY, payload varchar(100) NOT NULL)`);
@@ -22,6 +34,14 @@ async function prepareItemOwners(guestType = 'uuid', userType = 'int unsigned'):
         await runner.query(`INSERT INTO \`${table}\` (id, payload) VALUES (1, ?), (2, ?)`, [`${table} retained α`, `${table} retained β`]);
     }
     await runner.query('INSERT INTO users (id, payload) VALUES (7, ?)', ['user retained']);
+}
+
+/** Use the driver's actual UUID column definition, including MySQL's text storage. */
+function physicalUuidType(): string {
+    const column = AppDataSource.getMetadata(Guest).primaryColumns[0]!;
+    const type = AppDataSource.driver.normalizeType(column);
+    const length = AppDataSource.driver.getColumnLength(column);
+    return type + (length ? `(${length})` : '');
 }
 
 /** Inspect physical storage independently through MariaDB's persisted metadata. */
@@ -35,15 +55,23 @@ async function columnStorage(table: string, column: string) {
 }
 
 describe('item-owner reference migration preserves data and physical identifier storage', () => {
-    beforeAll(initializeIntegrationDatabase);
-    beforeEach(async () => {
+    async function connectItemOwnerFixture(): Promise<void> {
+        await connectIntegrationDatabase();
         runner = AppDataSource.createQueryRunner();
         await runner.connect();
+    }
+    beforeAll(async () => {
+        await withIntegrationDatabaseFixture(connectItemOwnerFixture)();
     });
-    afterEach(async () => { if (runner && !runner.isReleased) await runner.release(); });
-    afterAll(closeIntegrationDatabase);
+    beforeEach(drainIntegrationDatabaseFixtures);
+    afterEach(drainIntegrationDatabaseFixtures);
+    afterAll(async () => {
+        await drainIntegrationDatabaseFixtures();
+        try { if (runner && !runner.isReleased) await runner.release(); }
+        finally { await closeIntegrationDatabase(); }
+    });
 
-    it('copies native UUID guest and unsigned numeric user storage, retaining payloads and safe retry', async () => {
+    it('copies native UUID guest and unsigned numeric user storage, retaining payloads and safe retry', withIntegrationDatabaseFixture(async () => {
         await prepareItemOwners();
         const before = await snapshotMigrationDatabase(runner);
         await migration.up(runner);
@@ -66,32 +94,21 @@ describe('item-owner reference migration preserves data and physical identifier 
         expect(await snapshotMigrationDatabase(runner)).toEqual(migrated);
         expect(migrated.find(table => table.name === 'users')).toEqual(before.find(table => table.name === 'users'));
         expect(migrated.find(table => table.name === 'guests')).toEqual(before.find(table => table.name === 'guests'));
-    });
+    }));
 
-    it('refuses a populated mismatch in the last reference before any earlier table changes', async () => {
+    it('refuses a populated mismatch in the last reference before any earlier table changes', withIntegrationDatabaseFixture(async () => {
         await prepareItemOwners();
-        await runner.query('ALTER TABLE activity_slots ADD guest_id varchar(36) NULL');
+        await runner.query('ALTER TABLE activity_slots ADD guest_id varchar(48) NULL');
         await runner.query('UPDATE activity_slots SET guest_id = ? WHERE id = 1', ['12e45678-e89b-42d3-a456-426614174000']);
         const before = await snapshotMigrationDatabase(runner);
-        await expect(migration.up(runner)).rejects.toThrow();
+        await expect(migration.up(runner)).rejects.toThrow('Populated incompatible reference activity_slots.guest_id');
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    });
-
-    it('reverts only empty owner references and retains every original row through down and retry', async () => {
-        await prepareItemOwners();
-        const before = await snapshotMigrationDatabase(runner);
-        await migration.up(runner);
-        const after = await snapshotMigrationDatabase(runner);
-        await migration.down(runner);
-        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-        await migration.up(runner);
-        expect(await snapshotMigrationDatabase(runner)).toEqual(after);
-    });
+    }));
 
     it.each([
         {label: 'case-sensitive text', type: "varchar(48) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT 'parent-only'", value: 'Guest-Ä-CaSe'},
         {label: 'binary bytes', type: 'binary(16)', value: Buffer.from('000102030405060708090a0b0c0d0eff', 'hex')},
-    ])('copies $label identifiers without inheriting parent generation or losing ownership', async ({type, value}) => {
+    ])('copies $label identifiers without inheriting parent generation or losing ownership', withIntegrationDatabaseFixture(async ({type, value}) => {
         await prepareItemOwners(type, 'bigint unsigned AUTO_INCREMENT');
         await runner.query('INSERT INTO guests (id, payload) VALUES (?, ?)', [value, 'guest retained']);
         await migration.up(runner);
@@ -131,9 +148,9 @@ describe('item-owner reference migration preserves data and physical identifier 
         const beforeRetry = await snapshotMigrationDatabase(runner);
         await migration.up(runner);
         expect(await snapshotMigrationDatabase(runner)).toEqual(beforeRetry);
-    });
+    }));
 
-    it('repairs only NULL mismatches after partial DDL and keeps an already compatible foreign key', async () => {
+    it('repairs only NULL mismatches after partial DDL and keeps an already compatible foreign key', withIntegrationDatabaseFixture(async () => {
         await prepareItemOwners();
         for (const table of ['packing_items', 'activity_slots']) {
             const userType = table === 'packing_items' ? 'int unsigned' : 'int';
@@ -153,54 +170,54 @@ describe('item-owner reference migration preserves data and physical identifier 
         const after = await snapshotMigrationDatabase(runner);
         await migration.up(runner);
         expect(await snapshotMigrationDatabase(runner)).toEqual(after);
-    });
+    }));
 
-    it('rejects a conflicting final foreign key before adding earlier missing columns', async () => {
+    it('rejects a conflicting final foreign key before adding earlier missing columns', withIntegrationDatabaseFixture(async () => {
         await prepareItemOwners();
-        await runner.query('CREATE TABLE other_guests (id uuid NOT NULL PRIMARY KEY)');
-        await runner.query('ALTER TABLE activity_slots ADD guest_id uuid NULL, ADD CONSTRAINT FK_c4e8f0a94193ce0883305a90e88 FOREIGN KEY (guest_id) REFERENCES other_guests(id) ON DELETE CASCADE ON UPDATE RESTRICT');
+        await runner.query(`CREATE TABLE other_guests (id ${physicalUuidType()} NOT NULL PRIMARY KEY)`);
+        await runner.query(`ALTER TABLE activity_slots ADD guest_id ${physicalUuidType()} NULL, ADD CONSTRAINT FK_c4e8f0a94193ce0883305a90e88 FOREIGN KEY (guest_id) REFERENCES other_guests(id) ON DELETE CASCADE ON UPDATE RESTRICT`);
         const before = await snapshotMigrationDatabase(runner);
-        await expect(migration.up(runner)).rejects.toThrow();
+        await expect(migration.up(runner)).rejects.toThrow('Incompatible existing reference for activity_slots.guest_id');
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    });
+    }));
 
-    it('refuses a schema-wide expected foreign-key name collision before any child DDL', async () => {
+    it('refuses a schema-wide expected foreign-key name collision before any child DDL', withIntegrationDatabaseFixture(async () => {
         await prepareItemOwners();
-        await runner.query(`CREATE TABLE shadow_slots (id int NOT NULL PRIMARY KEY, guest_id uuid NULL,
+        await runner.query(`CREATE TABLE shadow_slots (id int NOT NULL PRIMARY KEY, guest_id ${physicalUuidType()} NULL,
             CONSTRAINT FK_c4e8f0a94193ce0883305a90e88 FOREIGN KEY (guest_id) REFERENCES guests(id)
                 ON DELETE CASCADE ON UPDATE RESTRICT)`);
         const before = await snapshotMigrationDatabase(runner);
-        await expect(migration.up(runner)).rejects.toThrow();
+        await expect(migration.up(runner)).rejects.toThrow('Incompatible migration constraint name FK_c4e8f0a94193ce0883305a90e88');
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    });
+    }));
 
-    it('refuses a retained prefix index before converting an incompatible NULL reference', async () => {
+    it('refuses a retained prefix index before converting an incompatible NULL reference', withIntegrationDatabaseFixture(async () => {
         await prepareItemOwners();
-        await runner.query(`ALTER TABLE activity_slots ADD guest_id varchar(36) NULL,
+        await runner.query(`ALTER TABLE activity_slots ADD guest_id varchar(48) NULL,
             ADD INDEX retained_guest_prefix (guest_id(8))`);
         const before = await snapshotMigrationDatabase(runner);
-        await expect(migration.up(runner)).rejects.toThrow();
+        await expect(migration.up(runner)).rejects.toThrow('Unproved CHECK, generated, prefix-index or incoming reference dependency on activity_slots.guest_id');
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    });
+    }));
 
-    it('refuses a non-InnoDB last child before adding any earlier reference', async () => {
+    it('refuses a non-InnoDB last child before adding any earlier reference', withIntegrationDatabaseFixture(async () => {
         await prepareItemOwners();
         await runner.query('ALTER TABLE activity_slots ENGINE = MyISAM');
         const before = await snapshotMigrationDatabase(runner);
-        await expect(migration.up(runner)).rejects.toThrow();
+        await expect(migration.up(runner)).rejects.toThrow('Missing or unsupported reference table engine for activity_slots.user_id');
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    });
+    }));
 
-    it('refuses a populated compatible reference with no parent before adding any other owner column', async () => {
+    it('refuses a populated compatible reference with no parent before adding any other owner column', withIntegrationDatabaseFixture(async () => {
         await prepareItemOwners();
-        await runner.query('ALTER TABLE activity_slots ADD guest_id uuid NULL');
+        await runner.query(`ALTER TABLE activity_slots ADD guest_id ${physicalUuidType()} NULL`);
         await runner.query('UPDATE activity_slots SET guest_id = ? WHERE id = 1', ['12e45678-e89b-42d3-a456-426614174000']);
         const before = await snapshotMigrationDatabase(runner);
-        await expect(migration.up(runner)).rejects.toThrow();
+        await expect(migration.up(runner)).rejects.toThrow('Unresolved reference activity_slots.guest_id');
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    });
+    }));
 
-    it('refuses an orphan retained under an existing compatible foreign key after checks were disabled', async () => {
+    it('refuses an orphan retained under an existing compatible foreign key after checks were disabled', withIntegrationDatabaseFixture(async () => {
         await prepareItemOwners();
         await migration.up(runner);
         // Reconstruct an already inconsistent installation without removing its
@@ -210,40 +227,155 @@ describe('item-owner reference migration preserves data and physical identifier 
             await runner.query('UPDATE activity_slots SET guest_id = ? WHERE id = 1', ['12e45678-e89b-42d3-a456-426614174000']);
         } finally { await runner.query('SET FOREIGN_KEY_CHECKS = 1'); }
         const before = await snapshotMigrationDatabase(runner);
-        await expect(migration.up(runner)).rejects.toThrow();
+        await expect(migration.up(runner)).rejects.toThrow('Unresolved reference activity_slots.guest_id');
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    });
+    }));
 
-    it.each([
-        ['packing_items', 'user_id'], ['packing_items', 'guest_id'],
-        ['activity_slots', 'user_id'], ['activity_slots', 'guest_id'],
-    ])('refuses down before dropping any foreign key when %s.%s contains an owner', async (table, column) => {
-        await prepareItemOwners();
+    describe('populated reversal references on one restored predecessor', () => {
         const guest = '12e45678-e89b-42d3-a456-426614174000';
-        await runner.query('INSERT INTO guests (id, payload) VALUES (?, ?)', [guest, 'guest retained']);
-        await migration.up(runner);
-        await runner.query(`UPDATE \`${table}\` SET \`${column}\` = ? WHERE id = 1`, [column === 'user_id' ? 7 : guest]);
-        const before = await snapshotMigrationDatabase(runner);
-        await expect(migration.down(runner)).rejects.toThrow();
-        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+        let predecessor: Awaited<ReturnType<typeof snapshotMigrationDatabase>>;
+        let baseline: Awaited<ReturnType<typeof snapshotMigrationDatabase>>;
+        /** Retain the complete native predecessor and migrated control once for
+         * the successful round trip and independently restored refusal vectors. */
+        async function prepareReversalReferences(): Promise<void> {
+            await prepareItemOwners();
+            await runner.query('INSERT INTO guests (id, payload) VALUES (?, ?)', [guest, 'guest retained']);
+            predecessor = await snapshotMigrationDatabase(runner);
+            await migration.up(runner);
+            baseline = await snapshotMigrationDatabase(runner);
+        }
+        beforeAll(async () => {
+            await drainIntegrationDatabaseFixtures();
+            await withIntegrationDatabaseFixture(prepareReversalReferences)();
+        });
+        afterEach(async () => {
+            await drainIntegrationDatabaseFixtures();
+            await withIntegrationDatabaseFixture(async function verifyRestoredOwnerValues() {
+                expect(await snapshotMigrationDatabase(runner)).toEqual(baseline);
+            })();
+        });
+
+        it('reverts only empty owner references and retains every original row through down and retry', withIntegrationDatabaseFixture(async () => {
+            let reapplied = false;
+            try {
+                // The same native columns/FKs already protect every refusal
+                // vector. Preserve exact definitions, payloads and parent rows
+                // across the real down/up path without rebuilding them again.
+                await migration.down(runner);
+                expect(await snapshotMigrationDatabase(runner)).toEqual(predecessor);
+                await migration.up(runner);
+                reapplied = true;
+                expect(await snapshotMigrationDatabase(runner)).toEqual(baseline);
+            } finally {
+                // Failed assertions or partial reversal must not lend an
+                // unmigrated schema to the next populated-owner vector. Normal
+                // success needs no second apply; afterEach checks full equality.
+                if (!reapplied) await migration.up(runner);
+            }
+        }));
+
+        it.each([
+            ['packing_items', 'user_id'], ['packing_items', 'guest_id'],
+            ['activity_slots', 'user_id'], ['activity_slots', 'guest_id'],
+        ])('refuses down before dropping any foreign key when %s.%s contains an owner', withIntegrationDatabaseFixture(async (table, column) => {
+            try {
+                await runner.query(`UPDATE \`${table}\` SET \`${column}\` = ? WHERE id = 1`, [column === 'user_id' ? 7 : guest]);
+                const before = await snapshotMigrationDatabase(runner);
+                await expect(migration.down(runner)).rejects.toThrow(`Cannot reverse item ownership while ${table}.${column} is populated`);
+                expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+            } finally {
+                // Each vector restores its own mutation before another reference
+                // may reuse the same real columns, foreign keys and payload rows.
+                await runner.query(`UPDATE \`${table}\` SET \`${column}\` = NULL WHERE id = 1`);
+            }
+        }));
     });
 
-    it.each(['incoming reference', 'unique constraint', 'check constraint', 'generated dependency'] as const)
-        ('preserves every schema object when down would discard an %s', async dependency => {
+    it('preserves every schema object when down would discard an unique constraint', withIntegrationDatabaseFixture(async () => {
+        // A unique FK index can replace InnoDB's supporting index. Keep that
+        // structurally changing fixture private rather than borrowing its altered
+        // physical keys in the following CHECK/generated dependency vectors.
+        await prepareItemOwners();
+        await migration.up(runner);
+        const baseline = await snapshotMigrationDatabase(runner);
+        try {
+            await runner.query('ALTER TABLE activity_slots ADD UNIQUE INDEX retained_owner_unique (guest_id)');
+            const before = await snapshotMigrationDatabase(runner);
+            await expect(migration.down(runner)).rejects.toThrow('Unsupported retiring-column dependencies on activity_slots.guest_id');
+            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+        } finally {
+            // Restore the complete already-owned four-table predecessor through
+            // its existing native preparation, with FK checks enabled. Dropping
+            // the borrowed unique index alone cannot restore its former FK key.
             await prepareItemOwners();
             await migration.up(runner);
-            if (dependency === 'incoming reference') {
-                await runner.query(`CREATE TABLE owner_dependents (id int NOT NULL PRIMARY KEY, user_ref int unsigned NULL,
-                CONSTRAINT retained_owner_reference FOREIGN KEY (user_ref) REFERENCES packing_items(user_id))`);
-            } else if (dependency === 'unique constraint') {
-                await runner.query('ALTER TABLE activity_slots ADD UNIQUE INDEX retained_owner_unique (guest_id)');
-            } else if (dependency === 'check constraint') {
-                await runner.query('ALTER TABLE activity_slots ADD CONSTRAINT retained_owner_check CHECK (user_id IS NULL OR user_id > 0)');
-            } else {
-                await runner.query('ALTER TABLE activity_slots ADD owner_user_double bigint AS (user_id * 2) VIRTUAL');
-            }
-            const before = await snapshotMigrationDatabase(runner);
-            await expect(migration.down(runner)).rejects.toThrow();
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+            expect(await snapshotMigrationDatabase(runner)).toEqual(baseline);
+        }
+    }));
+
+    describe('reversal dependencies on one restored predecessor', () => {
+        let baseline: Awaited<ReturnType<typeof snapshotMigrationDatabase>>;
+        /** Establish every actual column/FK successfully before adding one adverse dependency. */
+        async function prepareReversalDependencies(): Promise<void> {
+            await prepareItemOwners();
+            await migration.up(runner);
+            baseline = await snapshotMigrationDatabase(runner);
+        }
+        beforeAll(async () => {
+            await drainIntegrationDatabaseFixtures();
+            await withIntegrationDatabaseFixture(prepareReversalDependencies)();
         });
+        afterEach(async () => {
+            await drainIntegrationDatabaseFixtures();
+            await withIntegrationDatabaseFixture(async function verifyRetiredOwnerDependency() {
+                expect(await snapshotMigrationDatabase(runner)).toEqual(baseline);
+            })();
+        });
+
+        it.each(['incoming reference', 'check constraint', 'generated dependency'] as const)
+            ('preserves every schema object when down would discard an %s', withIntegrationDatabaseFixture(async dependency => {
+                let created = false;
+                let metadataCreated = false;
+                const metadataTable = AppDataSource.metadataTableName;
+                try {
+                    if (dependency === 'incoming reference') {
+                        await runner.query(`CREATE TABLE owner_dependents (id int NOT NULL PRIMARY KEY, user_ref int unsigned NULL,
+                            CONSTRAINT retained_owner_reference FOREIGN KEY (user_ref) REFERENCES packing_items(user_id))`);
+                    } else if (dependency === 'check constraint') {
+                        await runner.query('ALTER TABLE activity_slots ADD CONSTRAINT retained_owner_check CHECK (user_id IS NULL OR user_id > 0)');
+                    } else {
+                        // Native generated columns are absent from entity metadata,
+                        // but the installed QueryRunner still reads this ORM table.
+                        // Its real builder owns the six-column physical contract.
+                        expect(await runner.hasTable(metadataTable)).toBe(false);
+                        await new ItemOwnerMetadataFixtureBuilder(AppDataSource).prepareGeneratedColumnMetadata(runner);
+                        metadataCreated = true;
+                        expect(await runner.hasTable(metadataTable)).toBe(true);
+                        await runner.query('ALTER TABLE activity_slots ADD owner_user_double bigint AS (user_id * 2) VIRTUAL');
+                    }
+                    created = true;
+                    const before = await snapshotMigrationDatabase(runner);
+                    const reason = `Unproved CHECK, generated, prefix-index or incoming reference dependency on ${dependency === 'incoming reference' ? 'packing_items' : 'activity_slots'}.user_id`;
+                    await expect(migration.down(runner)).rejects.toThrow(reason);
+                    expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                } finally {
+                    // Retire only the proven-created adverse object; the other
+                    // dependency vectors retain their own native discovery oracle.
+                    try {
+                        if (created) {
+                            if (dependency === 'incoming reference') await runner.query('DROP TABLE owner_dependents');
+                            // The installed MySQL QueryRunner deliberately exposes no
+                            // CHECK DDL. Use the same native retirement as the existing
+                            // permission migration fixture, preserving the real constraint.
+                            else if (dependency === 'check constraint') await runner.query('ALTER TABLE activity_slots DROP CONSTRAINT retained_owner_check');
+                            else await runner.query('ALTER TABLE activity_slots DROP COLUMN owner_user_double');
+                        }
+                    } finally {
+                        // Never remove an application-owned metadata table: this
+                        // flag follows successful creation on the admitted runner.
+                        if (metadataCreated) await runner.dropTable(metadataTable);
+                    }
+                }
+            }));
+    });
 });

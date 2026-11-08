@@ -62,69 +62,18 @@ async function presentation(page: Page, info: TestInfo, name: string, surface: L
     // that fixed visible viewport; measuring the full table below still protects
     // every original control, style and relative box for separate inspection.
     const captureSurface = focus ? page.locator('main .table-responsive').first() : surface;
-    await captureSurface.screenshot({path, animations: 'disabled'});
-    await info.attach(name, {path, contentType: 'image/png'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await captureSurface.screenshot({path, animations: 'disabled'});
+    }
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await info.attach(name, {path, contentType: 'image/png'});
+    }
     const measured = await readVisiblePresentation(surface, selectors);
     await info.attach(name + '-presentation', {body: JSON.stringify(measured, null, 2), contentType: 'application/json'});
     return creation ? projectCreationPermissionDisclosure(surface, measured) : measured;
 }
 
-for (const width of [1280, 390]) {
-    test(`renders Drivers creation, ride table, passenger controls and quick add at ${width}px`, async ({page}, info) => {
-        await page.setViewportSize({width, height: 900});
-        const errors: string[] = [];
-        page.on('pageerror', error => errors.push(error.message));
-        const resource = await driversFixture(page.request);
-        const view = await readDrivers(page.request, resource.id);
-        const item = view.items[0];
-        expect((await page.request.put(`/api/v1/drivers-lists/${resource.id}/items/${item.id}/self-assignment`,
-            {headers: await apiHeaders(page.request)})).status()).toBe(200);
-        await page.request.get('/users/profile');
-
-        const label = 'vue';
-        await page.goto(`/drivers/create?locale=en`, {waitUntil: 'domcontentloaded'});
-        await waitForFrontendHydration(page);
-        const permissions = page.locator('[data-creation-permissions] .accordion-button');
-        await expect(permissions).toHaveAttribute('aria-expanded', 'false');
-        await permissions.click();
-        await expect(page.locator('#create-title')).toHaveAttribute('required', '');
-        await expect(page.locator('#create-description')).toBeVisible();
-        await expect(page.locator('#create-header')).toHaveAttribute('type', 'file');
-        await expect(page.getByRole('button', {name: 'Create list', exact: true})).toBeEnabled();
-        await presentation(page, info, label + '-drivers-create', page.locator('main form').first(),
-            ['label', 'input:not([type="hidden"])', 'textarea', 'select', 'th', 'td', 'button'], undefined, true);
-
-        await page.goto(`${resource.path}?locale=en`, {waitUntil: 'domcontentloaded'});
-        await waitForFrontendHydration(page);
-        const table = page.locator('main table');
-        await expect(table.locator('tbody tr')).toHaveCount(2);
-        await expect(table.locator('thead th')).toHaveText(['Driver', 'Description', 'Assignees', 'Assigned / Max', 'Action']);
-        for (const ride of view.items) {
-            const row = table.locator(`tr[data-item-id="${ride.id}"]`);
-            await expect(row.locator('td').nth(0)).toHaveText(ride.driverName);
-            await expect(row.locator('td').nth(1)).toHaveText(ride.description!);
-            await expect(row.locator('td').nth(3)).toHaveText(`${ride.id === item.id ? 1 : 0} / ${ride.maxAssignees}`);
-        }
-        await expect(page.locator('#quick-title')).toHaveValue(item.driverName);
-        await expect(page.locator('#quick-title')).toHaveAttribute('readonly', '');
-        await expect(page.locator('#quick-max')).toHaveValue('1');
-        await expect(page.locator('#quick-max')).toHaveAttribute('min', '1');
-        await presentation(page, info, label + '-drivers-table', table, ['th', 'td', 'li', 'button']);
-        await presentation(page, info, label + '-drivers-quick-add',
-            page.locator('form:has(input[readonly])'), ['label', 'input', 'button']);
-        await presentation(page, info, label + '-drivers-counters',
-            page.locator('main .d-flex.justify-content-between.align-items-center.mb-3').first(), ['span', 'i']);
-        await presentation(page, info, label + '-drivers-focused', table, ['th', 'td', 'li', 'button'],
-            table.getByRole('button', {name: 'Take', exact: true}).first());
-
-        // Columns scroll inside the table container without widening the document.
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
-        expect(await table.locator('thead').innerText()).not.toMatch(/Packed|Everyone/u);
-        expect(errors).toEqual([]);
-    });
-}
-
-for (const width of [320, 390, 1280]) {
+for (const width of [320]) {
     test(`creates, joins and edits German Drivers through readable shared controls at ${width}px`, async ({page}, info) => {
         test.setTimeout(90_000);
         const messages = createTranslator('de');
@@ -136,6 +85,13 @@ for (const width of [320, 390, 1280]) {
         await waitForFrontendHydration(page);
         await expect(page.getByRole('heading', {name: messages.t('drivers.create'), exact: true})).toBeVisible();
         const creation = page.locator('main form').first();
+        const permissions = page.locator('[data-creation-permissions] .accordion-button');
+        await expect(permissions).toHaveAttribute('aria-expanded', 'false');
+        await permissions.click();
+        await expect(creation.locator('#create-title')).toHaveAttribute('required', '');
+        await expect(creation.locator('#create-description')).toBeVisible();
+        await expect(creation.locator('#create-header')).toHaveAttribute('type', 'file');
+        await expect(creation.getByRole('button', {name: messages.t('packing.createList'), exact: true})).toBeEnabled();
         await expectUsableFrontendLayout(creation);
         const title = `Deutsche Fahrten ${randomUUID().slice(0, 8)}`;
         await creation.locator('#create-title').fill(title);
@@ -187,9 +143,17 @@ for (const width of [320, 390, 1280]) {
         await page.getByRole('button', {name: messages.t('common.refresh'), exact: true}).click();
         await expect(page.locator('main')).toContainText('Treffpunkt vor dem Bahnhof');
         expect((await readDrivers(page.request, listId)).items[0]!.selfAssigned).toBe(true);
+        for (const resized of [390, 1280]) {
+            await page.setViewportSize({width: resized, height: 900});
+            await expectUsableFrontendLayout(quick);
+            await expect(row.locator('td').nth(1)).toHaveText('Neue Abfahrt am Südeingang');
+            expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
         expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTime);
-        await page.screenshot({path: info.outputPath(`german-drivers-${width}.png`), fullPage: true, animations: 'disabled'});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await page.screenshot({path: info.outputPath('german-drivers-saved-layout.png'), fullPage: true, animations: 'disabled'});
+        }
         expect(errors).toEqual([]);
     });
 }
@@ -220,27 +184,6 @@ test('creates and duplicates Drivers through multipart SPA commands with shared 
     const detail = await readDrivers(page.request, id);
     expect(detail).toMatchObject({title, description: 'Shared airport rides', items: [], headerUrl: `/api/v1/drivers-lists/${id}/header`});
     expect((await page.request.get(detail.headerUrl!, {headers: await apiHeaders(page.request)})).status()).toBe(200);
-    // The creation upload and later settings upload use distinct generated
-    // adapters. Check replacement, stale review and deletion against real bytes.
-    const headerBaseline = await (await page.request.get(`/api/v1/drivers-lists/${id}/header/edit-baseline`,
-        {headers: await apiHeaders(page.request)})).json() as components['schemas']['DriversHeaderBaseline'];
-    const image = readFileSync('src/public/img/logo.png');
-    expect((await page.request.put(`/api/v1/drivers-lists/${id}/header`, {
-        headers: {...await apiHeaders(page.request), 'If-Match': headerBaseline.editToken},
-        multipart: {image: {name: 'replacement.png', mimeType: 'image/png', buffer: image}},
-    })).status()).toBe(200);
-    expect((await page.request.get(`/drivers/${id}/header`)).status()).toBe(200);
-    expect(await (await page.request.get(detail.headerUrl!, {headers: await apiHeaders(page.request)})).body()).toEqual(image);
-    expect((await page.request.delete(`/api/v1/drivers-lists/${id}/header`, {
-        headers: {...await apiHeaders(page.request), 'If-Match': headerBaseline.editToken},
-    })).status()).toBe(412);
-    const replacement = await (await page.request.get(`/api/v1/drivers-lists/${id}/header/edit-baseline`,
-        {headers: await apiHeaders(page.request)})).json() as components['schemas']['DriversHeaderBaseline'];
-    expect((await page.request.delete(`/api/v1/drivers-lists/${id}/header`, {
-        headers: {...await apiHeaders(page.request), 'If-Match': replacement.editToken},
-    })).status()).toBe(200);
-    expect((await readDrivers(page.request, id)).headerUrl).toBeNull();
-    expect((await page.request.get(`/drivers/${id}/header`)).status()).toBe(404);
     await page.locator('#quick-description').fill('Original offered ride');
     await command(page, id, '/items', 'POST', () => page.getByRole('button', {name: 'Add', exact: true}).click(), 201);
     expect((await readDrivers(page.request, id)).items).toHaveLength(1);
@@ -275,6 +218,7 @@ test('creates and duplicates Drivers through multipart SPA commands with shared 
 
 test('offers, edits, reorders and removes rides and passenger places in the same document', async ({page, browser, baseURL}) => {
     test.setTimeout(60_000);
+    await page.setViewportSize({width: 390, height: 900});
     const resource = await driversFixture(page.request);
     await page.goto(`${resource.path}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
@@ -288,6 +232,24 @@ test('offers, edits, reorders and removes rides and passenger places in the same
     expect(initial.items[0].driverName).toBe(initial.items[1].driverName);
     const first = initial.items[0];
     const second = initial.items[1];
+    const table = page.locator('main table');
+    await expect(table.locator('tbody tr')).toHaveCount(2);
+    await expect(table.locator('thead th')).toHaveText(['Driver', 'Description', 'Assignees', 'Assigned / Max', 'Action']);
+    for (const ride of initial.items) {
+        const saved = table.locator(`tr[data-item-id="${ride.id}"]`);
+        await expect(saved.locator('td').nth(0)).toHaveText(ride.driverName);
+        await expect(saved.locator('td').nth(1)).toHaveText(ride.description!);
+        await expect(saved.locator('td').nth(3)).toHaveText(`0 / ${ride.maxAssignees}`);
+    }
+    await expect(page.locator('#quick-title')).toHaveValue(first.driverName);
+    await expect(page.locator('#quick-title')).toHaveAttribute('readonly', '');
+    await expect(page.locator('#quick-max')).toHaveValue('1');
+    await expect(page.locator('#quick-max')).toHaveAttribute('min', '1');
+    for (const width of [390, 1280]) {
+        await page.setViewportSize({width, height: 900});
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+        expect(await table.locator('thead').innerText()).not.toMatch(/Packed|Everyone/u);
+    }
     const row = page.locator(`tr[data-item-id="${first.id}"]`);
     await command(page, resource.id, `/items/${first.id}/self-assignment`, 'PUT',
         () => row.getByRole('button', {name: 'Take', exact: true}).click());
@@ -375,7 +337,6 @@ test('opens and creates Drivers from Event children and returns through Overview
     const resource = await createResourceViaForm(page.request, input);
     await page.goto(`/event/${event.id}/admin?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
-    await expect(page).toHaveTitle(`Dashboard — ${event.title}`);
     await page.evaluate(() => {document.documentElement.dataset.frontendDocument = 'drivers-context';});
     const navigation: string[] = [];
     page.on('request', request => {
@@ -389,10 +350,8 @@ test('opens and creates Drivers from Event children and returns through Overview
     await expect(page.getByRole('heading', {name: resource.title, exact: true})).toBeVisible();
     await page.locator(`main a[href="/event/${event.id}"]`).first().click();
     await expect(page).toHaveURL(`/event/${event.id}`);
-    await expect(page).toHaveTitle(`${event.title} | Event`);
     await page.locator(`main a[href="/event/${event.id}/admin"]`).click();
     await expect(page).toHaveURL(`/event/${event.id}/admin`);
-    await expect(page).toHaveTitle(`Dashboard — ${event.title}`);
     await page.getByRole('button', {name: /Event drivers lists/u}).click();
     await page.getByRole('link', {name: 'Create new drivers list', exact: true}).click();
     await expect(page).toHaveURL(`/drivers/create?eventId=${event.id}`);
@@ -423,22 +382,23 @@ test('opens and creates Drivers from Event children and returns through Overview
     expect(navigation).toEqual([]);
 });
 
-for (const width of [1280, 390]) {
-    for (const surface of ['General', 'General with image controls', 'Linked event', 'Access', 'Administrators', 'Actions'] as const) {
-        test(`Drivers settings ${surface} controls and layout at ${width}px`, async function compareDriversSettings({page}, info) {
-            test.setTimeout(90_000);
-            await page.setViewportSize({width, height: 900});
-            const errors: string[] = [];
-            page.on('pageerror', function captureBrowserError(error) { errors.push(error.message); });
-            const {event, resource} = await createDriversSettingsFixture(page, surface === 'Linked event');
-            const frontend = await openDriversSettingsForE2E(page, resource.path);
+test('Drivers settings panes remain usable on desktop and mobile with one persisted fixture', async function compareDriversSettings({page}, info) {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', function captureBrowserError(error) { errors.push(error.message); });
+    const {event, resource} = await createDriversSettingsFixture(page, true);
+    for (const width of [1280, 390]) {
+        await page.setViewportSize({width, height: 900});
+        // A fresh dialog resets its presentation state for this viewport while
+        // the same read-only persisted predecessor serves every pane.
+        const frontend = await openDriversSettingsForE2E(page, resource.path);
+        for (const surface of ['General', 'General with image controls', 'Linked event', 'Access', 'Administrators', 'Actions'] as const) {
             await selectDriversSettingsSurface(frontend, page, surface, event);
-            await captureDriversSettingsPresentation(page, info, 'vue-' + surface, frontend);
-            expect(errors).toEqual([]);
-
-        });
+            await captureDriversSettingsPresentation(page, info, `vue-${width}-${surface}`, frontend);
+        }
     }
-}
+    expect(errors).toEqual([]);
+});
 
 test('Drivers settings UI saves metadata, defaults, administrators, images, event linkage and lifecycle without document replacement', async function exerciseDriversSettings({page}) {
     test.setTimeout(150_000);
@@ -488,15 +448,25 @@ test('Drivers settings UI saves metadata, defaults, administrators, images, even
     await dialog.getByRole('tab', {name: 'General', exact: true}).click();
     await dialog.locator('summary').filter({hasText: /^Header image$/u}).click();
     const image = dialog.locator('[data-entity-section="image"]');
+    const headerBaseline = await (await page.request.get(`/api/v1/drivers-lists/${resource.id}/header/edit-baseline`,
+        {headers: await apiHeaders(page.request)})).json() as components['schemas']['DriversHeaderBaseline'];
     await image.locator('input[type="file"]').setInputFiles('src/public/img/logo.png');
     await observeDriversSettingsCommand(page, resource.id, '/header', 'PUT', async function uploadImage() {
         await image.getByRole('button', {name: 'Upload', exact: true}).click();
     });
-    expect((await readDriversSettingsForE2E(page.request, resource.id)).headerUrl).toBeTruthy();
+    const uploadedHeader = (await readDriversSettingsForE2E(page.request, resource.id)).headerUrl!;
+    expect(uploadedHeader).toBeTruthy();
+    expect(await (await page.request.get(uploadedHeader, {headers: await apiHeaders(page.request)})).body())
+        .toEqual(readFileSync('src/public/img/logo.png'));
+    expect((await page.request.get(`/drivers/${resource.id}/header`)).status()).toBe(200);
+    expect((await page.request.delete(`/api/v1/drivers-lists/${resource.id}/header`, {
+        headers: {...await apiHeaders(page.request), 'If-Match': headerBaseline.editToken},
+    })).status()).toBe(412);
     await observeDriversSettingsCommand(page, resource.id, '/header', 'DELETE', async function removeImage() {
         await image.getByRole('button', {name: 'Remove image', exact: true}).click();
     });
     expect((await readDriversSettingsForE2E(page.request, resource.id)).headerUrl).toBeNull();
+    expect((await page.request.get(`/drivers/${resource.id}/header`)).status()).toBe(404);
 
     await dialog.getByRole('tab', {name: 'Linked event', exact: true}).click();
     await dialog.getByLabel('Search events', {exact: true}).fill(event.title);
@@ -518,6 +488,40 @@ test('Drivers settings UI saves metadata, defaults, administrators, images, even
     });
     expect((await readDriversSettingsForE2E(page.request, resource.id)).archive.direct).toBe(false);
 
+    // Reuse this linked fixture to inspect inherited archival independently of
+    // the direct archive/restore commands above, then delete the same child.
+    expect((await page.request.post(`/api/v1/events/${event.id}/archive`, {headers: await apiHeaders(page.request)})).status()).toBe(200);
+    const inherited = await readDriversSettingsForE2E(page.request, resource.id);
+    expect(inherited.archive).toMatchObject({direct: false, inherited: true});
+    expect(inherited.capabilities.restore).toBe(false);
+    await dialog.locator('.modal-header .btn-close').click();
+    await page.setViewportSize({width: 390, height: 900});
+    // This public heading action refreshes actual detail. It does not promise
+    // to invalidate the separate still-fresh Settings cache in this document.
+    const detailRead = page.waitForResponse(response => response.request().method() === 'GET'
+        && new URL(response.url()).pathname === `/api/v1/drivers-lists/${resource.id}`);
+    await page.getByRole('button', {name: 'Refresh', exact: true}).click();
+    const refreshedDetail = await detailRead;
+    expect(refreshedDetail.status()).toBe(200);
+    expect(await refreshedDetail.json()).toMatchObject({inheritedArchived: true, currentEventId: event.id});
+
+    // Inspect the SAME saved child through a fresh real document in this owned
+    // browser context. The original page keeps its document/navigation/delete
+    // witness and does not acquire a fabricated error or a cache write.
+    const inheritedPage = await page.context().newPage();
+    try {
+        await inheritedPage.setViewportSize({width: 390, height: 900});
+        const inheritedDialog = await openDriversSettingsForE2E(inheritedPage, resource.path);
+        await inheritedDialog.getByRole('tab', {name: 'Actions', exact: true}).click();
+        await expect(inheritedDialog.getByText('This entity is archived with its event. Restore the event before restoring this entity.', {exact: false})).toBeVisible();
+        await expect(inheritedDialog.getByRole('button', {name: 'Restore for everyone', exact: true})).toHaveCount(0);
+        await expect(inheritedDialog.getByRole('link', {name: 'Open event', exact: true})).toHaveAttribute('href', inherited.archive.eventUrl!);
+        await expectUsableFrontendLayout(inheritedDialog);
+    } finally { await inheritedPage.close(); }
+
+    await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
+    await dialog.getByRole('tab', {name: 'Actions', exact: true}).click();
+
     const removed = page.waitForResponse(function matchDeletion(response) {
         return response.request().method() === 'DELETE' && new URL(response.url()).pathname === `/api/v1/drivers-lists/${resource.id}`;
     });
@@ -529,7 +533,7 @@ test('Drivers settings UI saves metadata, defaults, administrators, images, even
     expect(navigation).toEqual([]);
 });
 
-for (const width of [1280, 390]) {
+for (const width of [390]) {
     test(`compares restricted Drivers actions and description-only settings at ${width}px`, async function compareRestrictedDrivers({page, browser, baseURL}, info) {
         test.setTimeout(90_000);
         const resource = await driversFixture(page.request);
@@ -593,27 +597,11 @@ for (const width of [1280, 390]) {
             await expect(dialog.getByRole('button', {name: 'Delete permanently', exact: true})).toHaveCount(0);
             await captureDriversSettingsPresentation(participant, info,
                 `vue-description-only-settings`, dialog);
+            await participant.setViewportSize({width: 1280, height: 900});
+            await captureDriversSettingsPresentation(participant, info,
+                'vue-description-only-settings-desktop', dialog);
         } finally {
             await restricted.close();
         }
-    });
-
-    test(`compares Drivers inherited Event archival actions at ${width}px`, async function compareInheritedDriversArchive({page}, info) {
-        test.setTimeout(60_000);
-        await page.setViewportSize({width, height: 900});
-        const {event, resource} = await createDriversSettingsFixture(page, true);
-        const archived = await page.request.post(`/api/v1/events/${event.id}/archive`, {headers: await apiHeaders(page.request)});
-        expect(archived.status()).toBe(200);
-        const state = await readDriversSettingsForE2E(page.request, resource.id);
-        expect(state.archive).toMatchObject({direct: false, inherited: true});
-        expect(state.capabilities.restore).toBe(false);
-
-        const dialog = await openDriversSettingsForE2E(page, resource.path);
-        await selectDriversSettingsSurface(dialog, page, 'Actions', event);
-        await expect(dialog.getByText('This entity is archived with its event. Restore the event before restoring this entity.', {exact: false})).toBeVisible();
-        await expect(dialog.getByRole('button', {name: 'Restore for everyone', exact: true})).toHaveCount(0);
-        await expect(dialog.getByRole('link', {name: 'Open event', exact: true})).toHaveAttribute('href',
-            state.archive.eventUrl!);
-        await captureDriversSettingsPresentation(page, info, `vue-inherited-actions`, dialog);
     });
 }

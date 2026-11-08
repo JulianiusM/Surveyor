@@ -21,7 +21,8 @@ import * as physicalEncoding from '../../src/backend/modules/database/utils/perm
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture} from '../support/database';
 import {pauseAfterQuery, requireQueryAttempt} from '../support/queryScheduling';
 
 const read: PermissionPair = {capability: 'resource.read', responsibility: 'use'};
@@ -54,7 +55,7 @@ describe('ordinary prepared permission evaluation', () => {
         | 'permissionPolicyCacheMaxEntries' | 'permissionPolicyCacheMaxBytes' | 'permissionPolicyCacheMaxPendingLoads'
         | 'permissionReadConcurrency' | 'permissionReadQueueLimit' | 'permissionReadWaitMs' | 'permissionSourceBatchSize'>;
 
-    beforeAll(async () => {
+    async function preparePermissionCacheFixture(): Promise<void> {
         await initializeIntegrationDatabase();
         original = {
             permissionPolicyCacheTtlMs: settings.value.permissionPolicyCacheTtlMs,
@@ -67,49 +68,59 @@ describe('ordinary prepared permission evaluation', () => {
             permissionReadWaitMs: settings.value.permissionReadWaitMs,
             permissionSourceBatchSize: settings.value.permissionSourceBatchSize,
         };
-    }, 300_000);
-    beforeEach(() => {
+    }
+    beforeAll(async () => { await withIntegrationDatabaseFixture(preparePermissionCacheFixture)(); }, 300_000);
+    beforeEach(async () => {
+        await drainIntegrationDatabaseFixtures();
         closePermissionPolicyCache();
         elapsed = 100;
         settings.value.permissionPolicyCacheTtlMs = 1000;
         // Only the monotonic clock is controlled; driver I/O and timers stay real.
         vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
     });
-    afterEach(() => {
+    afterEach(async () => {
+        await drainIntegrationDatabaseFixtures();
         closePermissionPolicyCache();
         Object.assign(settings.value, original);
         vi.restoreAllMocks();
     });
-    afterAll(closeIntegrationDatabase);
+    afterAll(async () => {
+        await drainIntegrationDatabaseFixtures();
+        await closeIntegrationDatabase();
+    });
 
-    it('routes point, detailed and relational consumers through one cache boundary while fresh results ignore retained authority', async () => {
+    it('routes point, detailed and relational consumers through one cache boundary while fresh results ignore retained authority', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
         await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}]);
         const request = {resource: root, recipient: {accountKind: 'fullAccount' as const, profileId: actor.id}, context: 'ordinary' as const};
-        const boundary = vi.spyOn(cacheBoundary, 'readPermissionCache');
-        const fixed = createPermissionCheck('packing', [read]);
-        expect(preparedPermissionsAllow(complete(await getPreparedPermissions(request)), [read])).toBe(true);
-        expect(await checkPermissions({...request, pairs: [read]})).toEqual({status: 'complete', allowed: true});
-        expect(await fixed(request)).toEqual({status: 'complete', allowed: true});
-        await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'deny'}]);
-        // A complete old ordinary result is permitted until TTL. Every other mode remains current.
-        expect(await fixed(request)).toEqual({status: 'complete', allowed: true});
-        expect(preparedPermissionsAllow(complete(await getPreparedPermissions({...request, context: 'sourceInspection'})), [read])).toBe(false);
-        expect(await evaluatePermissions({...request, pairs: [read]})).toMatchObject({status: 'complete', results: [{effectiveValue: 'unavailable'}]});
-        expect(await evaluatePermissionBatch({recipient: request.recipient, requests: [{...request, pairs: [read]}]}))
-            .toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: 'unavailable'}]}]});
-        expect(await withPermissionQuery({resourceType: 'packing', recipient: request.recipient, context: 'ordinary', requiredPairs: [read]},
-            scope => scope.where('authorizedRoot.id = :id', {id: root.resourceId}), query => query.getCount()))
-            .toEqual({status: 'complete', value: 0});
-        expect(boundary.mock.calls.map(([read]) => read.mode)).toEqual([
-            'ordinary', 'ordinary', 'ordinary', 'ordinary', 'fresh', 'fresh', 'fresh', 'fresh',
-        ]);
-        expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 1, loads: 1, hits: 3});
-    });
+        const timer = vi.spyOn(globalThis, 'setInterval').mockImplementation(() => { throw new Error('Reads must not schedule cache cleanup'); });
+        try {
+            const boundary = vi.spyOn(cacheBoundary, 'readPermissionCache');
+            const fixed = createPermissionCheck('packing', [read]);
+            expect(preparedPermissionsAllow(complete(await getPreparedPermissions(request)), [read])).toBe(true);
+            expect(await checkPermissions({...request, pairs: [read]})).toEqual({status: 'complete', allowed: true});
+            expect(await fixed(request)).toEqual({status: 'complete', allowed: true});
+            await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'deny'}]);
+            // A complete old ordinary result is permitted until TTL. Every other mode remains current.
+            expect(await fixed(request)).toEqual({status: 'complete', allowed: true});
+            expect(preparedPermissionsAllow(complete(await getPreparedPermissions({...request, context: 'sourceInspection'})), [read])).toBe(false);
+            expect(await evaluatePermissions({...request, pairs: [read]})).toMatchObject({status: 'complete', results: [{effectiveValue: 'unavailable'}]});
+            expect(await evaluatePermissionBatch({recipient: request.recipient, requests: [{...request, pairs: [read]}]}))
+                .toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: 'unavailable'}]}]});
+            expect(await withPermissionQuery({resourceType: 'packing', recipient: request.recipient, context: 'ordinary', requiredPairs: [read]},
+                scope => scope.where('authorizedRoot.id = :id', {id: root.resourceId}), query => query.getCount()))
+                .toEqual({status: 'complete', value: 0});
+            expect(boundary.mock.calls.map(([read]) => read.mode)).toEqual([
+                'ordinary', 'ordinary', 'ordinary', 'ordinary', 'fresh', 'fresh', 'fresh', 'fresh',
+            ]);
+            expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 1, loads: 1, hits: 3});
+            expect(timer).not.toHaveBeenCalled();
+        } finally { timer.mockRestore(); }
+    }));
 
-    it('loads one full mask without canonical JSON or writes, then answers different masks without SQL', async () => {
+    it('loads one full mask without canonical JSON or writes, then answers different masks without SQL', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
@@ -143,9 +154,9 @@ describe('ordinary prepared permission evaluation', () => {
         } finally {
             queries.mockRestore();
         }
-    });
+    }));
 
-    it('loads distinct ordinary misses on one committed snapshot across transport chunks and concurrent writes', async () => {
+    it('loads distinct ordinary misses on one committed snapshot across transport chunks and concurrent writes', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const roots = await Promise.all(Array.from({length: 3}, () => resource('packing', owner.id)));
@@ -189,9 +200,9 @@ describe('ordinary prepared permission evaluation', () => {
             paused.stop();
             queries.mockRestore();
         }
-    });
+    }));
 
-    it('keeps zero-queue point admission and same-key coalescing without a formation buffer', async () => {
+    it('keeps zero-queue point admission and same-key coalescing without a formation buffer', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
@@ -222,9 +233,9 @@ describe('ordinary prepared permission evaluation', () => {
             await Promise.allSettled([first, alias]);
             paused.stop();
         }
-    });
+    }));
 
-    it('isolates malformed stored acceptance bytes on the shared snapshot and never retains the failed mask', async () => {
+    it('isolates malformed stored acceptance bytes on the shared snapshot and never retains the failed mask', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const roots = await Promise.all(Array.from({length: 3}, () => resource('packing', owner.id)));
@@ -265,9 +276,9 @@ describe('ordinary prepared permission evaluation', () => {
         const repaired = await getPreparedPermissions({resource: bad, recipient, context: 'ordinary'});
         expect(preparedPermissionsAllow(complete(repaired), [read])).toBe(true);
         expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 3, loads: 4});
-    });
+    }));
 
-    it('counts a long Deny vector even when the complete Allow vector is empty', async () => {
+    it('counts a long Deny vector even when the complete Allow vector is empty', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const root = await resource('event', owner.id);
@@ -285,14 +296,14 @@ describe('ordinary prepared permission evaluation', () => {
             expect(preparedPermissionsAllow(result, [finalPair])).toBe(false);
         }
         expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 0, oversized: 2, loads: 2, hits: 0});
-    });
+    }));
 
-    it('refuses an overlong physical vector before decoding it on every read mode', async () => {
+    it('refuses an overlong physical vector before decoding it on every read mode', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const root = await resource('event', owner.id);
         const repository = AppDataSource.getRepository(PermissionAudiencePolicy);
         const policy = await repository.save({...root, audience: 'everyone',
-            policyData: {...inlinePolicyData('event'), allow: Buffer.alloc(1_048_576)}});
+            policyData: {...inlinePolicyData('event'), allow: Buffer.alloc(PERMISSION_WORD_COUNT * 4 + 1)}});
         const request = {resource: root, recipient: {accountKind: 'fullAccount' as const, profileId: owner.id},
             context: 'ordinary' as const};
         const decoder = vi.spyOn(physicalEncoding, 'decodePermissionWords');
@@ -310,9 +321,9 @@ describe('ordinary prepared permission evaluation', () => {
             decoder.mockRestore();
             await repository.remove(policy);
         }
-    });
+    }));
 
-    it('binds a static requirement once while sharing ordinary hits and fresh privileged checks', async () => {
+    it('binds a static requirement once while sharing ordinary hits and fresh privileged checks', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
@@ -334,13 +345,23 @@ describe('ordinary prepared permission evaluation', () => {
         await policy(root, target, [{...read, value: 'deny'}]);
         expect(await checker(request)).toEqual({status: 'complete', allowed: true});
         expect(await checker({...request, context: 'access'})).toEqual({status: 'complete', allowed: false});
-        const inspectionRequest = {...request, localPolicy: undefined};
-        expect(await checker(inspectionRequest)).toEqual({status: 'complete', allowed: false});
+        for (const localPolicy of [undefined, {kind: 'audience' as const, audience: 'everyone' as const}]) {
+            // Presence, including an explicitly undefined field, selects fresh
+            // inspection. It must not replace the retained ordinary result.
+            const inspectionRequest = {...request, localPolicy};
+            expect(await checker(inspectionRequest)).toEqual({status: 'complete', allowed: false});
+            expect(await checkPermissions({...inspectionRequest, pairs: [read]})).toEqual({status: 'complete', allowed: false});
+            expect(preparedPermissionsAllow(complete(await getPreparedPermissions(inspectionRequest)), [read])).toBe(false);
+            expect(await checker(request)).toEqual({status: 'complete', allowed: true});
+        }
+        expect(await evaluatePermissions({...request, pairs: [read]})).toMatchObject({status: 'complete', results: [{winningValue: 'deny'}]});
+        expect(await evaluatePermissionBatch({recipient: request.recipient, requests: [{...request, pairs: [read]}]}))
+            .toMatchObject({status: 'complete', entries: [{results: [{winningValue: 'deny'}]}]});
         elapsed += 1000;
         expect(await checker(request)).toEqual({status: 'complete', allowed: false});
-    });
+    }));
 
-    it('starts TTL after a slow real getter returns and refreshes committed Deny exactly at expiry', async () => {
+    it('starts TTL after a slow real getter returns and refreshes committed Deny exactly at expiry', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
@@ -374,27 +395,9 @@ describe('ordinary prepared permission evaluation', () => {
         } finally {
             queries.mockRestore();
         }
-    });
+    }));
 
-    it('answers ordinary reads without creating a cache-owned scheduler', async () => {
-        const owner = await persistIntegrationProfile();
-        const actor = await persistIntegrationProfile();
-        const root = await resource('packing', owner.id);
-        await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}]);
-        const request = {resource: root, recipient: {accountKind: 'fullAccount' as const, profileId: actor.id},
-            context: 'ordinary' as const, pairs: [read]};
-        const timer = vi.spyOn(globalThis, 'setInterval').mockImplementation(() => { throw new Error('Reads must not schedule cache cleanup'); });
-        try {
-            expect(await checkPermissions(request)).toEqual({status: 'complete', allowed: true});
-            expect(await checkPermissions(request)).toEqual({status: 'complete', allowed: true});
-            expect(timer).not.toHaveBeenCalled();
-            expect(getPermissionPolicyCacheStats()).toMatchObject({entries: 1, loads: 1, hits: 1});
-        } finally {
-            timer.mockRestore();
-        }
-    });
-
-    it.each(['invalid-frame', 'absent'] as const)('does not retain fulfilled %s source failure after the writer repairs it', async failure => {
+    it.each(['invalid-frame', 'absent'] as const)('does not retain fulfilled %s source failure after the writer repairs it', withIntegrationDatabaseFixture(async failure => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const root: PermissionResourceReference = failure === 'absent'
@@ -419,9 +422,9 @@ describe('ordinary prepared permission evaluation', () => {
         } finally {
             queries.mockRestore();
         }
-    });
+    }));
 
-    it('keeps actor, resource and admitted account branches separate in ordinary cache identity', async () => {
+    it('keeps actor, resource and admitted account branches separate in ordinary cache identity', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const other = await persistIntegrationProfile();
@@ -440,10 +443,9 @@ describe('ordinary prepared permission evaluation', () => {
             .toEqual({status: 'complete', allowed: false});
         expect(await checkPermissions({...request, recipient: {accountKind: 'anonymous', profileId: null}}))
             .toEqual({status: 'complete', allowed: false});
-    });
+    }));
 
-    it.each(['access', 'connection', 'retainedOwn', 'sourceInspection', 'initialClaim'] as const)
-    ('bypasses ordinary cache for the privileged %s context', async context => {
+    it('bypasses ordinary cache for every named privileged context', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
@@ -453,36 +455,20 @@ describe('ordinary prepared permission evaluation', () => {
         expect(await checkPermissions(request)).toEqual({status: 'complete', allowed: true});
         await policy(root, target, [{...read, value: 'deny'}]);
         expect(await checkPermissions(request)).toEqual({status: 'complete', allowed: true});
-        const queries = vi.spyOn(AppDataSource.logger, 'logQuery');
-        try {
-            expect(await checkPermissions({...request, context})).toEqual({status: 'complete', allowed: false});
-            expect(preparedPermissionsAllow(complete(await getPreparedPermissions({...request, context})), [read])).toBe(false);
-            expect(queries.mock.calls.filter(([sql]) => /^\s*(SELECT|WITH)\b/i.test(sql)).length).toBeGreaterThan(1);
-        } finally {
-            queries.mockRestore();
+        for (const context of ['access', 'connection', 'retainedOwn', 'sourceInspection', 'initialClaim'] as const) {
+            const queries = vi.spyOn(AppDataSource.logger, 'logQuery');
+            try {
+                expect(await checkPermissions({...request, context})).toEqual({status: 'complete', allowed: false});
+                expect(preparedPermissionsAllow(complete(await getPreparedPermissions({...request, context})), [read])).toBe(false);
+                expect(queries.mock.calls.filter(([sql]) => /^\s*(SELECT|WITH)\b/i.test(sql)).length).toBeGreaterThan(1);
+            } finally {
+                queries.mockRestore();
+            }
         }
-    });
-
-    it.each([undefined, {kind: 'audience' as const, audience: 'everyone' as const}])
-    ('bypasses ordinary cache for a structural localPolicy field %j', async localPolicy => {
-        const owner = await persistIntegrationProfile();
-        const actor = await persistIntegrationProfile();
-        const root = await resource('packing', owner.id);
-        const target = {kind: 'audience' as const, audience: 'everyone' as const};
-        await policy(root, target, [{...read, value: 'allow'}]);
-        const request = {resource: root, recipient: {accountKind: 'fullAccount' as const, profileId: actor.id}, context: 'ordinary' as const, pairs: [read]};
         expect(await checkPermissions(request)).toEqual({status: 'complete', allowed: true});
-        await policy(root, target, [{...read, value: 'deny'}]);
-        const structural = {...request, localPolicy};
-        expect(await checkPermissions(structural)).toEqual({status: 'complete', allowed: false});
-        expect(preparedPermissionsAllow(complete(await getPreparedPermissions(structural)), [read])).toBe(false);
-        expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{winningValue: 'deny'}]});
-        expect(await evaluatePermissionBatch({recipient: request.recipient, requests: [request]}))
-            .toMatchObject({status: 'complete', entries: [{results: [{winningValue: 'deny'}]}]});
-        expect(await checkPermissions(request)).toEqual({status: 'complete', allowed: true});
-    });
+    }));
 
-    it.each(['prepared', 'check'] as const)('detaches mutable caller inputs before queued %s reads and retains no extras', async facade => {
+    it.each(['prepared', 'check'] as const)('detaches mutable caller inputs before queued %s reads and retains no extras', withIntegrationDatabaseFixture(async facade => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const other = await persistIntegrationProfile();
@@ -510,7 +496,7 @@ describe('ordinary prepared permission evaluation', () => {
             const result = await loading;
             if (facade === 'prepared') {
                 expect(result).toMatchObject({status: 'complete', policy: {resource: root,
-                    recipient: {accountKind: 'fullAccount', profileId: actor.id}}});
+                        recipient: {accountKind: 'fullAccount', profileId: actor.id}}});
                 expect(JSON.stringify(result)).not.toMatch(/caller|private .* value/);
             } else expect(result).toEqual({status: 'complete', allowed: true});
         } finally {
@@ -526,9 +512,9 @@ describe('ordinary prepared permission evaluation', () => {
         } finally {
             queries.mockRestore();
         }
-    });
+    }));
 
-    it('retains one coherent local/Event result through an atomic policy and participation change', async () => {
+    it('retains one coherent local/Event result through an atomic policy and participation change', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const event = await resource('event', owner.id);
@@ -552,16 +538,16 @@ describe('ordinary prepared permission evaluation', () => {
         expect(complete(await getPreparedPermissions(request))).toBe(old);
         const detailed = await evaluatePermissions({...request, pairs: [read, description]});
         expect(detailed).toMatchObject({status: 'complete', results: [
-            {effectiveValue: 'unavailable'}, {effectiveValue: 'allow', winners: [{origin: 'event', policy: {kind: 'personal', profileId: actor.id}}]},
-        ]});
+                {effectiveValue: 'unavailable'}, {effectiveValue: 'allow', winners: [{origin: 'event', policy: {kind: 'personal', profileId: actor.id}}]},
+            ]});
         elapsed += 1000;
         const fresh = complete(await getPreparedPermissions(request));
         expect(fresh).not.toBe(old);
         expect(preparedPermissionsAllow(fresh, [read])).toBe(false);
         expect(preparedPermissionsAllow(fresh, [description])).toBe(true);
-    });
+    }));
 
-    it('keeps interleaved duplicate resources and UUID aliases in detailed batch order with disjoint requested pairs', async () => {
+    it('keeps interleaved duplicate resources and UUID aliases in detailed batch order with disjoint requested pairs', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const actor = await persistIntegrationProfile();
         const event = await resource('event', owner.id);
@@ -595,5 +581,5 @@ describe('ordinary prepared permission evaluation', () => {
             ['allow'], ['allow'], ['allow'], ['unavailable'], ['unavailable'], ['unavailable', 'allow'], ['allow'],
         ]);
         expect(await evaluatePermissionBatch({recipient, requests})).toEqual({status: 'complete', entries: expected});
-    });
+    }));
 });

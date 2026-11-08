@@ -16,6 +16,7 @@ import {packingKeys} from '../../src/frontend/app/queryKeys';
 const listId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
 const adminId = '33333333-3333-4333-8333-333333333333';
+const pristineAdminId = '44444444-4444-4444-8444-444444444444';
 const session: components['schemas']['SessionView'] & TestSessionProof = {
     kind: 'account', deployment: {buildId: 'fixture', apiCompatibility},
     context: 'component-context-1234567890', csrfToken: 'component-csrf-1234567890', locale: 'en',
@@ -36,7 +37,8 @@ async function mountSettings() {
             remove: false, archive: false, restore: false, manageArchive: false},
         access: {defaults: {public: 0, guest: 0, authenticated: 0, participant: 0},
             permissions: [{key: 'ACCESS_VIEW', bit: 1}], presets: [],
-            admins: [{profileId: adminId, name: 'Alex', isGuest: false, mask: 0, editToken: '"edit-adminOriginal"'}]},
+            admins: [{profileId: adminId, name: 'Alex', isGuest: false, mask: 0, editToken: '"edit-adminOriginal"'},
+                {profileId: pristineAdminId, name: 'Pristine', isGuest: false, mask: 0, editToken: '"edit-pristine"'}]},
     };
     const writes: Request[] = [];
     const request = vi.fn(async (input: RequestInfo | URL) => {
@@ -85,6 +87,9 @@ describe('administrator permission drafts', () => {
         try {
             await mounted.wrapper.get(`#admin-${adminId}-ACCESS_VIEW`).setValue(true);
             await mounted.removeRemoteAdmin();
+            expect(mounted.wrapper.findAll('.accordion-button')).toHaveLength(1);
+            expect(mounted.wrapper.text()).not.toContain('Pristine');
+            expect(mounted.wrapper.find(`#admin-${pristineAdminId}-ACCESS_VIEW`).exists()).toBe(false);
             expect(mounted.wrapper.get('.accordion-button').text()).toContain('Alex');
             expect(mounted.wrapper.get<HTMLInputElement>(`#admin-${adminId}-ACCESS_VIEW`).element.checked).toBe(true);
             expect(mounted.wrapper.text()).toContain('This administrator was removed while you were editing.');
@@ -114,12 +119,4 @@ describe('administrator permission drafts', () => {
         } finally { await mounted.dispose(); }
     });
 
-    it('removes a remotely deleted administrator row when it has no local changes', async () => {
-        const mounted = await mountSettings();
-        try {
-            await mounted.removeRemoteAdmin();
-            expect(mounted.wrapper.findAll('.accordion-button')).toHaveLength(0);
-            expect(mounted.writes).toHaveLength(0);
-        } finally { await mounted.dispose(); }
-    });
 });

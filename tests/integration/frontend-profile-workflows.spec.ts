@@ -119,7 +119,10 @@ beforeAll(async function prepareRealApplication(): Promise<void> {
     await withIntegrationDatabaseFixture(prepareApplicationInfrastructure)();
 });
 
-afterEach(() => { vi.clearAllMocks(); });
+afterEach(async () => {
+    await drainIntegrationDatabaseFixtures();
+    vi.clearAllMocks();
+});
 afterAll(async function retireRealApplication() {
     // A framework hook timeout does not stop its callback. Retain the complete
     // parallel preparation before closing its listener, spies or real database.
@@ -131,10 +134,22 @@ afterAll(async function retireRealApplication() {
     await closeIntegrationDatabase();
 });
 
-/** Admit a production account through generated login and its actual persisted cookie. */
-async function accountActor(): Promise<Actor> {
-    const user = await registerLocalAccount('p1-workflow');
-    await userService.activateUser(user.id);
+const compatibleAccounts = new Map<string, Promise<Awaited<ReturnType<typeof registerLocalAccount>>>>();
+
+/** Compatible read/token cases reuse only committed accounts. Every actor still
+ * logs in through the real application and receives a fresh stored cookie Session. */
+async function accountActor(cohort?: string): Promise<Actor> {
+    async function createAccount() {
+        const account = await registerLocalAccount('p1-workflow');
+        await userService.activateUser(account.id);
+        return account;
+    }
+    let preparing = cohort ? compatibleAccounts.get(cohort) : undefined;
+    if (!preparing) {
+        preparing = createAccount();
+        if (cohort) compatibleAccounts.set(cohort, preparing);
+    }
+    const user = await preparing;
     const agent = createHttpActor();
     const anonymous = JSON.parse((await agent.get('/api/v1/session')).text) as components['schemas']['SessionView'];
     expect((await agent.postJson('/api/v1/auth/login', {username: user.username, password: 'initial-secret'},
@@ -167,13 +182,13 @@ async function workflowDocument(actor: Actor, suffix: string) {
 }
 
 /** JSON commands carry the same actual session evidence returned to the browser. */
-function apiReceipt(state: FrontendBootstrap): Record<string, string> {
+function apiReceipt(state: Pick<FrontendBootstrap, 'session'>): Record<string, string> {
     if (!state.session.context || !state.session.csrfToken) throw new Error('A private workflow needs admitted session evidence.');
     return {'X-Surveyor-Context': state.session.context, 'X-CSRF-Token': state.session.csrfToken,
         'X-Surveyor-Api-Compatibility': state.session.deployment.apiCompatibility, 'X-Surveyor-Locale': state.session.locale};
 }
 
-async function postWorkflow(actor: Actor, suffix: string, state: FrontendBootstrap, fields: Record<string, string>, expectedStatus = 200) {
+async function postWorkflow(actor: Actor, suffix: string, state: Pick<FrontendBootstrap, 'session'>, fields: Record<string, string>, expectedStatus = 200) {
     const response = suffix === 'account/delete'
         ? await actor.agent.deleteJson('/api/v1/account', fields, apiReceipt(state))
         : await actor.agent.postJson(suffix === 'profile/delete' ? '/api/v1/profiles/current/deactivate' : '/api/v1/profiles/migration/execute',
@@ -183,11 +198,11 @@ async function postWorkflow(actor: Actor, suffix: string, state: FrontendBootstr
 }
 
 /** Preview is a generated read-only operation; the existing business check still owns its limited result. */
-function previewRequest(actor: Actor, state: FrontendBootstrap, token: string): Promise<DocumentResponse> {
+function previewRequest(actor: Actor, state: Pick<FrontendBootstrap, 'session'>, token: string): Promise<DocumentResponse> {
     return actor.agent.postJson('/api/v1/profiles/migration/preview', {token}, apiReceipt(state));
 }
 
-async function previewMigration(actor: Actor, state: FrontendBootstrap, token: string) {
+async function previewMigration(actor: Actor, state: Pick<FrontendBootstrap, 'session'>, token: string) {
     const response = await previewRequest(actor, state, token);
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
@@ -200,54 +215,53 @@ async function sessionOf(actor: Actor): Promise<components['schemas']['SessionVi
     return JSON.parse(response.text);
 }
 
+/** JSON stages consume the actual Session read and explicit issuance command;
+ * initial-document rendering has its own route-entry witnesses below. */
+async function issueMigrationToken(actor: Actor) {
+    const state = {session: await sessionOf(actor)};
+    const response = await actor.agent.postEmpty('/api/v1/profiles/migration/token', apiReceipt(state));
+    expect(response.status).toBe(200);
+    const result = JSON.parse(response.text) as components['schemas']['ProfileMigrationToken'];
+    expect(contractValidator('ProfileMigrationToken')(result)).toBe(true);
+    expect((await userService.getProfileById(actor.profileId))!.migrationToken).toBe(result.token);
+    return {state, token: result.token};
+}
+
 describe('shared profile workflows through versioned SPA commands and initial document entry', () => {
-    it.each(['account', 'guest'] as const)('keeps warm %s admission read-only and issues only on the explicit token command', async function issuesOnlyOnCommand(kind) {
-        const actor = kind === 'account' ? await accountActor() : await guestActor();
-        const document = await workflowDocument(actor, 'account/delete');
-        const previous = (await userService.getProfileById(actor.profileId))!.migrationToken;
+    it.each(['account', 'guest'] as const)('keeps document, warm and explicit token issuance distinct for %s', withIntegrationDatabaseFixture(async function ownsTokenStages(kind) {
+        const actor = kind === 'account' ? await accountActor('nonconsuming-source') : await guestActor();
+        const before = (await userService.getProfileById(actor.profileId))!.migrationToken;
+        const first = await workflowDocument(actor, 'profile/migrate/request');
+        expect(first.state.profileWorkflow?.kind).toBe('token');
+        if (first.state.profileWorkflow?.kind !== 'token') throw new Error('Expected the migration token document.');
+        const documentToken = first.state.profileWorkflow.token;
+        expect(documentToken).not.toBe(before);
+        expect((await userService.getProfileById(actor.profileId))!.migrationToken).toBe(documentToken);
         const admission = await actor.agent.get('/api/v1/profiles/workflow-entry?kind=token&returnTo=%2Fusers%2Fprofile%2Fmigrate%2Frequest',
-            {'X-Surveyor-Context': document.state.session.context!});
+            {'X-Surveyor-Context': first.state.session.context!});
         expect(admission.status).toBe(200);
         expect(JSON.parse(admission.text)).toEqual({entry: {kind: 'render'}});
-        expect((await userService.getProfileById(actor.profileId))!.migrationToken).toBe(previous);
+        expect((await userService.getProfileById(actor.profileId))!.migrationToken).toBe(documentToken);
+        const explicit = await issueMigrationToken(actor);
+        expect(explicit.token).not.toBe(documentToken);
+        // Initial-document GET deliberately rotates again; warm admission and the
+        // explicit JSON command above keep their separate unchanged/changed oracles.
+        const second = await workflowDocument(actor, 'profile/migrate/request');
+        expect(second.state.profileWorkflow).not.toEqual(first.state.profileWorkflow);
+        if (second.state.profileWorkflow?.kind !== 'token') throw new Error('Expected the second migration token document.');
+        expect(second.state.profileWorkflow.token).not.toBe(explicit.token);
+        expect(first.response.headers.get('location')).toBeNull();
+        expect(first.response.text).not.toContain('/profile/migrate/show?token=');
+    }));
 
-        const issued = await actor.agent.postEmpty('/api/v1/profiles/migration/token', apiReceipt(document.state));
-        expect(issued.status).toBe(200);
-        const result = JSON.parse(issued.text) as components['schemas']['ProfileMigrationToken'];
-        expect(contractValidator('ProfileMigrationToken')(result)).toBe(true);
-        expect((await userService.getProfileById(actor.profileId))!.migrationToken).toBe(result.token);
-        expect(result.token).not.toBe(previous);
-    });
-
-    it.each(['account', 'guest'] as const)('issues the existing private migration token for an admitted %s document only',
-        async function issuesNativeToken(kind) {
-            const actor = kind === 'account' ? await accountActor() : await guestActor();
-            const before = await userService.getProfileById(actor.profileId);
-            const first = await workflowDocument(actor, 'profile/migrate/request');
-            expect(first.state.profileWorkflow?.kind).toBe('token');
-            if (first.state.profileWorkflow?.kind !== 'token') throw new Error('Expected a migration token document.');
-            const token = first.state.profileWorkflow.token;
-            expect(token).not.toBe(before?.migrationToken);
-            expect(await userService.getProfileById(actor.profileId)).toMatchObject({migrationToken: token});
-
-            // Initial-document GET issuance is an existing side effect. A deliberate second
-            // document issues a new token, rather than retaining an invented lease.
-            const second = await workflowDocument(actor, 'profile/migrate/request');
-            expect(second.state.profileWorkflow).not.toEqual(first.state.profileWorkflow);
-            expect(first.response.headers.get('location')).toBeNull();
-            expect(first.response.text).not.toContain('/profile/migrate/show?token=');
-        });
-
-    it.each(['account', 'guest'] as const)('previews explicit %s fields without transferring ownership or serializing private relations', async function previewsOnly(kind) {
-        const source = kind === 'account' ? await accountActor() : await guestActor('Preview <b>source</b>');
-        const recipient = await accountActor();
+    it.each(['account', 'guest'] as const)('previews explicit %s fields without transferring ownership or serializing private relations', withIntegrationDatabaseFixture(async function previewsOnly(kind) {
+        const source = kind === 'account' ? await accountActor('nonconsuming-source') : await guestActor('Preview <b>source</b>');
+        const recipient = await accountActor('nonconsuming-recipient');
         const sourceProfile = (await userService.getProfileById(source.profileId))!;
         const sourceAccount = source.userId ? await userService.getUserById(source.userId) : null;
         const owner = sourceAccount ? {kind: 'account', name: sourceAccount.name, username: sourceAccount.username, email: sourceAccount.email}
             : {kind: 'guest', username: source.username, email: null};
-        const issued = await workflowDocument(source, 'profile/migrate/request');
-        if (issued.state.profileWorkflow?.kind !== 'token') throw new Error('Expected the issued migration token.');
-        const token = issued.state.profileWorkflow.token;
+        const {token} = await issueMigrationToken(source);
         const entry = await workflowDocument(recipient, 'profile/migrate/show');
         expect(entry.state.profileWorkflow).toEqual({kind: 'entry'});
         const {preview} = await previewMigration(recipient, entry.state, token);
@@ -263,12 +277,12 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect((await sessionOf(recipient)).activeProfile?.id).toBe(recipient.profileId);
         expect(mailer.sendMigrationEmail).not.toHaveBeenCalled();
         expect(mailer.sendDeletionEmail).not.toHaveBeenCalled();
-    });
+    }));
 
-    it('rejects an invalid preview token and account-only guest entry without changing either identity', async function rejectsPreviewAdmission() {
-        const recipient = await accountActor();
+    it('rejects an invalid preview token and account-only guest entry without changing either identity', withIntegrationDatabaseFixture(async function rejectsPreviewAdmission() {
+        const recipient = await accountActor('nonconsuming-recipient');
         const guest = await guestActor();
-        const entry = await workflowDocument(recipient, 'profile/migrate/show');
+        const entry = {state: {session: await sessionOf(recipient)}};
         const invalid = await previewMigration(recipient, entry.state, 'invalid-migration-token');
         expect(invalid.preview).toEqual({kind: 'denied', status: 401, messageKey: 'profile.invalidMigrationToken'});
         const response = await guest.agent.get('/users/profile/migrate/show');
@@ -278,20 +292,19 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect((await previewRequest(guest, guestDocument.state, 'invalid-migration-token')).status).toBe(403);
         expect((await sessionOf(guest)).kind).toBe('guest');
         expect((await sessionOf(recipient)).activeProfile?.id).toBe(recipient.profileId);
-    });
+    }));
 
     it.each([
         {owner: 'guest', key: 'profile.migrationCompletedGuestDeleted', suffix: 'Previous guest account permanently deleted!'},
         {owner: 'account-deleted', key: 'profile.migrationCompletedAccountDeleted', suffix: 'Previous user account permanently deleted!'},
         {owner: 'account-retained', key: 'profile.migrationCompleted', suffix: ''},
-    ] as const)('executes the existing $owner transfer and reports its exact semantic cleanup notice', async function executesTransfer(candidate) {
+    ] as const)('executes the existing $owner transfer and reports its exact semantic cleanup notice', withIntegrationDatabaseFixture(async function executesTransfer(candidate) {
         const source = candidate.owner === 'guest' ? await guestActor() : await accountActor();
         if (candidate.owner === 'account-retained') await userService.createProfile(source.userId!, 'Remaining source profile');
         const recipient = await accountActor();
-        const issued = await workflowDocument(source, 'profile/migrate/request');
-        if (issued.state.profileWorkflow?.kind !== 'token') throw new Error('Expected the issued migration token.');
-        const token = issued.state.profileWorkflow.token;
-        const entry = await workflowDocument(recipient, 'profile/migrate/show');
+        const issued = await issueMigrationToken(source);
+        const token = issued.token;
+        const entry = {state: {session: await sessionOf(recipient)}};
         const {preview} = await previewMigration(recipient, entry.state, token);
         expect(preview.kind).toBe('preview');
         const response = await postWorkflow(recipient, 'profile/migrate/execute', entry.state, {token});
@@ -317,9 +330,9 @@ describe('shared profile workflows through versioned SPA commands and initial do
         const invalid = await postWorkflow(recipient, 'profile/migrate/execute', entry.state, {token}, 401);
         expect(JSON.parse(invalid.text)).toMatchObject({status: 401, code: 'TOKEN_INVALID'});
         expect((await sessionOf(recipient)).activeProfile?.id).toBe(recipient.profileId);
-    });
+    }));
 
-    it('confirms transfer in the admitted derived context when a stored legacy metadata pair is partial', async function preservesLegacyCompletionScope() {
+    it('confirms transfer in the admitted derived context when a stored legacy metadata pair is partial', withIntegrationDatabaseFixture(async function preservesLegacyCompletionScope() {
         const source = await guestActor();
         const recipient = await accountActor();
         const repository = AppDataSource.getRepository(Session);
@@ -350,56 +363,59 @@ describe('shared profile workflows through versioned SPA commands and initial do
         const after = JSON.parse((await repository.findOneByOrFail({id: storedRow.id})).json) as SessionData;
         expect(after.frontendContext).toBe(partialContext);
         expect(after.frontendCsrfToken).toBeUndefined();
-    });
+    }));
 
-    it('confirms transfer and required cleanup despite a later external delivery failure', async function confirmsCommittedTransfer() {
+    it('confirms transfer and required cleanup despite a later external delivery failure', withIntegrationDatabaseFixture(async function confirmsCommittedTransfer() {
         const source = await accountActor();
         const recipient = await accountActor();
-        const issued = await workflowDocument(source, 'profile/migrate/request');
-        if (issued.state.profileWorkflow?.kind !== 'token') throw new Error('Expected the issued migration token.');
-        const entry = await workflowDocument(recipient, 'profile/migrate/show');
+        const issued = await issueMigrationToken(source);
+        const entry = {state: {session: await sessionOf(recipient)}};
         const prepare = vi.mocked(emailOwner.prepareMigrationEmail).getMockImplementation()!;
         vi.mocked(emailOwner.prepareMigrationEmail).mockImplementationOnce(function prepareFailedDelivery(...args) {
             prepare(...args);
             return {deliver: vi.fn().mockRejectedValue(new Error('Controlled external delivery failure'))};
         });
         const response = await postWorkflow(recipient, 'profile/migrate/execute', entry.state,
-            {token: issued.state.profileWorkflow.token});
+            {token: issued.token});
         expect(JSON.parse(response.text)).toMatchObject({notice: {messageKey: 'profile.migrationCompletedAccountDeleted'}});
         expect(await userService.getProfileById(source.profileId)).toMatchObject({userId: recipient.userId, migrationToken: null});
         expect(await AppDataSource.getRepository(User).findOneBy({id: source.userId!})).toBeNull();
         expect((await sessionOf(recipient)).activeProfile?.id).toBe(recipient.profileId);
-    });
+    }));
 
-    it.each(['context', 'csrf', 'compatibility', 'origin', 'stored actor'] as const)(
-        'rejects stale or forged %s before profile deactivation', async function guardsJsonWrite(boundary) {
-            const actor = await accountActor();
-            const document = await workflowDocument(actor, 'profile/delete');
-            const before = await userService.getProfileById(actor.profileId);
-            const headers = apiReceipt(document.state);
+    it('rejects every read-only forged transport class before profile deactivation', withIntegrationDatabaseFixture(async function guardsJsonTransport() {
+        const actor = await accountActor('transport-rejections');
+        const state = {session: await sessionOf(actor)};
+        const before = (await userService.getProfileById(actor.profileId))!;
+        for (const boundary of ['context', 'csrf', 'compatibility', 'origin'] as const) {
+            const headers = apiReceipt(state);
             let requestOrigin = origin;
             if (boundary === 'context') headers['X-Surveyor-Context'] = 'different-context';
             if (boundary === 'csrf') headers['X-CSRF-Token'] = 'different-csrf';
             if (boundary === 'compatibility') headers['X-Surveyor-Api-Compatibility'] = 'unsupported-compatibility';
             if (boundary === 'origin') requestOrigin = 'https://foreign.example.invalid';
-            if (boundary === 'stored actor') {
-                const sibling = await userService.createProfile(actor.userId!, 'A newly selected profile');
-                expect((await actor.agent.putJson('/api/v1/auth/profile', {profileId: sibling.id},
-                    apiReceipt(document.state))).status).toBe(200);
-            }
+            const response = await actor.agent.postJson('/api/v1/profiles/current/deactivate', {name: before.name}, headers, requestOrigin);
+            expect(response.status, boundary).toBe(boundary === 'csrf' || boundary === 'origin' ? 403 : 409);
+            expect(await userService.getProfileById(actor.profileId), boundary).toMatchObject({userId: actor.userId, name: before.name});
+            expect(await AppDataSource.getRepository(User).findOneBy({id: actor.userId!}), boundary).not.toBeNull();
+            expect(mailer.sendDeletionEmail, boundary).not.toHaveBeenCalled();
+        }
+    }));
 
-            // Use the same generated command body as the browser. Transport rejection
-            // must precede the existing destructive controller and leave this row owned.
-            const response = await actor.agent.postJson('/api/v1/profiles/current/deactivate', {name: before!.name}, headers, requestOrigin);
-            const expectedStatus = boundary === 'csrf' || boundary === 'origin' ? 403 : 409;
-            expect(response.status).toBe(expectedStatus);
-            expect(await userService.getProfileById(actor.profileId)).toMatchObject({userId: actor.userId, name: before!.name});
-            expect(await AppDataSource.getRepository(User).findOneBy({id: actor.userId!})).not.toBeNull();
-            expect(mailer.sendDeletionEmail).not.toHaveBeenCalled();
-        });
+    it('rejects a formerly admitted actor after a real selected-Profile switch', withIntegrationDatabaseFixture(async function guardsStoredActor() {
+        const actor = await accountActor();
+        const state = {session: await sessionOf(actor)};
+        const before = (await userService.getProfileById(actor.profileId))!;
+        const sibling = await userService.createProfile(actor.userId!, 'A newly selected profile');
+        expect((await actor.agent.putJson('/api/v1/auth/profile', {profileId: sibling.id}, apiReceipt(state))).status).toBe(200);
+        expect((await actor.agent.postJson('/api/v1/profiles/current/deactivate', {name: before.name}, apiReceipt(state))).status).toBe(409);
+        expect(await userService.getProfileById(actor.profileId)).toMatchObject({userId: actor.userId, name: before.name});
+        expect(await AppDataSource.getRepository(User).findOneBy({id: actor.userId!})).not.toBeNull();
+        expect(mailer.sendDeletionEmail).not.toHaveBeenCalled();
+    }));
 
     it.each(['profile/delete', 'account/delete'] as const)('rejects wrong confirmation before shared mutation for %s',
-        async function retainsConfirmationFailure(suffix) {
+        withIntegrationDatabaseFixture(async function retainsConfirmationFailure(suffix) {
             const actor = await accountActor();
             const document = await workflowDocument(actor, suffix);
             const field = suffix === 'profile/delete' ? 'name' : 'username';
@@ -415,9 +431,9 @@ describe('shared profile workflows through versioned SPA commands and initial do
             expect(response.text).not.toContain(value);
             expect(await userService.getProfileById(actor.profileId)).toMatchObject({userId: actor.userId});
             expect(await AppDataSource.getRepository(User).findOneBy({id: actor.userId!})).not.toBeNull();
-        });
+        }));
 
-    it('deactivates the selected profile and chooses the existing remaining default', async function selectsRemainingDefault() {
+    it('deactivates the selected profile and chooses the existing remaining default', withIntegrationDatabaseFixture(async function selectsRemainingDefault() {
         const actor = await accountActor();
         const sibling = await userService.createProfile(actor.userId!, 'Remaining default');
         await userService.updateProfileDefault(sibling.id, true);
@@ -436,9 +452,9 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect(await userService.getProfileById(actor.profileId)).toMatchObject({userId: null, defaultForOwner: false});
         expect((await sessionOf(actor)).activeProfile?.id).toBe(sibling.id);
         expect(await AppDataSource.getRepository(User).findOneBy({id: actor.userId!})).not.toBeNull();
-    });
+    }));
 
-    it('completes final-profile deactivation with local sign-out while preserving the detached profile', async function completesFinalProfile() {
+    it('completes final-profile deactivation with local sign-out while preserving the detached profile', withIntegrationDatabaseFixture(async function completesFinalProfile() {
         const actor = await accountActor();
         const document = await workflowDocument(actor, 'profile/delete');
         const response = await postWorkflow(actor, 'profile/delete', document.state,
@@ -450,10 +466,10 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect(await userService.getProfileById(actor.profileId)).toMatchObject({userId: null});
         expect(mailer.sendDeletionEmail).toHaveBeenCalledOnce();
         expect((await sessionOf(actor)).kind).toBe('anonymous');
-    });
+    }));
 
     it.each(['account', 'guest'] as const)('deletes the admitted %s identity and clears its real HTTP authority',
-        async function deletesNativeAccount(kind) {
+        withIntegrationDatabaseFixture(async function deletesNativeAccount(kind) {
             const actor = kind === 'account' ? await accountActor() : await guestActor();
             const document = await workflowDocument(actor, 'account/delete');
             const response = await postWorkflow(actor, 'account/delete', document.state, {username: actor.username});
@@ -469,5 +485,5 @@ describe('shared profile workflows through versioned SPA commands and initial do
             expect((await sessionOf(actor)).kind).toBe('anonymous');
             if (kind === 'account') expect(await AppDataSource.getRepository(User).findOneBy({id: actor.userId!})).toBeNull();
             else expect(await AppDataSource.getRepository(Guest).findOneBy({id: actor.guestId!})).toBeNull();
-        });
+        }));
 });

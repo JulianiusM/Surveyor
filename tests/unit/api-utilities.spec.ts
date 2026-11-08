@@ -18,9 +18,8 @@ describe('API contract behavior suite', () => {
 
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('caps list limits at the endpoint maximum to protect expensive queries', () => {
-            const limitCase = createQueryLimitCase({input: '100', expectedLimit: 25});
+            const limitCase = createQueryLimitCase({input: '26', expectedLimit: 25});
             expect(coerceLimit(limitCase.input, limitCase.defaultLimit, limitCase.maxLimit)).toBe(limitCase.expectedLimit);
-            expect(coerceLimit('250', 10, 50)).toBe(50);
         });
 
         // Canary: protects a high-value production behavior while avoiding private implementation details.
@@ -31,27 +30,16 @@ describe('API contract behavior suite', () => {
 
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('raises empty and non-positive list limits to the minimum page size', () => {
-            const limitCase = createQueryLimitCase({input: '', expectedLimit: 1});
-            expect(coerceLimit(limitCase.input, limitCase.defaultLimit, limitCase.maxLimit)).toBe(limitCase.expectedLimit);
-            expect(coerceLimit('0', 10, 50)).toBe(1);
-            expect(coerceLimit('-1', 10, 50)).toBe(1);
+            for (const input of ['', '0', '-1']) expect(coerceLimit(input, 10, 50), input).toBe(1);
         });
     });
 
     describe('search query allow-list contract', () => {
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('allows ordinary names used by user and entity search endpoints', () => {
-            expect(SQL_ALLOW_LIST.test('summer camp')).toBe(true);
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('allows email fragments used by participant search endpoints', () => {
-            expect(SQL_ALLOW_LIST.test('camper@example.com')).toBe(true);
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('allows plus and dash characters used in real account identifiers', () => {
-            expect(SQL_ALLOW_LIST.test('alex+driver-1')).toBe(true);
+            for (const input of ['summer camp', 'camper@example.com', 'alex+driver-1']) {
+                expect(SQL_ALLOW_LIST.test(input), input).toBe(true);
+            }
         });
 
         // Canary: protects a high-value production behavior while avoiding private implementation details.

@@ -14,6 +14,13 @@
       "userHelp": "docs/user-guide"
     }
   },
+  "implementationPlans": {
+    "fileName": "IMPLEMENTATION_PLAN.md",
+    "historyDirectoryName": "history",
+    "sectionHeadings": ["Current status", "Planned phases"],
+    "phaseHeadingPattern": "^(?:P\\d+|Phase\\s+\\d+|Step\\s+\\d+)\\s*(?:—|:|-)\\s+\\S",
+    "maxSectionWords": 120
+  },
   "helpController": "src/backend/controller/helpController.ts",
   "releaseWorkflow": ".github/workflows/release.yml",
   "excludedDirectories": [

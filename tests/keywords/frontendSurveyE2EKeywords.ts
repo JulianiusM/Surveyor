@@ -58,8 +58,12 @@ export async function captureSurveyPresentation(page: Page, info: TestInfo, name
     });
     await page.mouse.move(0, 0);
     const path = info.outputPath(name + '.png');
-    await surface.screenshot({path, animations: 'disabled'});
-    await info.attach(name, {path, contentType: 'image/png'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await surface.screenshot({path, animations: 'disabled'});
+    }
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await info.attach(name, {path, contentType: 'image/png'});
+    }
     const presentation = await readVisiblePresentation(surface, selectors);
     await info.attach(name + '-presentation', {body: JSON.stringify(presentation, null, 2), contentType: 'application/json'});
     return presentation;
@@ -150,6 +154,10 @@ export async function expectSurveyPageContained(page: Page, info: TestInfo, name
 export async function scrollSurveyTable(table: Locator) {
     const viewport = table.locator('..');
     await viewport.scrollIntoViewIfNeeded();
+    // A viewport resize reuses the actual already-scrolled table. Establish the
+    // real left edge before measuring another native scroll movement.
+    await viewport.evaluate(function resetInitialScroll(element) { (element as HTMLElement).scrollLeft = 0; });
+    await expect.poll(() => viewport.evaluate(element => element.scrollLeft)).toBe(0);
     const before = await viewport.evaluate(function measureInitialScroll(element) {
         const root = element as HTMLElement;
         const header = root.querySelector<HTMLElement>('thead .sticky-col')!;

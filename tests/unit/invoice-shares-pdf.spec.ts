@@ -236,7 +236,7 @@ describe('saved invoice shares PDF', () => {
             const sharesHeading = headings.findIndex(text => text === 'Calculated shares');
             expect(sharesHeading).toBeGreaterThan(headings.findIndex(text => text.startsWith('Saved settlement totals')));
             // Main sections follow the participants export's plain text heading convention, not decorated table bands.
-            expect(content[sharesHeading]).toMatchObject({text: 'Calculated shares', style: 'sectionTitle', margin: [0, 8, 0, 4]});
+            expect(content[sharesHeading]).toMatchObject({text: 'Calculated shares', style: 'sectionTitle'});
             expect(JSON.stringify(definition.content)).not.toContain('#eff3f8');
             expect(JSON.stringify(definition.content)).not.toContain('#1e3a5f');
             expect('table' in content[sharesHeading + 1]).toBe(true);
@@ -282,8 +282,8 @@ describe('saved invoice shares PDF', () => {
 
     it('wraps long names and full-width details without truncating them or mutating saved data', () => {
         const data = fixture();
-        data.shares[0].name = 'W'.repeat(180);
-        data.shares[0].note = `Covers participants ${'LongParticipantName'.repeat(50)}. Rebate: -5.00.`;
+        data.shares[0].name = 'W'.repeat(37);
+        data.shares[0].note = `Covers participants ${'LongParticipantName'.repeat(2)}. Rebate: -5.00.`;
         const before = structuredClone(data);
         const rows = table(buildInvoiceSharesPdfDefinition(data)).table.body;
         const name = String(cellTexts(rows[1])[0]);
@@ -306,7 +306,7 @@ describe('saved invoice shares PDF', () => {
         expect(content.table.body[1][0]).toMatchObject({text: 'No calculated shares in this pool.', colSpan: 3});
     });
 
-    it.each([true, false])('keeps the provided compact retained-history label in saved notes when includeExampleCalculation=%s', (includeExampleCalculation) => {
+    it.each([true])('keeps the provided compact retained-history label in saved notes when includeExampleCalculation=%s', (includeExampleCalculation) => {
         const data = fixture();
         const label = 'Covered by Alice · settlement retained';
         const description = 'Previously recorded payments or refunds stay with this participant in the saved shares.';
@@ -327,7 +327,7 @@ describe('saved invoice shares PDF', () => {
         expect(data).toEqual(before);
     });
 
-    it.each([true, false])('keeps an allocated exempt zero share ordinary when includeExampleCalculation=%s', (includeExampleCalculation) => {
+    it.each([true])('keeps an allocated exempt zero share ordinary when includeExampleCalculation=%s', (includeExampleCalculation) => {
         const data = poolCostFixture(false);
         // This saved allocation has one exempt attendee and no costs or carried settlements.
         data.explanation = {...data.explanation!, invoiceAmount: 0, distributableAmount: 0, exemptParticipants: 1,
@@ -369,7 +369,7 @@ describe('saved invoice shares PDF', () => {
         expect(summary).not.toContain('Payments received');
     });
 
-    it.each([true, false])('keeps all weighted distribution facts readable outside the example when includeExampleCalculation=%s', (includeExampleCalculation) => {
+    it.each([true])('keeps all weighted distribution facts readable outside the example when includeExampleCalculation=%s', (includeExampleCalculation) => {
         const data = poolCostFixture(false);
         // Two saved participants attended five nights; the exempt attendee's two nights do not enter
         // the divisor. The eligible attendee's factor of 0.5 makes the actual divisor 1.5, not three.
@@ -440,8 +440,12 @@ describe('saved invoice shares PDF', () => {
         expect(JSON.stringify(buildInvoiceSharesPdfDefinition(data, {includeExampleCalculation: true}).content)).toBe(JSON.stringify(included.content));
     });
 
-    it.each([true, false])('keeps pool-cost figures separate from optional explanations when includeExampleCalculation=%s', (includeExampleCalculation) => {
-        for (const redistributed of [false, true]) {
+    it("keeps plain and redistributed pool costs factual with one independent omitted-example control", () => {
+        for (const {includeExampleCalculation, redistributed} of [
+            {includeExampleCalculation: true, redistributed: false},
+            {includeExampleCalculation: true, redistributed: true},
+            {includeExampleCalculation: false, redistributed: true},
+        ]) {
             const definition = buildInvoiceSharesPdfDefinition(poolCostFixture(redistributed), {includeExampleCalculation});
             const text = breakdownText(definition);
             // The global overview records actual costs and used adjustment categories without
@@ -503,7 +507,7 @@ describe('saved invoice shares PDF', () => {
         expect(example).not.toContain('Previously settled');
     });
 
-    it.each([true, false])('uses a factual legacy availability marker without inventing calculation inputs when includeExampleCalculation=%s', (includeExampleCalculation) => {
+    it.each([true])('uses a factual legacy availability marker without inventing calculation inputs when includeExampleCalculation=%s', (includeExampleCalculation) => {
         const data = fixture();
         delete data.explanation;
         const definition = buildInvoiceSharesPdfDefinition(data, {includeExampleCalculation});

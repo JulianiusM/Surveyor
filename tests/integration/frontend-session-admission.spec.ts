@@ -56,10 +56,10 @@ async function createSessionFixture(holdBefore = false, holdAfter = false, seed 
     const store = new session.MemoryStore();
     const writes = vi.spyOn(store, 'set');
     const touches = vi.spyOn(store, 'touch');
-    const loaded = deferred<Request>();
-    const admitted = deferred<string | null>();
-    const beforeAdmission = deferred<void>();
-    const beforeResponse = deferred<void>();
+    let loaded = deferred<Request>();
+    let admitted = deferred<string | null>();
+    let beforeAdmission = deferred<void>();
+    let beforeResponse = deferred<void>();
     const app = express();
     app.use(express.json());
     app.use(session({secret: 'frontend-session-admission-fixture', resave: false,
@@ -85,12 +85,19 @@ async function createSessionFixture(holdBefore = false, holdAfter = false, seed 
     cleanups.push(dispose);
     let cookie = '';
     let sessionId = '';
-    if (seed) {
+    async function seedStoredSession(): Promise<void> {
+        loaded = deferred<Request>();
+        admitted = deferred<string | null>();
+        beforeAdmission = deferred<void>();
+        beforeResponse = deferred<void>();
         const response = await fetch(`${origin}/seed`, {method: 'POST'});
         cookie = response.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
         if (!cookie) throw new Error('The fixture seed did not establish its session cookie.');
         sessionId = await response.text();
+        writes.mockClear();
+        touches.mockClear();
     }
+    if (seed) await seedStoredSession();
     writes.mockClear();
     touches.mockClear();
 
@@ -173,8 +180,9 @@ async function createSessionFixture(holdBefore = false, holdAfter = false, seed 
             ...(stateful ? {'X-Surveyor-Context': contextA, 'X-CSRF-Token': csrfA} : {})};
     }
 
-    return {store, writes, touches, loaded: loaded.promise, admitted: admitted.promise, origin, cookie, sessionId, headers,
-        admit: beforeAdmission.resolve, respond: beforeResponse.resolve};
+    return {store, writes, touches, get loaded() { return loaded.promise; }, get admitted() { return admitted.promise; },
+        origin, get cookie() { return cookie; }, get sessionId() { return sessionId; }, headers, seedStoredSession,
+        admit: () => beforeAdmission.resolve(), respond: () => beforeResponse.resolve()};
 }
 
 describe('frontend admission at the real session response boundary', () => {
@@ -212,20 +220,20 @@ describe('frontend admission at the real session response boundary', () => {
         expect(fixture.touches).toHaveBeenCalledOnce();
     });
 
-    it('does not write back an unchanged stored context during an ordinary read', async () => {
-        const fixture = await createSessionFixture();
-        const response = await fetch(`${fixture.origin}/capture`, {headers: {Cookie: fixture.cookie}});
-        expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({context: contextA, authenticated: false, profileId: null});
-        expect(await readStoredSession(fixture.store, fixture.sessionId)).toMatchObject({
-            frontendContext: contextA, frontendCsrfToken: csrfA,
-        });
-        expect(fixture.writes).not.toHaveBeenCalled();
-        expect(fixture.touches).toHaveBeenCalledOnce();
-    });
-
     it('does not restore an admitted read after a later explicit server transition', async () => {
         const fixture = await createSessionFixture(false, true);
+        fixture.respond();
+        {
+            const response = await fetch(`${fixture.origin}/capture`, {headers: {Cookie: fixture.cookie}});
+            expect(response.status).toBe(200);
+            expect(await response.json()).toEqual({context: contextA, authenticated: false, profileId: null});
+            expect(await readStoredSession(fixture.store, fixture.sessionId)).toMatchObject({
+                frontendContext: contextA, frontendCsrfToken: csrfA,
+            });
+            expect(fixture.writes).not.toHaveBeenCalled();
+            expect(fixture.touches).toHaveBeenCalledOnce();
+        }
+        await fixture.seedStoredSession();
         const response = fetch(`${fixture.origin}/capture`, {headers: {Cookie: fixture.cookie}});
         expect(await fixture.admitted).toBe(contextA);
 
@@ -283,90 +291,93 @@ describe('frontend admission at the real session response boundary', () => {
         expect(fixture.writes).not.toHaveBeenCalled();
         expect(fixture.touches).not.toHaveBeenCalled();
     });
-
-    it.each(['Origin', 'Fetch Metadata'] as const)('admits a sessionless command with affirmative %s evidence', async source => {
+    it('admits and rejects every sessionless evidence class without creating state', async () => {
         const fixture = await createSessionFixture(false, false, false);
-        const headers = fixture.headers(false);
-        if (source === 'Fetch Metadata') {
-            delete headers.Origin;
-            headers['Sec-Fetch-Site'] = 'same-origin';
+        for (const source of ['Origin', 'Fetch Metadata'] as const) {
+            const headers = fixture.headers(false);
+            if (source === 'Fetch Metadata') {
+                delete headers.Origin;
+                headers['Sec-Fetch-Site'] = 'same-origin';
+            }
+            const response = await fetch(`${fixture.origin}/context`, {method: 'POST', headers});
+            expect(response.status).toBe(200);
+            expect(await response.json()).toEqual({context: null, authenticated: false, profileId: null});
+            expect(response.headers.get('set-cookie')).toBeNull();
+            expect(fixture.writes).not.toHaveBeenCalled();
+            expect(fixture.touches).not.toHaveBeenCalled();
         }
-        const response = await fetch(`${fixture.origin}/context`, {method: 'POST', headers});
-        expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({context: null, authenticated: false, profileId: null});
-        expect(response.headers.get('set-cookie')).toBeNull();
-        expect(fixture.writes).not.toHaveBeenCalled();
-        expect(fixture.touches).not.toHaveBeenCalled();
+        for (const {origin, site} of [
+            {name: 'missing origin evidence', origin: '', site: ''},
+            {name: 'opaque origin', origin: 'null', site: ''},
+            {name: 'foreign origin', origin: 'https://foreign.example.invalid', site: ''},
+            {name: 'cross-site Fetch Metadata', origin: '', site: 'cross-site'},
+            {name: 'same-site sibling', origin: '', site: 'same-site'},
+            {name: 'user navigation alone', origin: '', site: 'none'},
+        ]) {
+            const headers = fixture.headers(false);
+            delete headers.Origin;
+            if (origin) headers.Origin = origin;
+            if (site) headers['Sec-Fetch-Site'] = site;
+            const response = await fetch(`${fixture.origin}/context`, {method: 'POST', headers});
+            expect(response.status).toBe(403);
+            expect((await response.json()).code).toBe('CSRF_INVALID');
+            expect(response.headers.get('set-cookie')).toBeNull();
+            expect(fixture.writes).not.toHaveBeenCalled();
+            expect(fixture.touches).not.toHaveBeenCalled();
+        }
+        {
+            const response = await fetch(`${fixture.origin}/context`, {method: 'POST', headers: {Origin: fixture.origin}});
+            expect(response.status).toBe(403);
+            expect((await response.json()).code).toBe('CSRF_INVALID');
+            expect(fixture.writes).not.toHaveBeenCalled();
+            expect(fixture.touches).not.toHaveBeenCalled();
+        }
+        {
+            const response = await fetch(`${fixture.origin}/context`, {method: 'POST', headers: fixture.headers(false), body: 'untrusted'});
+            expect(response.status).toBe(415);
+            expect((await response.json()).code).toBe('UNSUPPORTED_MEDIA_TYPE');
+            expect(fixture.writes).not.toHaveBeenCalled();
+            expect(fixture.touches).not.toHaveBeenCalled();
+        }
     });
 
-    it.each([
-        {name: 'missing origin evidence', origin: '', site: ''},
-        {name: 'opaque origin', origin: 'null', site: ''},
-        {name: 'foreign origin', origin: 'https://foreign.example.invalid', site: ''},
-        {name: 'cross-site Fetch Metadata', origin: '', site: 'cross-site'},
-        {name: 'same-site sibling', origin: '', site: 'same-site'},
-        {name: 'user navigation alone', origin: '', site: 'none'},
-    ])('rejects sessionless commands with $name without creating state', async ({origin, site}) => {
-        const fixture = await createSessionFixture(false, false, false);
-        const headers = fixture.headers(false);
-        delete headers.Origin;
-        if (origin) headers.Origin = origin;
-        if (site) headers['Sec-Fetch-Site'] = site;
-        const response = await fetch(`${fixture.origin}/context`, {method: 'POST', headers});
-        expect(response.status).toBe(403);
-        expect((await response.json()).code).toBe('CSRF_INVALID');
-        expect(response.headers.get('set-cookie')).toBeNull();
-        expect(fixture.writes).not.toHaveBeenCalled();
-    });
-
-    it('requires the non-simple compatibility header before sessionless mutation admission', async () => {
-        const fixture = await createSessionFixture(false, false, false);
-        const response = await fetch(`${fixture.origin}/context`, {method: 'POST', headers: {Origin: fixture.origin}});
-        expect(response.status).toBe(403);
-        expect((await response.json()).code).toBe('CSRF_INVALID');
-        expect(fixture.writes).not.toHaveBeenCalled();
-    });
-
-    it('rejects a simple text body before sessionless mutation admission', async () => {
-        const fixture = await createSessionFixture(false, false, false);
-        const response = await fetch(`${fixture.origin}/context`, {method: 'POST', headers: fixture.headers(false), body: 'untrusted'});
-        expect(response.status).toBe(415);
-        expect((await response.json()).code).toBe('UNSUPPORTED_MEDIA_TYPE');
-        expect(fixture.writes).not.toHaveBeenCalled();
-    });
-
-    it.each(['context', 'csrf'] as const)('does not downgrade a stored session when its %s evidence is omitted', async field => {
-        const fixture = await createSessionFixture();
-        const headers = fixture.headers();
-        delete headers[field === 'context' ? 'X-Surveyor-Context' : 'X-CSRF-Token'];
-        const response = await fetch(`${fixture.origin}/context`, {method: 'POST', headers});
-        expect(response.status).toBe(field === 'context' ? 400 : 403);
-        expect((await response.json()).code).toBe(field === 'context' ? 'CONTEXT_REQUIRED' : 'CSRF_INVALID');
-        expect(fixture.writes).not.toHaveBeenCalled();
-    });
-
-    it.each([
-        {name: 'old middleware context', context: contextA, csrf: csrfB},
-        {name: 'old middleware CSRF', context: contextB, csrf: csrfA},
-        {name: 'matching later evidence', context: contextB, csrf: csrfB},
-    ])('rejects $name when stored generation changed before admission', async ({context, csrf}) => {
+    it('keeps distinct stored-session evidence failures isolated on one listener', async () => {
         const fixture = await createSessionFixture(true);
-        const response = fetch(`${fixture.origin}/context`, {method: 'POST', headers: {
-                Cookie: fixture.cookie, 'X-Surveyor-Context': context, 'X-CSRF-Token': csrf,
-            }});
-        await fixture.loaded;
-        await replaceStoredContext(fixture.store, fixture.sessionId, contextB, csrfB);
-        fixture.writes.mockClear();
-        fixture.admit();
-        const completed = await response;
-        expect(completed.status).toBe(409);
-        expect(completed.headers.get('X-Surveyor-Context')).toBeNull();
-        const body = await completed.json();
-        expect(body.code).toBe('SESSION_CONTEXT_CHANGED');
-        expect(await readStoredSession(fixture.store, fixture.sessionId)).toMatchObject({
-            frontendContext: contextB, frontendCsrfToken: csrfB,
-        });
-        expect(fixture.writes).not.toHaveBeenCalled();
+        for (const field of ['context', 'csrf'] as const) {
+            await fixture.seedStoredSession();
+            const headers = fixture.headers();
+            delete headers[field === 'context' ? 'X-Surveyor-Context' : 'X-CSRF-Token'];
+            const responsePending = fetch(`${fixture.origin}/context`, {method: 'POST', headers});
+            await fixture.loaded;
+            fixture.admit();
+            const response = await responsePending;
+            expect(response.status).toBe(field === 'context' ? 400 : 403);
+            expect((await response.json()).code).toBe(field === 'context' ? 'CONTEXT_REQUIRED' : 'CSRF_INVALID');
+            expect(fixture.writes).not.toHaveBeenCalled();
+        }
+        for (const {context, csrf} of [
+            {name: 'old middleware context', context: contextA, csrf: csrfB},
+            {name: 'old middleware CSRF', context: contextB, csrf: csrfA},
+            {name: 'matching later evidence', context: contextB, csrf: csrfB},
+        ]) {
+            await fixture.seedStoredSession();
+            const response = fetch(`${fixture.origin}/context`, {method: 'POST', headers: {
+                    Cookie: fixture.cookie, 'X-Surveyor-Context': context, 'X-CSRF-Token': csrf,
+                }});
+            await fixture.loaded;
+            await replaceStoredContext(fixture.store, fixture.sessionId, contextB, csrfB);
+            fixture.writes.mockClear();
+            fixture.admit();
+            const completed = await response;
+            expect(completed.status).toBe(409);
+            expect(completed.headers.get('X-Surveyor-Context')).toBeNull();
+            const body = await completed.json();
+            expect(body.code).toBe('SESSION_CONTEXT_CHANGED');
+            expect(await readStoredSession(fixture.store, fixture.sessionId)).toMatchObject({
+                frontendContext: contextB, frontendCsrfToken: csrfB,
+            });
+            expect(fixture.writes).not.toHaveBeenCalled();
+        }
     });
 
     it('does not turn browser identity and capability claims into a stored principal', async () => {

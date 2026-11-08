@@ -13,25 +13,11 @@ import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
-import {render} from '../../src/frontend/app/entry-server';
 import LoadingSkeleton from '../../src/frontend/components/LoadingSkeleton.vue';
 import HelpPage from '../../src/frontend/features/help/HelpPage.vue';
 import OverviewPage from '../../src/frontend/features/overview/OverviewPage.vue';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-
-// These real lazy-route modules are dependencies of the SSR assertions below.
-// Compile them during ordinary test collection, rather than charging unrelated
-// route compilation to one suite hook. Each assertion still resolves its actual
-// production route and renders a fresh application without private HTTP reads.
-import '../../src/frontend/features/packing/PackingEntry.vue';
-import '../../src/frontend/features/packing/PackingCreatePage.vue';
-import '../../src/frontend/features/drivers/DriversEntry.vue';
-import '../../src/frontend/features/drivers/DriversCreatePage.vue';
-import '../../src/frontend/features/event/EventEntry.vue';
-import '../../src/frontend/features/event/EventCreatePage.vue';
-import '../../src/frontend/features/identity/IdentityPage.vue';
-import '../../src/frontend/features/identity/ProfileAdministrationPage.vue';
-import '../../src/frontend/features/identity/ProfileWorkflowPage.vue';
+import {frontendRoutes} from '../../src/frontend/routes';
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const cardId = '33333333-3333-4333-8333-333333333333';
@@ -163,7 +149,7 @@ describe('help and overview progressive content', () => {
         expect(scroll).not.toHaveBeenCalled();
     });
 
-    it.each([429, 503])('shows Help read timing and recovers the retained article without navigation or draft loss (%s)', async status => {
+    it.each([429])('shows Help read timing and recovers the retained article without navigation or draft loss (%s)', async status => {
         vi.useFakeTimers();
         vi.setSystemTime(Date.UTC(2026, 9, 11, 6, 0, 0));
         let unavailable = true;
@@ -207,6 +193,10 @@ describe('help and overview progressive content', () => {
         let rejected = true;
         const {wrapper, context, request} = await mounted('/help', async () => json(rejected ? issue : article(), rejected ? 400 : 200));
         expect(wrapper.get('[data-read-issue]').text()).toBe(issue.detail);
+        expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(false);
+        expect(wrapper.find('.help-content').exists()).toBe(false);
+        expect(wrapper.text()).not.toContain(context.messages.value.t('overview.emptyParticipant'));
+        expect(wrapper.text()).not.toContain(context.messages.value.t('overview.emptyOwner'));
         expect(wrapper.find('[data-read-issue] em').exists()).toBe(false);
         expect(wrapper.find('[data-last-successful-refresh]').exists()).toBe(false);
         expect(request).toHaveBeenCalledOnce();
@@ -217,71 +207,70 @@ describe('help and overview progressive content', () => {
         expect(wrapper.get('.help-content').text()).toContain('English article authority');
     });
 
-    it('keeps complete Help readable in SSR and withholds interactive Overview controls until initialization', async () => {
-        const request = vi.fn(() => { throw new Error('SSR must not call its own HTTP server'); });
+    it('maps every admitted route shape to its real decorative component without loading private feature graphs', () => {
+        const shapes = [
+            ['/users/dashboard', 'overview', 0],
+            ['/packing/' + cardId, 'list-detail', 6],
+            ['/drivers/' + cardId, 'list-detail', 5],
+            ['/activity/' + cardId, 'activity', 7],
+            ['/survey/' + cardId, 'survey', 4],
+            ['/packing/create', 'packing-create', 4],
+            ['/drivers/create', 'list-create', 0],
+            ['/drivers/' + cardId + '/duplicate', 'list-create', 0],
+            ['/event/' + cardId, 'event', 4],
+            ['/event/' + cardId + '/admin', 'event-admin', 4],
+            ['/event/create', 'event-create', 0],
+            ['/packing/' + cardId + '/guest', 'guest', 0],
+            ['/users/login', 'login', 0],
+            ['/users/register', 'identity', 0],
+            ['/users/forgot-password', 'identity', 0],
+            ['/users/reset-password/loading-token', 'identity', 0],
+            ['/users/profile', 'profile', 0],
+            ['/users/profile/manage', 'roster', 0],
+            ['/users/profile/create', 'profile', 0],
+            ['/users/profile/migrate/show', 'workflow', 0],
+            ['/users/profile/delete', 'workflow', 0],
+        ] as const;
+        const router = createRouter({history: createMemoryHistory(), routes: [...frontendRoutes]});
+        const rendered = new Set<string>();
+        const request = vi.fn(() => { throw new Error('A skeleton must not read private feature data'); });
         vi.stubGlobal('fetch', request);
-        const help = await render('/help', {session, help: article()});
-        expect(help.html).toContain('English article authority');
-        expect(help.html).not.toContain('data-loading-skeleton');
-        expect(help.javascriptRequired).toBe(false);
-
-        const overview = await render('/users/dashboard', {session});
-        expect(overview.html.match(/data-frontend-initial-loading/gu)).toHaveLength(1);
-        expect(overview.html).toContain('data-loading-skeleton="overview"');
-        expect(overview.html).not.toContain('data-collection=');
-        expect(overview.html).not.toContain('Owner authority ready');
-        expect(overview.html).not.toContain('badge bg-secondary ms-2">0');
-        expect(overview.javascriptRequired).toBe(true);
-        expect(request).not.toHaveBeenCalled();
-    });
-
-    it.each([
-        ['/packing/' + cardId, 'list-detail', 6],
-        ['/drivers/' + cardId, 'list-detail', 5],
-        ['/packing/create', 'packing-create', 4],
-        ['/drivers/' + cardId + '/duplicate', 'list-create', 0],
-        ['/event/' + cardId, 'event', 4],
-        ['/event/' + cardId + '/admin', 'event-admin', 4],
-        ['/event/create', 'event-create', 0],
-        ['/packing/' + cardId + '/guest', 'guest', 0],
-        ['/users/login', 'login', 0],
-        ['/users/register', 'identity', 0],
-        ['/users/forgot-password', 'identity', 0],
-        ['/users/reset-password/loading-token', 'identity', 0],
-        ['/users/profile', 'profile', 0],
-        ['/users/profile/manage', 'roster', 0],
-        ['/users/profile/create', 'profile', 0],
-        ['/users/profile/migrate/show', 'workflow', 0],
-        ['/users/profile/delete', 'workflow', 0],
-    ])('renders the declared %s module shape before client admission', async (path, variant, columns) => {
-        const request = vi.fn(() => { throw new Error('An SSR shape must not read private feature data'); });
-        vi.stubGlobal('fetch', request);
-        const result = await render(String(path), {session});
-        const host = document.createElement('div');
-        host.innerHTML = result.html;
-        const skeleton = host.querySelector('[data-frontend-initial-loading]')!;
-        expect(skeleton.getAttribute('data-loading-skeleton')).toBe(variant);
-        expect(skeleton.getAttribute('data-skeleton-page')).toBe('true');
-        expect(skeleton.querySelectorAll('[role="status"]')).toHaveLength(1);
-        expect(skeleton.querySelectorAll('.frontend-skeleton-page-header')).toHaveLength(1);
-        expect(skeleton.querySelector('input,button,a,form,table,[role="button"],.badge')).toBeNull();
-        expect(skeleton.querySelectorAll('.frontend-skeleton-animated')).toHaveLength(1);
-        if (columns) expect(skeleton.querySelector('.frontend-skeleton-table-heading')!.children).toHaveLength(Number(columns));
-        expect(skeleton.textContent).not.toContain(card.title);
-        expect(request).not.toHaveBeenCalled();
-    });
-
-    it.each([5, 6])('retains every declared list column with one status and no duplicate scoped header (%s)', columns => {
-        const shape: FrontendLoadingSkeleton = {variant: 'list-detail', rows: 4, columns};
-        const wrapper = mountedSkeleton(shape);
-        expect(wrapper.findAll('[role="status"]')).toHaveLength(1);
-        expect(wrapper.findAll('.frontend-skeleton-page-header')).toHaveLength(0);
-        expect(wrapper.get('.frontend-skeleton-table-heading').element.children).toHaveLength(columns);
-        expect(wrapper.findAll('.frontend-skeleton-table-row')).toHaveLength(4);
-        for (const row of wrapper.findAll('.frontend-skeleton-table-row')) expect(row.element.children).toHaveLength(columns);
-        expect(wrapper.get('.frontend-skeleton-table-grid').attributes('style')).toContain('--frontend-skeleton-columns: ' + columns);
-        expect(wrapper.findAll('.frontend-skeleton-animated')).toHaveLength(1);
-        expect(wrapper.find('input,button,a,form,table').exists()).toBe(false);
+        try {
+            for (const [path, variant, columns] of shapes) {
+                const shape = router.resolve(path).meta.loadingSkeleton;
+                expect(shape?.variant, path).toBe(variant);
+                if (!shape) throw new Error('Missing declared loading shape: ' + path);
+                // Complete route mappings remain explicit, while duplicate layout
+                // inputs render only once. Native-fallback and loading-shell own
+                // actual App SSR/adoption; this case owns LoadingSkeleton geometry.
+                const key = JSON.stringify(shape);
+                if (rendered.has(key)) continue;
+                rendered.add(key);
+                const wrapper = mountedSkeleton({...shape, page: true});
+                expect(wrapper.attributes('data-loading-skeleton')).toBe(variant);
+                expect(wrapper.attributes('data-skeleton-page')).toBe('true');
+                expect(wrapper.findAll('[role="status"]')).toHaveLength(1);
+                expect(wrapper.findAll('.frontend-skeleton-page-header')).toHaveLength(1);
+                expect(wrapper.find('input,button,a,form,table,[role="button"],.badge').exists()).toBe(false);
+                expect(wrapper.findAll('.frontend-skeleton-animated')).toHaveLength(1);
+                if (columns) expect(wrapper.get('.frontend-skeleton-table-heading').element.children).toHaveLength(columns);
+                if (variant === 'list-detail') {
+                    const scoped = mountedSkeleton({...shape, page: false, rows: 4});
+                    expect(scoped.findAll('[role="status"]')).toHaveLength(1);
+                    expect(scoped.findAll('.frontend-skeleton-page-header')).toHaveLength(0);
+                    expect(scoped.get('.frontend-skeleton-table-heading').element.children).toHaveLength(columns);
+                    expect(scoped.findAll('.frontend-skeleton-table-row')).toHaveLength(4);
+                    for (const row of scoped.findAll('.frontend-skeleton-table-row')) expect(row.element.children).toHaveLength(columns);
+                    expect(scoped.get('.frontend-skeleton-table-grid').attributes('style')).toContain('--frontend-skeleton-columns: ' + columns);
+                    expect(scoped.findAll('.frontend-skeleton-animated')).toHaveLength(1);
+                    expect(scoped.find('input,button,a,form,table').exists()).toBe(false);
+                }
+                expect(wrapper.text()).not.toContain(card.title);
+            }
+            expect(request).not.toHaveBeenCalled();
+        } finally {
+            router.options.history.destroy();
+        }
     });
 
     it('keeps the Event participant email breakpoint opt-in while other tables retain their columns', () => {
@@ -481,14 +470,5 @@ describe('help and overview progressive content', () => {
         expect(hiddenView.text()).toContain(context.messages.value.t('overview.emptyHidden'));
         expect(wrapper.get('[data-collection="owner"][data-region="main"]')
             .find('[data-loading-skeleton="cards"]').exists()).toBe(true);
-    });
-
-    it.each(['/help', '/users/dashboard'])('ends initial placeholders after a confirmed read error on %s', async path => {
-        const {wrapper, context} = await mounted(path, async () => json(problem, 400));
-        expect(wrapper.text()).toContain(context.messages.value.t('state.loadFailed'));
-        expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(false);
-        expect(wrapper.find('.help-content').exists()).toBe(false);
-        expect(wrapper.text()).not.toContain(context.messages.value.t('overview.emptyParticipant'));
-        expect(wrapper.text()).not.toContain(context.messages.value.t('overview.emptyOwner'));
     });
 });

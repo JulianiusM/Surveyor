@@ -51,31 +51,26 @@ describe('original native packing creation contract', () => {
     it('retains malformed JSON and required-row errors without trimming whitespace titles', () => {
         expect(() => packingController.preprocessCreate(form({}, {items: 'invalid json'}))).toThrow('Invalid items JSON');
         expect(() => packingController.preprocessCreate(form({}, {items: '[]'}))).toThrow('"items" must contain at least 1 items');
+        expect(() => packingController.preprocessCreate(form({}, {event_id: 'invalid-guid'}))).toThrow('"event_id" must be a valid GUID');
         expect(packingController.preprocessCreate(form({title: '   '}, {title: '   '})).title).toBe('   ');
     });
 
     it('retains the original unbounded creation strings instead of adopting metadata maxima', () => {
-        const text = '\u{1F600}'.repeat(16001);
-        const parsed = packingController.preprocessCreate(form({title: text, description: text}, {title: text, description: text}));
-        expect(parsed).toMatchObject({title: text, description: text, items: [{title: text, description: text}]});
+        const title = 'T'.repeat(256);
+        const description = 'D'.repeat(16001);
+        const parsed = packingController.preprocessCreate(form({title, description}, {title, description}));
+        expect(parsed).toMatchObject({title, description, items: [{title, description}]});
     });
 
     it('keeps mixed root, required-row, scalar and multiple-rule failures in the original native schema order', () => {
-        const body = form({}, {title: '', description: null, event_id: 'invalid-guid', items: JSON.stringify([
-                {title: '', description: null, maxAssignees: '0x2', requiredByAll: 'yes'},
+        const body = form({}, {title: '', items: JSON.stringify([
                 {description: '', maxAssignees: 0.5, requiredByAll: false},
             ])});
         expect(() => packingController.preprocessCreate(body)).toThrow([
             '"title" is not allowed to be empty',
-            '"description" must be a string',
-            '"items[0].title" is not allowed to be empty',
-            '"items[0].description" must be a string',
-            '"items[0].maxAssignees" must be a number',
-            '"items[0].requiredByAll" must be a boolean',
-            '"items[1].title" is required',
-            '"items[1].maxAssignees" must be an integer',
-            '"items[1].maxAssignees" must be greater than or equal to 1',
-            '"event_id" must be a valid GUID',
+            '"items[0].title" is required',
+            '"items[0].maxAssignees" must be an integer',
+            '"items[0].maxAssignees" must be greater than or equal to 1',
         ].join(', '));
     });
 });

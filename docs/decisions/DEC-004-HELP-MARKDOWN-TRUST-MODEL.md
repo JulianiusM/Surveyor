@@ -8,7 +8,7 @@ status: current
 last-verified: 2026-10-30
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: scoped Help-policy owner routing relocated; original trust/localization decisions and enforcement history retained; no runtime change or new execution certification
-source-anchors: src/backend/controller/helpController.ts; .github/workflows/release.yml; tests/integration/controller-smoke-workflows.spec.ts; tests/e2e/public-availability.spec.ts; docs/policies/DOCUMENTATION_POLICY.md; docs/backlog/documentation-remediation-history.yml; scripts/check-help-documentation.mjs; tests/unit/help-documentation.spec.ts; tests/e2e/help-experience.spec.ts; src/frontend/; src/backend/routes/api/v1/
+source-anchors: src/backend/controller/helpController.ts; .github/workflows/release.yml; tests/e2e/public-availability.spec.ts; docs/policies/DOCUMENTATION_POLICY.md; docs/backlog/documentation-remediation-history.yml; scripts/check-help-documentation.mjs; tests/unit/help-documentation.spec.ts; tests/e2e/help-experience.spec.ts; src/frontend/; src/backend/routes/api/v1/
 next-review: help-source-or-trust-boundary-change
 -->
 

@@ -46,7 +46,13 @@ async function mounted(initialError: Error | null, ready = true) {
 
 describe('Common read-failure presentation ownership', () => {
     it('presents the same failed GET once with its actual query freshness and deadline', async () => {
-        const {wrapper} = await mounted(new Error('Private transport text'));
+        const {wrapper, readError, commonError} = await mounted(null);
+        expect(wrapper.find('.local-read').exists()).toBe(true);
+        expect(wrapper.find('.common-read').exists()).toBe(true);
+        const failure = new Error('Private transport text');
+        readError.value = failure;
+        commonError.value = failure;
+        await flushPromises();
         expect(wrapper.find('.local-read').exists()).toBe(false);
         const common = wrapper.get('[data-frontend-notices] .common-read');
         expect(common.get('[data-last-successful-refresh] time').attributes('datetime')).toBe(new Date(1700000000000).toISOString());
@@ -68,12 +74,6 @@ describe('Common read-failure presentation ownership', () => {
         expect(wrapper.get('.local-read').text()).toContain('Ordinary read');
     });
 
-    it('never treats missing errors as the same causal failure', async () => {
-        const {wrapper} = await mounted(null);
-        expect(wrapper.find('.local-read').exists()).toBe(true);
-        expect(wrapper.find('.common-read').exists()).toBe(true);
-    });
-
     it('restores the ordinary warning when its matching common host is hidden and deduplicates again on disclosure', async () => {
         const {wrapper} = await mounted(new Error('Failed GET'));
         const host = wrapper.get<HTMLElement>('[data-frontend-notices]');
@@ -84,9 +84,8 @@ describe('Common read-failure presentation ownership', () => {
         host.element.hidden = false;
         await flushPromises();
         expect(wrapper.find('.local-read').exists()).toBe(false);
-        host.element.style.display = 'none';
-        // Happy DOM does not compute layout rectangles from display. Its hidden
-        // ancestry remains a real DOM mutation observed by the production owner.
+        // Happy DOM does not compute display geometry; aria-hidden exercises
+        // the production ancestor check independently of the hidden attribute.
         host.element.setAttribute('aria-hidden', 'true');
         await flushPromises();
         expect(wrapper.find('.local-read').exists()).toBe(true);

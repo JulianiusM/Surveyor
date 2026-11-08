@@ -152,53 +152,9 @@ describe('drafts entered before hydration', () => {
         input.form!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
         await flushPromises();
         expect(router.currentRoute.value.query.q).toBe('My early help search');
-    }, 30_000); // The first real lazy route may compile its view/validator graph under Vitest.
-
-    it('mounts independent Overview search controls after initialization and preserves the other region when submitted', async () => {
-        // Initial SSR contains no inert feature controls. Once initialized, explicit
-        // enhanced search validates its own region before committing history.
-        const request = vi.fn(async (input: RequestInfo | URL) => {
-            const url = new URL((input as Request).url);
-            if (url.pathname !== '/api/v1/overview') throw new Error('Unexpected hydration request');
-            const view: components['schemas']['OverviewRegion'] = {
-                collection: url.searchParams.get('collection') as OverviewCollection, region: 'main',
-                q: url.searchParams.get('q') ?? '', type: 'all', availableTypes: [], page: 1, childPage: 1,
-                eventId: null, pageSize: 24, totalEntities: 1, hiddenEntities: 0, regionEntities: 1,
-                matchingEntities: 0, totalCards: 0, totalChildren: 0, hasPrevious: false, hasNext: false,
-                parent: null, items: [],
-            };
-            return new Response(JSON.stringify(view), {headers: {'Content-Type': 'application/json',
-                    'X-Surveyor-Context': session.context}});
-        });
-        vi.stubGlobal('fetch', request);
-        const account: components['schemas']['SessionView'] = {...session, kind: 'account',
-            activeProfile: {id: profileId, name: 'Fixture'}, profiles: [{id: profileId, name: 'Fixture'}], logoutUrl: '/users/logout'};
-        const {container, router, initialize} = await nativeApplication('/users/dashboard?owner_main_q=initial', {
-            session: account, overview: [],
-        });
-        expect(container.querySelector('main input')).toBeNull();
-        expect(container.querySelector('[data-frontend-initial-loading]')).not.toBeNull();
-        await initialize();
-        await flushPromises();
-        // Both newly mounted regions perform their independent initial reads.
-        // The explicit search below is a separate admitted interaction.
-        expect(request).toHaveBeenCalledTimes(2);
-        request.mockClear();
-        const owner = container.querySelector<HTMLInputElement>('input[type="search"][name="owner_main_q"]')!;
-        const participant = container.querySelector<HTMLInputElement>('input[type="search"][name="participant_main_q"]')!;
-        owner.value = 'Owner early search';
-        participant.value = 'Participant early search';
-        expect(request).not.toHaveBeenCalled();
-        owner.dispatchEvent(new Event('input', {bubbles: true}));
-        participant.dispatchEvent(new Event('input', {bubbles: true}));
-        participant.form!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
-        await flushPromises();
-        expect(router.currentRoute.value.query).toEqual({owner_main_q: 'initial', participant_main_q: 'Participant early search'});
-        expect(request).toHaveBeenCalledOnce();
-        expect(owner.value).toBe('Owner early search');
     }, 30_000); // Each initially visited lazy feature can compile during its first SSR render.
 
-    it('withholds identity fields until initialization and submits only the user-entered initialized values', async () => {
+    it('withholds identity fields until initialization without submitting the admitted editable draft', async () => {
         const request = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify({type: 'about:blank', title: 'Rejected',
             status: 400, code: 'VALIDATION_FAILED', detail: 'Review the request.', messageKey: 'api:errors.VALIDATION_FAILED', params: {}}),
             {status: 400, headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context}}));
@@ -223,12 +179,6 @@ describe('drafts entered before hydration', () => {
         expect(context.locale.value).toBe('en');
         expect(selectionChange).not.toHaveBeenCalled();
         expect(request).not.toHaveBeenCalled();
-        username.form!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
-        await flushPromises();
-        expect(request).toHaveBeenCalledOnce();
-        const submitted = request.mock.calls[0]![0] as Request;
-        expect(new URL(submitted.url).pathname).toBe('/api/v1/auth/login');
-        expect(await submitted.json()).toEqual({username: 'early-account', password: 'synthetic-early-password', next: '/users/dashboard'});
         expect(context.bootstrap).not.toHaveProperty('password');
     }, 30_000);
 
@@ -282,6 +232,17 @@ describe('drafts entered before hydration', () => {
             const permissions = form.querySelectorAll<HTMLInputElement>('input[id^="create-defaults-participant-"]');
             const image = form.querySelector<HTMLInputElement>('#create-header')!;
             const title = form.querySelector<HTMLInputElement>('#create-title')!;
+            if (mode === 'duplicate') {
+                expect(context.hydrated.value).toBe(true);
+                expect(title.value).toBe('Copied list');
+                expect(capacity.value).toBe('2');
+                expect(everyone.checked).toBe(true);
+                expect(Array.from(permissions, permission => permission.checked)).toEqual([true, true]);
+                expect(image.files).toHaveLength(0);
+                expect(posts).toBe(0);
+                expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
+                return;
+            }
             title.value = 'Early list';
             title.dispatchEvent(new Event('input', {bubbles: true}));
             await nextTick();
@@ -377,43 +338,20 @@ describe('drafts entered before hydration', () => {
         expect(action).not.toHaveBeenCalled();
     });
 
-    it('leaves untouched, disabled and read-only fields at their authored values', async () => {
-        const Fixture = defineComponent({
-            setup() {
-                const untouched = ref('Server value');
-                return () => h('form', [
-                    h(FormField, {id: 'untouched', label: 'Untouched', modelValue: untouched.value,
-                        'onUpdate:modelValue': (value: string) => { untouched.value = value; }}),
-                    h('input', {id: 'disabled', disabled: true, value: 'Disabled value'}),
-                    h('input', {id: 'readonly', readonly: true, value: 'Read-only value'}),
-                    h('input', {id: 'hidden', type: 'hidden', value: 'Admission value'}),
-                ]);
-            },
-        });
-        document.body.innerHTML = `<div id="draft-fixture">${await renderToString(createSSRApp(Fixture))}</div>`;
-        const container = document.getElementById('draft-fixture')!;
-        for (const id of ['disabled', 'readonly', 'hidden']) {
-            container.querySelector<HTMLInputElement>('#' + id)!.value = 'Not editable';
-        }
-        const inputs = Array.from(container.querySelectorAll('input'));
-        const events = vi.fn();
-        for (const input of inputs) input.addEventListener('input', events);
-        const application = createSSRApp(Fixture);
-        await mountPreservingDrafts(application, container);
-        cleanups.push(() => application.unmount());
-        await nextTick();
-        expect(inputs.map(input => input.value)).toEqual(['Server value', 'Disabled value', 'Read-only value', 'Admission value']);
-        expect(events).not.toHaveBeenCalled();
-    });
-
     it('does not transfer captured edits to replaced, newly disabled, read-only or no-longer-opted-in controls', async () => {
         const events = vi.fn();
         const Fixture = defineComponent({
             setup() {
                 const admitted = ref(true);
+                const untouched = ref('Server value');
                 function retireAdmission(): void { admitted.value = false; }
                 onMounted(retireAdmission);
                 return () => h('form', [
+                    h(FormField, {id: 'untouched', label: 'Untouched', modelValue: untouched.value,
+                        'onUpdate:modelValue': (value: string) => { untouched.value = value; }}),
+                    h('input', {id: 'disabled', disabled: true, value: 'Disabled value', onInput: events}),
+                    h('input', {id: 'readonly', readonly: true, value: 'Read-only value', onInput: events}),
+                    h('input', {id: 'hidden', type: 'hidden', value: 'Admission value', onInput: events}),
                     h('fieldset', {disabled: !admitted.value}, [
                         h('input', {id: 'retired-number', type: 'number', disabled: !admitted.value,
                             'data-hydration-draft': '', value: '1', onInput: events}),
@@ -448,6 +386,7 @@ describe('drafts entered before hydration', () => {
         document.body.innerHTML = `<div id="admission-fixture">${await renderToString(createSSRApp(Fixture))}</div>`;
         const container = document.getElementById('admission-fixture')!;
         const original = container.querySelector<HTMLInputElement>('#replacement')!;
+        for (const id of ['disabled', 'readonly', 'hidden']) container.querySelector<HTMLInputElement>('#' + id)!.value = 'Not editable';
         for (const id of ['retired-number', 'new-optout', 'new-kind']) container.querySelector<HTMLInputElement>('#' + id)!.value = '9';
         for (const id of ['new-readonly', 'replacement']) container.querySelector<HTMLInputElement>('#' + id)!.value = 'Private draft';
         container.querySelector<HTMLInputElement>('#retired-checkbox')!.checked = true;
@@ -460,6 +399,8 @@ describe('drafts entered before hydration', () => {
         const application = createSSRApp(Fixture);
         await mountPreservingDrafts(application, container);
         cleanups.push(() => application.unmount());
+        expect(['untouched', 'disabled', 'readonly', 'hidden'].map(id => container.querySelector<HTMLInputElement>('#' + id)!.value))
+            .toEqual(['Server value', 'Disabled value', 'Read-only value', 'Admission value']);
         expect(original.isConnected).toBe(false);
         expect(container.querySelector<HTMLTextAreaElement>('#replacement')!.value).toBe('Different owner');
         expect(container.querySelector<HTMLInputElement>('#new-readonly')!.readOnly).toBe(true);

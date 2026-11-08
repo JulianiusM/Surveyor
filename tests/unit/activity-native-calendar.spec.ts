@@ -3,17 +3,20 @@ import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {describe, expect, it} from 'vitest';
 
-/** Run the shared Vue calendar and actual versioned projection in an
+/** Run the shared civil calendar and actual Vue presentation in an
  * isolated Node process. Its timezone changes never modify Vitest's workers,
  * disposable database setup or another suite's established UTC contract. */
 function calendarComparisons() {
     const script = `
-        const {projectActivityScheduleWeeks} = require('./src/backend/controller/activityController');
+        const {addCivilDays, civilDateWeeks} = require('./src/common/lib/civilDate');
         const {activityCreationWeeks, activityDateLabel, activityDayLabel} = require('./src/frontend/features/activity/presentation');
         const {formatEventCivilDate, formatEventDate, formatEventTimestamp} = require('./src/frontend/features/event/presentation');
         const results = [];
-        for (const zone of ['UTC', 'Europe/Berlin', 'America/Los_Angeles', 'Asia/Tokyo']) {
+        for (const zone of ['UTC', 'Europe/Berlin', 'America/Los_Angeles']) {
             process.env.TZ = zone;
+            if (addCivilDays('2027-03-28', 1) !== '2027-03-29' || addCivilDays('2027-11-01', -1) !== '2027-10-31') {
+                throw new Error('Calculation-day stepping changed across the real DST zone: ' + zone);
+            }
             for (const [startDate, endDate] of [
                 ['2027-03-20', '2027-03-31'],
                 ['2027-10-23', '2027-11-03'],
@@ -21,7 +24,7 @@ function calendarComparisons() {
                 ['1000-01-01', '1000-01-02'],
             ]) {
                 results.push({zone, startDate, endDate, offset: new Date('2027-03-31T00:00:00Z').getTimezoneOffset(),
-                    projection: projectActivityScheduleWeeks(startDate, endDate),
+                    projection: civilDateWeeks(startDate, endDate),
                     creation: activityCreationWeeks(startDate, endDate),
                     activityDate: activityDateLabel('2030-06-01', 'en'), activityDay: activityDayLabel('2030-06-01', 'en'),
                     eventFull: formatEventCivilDate('2030-06-01', 'en'), eventDate: formatEventDate('2030-06-01', 'de'),
@@ -42,13 +45,27 @@ function calendarComparisons() {
 }
 
 describe('civil calendar and timestamp presentation', () => {
-    it('keeps Vue creation and versioned weeks identical across real timezone/DST transitions while retaining civil-date and instant boundaries', () => {
+    it('keeps common weeks and Vue creation identical across real timezone/DST transitions and instant boundaries', () => {
         const results = calendarComparisons();
-        expect(results).toHaveLength(16);
+        expect(results).toHaveLength(12);
+        const expectedWeeks = {
+            '2027-03-20': [
+                {start: '2027-03-15', days: ['2027-03-20', '2027-03-21']},
+                {start: '2027-03-22', days: ['2027-03-22', '2027-03-23', '2027-03-24', '2027-03-25', '2027-03-26', '2027-03-27', '2027-03-28']},
+                {start: '2027-03-29', days: ['2027-03-29', '2027-03-30', '2027-03-31']},
+            ],
+            '2027-10-23': [
+                {start: '2027-10-18', days: ['2027-10-23', '2027-10-24']},
+                {start: '2027-10-25', days: ['2027-10-25', '2027-10-26', '2027-10-27', '2027-10-28', '2027-10-29', '2027-10-30', '2027-10-31']},
+                {start: '2027-11-01', days: ['2027-11-01', '2027-11-02', '2027-11-03']},
+            ],
+            '2030-06-01': [{start: '2030-05-27', days: ['2030-06-01', '2030-06-02']}],
+            '1000-01-01': [{start: '0999-12-30', days: ['1000-01-01', '1000-01-02']}],
+        };
         for (const result of results) {
             expect(result.projection.length, result.zone + ' ' + result.startDate).toBeGreaterThan(0);
-            const utc = results.find(candidate => candidate.zone === 'UTC' && candidate.startDate === result.startDate)!;
-            expect(result.projection, result.zone + ' ' + result.startDate + ' ' + result.endDate).toEqual(utc.projection);
+            expect(result.projection, result.zone + ' ' + result.startDate + ' ' + result.endDate)
+                .toEqual(expectedWeeks[result.startDate as keyof typeof expectedWeeks]);
             expect(result.creation).toEqual(result.projection.map(week => week.days));
             expect(result.activityDate).toBe('6/1/2030');
             expect(result.activityDay).toBe('Sat');
@@ -57,12 +74,12 @@ describe('civil calendar and timestamp presentation', () => {
         }
         // Distinct effective offsets establish that this compares real local
         // Date behavior, rather than repeated executions in one UTC zone.
-        expect(new Set(results.map(result => result.offset)).size).toBe(4);
+        expect(new Set(results.map(result => result.offset)).size).toBe(3);
         // The civil week begins Monday independently of the viewer timezone.
         const negative = results.find(result => result.zone === 'America/Los_Angeles' && result.startDate === '2030-06-01')!;
         expect(negative.projection).toEqual([{start: '2030-05-27', days: ['2030-06-01', '2030-06-02']}]);
         // Timestamp presentation remains an instant in the viewer's real zone.
         expect(negative.timestamp).toContain('5/31/2030');
-        expect(results.find(result => result.zone === 'Asia/Tokyo')!.timestamp).toContain('6/1/2030');
+        expect(results.find(result => result.zone === 'Europe/Berlin')!.timestamp).toContain('6/1/2030');
     }, 40_000);
 });

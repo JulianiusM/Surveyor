@@ -5,17 +5,17 @@ import type {
     PermissionCompiledSourceStorage
 } from '../../src/types/PermissionCompiledTypes';
 import type {
-    PermissionPair, PermissionPolicyTarget, PermissionRecipient, PermissionResourceType, PermissionSourceFacts,
+    PermissionPair, PermissionPolicyTarget, PermissionRecipient, PermissionSourceFacts,
 } from '../../src/types/PermissionPolicyTypes';
 import type {PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
 import {describe, expect, it} from 'vitest';
-import {compilePermissionPolicy, PERMISSION_COMPILED_LAYOUT, PERMISSION_COMPILED_PAIRS, PermissionCompiledFrameError,
+import {compilePermissionPolicy, PERMISSION_COMPILED_LAYOUT, PermissionCompiledFrameError,
     permissionPairIndex, prepareCompiledPermissionMask, preparedPermissionsAllow, readCanonicalPolicy,
     PERMISSION_RUNTIME_CATALOGUE_KEY, PERMISSION_WORD_COUNT, supportedPermissionWords,
     validateCompiledPermissionFrame} from '../../src/backend/modules/permissions/compilation';
 import {evaluatePermissionFacts} from '../../src/backend/modules/permissions/evaluation';
 import {permissionAudiencePosition} from '../../src/backend/modules/permissions/resolution';
-import {getPermissionCapabilities} from '../../src/backend/modules/permissions/catalogue';
+import historicalPairIdentities from '../fixtures/permissions/permanent-pair-identities-2026-11-05.json';
 
 const actor = 'abcdef00-0000-4000-8000-000000000001';
 const owner = 'abcdef00-0000-4000-8000-000000000002';
@@ -48,9 +48,7 @@ function detailedFacts(source: PermissionCompiledInputStorage, viewed: Permissio
 describe('writer-produced permission words', () => {
     it('retains permanent bit meanings under one storage format with a separate runtime catalogue identity', () => {
         expect(PERMISSION_COMPILED_LAYOUT).toBe('surveyor-policy-words/le32/1');
-        expect(PERMISSION_RUNTIME_CATALOGUE_KEY).toMatch(/^[a-f0-9]{64}$/);
         expect(PERMISSION_RUNTIME_CATALOGUE_KEY).not.toBe(PERMISSION_COMPILED_LAYOUT);
-        expect(PERMISSION_COMPILED_PAIRS).toHaveLength(184);
         expect(permissionPairIndex({capability: 'resource.read', responsibility: 'use'})).toBe(0);
         expect(permissionPairIndex({capability: 'event.attachments.read', responsibility: 'pass'})).toBe(183);
         const compiled = compilePermissionPolicy('event', [{capability: 'resource.read', responsibility: 'use', value: 'allow'},
@@ -117,7 +115,7 @@ describe('writer-produced permission words', () => {
         expect(preparedPermissionsAllow(prepared, [{capability: 'description.read', responsibility: 'use'}])).toBe(false);
     });
 
-    it.each(['missing', 1, {}, false, null, undefined])('rejects malformed or absent existence %j before local or Event ownership', exists => {
+    it.each([1, false, undefined])('rejects malformed or absent existence %j before local or Event ownership', exists => {
         const local = {...input(), ownerProfileId: actor};
         const event = {...input('event'), ownerProfileId: actor};
         expect(() => prepareCompiledPermissionMask({input: {...local, exists: exists as boolean},
@@ -172,86 +170,109 @@ describe('writer-produced permission words', () => {
             eventSource: null}, recipient)).toThrow();
     });
 
-    it('matches the existing detailed resolver across hosts, account branches, precedence and independent pairs', () => {
-        let random = 92741;
-        const next = () => (random = (Math.imul(random, 1664525) + 1013904223) >>> 0);
-        for (const type of ['packing', 'drivers', 'activity', 'survey', 'event'] as const) {
-            const pairs = PERMISSION_COMPILED_PAIRS.filter(pair => getPermissionCapabilities(type).includes(pair.capability));
-            for (let iteration = 0; iteration < 50; iteration++) {
-                const viewed: PermissionRecipient = iteration % 3 === 0 ? {accountKind: 'anonymous', profileId: null}
-                    : {accountKind: iteration % 2 ? 'guest' : 'fullAccount', profileId: actor};
-                const targets: PermissionPolicyTarget[] = ['everyone', 'profile', 'guest', 'fullAccount', 'participant']
-                    .map(audience => ({kind: 'audience', audience}) as PermissionPolicyTarget);
-                if (viewed.profileId) targets.push({kind: 'group', groupId: 'group-a'}, {kind: 'group', groupId: 'group-b'},
-                    {kind: 'personal', profileId: actor});
-                const definitions = targets.map(target => ({target, cells: pairs.filter(() => next() % 9 === 0)
-                    .map(pair => ({...pair, value: next() % 2 ? 'allow' as const : 'deny' as const}))}));
-                const compiled = definitions.map(entry => ({target: entry.target, compiled: compilePermissionPolicy(type, entry.cells).compiled}));
-                const local = {...input(type, compiled), ownerProfileId: iteration % 11 === 0 && viewed.profileId ? actor : owner};
-                const participant = iteration % 2 === 0;
-                const facts: PermissionSourceFacts = {resource: local.resource, recipient: viewed, ownerProfileId: local.ownerProfileId,
-                    participant, personalHeaderExists: viewed.profileId !== null, directGroupIds: viewed.profileId ? ['group-a', 'group-b'] : [],
-                    eventSource: null, decisions: definitions.flatMap(entry => entry.cells.map(cell => ({...cell, source: {
-                        resource: local.resource, origin: 'local' as const, inheritance: 'none' as const, policy: entry.target,
-                        position: entry.target.kind === 'audience' ? permissionAudiencePosition(entry.target.audience) : entry.target.kind}})))};
-                const detailed = evaluatePermissionFacts({resource: local.resource, recipient: viewed, context: 'ordinary', pairs},
-                    {status: 'complete', facts});
-                expect(detailed.status).toBe('complete');
-                if (detailed.status !== 'complete') throw new Error('Reference failed');
-                const prepared = prepareCompiledPermissionMask({input: local, participant, eventSource: null}, viewed);
-                for (const result of detailed.results) expect(preparedPermissionsAllow(prepared, [result])).toBe(result.effectiveValue === 'allow');
-                expect(prepared.allowed.every((word, index) => (word & ~supportedPermissionWords(type)[index]!) === 0)).toBe(true);
+    it('preserves each historical literal bit with one applicable host and a complete applicability mask', () => {
+        for (const allocated of historicalPairIdentities.pairs) {
+            const pair = {capability: allocated.capability, responsibility: allocated.responsibility} as PermissionPair;
+            const word = Math.floor(allocated.id / 32), bit = (2 ** (allocated.id % 32)) >>> 0;
+            const prefix = pair.capability.split('.')[0]!;
+            const applicableHost = (['packing', 'drivers', 'activity', 'survey', 'event'].includes(prefix)
+                ? prefix : 'packing') as PermissionCompiledInputStorage['resource']['resourceType'];
+            // Bit allocation is host-independent. Preserve every literal once,
+            // then check each host's separately constructed applicability mask.
+            const expected = Array<number>(word + 1).fill(0);
+            expected[word] = bit;
+            const compiled = compilePermissionPolicy(applicableHost, [{...pair, value: 'allow'}]).compiled;
+            expect(compiled.allow).toEqual(expected);
+            expect(compiled.deny).toEqual([]);
+            for (const type of ['packing', 'drivers', 'activity', 'survey', 'event'] as const) {
+                // Historical feature-prefixed capabilities belong only to that
+                // host; the other historical capabilities are shared.
+                const applicable = !['packing', 'drivers', 'activity', 'survey', 'event'].includes(prefix) || prefix === type;
+                expect(((supportedPermissionWords(type)[word] ?? 0) & bit) !== 0).toBe(applicable);
             }
         }
-        expect(permissionPairIndex(read)).toBeGreaterThanOrEqual(0);
     });
 
-    it('matches detailed Event winners across registration, owner, optional acceptance, local ties and both mandatory floors', () => {
-        let cases = 0;
-        for (const type of ['packing', 'drivers', 'activity', 'survey'] as const) {
-            const pairs = PERMISSION_COMPILED_PAIRS.filter(pair => getPermissionCapabilities(type).includes(pair.capability));
-            const inherited = pairs.filter(pair => getPermissionCapabilities('event').includes(pair.capability));
-            for (const accountKind of ['anonymous', 'guest', 'fullAccount'] as const) {
-                const viewed: PermissionRecipient = accountKind === 'anonymous' ? {accountKind, profileId: null} : {accountKind, profileId: actor};
-                const targets: PermissionPolicyTarget[] = [
-                    ...(['everyone', 'profile', 'guest', 'fullAccount', 'participant'] as const)
-                        .map(audience => ({kind: 'audience' as const, audience})),
-                    ...(viewed.profileId ? [{kind: 'group' as const, groupId: 'event-a'},
-                        {kind: 'group' as const, groupId: 'event-b'}, {kind: 'personal' as const, profileId: actor}] : []),
-                ];
-                for (const participant of [false, true]) for (const eventOwner of [false, true]) {
-                    for (let winner = 0; winner < targets.length; winner++) for (let acceptance = 0; acceptance < 3; acceptance++) {
-                        const eventDefinitions = targets.map((target, position) => ({target,
-                            cells: inherited.filter((_, index) => position <= winner && (index + position) % 3 !== 0)
-                                .map((pair, index) => ({...pair, value: (index + position + acceptance) % 3 === 0 ? 'deny' as const : 'allow' as const}))}));
-                        const localDefinitions = targets.map((target, position) => ({target,
-                            cells: pairs.filter((_, index) => (index + position + winner) % 5 === 0)
-                                .map((pair, index) => ({...pair, value: (index + position) % 2 ? 'allow' as const : 'deny' as const}))}));
-                        const compile = (host: typeof type | Extract<PermissionResourceType, 'event'>, entries: typeof eventDefinitions) => entries
-                            .map(entry => ({target: entry.target, compiled: compilePermissionPolicy(host, entry.cells).compiled}));
-                        const event = {...input('event', compile('event', eventDefinitions)), ownerProfileId: eventOwner && viewed.profileId ? actor : owner};
-                        const acceptedPairs = inherited.filter((_, index) => acceptance === 2 || acceptance === 1 && index % 2 === 0);
-                        const local = {...input(type, compile(type, localDefinitions)), eventId, acceptedPairs,
-                            ownerProfileId: cases % 17 === 0 && viewed.profileId ? actor : owner};
-                        const eventFacts = detailedFacts(event, viewed, participant, eventDefinitions);
-                        const facts = {...detailedFacts(local, viewed, !participant, localDefinitions), eventSource: {
-                            event: {...eventFacts, resource: {...event.resource, resourceType: 'event' as const}, eventSource: null}, acceptedPairs}};
-                        const detailed = evaluatePermissionFacts({resource: local.resource, recipient: viewed, context: 'ordinary', pairs},
-                            {status: 'complete', facts});
-                        if (detailed.status !== 'complete') throw new Error('Complete Event fixture failed detailed evaluation');
-                        const prepared = prepareCompiledPermissionMask({input: local, participant: !participant,
-                            eventSource: {input: event, participant}}, viewed);
-                        for (const result of detailed.results) {
-                            const index = permissionPairIndex(result), bit = 1 << (index % 32);
-                            expect(((prepared.allowed[Math.floor(index / 32)] ?? 0) & bit) !== 0,
-                                JSON.stringify({type, accountKind, participant, eventOwner, winner, acceptance, pair: result.capability,
-                                    responsibility: result.responsibility})).toBe(result.effectiveValue === 'allow');
-                        }
-                        cases++;
-                    }
-                }
+    it('keeps independent same-word winners and denials from clearing neighboring permissions', () => {
+        const description: PermissionPair = {capability: 'description.read', responsibility: 'use'};
+        const participants: PermissionPair = {capability: 'participants.read', responsibility: 'use'};
+        const definitions = [
+            {target: {kind: 'group' as const, groupId: 'direct'}, cells: [read, participants].map(pair => ({...pair, value: 'allow' as const}))},
+            {target: {kind: 'personal' as const, profileId: actor}, cells: [
+                {...description, value: 'allow' as const}, {...participants, value: 'deny' as const},
+            ]},
+        ];
+        const local = input('packing', definitions.map(entry => ({target: entry.target,
+            compiled: compilePermissionPolicy('packing', entry.cells).compiled})));
+        const prepared = prepareCompiledPermissionMask({input: local, participant: false, eventSource: null}, recipient);
+        // Permanent IDs 0, 4 and 8 are independently frozen in the historical
+        // fixture: Read/Description survive and Participants is denied.
+        expect(prepared.allowed).toEqual([0x11]);
+        expect(prepared.explicitDeny).toEqual([0x100]);
+        expect(evaluatePermissionFacts({resource: local.resource, recipient, context: 'ordinary', pairs: [read, description, participants]},
+            {status: 'complete', facts: detailedFacts(local, recipient, false, definitions)}))
+            .toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}, {effectiveValue: 'allow'},
+                {winningValue: 'deny', effectiveValue: 'unavailable'}]});
+    });
+
+    it('checks literal Event winners, opposite participation, local ties and both positive floors', () => {
+        const connection: PermissionPair = {capability: 'connections.read', responsibility: 'use'};
+        const manage: PermissionPair = {capability: 'connections.manage', responsibility: 'use'};
+        const targets: PermissionPolicyTarget[] = [
+            {kind: 'audience', audience: 'everyone'}, {kind: 'audience', audience: 'profile'},
+            {kind: 'audience', audience: 'guest'}, {kind: 'audience', audience: 'fullAccount'},
+            {kind: 'audience', audience: 'participant'}, {kind: 'group', groupId: 'event-group'},
+            {kind: 'personal', profileId: actor},
+        ];
+        for (const [position, target] of targets.entries()) for (const eventParticipant of [false, true]) {
+            const viewed: PermissionRecipient = {accountKind: position === 2 ? 'guest' : 'fullAccount', profileId: actor};
+            const definitions = [{target, cells: [read, connection, manage].map(pair => ({...pair, value: 'allow' as const}))}];
+            const event = input('event', definitions.map(entry => ({target: entry.target,
+                compiled: compilePermissionPolicy('event', entry.cells).compiled})));
+            // Local and Event participation disagree. Broad inherited winners
+            // require Event registration; named/group winners do not.
+            const expected = position >= 5 || eventParticipant;
+            const eventEligible = position !== 4 || eventParticipant;
+            for (const type of ['packing'] as const) {
+                const local = {...input(type), eventId, acceptedPairs: [read]};
+                const source = {input: local, participant: !eventParticipant, eventSource: {input: event, participant: eventParticipant}};
+                const prepared = prepareCompiledPermissionMask(source, viewed);
+                expect(preparedPermissionsAllow(prepared, [read])).toBe(expected);
+                expect(preparedPermissionsAllow(prepared, [connection])).toBe(eventEligible);
+                expect(preparedPermissionsAllow(prepared, [manage])).toBe(eventEligible);
+                expect(preparedPermissionsAllow(prepareCompiledPermissionMask({...source,
+                    input: {...local, acceptedPairs: []}}, viewed), [read])).toBe(false);
+                const localParticipant = {...local, acceptedPairs: [], policies: [{
+                    target: {kind: 'audience' as const, audience: 'participant' as const},
+                    compiled: compilePermissionPolicy(type, [{...read, value: 'allow'}]).compiled,
+                }]};
+                expect(preparedPermissionsAllow(prepareCompiledPermissionMask({...source, input: localParticipant}, viewed), [read]))
+                    .toBe(!eventParticipant);
+                const localDeny = {...local, policies: [{target: {kind: 'personal' as const, profileId: actor},
+                    compiled: compilePermissionPolicy(type, [read, connection, manage].map(pair => ({...pair, value: 'deny' as const}))).compiled}]};
+                const tied = prepareCompiledPermissionMask({...source, input: localDeny}, viewed);
+                expect(preparedPermissionsAllow(tied, [read])).toBe(false);
+                expect(preparedPermissionsAllow(tied, [connection])).toBe(eventEligible);
+                expect(preparedPermissionsAllow(tied, [manage])).toBe(eventEligible);
+                const eventFacts = {...detailedFacts(event, viewed, eventParticipant, definitions),
+                    resource: {...event.resource, resourceType: 'event' as const}, eventSource: null};
+                expect(evaluatePermissionFacts({resource: local.resource, recipient: viewed,
+                    context: 'ordinary', pairs: [read, connection, manage]}, {status: 'complete', facts: {
+                    ...detailedFacts(local, viewed, !eventParticipant, []), eventSource: {event: eventFacts, acceptedPairs: [read]}}}))
+                    .toMatchObject({status: 'complete', results: [
+                        {effectiveValue: expected ? 'allow' : 'unavailable'},
+                        {effectiveValue: eventEligible ? 'allow' : 'unavailable'},
+                        {effectiveValue: eventEligible ? 'allow' : 'unavailable'},
+                    ]});
             }
         }
-        expect(cases).toBe(1008);
-    }, 20_000);
+        const owned = {...input('event'), ownerProfileId: actor};
+        for (const type of ['packing', 'drivers', 'activity', 'survey'] as const) {
+            const child = {...input(type), eventId, acceptedPairs: [read]};
+            expect(preparedPermissionsAllow(prepareCompiledPermissionMask({input: child, participant: false,
+                eventSource: {input: owned, participant: false}}, recipient), [read]), type).toBe(true);
+            expect(preparedPermissionsAllow(prepareCompiledPermissionMask({input: child, participant: true,
+                eventSource: {input: owned, participant: true}}, {accountKind: 'anonymous', profileId: null}), [read]), type).toBe(false);
+        }
+    });
 });

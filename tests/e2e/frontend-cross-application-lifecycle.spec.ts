@@ -7,6 +7,7 @@ import {commandHeadersForE2E, createProfileForE2E, createResourceViaForm, entity
 import {createBrowserReadGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {PERM} from '../../src/backend/modules/lib/permissions';
+import type {TestCrossApplicationLifecycleRootFamily} from '../../src/types/TestFrontendTypes';
 
 /** Obtain the real server actor rather than infer identity from a rendered label. */
 async function session(request: APIRequestContext): Promise<components['schemas']['SessionView']> {
@@ -15,32 +16,43 @@ async function session(request: APIRequestContext): Promise<components['schemas'
     return response.json() as Promise<components['schemas']['SessionView']>;
 }
 
-/** Create actor-owned Overview records through existing forms in both families. */
-async function privateResources(request: APIRequestContext) {
+/** Isolate this visit through one actually persisted Profile. */
+async function privateActor(request: APIRequestContext): Promise<void> {
     await loginForE2E(request, createE2ELogin());
-    const profileName = `P10 lifecycle ${randomUUID().slice(0, 8)}`;
-    await createProfileForE2E(request, profileName);
+    const name = `P10 lifecycle ${randomUUID().slice(0, 8)}`;
+    await createProfileForE2E(request, name);
     const roster = await session(request);
-    const profile = roster.profiles.find(candidate => candidate.name === profileName)!;
+    const profile = roster.profiles.find(candidate => candidate.name === name)!;
     expect(profile).toBeDefined();
     await selectProfileForE2E(request, profile.id);
+}
 
-    // Each bounded Overview now contains only this visit's two private records,
-    // regardless of which other suites have already exercised the seed account.
-    const packingInput = createE2EPackingList();
-    packingInput.title = packingInput.form.title = `P10 private packing ${randomUUID().slice(0, 8)}`;
-    const activityInput = createE2EActivityPlan();
-    activityInput.title = activityInput.form.title = `P10 private duties ${randomUUID().slice(0, 8)}`;
+/** Prepare only a consumed root, retaining its real owner and private editor grants. */
+async function privateRoot(request: APIRequestContext, family: TestCrossApplicationLifecycleRootFamily) {
+    const input = family === 'packing' ? createE2EPackingList() : createE2EActivityPlan();
+    input.title = input.form.title = `P10 private ${family} ${randomUUID().slice(0, 8)}`;
+    const resource = await createResourceViaForm(request, input);
+    await updateEntityDefaultsForE2E(request, family === 'packing' ? 'packing-lists' : 'activity-plans', resource.id,
+        {public: 0, guest: 0, authenticated: 0, participant: 0});
+    return resource;
+}
 
-    // Empty command grants keep these standalone details readable to established
-    // profiles while restricting their private editors to the original owner.
-    const packing = await createResourceViaForm(request, packingInput);
-    const activity = await createResourceViaForm(request, activityInput);
-    for (const resource of [{collection: 'packing-lists', id: packing.id}, {collection: 'activity-plans', id: activity.id}]) {
-        await updateEntityDefaultsForE2E(request, resource.collection, resource.id,
-            {public: 0, guest: 0, authenticated: 0, participant: 0});
-    }
-    return {packing, activity};
+/** Cross-family retirement needs both roots in the same actual Profile. */
+async function privateResources(request: APIRequestContext) {
+    await privateActor(request);
+    return {packing: await privateRoot(request, 'packing'), activity: await privateRoot(request, 'activity')};
+}
+
+/** Session expiry consumes only the actual Activity editor. */
+async function privateActivity(request: APIRequestContext) {
+    await privateActor(request);
+    return {activity: await privateRoot(request, 'activity')};
+}
+
+/** Unknown quick-add consumes only its original Packing host. */
+async function privatePacking(request: APIRequestContext) {
+    await privateActor(request);
+    return {packing: await privateRoot(request, 'packing')};
 }
 
 /** Hold one genuine successful read; cancellation may retire its browser consumer
@@ -140,7 +152,7 @@ test('external profile switching retires held Packing editors, drafts and warmed
 });
 
 test('expired browser session retires dirty Activity settings and rejects its held private response', async ({page}) => {
-    const {activity} = await privateResources(page.request);
+    const {activity} = await privateActivity(page.request);
     await page.goto(`${activity.path}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
@@ -271,7 +283,7 @@ test('revoked Packing admission cannot return through history while independent 
 });
 
 test('unknown Packing creation protects canceled cross-feature departure and never replays after accepted Activity navigation', async ({page}) => {
-    const {packing} = await privateResources(page.request);
+    const {packing} = await privatePacking(page.request);
     await page.goto(`${packing.path}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     await page.evaluate(() => { document.documentElement.dataset.p10Document = 'unknown-departure'; });

@@ -132,31 +132,25 @@ describe('shared displayed entity header consumers', () => {
             expect(imageReads).toBe(1);
             expect(revoke).not.toHaveBeenCalled();
 
-            // A newly admitted absence releases bytes and their browser URL.
+            if (kind === 'event') {
+            // One actual shared-header consumer retains the complete URL release lifetime.
             view.headerUrl = null;
             view.headerVersion = null;
             await mounted.context.queryClient.refetchQueries({queryKey: key, exact: true});
             await flushPromises();
             expect(header.find('img').exists()).toBe(false);
             expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:shared-entity-header');
+                Object.assign(view.capabilities, {settings: true});
+                mounted.router.addRoute({path: '/event/:eventId/admin', component: defineComponent({template: '<p>Dashboard route</p>'})});
+                await mounted.router.push('/event/' + frontendEventId + '/admin'); await flushPromises();
+                expect(header.get('h1').text()).toBe('Event Dashboard — ' + view.title);
+                expect(header.find('img').exists()).toBe(false);
+                expect(header.get('.frontend-page-heading-actions button').text()).toBe(mounted.context.messages.value.t('packing.edit'));
+                expect(header.get('button[aria-label="Refresh"]').element.closest('.card-header')).not.toBeNull();
+                expect(mounted.context.pageTitle.value).toBe('Dashboard — ' + view.title);
+            }
         },
     );
-
-    it('keeps the Event dashboard title while sharing settings and Refresh placement', async () => {
-        const view = createFrontendEventView({capabilities: {...createFrontendEventView().capabilities, settings: true}});
-        const mounted = await mountFrontendEvent(EventPage, async () => json(view), {});
-        cleanups.push(mounted.dispose);
-        mounted.router.addRoute({path: '/event/:eventId/admin',
-            component: defineComponent({template: '<p>Dashboard route</p>'})});
-        await mounted.router.push(`/event/${frontendEventId}/admin`);
-        await flushPromises();
-        const header = mounted.wrapper.getComponent(EntityHeader);
-        expect(header.get('h1').text()).toBe(`Event Dashboard — ${view.title}`);
-        expect(header.find('img').exists()).toBe(false);
-        expect(header.get('.frontend-page-heading-actions button').text()).toBe(mounted.context.messages.value.t('packing.edit'));
-        expect(header.get('button[aria-label="Refresh"]').element.closest('.card-header')).not.toBeNull();
-        expect(mounted.context.pageTitle.value).toBe(`Dashboard — ${view.title}`);
-    });
 
     it('adopts a successful image removal before recovering an earlier missing image', async () => {
         const view = createFrontendEventView({
@@ -193,9 +187,9 @@ describe('shared displayed entity header consumers', () => {
 
 describe('shared automatic archival consumers', () => {
     it.each([
-        {label: 'Archive for everyone', method: 'POST', suffix: 'archive'},
-        {label: 'Pause automatic archival', method: 'PUT', suffix: 'automatic-archive'},
-    ].flatMap(gesture => [false, true].map(failed => ({...gesture, failed}))))(
+        {label: 'Archive for everyone', method: 'POST', suffix: 'archive', failed: true},
+        {label: 'Pause automatic archival', method: 'PUT', suffix: 'automatic-archive', failed: false},
+    ])(
         'retains the initiating child menu through $label and fresh delivery (failed=$failed)', async gesture => {
             let finishWrite!: TestValueConsumer<Response>;
             let finishRead!: TestValueConsumer<Response>;

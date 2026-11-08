@@ -84,8 +84,8 @@ import {projectEventParticipants} from '../../src/backend/modules/lib/util';
 import * as fileCommons from '../../src/backend/modules/lib/fileCommons';
 import {persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
 import {
-    clearIntegrationDatabaseRows, closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
-    initializeIntegrationDatabase, withIntegrationDatabaseFixture,
+    clearIntegrationDatabaseRows, closeIntegrationDatabase, connectIntegrationDatabase,
+    drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture,
 } from '../support/database';
 import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
 import {
@@ -96,14 +96,30 @@ import {PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/compi
 const migration = new AddPermissionStorage1793923200000();
 let runner: QueryRunner;
 let sharedHistoricalFixtureActive = false;
+// A successful full restoration proves an empty canonical schema. Publish that
+// fact only until the very next setup consumes it, before any mutation begins.
+let cleanCanonicalSchemaReady = false;
+
+async function prepareCanonicalIdentitySchema(): Promise<void> {
+    const alreadyRestored = cleanCanonicalSchemaReady;
+    cleanCanonicalSchemaReady = false;
+    if (!alreadyRestored) await AppDataSource.synchronize(true);
+}
+
 const ciIdentityStorage = [
     {characterSet: 'utf8mb4', collation: 'utf8mb4_general_ci'},
+] as const;
+// Charset conversion is shared by every domain reader. Keep one real cross-source
+// Activity witness for UCS-2 instead of replaying every Event/Profile workflow.
+// Binary UCS-2 authorization remains in permission-query-authorization and the
+// complete source-projection storage basis.
+const activityIdentityStorage = [
+    ...ciIdentityStorage,
     {characterSet: 'ucs2', collation: 'ucs2_general_ci'},
 ] as const;
-const binaryProfileStorage = (['char', 'varchar'] as const).flatMap(storage => [
-    {storage, characterSet: 'utf8mb4', collation: 'utf8mb4_bin'},
-    {storage, characterSet: 'ucs2', collation: 'ucs2_bin'},
-] as const);
+const binaryProfileStorage = [
+    {storage: 'varchar', characterSet: 'utf8mb4', collation: 'utf8mb4_bin'},
+] as const;
 const listIdentityCases = [
     {type: 'packing', table: 'packing_lists', item: PackingItem, assignment: PackingAssignment},
     {type: 'drivers', table: 'drivers_lists', item: DriversItem, assignment: DriversAssignment},
@@ -177,7 +193,7 @@ function prepareSharedIdentityFixture(action?: TestValueFactory<Promise<void>>):
     let original: Awaited<ReturnType<typeof snapshotMigrationDatabase>> | undefined;
     /** Capture the empty canonical schema before installing this group's one physical encoding. */
     async function installHistoricalEncoding(): Promise<void> {
-        await AppDataSource.synchronize(true);
+        await prepareCanonicalIdentitySchema();
         original = await snapshotMigrationDatabase(runner);
         await action?.();
         sharedHistoricalFixtureActive = true;
@@ -185,6 +201,7 @@ function prepareSharedIdentityFixture(action?: TestValueFactory<Promise<void>>):
 
     /** Restore real columns/FKs after the complete case lifetime and owned row cleanup. */
     async function restoreHistoricalEncoding(): Promise<void> {
+        cleanCanonicalSchemaReady = false;
         closePermissionPolicyCache();
         await clearIntegrationDatabaseRows(runner);
         // Rebuild once after this entire encoding group. Incremental sync can
@@ -193,6 +210,7 @@ function prepareSharedIdentityFixture(action?: TestValueFactory<Promise<void>>):
         await AppDataSource.synchronize(true);
         const restored = await snapshotMigrationDatabase(runner);
         expect(restored).toEqual(original);
+        cleanCanonicalSchemaReady = true;
     }
 
     beforeAll(async () => {
@@ -244,9 +262,7 @@ function readLocalParticipationSource(fixture: Awaited<ReturnType<typeof createL
 }
 
 /** Seed retained Profile/FK spelling for the normalized permission and current overview contracts. */
-async function createBinaryProfileFixture(encoding: (typeof binaryProfileStorage)[number],
-    textRoots: readonly HistoricalIdentityTable[] = []) {
-    await prepareTextIdentity(['profiles', ...textRoots], encoding.storage, encoding.collation, encoding.characterSet);
+async function createBinaryProfileFixture() {
     const owner = await persistIntegrationProfile();
     const canonicalId = `abcdef${owner.id.slice(6)}`;
     const profileId = canonicalId.toUpperCase();
@@ -503,39 +519,50 @@ async function assertHistoricalProfileSource(kind: (typeof profileSourceKinds)[n
 
 /** Preserve the deliberate absence/owner distinction for a real empty historical Profile FK. */
 async function assertEmptyHistoricalProfileSource(kind: (typeof emptyProfileSourceKinds)[number]): Promise<void> {
-        const retained = await persistIntegrationProfile();
-        const owner = await persistIntegrationProfile();
-        const event = await AppDataSource.getRepository(Event).save({id: randomUUID(), title: 'Empty physical Profile source',
-            owner: {id: kind === 'owner' ? retained.id : owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
-        const registration = kind === 'registration' ? await AppDataSource.getRepository(EventRegistration).save({event: {id: event.id},
-            profile: {id: retained.id}, arrivalDate: '2027-06-01', departureDate: '2027-06-03'}) : undefined;
-        // A native UPDATE bypasses generated-ID insertion and exercises the
-        // real FK cascades. Reload raw evidence so empty cannot become NULL.
-        await AppDataSource.getRepository(Profile).update(retained.id, {id: ''});
-        expect(await AppDataSource.getRepository(Profile).createQueryBuilder('storedProfile').select('storedProfile.id', 'profileId')
-            .where('storedProfile.id = :empty', {empty: ''}).getRawOne()).toEqual({profileId: ''});
-        if (registration) {
-            expect(await AppDataSource.getRepository(EventRegistration).createQueryBuilder('storedRegistration')
-                .select('storedRegistration.profile_id', 'profileId').where('storedRegistration.id = :id', {id: registration.id}).getRawOne())
-                .toEqual({profileId: ''});
-        } else {
-            expect(await AppDataSource.getRepository(Event).createQueryBuilder('storedEvent').select('storedEvent.owner_id', 'profileId')
-                .where('storedEvent.id = :id', {id: event.id}).getRawOne()).toEqual({profileId: ''});
-        }
-        expect(await getEventParticipationQuery('').andWhere('event.id = :id', {id: event.id}).getCount()).toBe(0);
-        expect(await getEventRegistrationSourceQuery('', runner.manager, true).getExists()).toBe(false);
-        expect(await getRegisteredEventsFor('')).toEqual([]);
-        expect(await userService.isOverviewMember('', {type: 'event', id: event.id}, runner.manager)).toBe(kind === 'owner');
+    const retained = await persistIntegrationProfile();
+    const owner = await persistIntegrationProfile();
+    const event = await AppDataSource.getRepository(Event).save({id: randomUUID(), title: 'Empty physical Profile source',
+        owner: {id: kind === 'owner' ? retained.id : owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+    const registration = kind === 'registration' ? await AppDataSource.getRepository(EventRegistration).save({event: {id: event.id},
+        profile: {id: retained.id}, arrivalDate: '2027-06-01', departureDate: '2027-06-03'}) : undefined;
+    // A native UPDATE bypasses generated-ID insertion and exercises the
+    // real FK cascades. Reload raw evidence so empty cannot become NULL.
+    await AppDataSource.getRepository(Profile).update(retained.id, {id: ''});
+    expect(await AppDataSource.getRepository(Profile).createQueryBuilder('storedProfile').select('storedProfile.id', 'profileId')
+        .where('storedProfile.id = :empty', {empty: ''}).getRawOne()).toEqual({profileId: ''});
+    if (registration) {
+        expect(await AppDataSource.getRepository(EventRegistration).createQueryBuilder('storedRegistration')
+            .select('storedRegistration.profile_id', 'profileId').where('storedRegistration.id = :id', {id: registration.id}).getRawOne())
+            .toEqual({profileId: ''});
+    } else {
+        expect(await AppDataSource.getRepository(Event).createQueryBuilder('storedEvent').select('storedEvent.owner_id', 'profileId')
+            .where('storedEvent.id = :id', {id: event.id}).getRawOne()).toEqual({profileId: ''});
     }
+    expect(await getEventParticipationQuery('').andWhere('event.id = :id', {id: event.id}).getCount()).toBe(0);
+    expect(await getEventRegistrationSourceQuery('', runner.manager, true).getExists()).toBe(false);
+    expect(await getRegisteredEventsFor('')).toEqual([]);
+    expect(await userService.isOverviewMember('', {type: 'event', id: event.id}, runner.manager)).toBe(kind === 'owner');
+}
 
+async function connectHistoricalPermissionFixture(): Promise<void> {
+    // Both modern encoding cohorts and minimal historical predecessors use the
+    // same guarded connection, without constructing a schema before they select it.
+    cleanCanonicalSchemaReady = false;
+    await connectIntegrationDatabase();
+    runner = AppDataSource.createQueryRunner();
+    await runner.connect();
+}
+beforeAll(async () => {
+    await withIntegrationDatabaseFixture(connectHistoricalPermissionFixture)();
+}, 300_000);
+
+afterAll(async () => {
+    await drainIntegrationDatabaseFixtures();
+    try { if (runner && !runner.isReleased) await runner.release(); }
+    finally { await closeIntegrationDatabase(); }
+});
 
 describe('canonical permission persistence with historical text identities', () => {
-    beforeAll(async () => {
-        // This file owns the guarded disposable schema serially, like every integration suite.
-        await initializeIntegrationDatabase();
-        runner = AppDataSource.createQueryRunner();
-        await runner.connect();
-    }, 300_000);
 
     // Historical DDL cases own a fresh canonical schema. A group with one fixed
     // encoding instead clears its rows while keeping real FK enforcement active.
@@ -547,18 +574,16 @@ describe('canonical permission persistence with historical text identities', () 
         // Track the reset itself after draining: a hook deadline must not let its
         // still-running schema operation overlap the next case or connection teardown.
         closePermissionPolicyCache();
-        await withIntegrationDatabaseFixture(() => sharedHistoricalFixtureActive
-            ? clearIntegrationDatabaseRows(runner) : AppDataSource.synchronize(true))();
+        if (sharedHistoricalFixtureActive) {
+            cleanCanonicalSchemaReady = false;
+            await withIntegrationDatabaseFixture(() => clearIntegrationDatabaseRows(runner))();
+        } else {
+            await withIntegrationDatabaseFixture(prepareCanonicalIdentitySchema)();
+        }
     }, 300_000);
     afterEach(drainIntegrationDatabaseFixtures);
 
-    afterAll(async () => {
-        await drainIntegrationDatabaseFixtures();
-        if (runner && !runner.isReleased) await runner.release();
-        await closeIntegrationDatabase();
-    });
-
-    describe.each(ciIdentityStorage)('identity fixture: keeps actual $characterSet Activity context, slot and recommendation sources within raw FK scope', (encoding) => {
+    describe.each(activityIdentityStorage)('identity fixture: keeps actual $characterSet Activity context, slot and recommendation sources within raw FK scope', (encoding) => {
         prepareHistoricalIdentityFixture(() => prepareTextIdentity(['activity_plans', 'events', 'profiles'], 'varchar', encoding.collation, encoding.characterSet));
 
         it(`keeps actual ${encoding.characterSet} Activity context, slot and recommendation sources within raw FK scope`, withIntegrationDatabaseFixture(async () => {
@@ -644,625 +669,862 @@ describe('canonical permission persistence with historical text identities', () 
         }), 120_000);
     });
 
-    describe.each(ciIdentityStorage)('identity fixture: keeps UUID-case nullable and missing Event projections in live $characterSet domain reads', (encoding) => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar', encoding.collation, encoding.characterSet));
+    describe.each(ciIdentityStorage)('historical $characterSet VARCHAR CI Event sources', encoding => {
+        prepareSharedIdentityFixture(() => prepareTextIdentity('events', 'varchar', encoding.collation, encoding.characterSet));
 
-        it(`keeps UUID-case nullable and missing Event projections in live ${encoding.characterSet} domain reads`, withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
-            const eventId = 'abcdef' + randomUUID().slice(6);
-            const events = AppDataSource.getRepository(Event);
-            await events.insert({id: eventId, title: 'Actual associated Event', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            // An explicit empty FK can be physically valid on an old text layout;
-            // it must not be confused with the established NULL-parent fallback.
-            await events.insert({id: '', title: 'Retained empty Event identity', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            for (const type of ['activity', 'packing', 'drivers'] as const) {
-                const roots = getRootRepository(AppDataSource.manager, type);
-                const rootValues = {id: randomUUID(), title: 'Associated Event source reader', owner: {id: owner.id},
-                    startDate: '2027-06-01', endDate: '2027-06-03'};
-                const root = await roots.save(rootValues);
-                const read = () => type === 'activity' ? activityService.getActivityPlanById(root.id, runner.manager)
-                    : type === 'packing' ? packingService.getPackingSnapshotRoot(runner.manager, root.id)
-                        : driverService.getDriversSnapshotRoot(runner.manager, root.id);
-                const consume = () => type === 'activity' ? activityController.readActivityMetadata(root.id, session)
-                    : type === 'packing' ? packingController.readPackingMetadata(root.id, session)
-                        : driversController.readDriversMetadata(root.id, session);
-                for (const stored of [eventId.toUpperCase(), null]) {
-                    await roots.update(root.id, {event: stored === null ? null : {id: stored}} as ObjectLiteral);
-                    const before = await snapshotMigrationDatabase(runner);
-                    {
-                        const row = await read();
-                        expect(row?.eventId ?? null).toBe(stored);
-                        expect(row?.event?.id ?? null).toBe(stored === null ? null : eventId);
-                        await expect(consume()).resolves.toMatchObject({data: {currentEventId: stored}});
+        describe(`identity fixture: keeps UUID-case nullable and missing Event projections in live ${encoding.characterSet} domain reads`, () => {
+
+            it(`keeps UUID-case nullable and missing Event projections in live ${encoding.characterSet} domain reads`, withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const session = {profile: owner, auth: {user: owner.user!}} satisfies SessionLike;
+                const eventId = 'abcdef' + randomUUID().slice(6);
+                const events = AppDataSource.getRepository(Event);
+                await events.insert({id: eventId, title: 'Actual associated Event', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                // An explicit empty FK can be physically valid on an old text layout;
+                // it must not be confused with the established NULL-parent fallback.
+                await events.insert({id: '', title: 'Retained empty Event identity', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                for (const type of ['activity', 'packing', 'drivers'] as const) {
+                    const roots = getRootRepository(AppDataSource.manager, type);
+                    const rootValues = {id: randomUUID(), title: 'Associated Event source reader', owner: {id: owner.id},
+                        startDate: '2027-06-01', endDate: '2027-06-03'};
+                    const root = await roots.save(rootValues);
+                    const read = () => type === 'activity' ? activityService.getActivityPlanById(root.id, runner.manager)
+                        : type === 'packing' ? packingService.getPackingSnapshotRoot(runner.manager, root.id)
+                            : driverService.getDriversSnapshotRoot(runner.manager, root.id);
+                    const consume = () => type === 'activity' ? activityController.readActivityMetadata(root.id, session)
+                        : type === 'packing' ? packingController.readPackingMetadata(root.id, session)
+                            : driversController.readDriversMetadata(root.id, session);
+                    for (const stored of [eventId.toUpperCase(), null]) {
+                        await roots.update(root.id, {event: stored === null ? null : {id: stored}} as ObjectLiteral);
+                        const before = await snapshotMigrationDatabase(runner);
+                        {
+                            const row = await read();
+                            expect(row?.eventId ?? null).toBe(stored);
+                            expect(row?.event?.id ?? null).toBe(stored === null ? null : eventId);
+                            await expect(consume()).resolves.toMatchObject({data: {currentEventId: stored}});
+                        }
+                        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
                     }
-                    expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+
+                    if (type === 'activity') {
+                        // The versioned metadata writer originally projected its held
+                        // Root-only lock row, losing the inherited state returned by GET.
+                        await events.update(eventId, {archivedAt: new Date('2020-01-01T00:00:00Z')});
+                        await roots.update(root.id, {event: {id: eventId.toUpperCase()}} as ObjectLiteral);
+                        const baseline = await activityController.readActivityMetadata(root.id, session);
+                        expect(baseline.data.inheritedArchived).toBe(true);
+                        const saved = await activityController.patchActivityMetadata(root.id, {title: 'Saved parent-aware metadata'}, session, baseline.etag);
+                        const refreshed = await activityController.readActivityMetadata(root.id, session);
+                        expect(saved.data).toEqual(refreshed.data);
+                        expect(saved.data.inheritedArchived).toBe(true);
+
+                        await roots.update(root.id, {event: {id: ''}} as ObjectLiteral);
+                        // Direct field changes prepare no parent-dependent DTO and keep
+                        // their existing independent persistence/admission behavior.
+                        await expect(activityController.updateDescription(root.id, {description: 'Direct independent field change'}, ''))
+                            .resolves.toBe('Description updated');
+                        expect(await roots.findOneByOrFail({id: root.id})).toMatchObject({description: 'Direct independent field change', eventId: ''});
+                    }
+
+                    // A missing historical parent retains the previous nullable relation
+                    // behavior. The proof must not introduce a new parent-existence gate.
+                    const missingId = randomUUID();
+                    await runner.query('SET FOREIGN_KEY_CHECKS = 0');
+                    try {
+                        await getRootRepository(runner.manager, type).update(root.id, {event: {id: missingId}} as ObjectLiteral);
+                    } finally {
+                        await runner.query('SET FOREIGN_KEY_CHECKS = 1');
+                    }
+                    expect(await read()).toMatchObject({id: root.id, eventId: missingId, event: null});
+                    await expect(consume()).resolves.toMatchObject({data: {currentEventId: missingId, inheritedArchived: false}});
                 }
+            }), 60_000);
+        });
 
-                if (type === 'activity') {
-                    // The versioned metadata writer originally projected its held
-                    // Root-only lock row, losing the inherited state returned by GET.
-                    await events.update(eventId, {archivedAt: new Date('2020-01-01T00:00:00Z')});
-                    await roots.update(root.id, {event: {id: eventId.toUpperCase()}} as ObjectLiteral);
-                    const baseline = await activityController.readActivityMetadata(root.id, session);
-                    expect(baseline.data.inheritedArchived).toBe(true);
-                    const saved = await activityController.patchActivityMetadata(root.id, {title: 'Saved parent-aware metadata'}, session, baseline.etag);
-                    const refreshed = await activityController.readActivityMetadata(root.id, session);
-                    expect(saved.data).toEqual(refreshed.data);
-                    expect(saved.data.inheritedArchived).toBe(true);
+        describe(`identity fixture: preserves a child whose malformed ${encoding.characterSet} Event FK still physically cascades`, () => {
+            const {characterSet} = encoding;
 
-                    await roots.update(root.id, {event: {id: ''}} as ObjectLiteral);
-                    // Direct field changes prepare no parent-dependent DTO and keep
-                    // their existing independent persistence/admission behavior.
-                    await expect(activityController.updateDescription(root.id, {description: 'Direct independent field change'}, ''))
-                        .resolves.toBe('Description updated');
-                    expect(await roots.findOneByOrFail({id: root.id})).toMatchObject({description: 'Direct independent field change', eventId: ''});
-                }
+            it(`preserves a child whose malformed ${characterSet} Event FK still physically cascades`, withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const eventId = 'abcdef' + randomUUID().slice(6);
+                const alias = 'á' + eventId.slice(1);
+                await AppDataSource.getRepository(Event).insert({id: eventId, title: 'Physical cascade parent', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                const list = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Malformed retained FK',
+                    owner: {id: owner.id}, event: {id: alias}});
+                expect(await AppDataSource.getRepository(PackingList).createQueryBuilder('root').select('root.event_id', 'eventId')
+                    .where({id: list.id}).getRawOne()).toEqual({eventId: alias});
+                await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'packing', resourceId: list.id, name: 'Retained child evidence'});
+                await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: eventId, name: 'Retained Event evidence'});
+                const before = await snapshotMigrationDatabase(runner);
 
-                // A missing historical parent retains the previous nullable relation
-                // behavior. The proof must not introduce a new parent-existence gate.
-                const missingId = randomUUID();
-                await runner.query('SET FOREIGN_KEY_CHECKS = 0');
-                try {
-                    await getRootRepository(runner.manager, type).update(root.id, {event: {id: missingId}} as ObjectLiteral);
-                } finally {
-                    await runner.query('SET FOREIGN_KEY_CHECKS = 1');
-                }
-                expect(await read()).toMatchObject({id: root.id, eventId: missingId, event: null});
-                await expect(consume()).resolves.toMatchObject({data: {currentEventId: missingId, inheritedArchived: false}});
-            }
-        }), 60_000);
-    });
+                // Prove the real native FK consequence, then restore it before exercising
+                // the feature guard. Logical mismatch alone does not mean the child moved.
+                const rollback = new Error('Restore observed native cascade');
+                await expect(AppDataSource.transaction(async manager => {
+                    await deleteEvent(eventId, manager);
+                    expect(await manager.getRepository(PackingList).findOneBy({id: list.id})).toBeNull();
+                    throw rollback;
+                })).rejects.toBe(rollback);
+                expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                let entered = false;
+                await expect(deleteRootWithPermissionState({type: 'event', id: eventId}, async manager => {
+                    entered = true;
+                    await deleteEvent(eventId, manager);
+                })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
+                expect(entered).toBe(false);
+                expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+            }), 30_000);
+        });
 
-    describe.each((['char', 'varchar'] as const).flatMap(storage => [
-        {storage, characterSet: 'utf8mb4', collation: 'utf8mb4_bin'},
-        {storage, characterSet: 'ucs2', collation: 'ucs2_bin'},
-    ] as const))('identity fixture: preserves live mixed-case $characterSet $storage Event roots during the real orphan sweep', ({storage, characterSet, collation}) => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', storage, collation, characterSet));
+        describe(`identity fixture: refuses an accent-expanded ${encoding.characterSet} Root lock before permission persistence`, () => {
+            const {characterSet} = encoding;
 
-        it(`preserves live mixed-case ${characterSet} ${storage} Event roots during the real orphan sweep`, withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const viewer = await persistIntegrationProfile();
-            const canonicalId = `abcdef${randomUUID().slice(6)}`;
-            const storedId = `${canonicalId.slice(0, 3).toUpperCase()}${canonicalId.slice(3)}`;
-            await AppDataSource.getRepository(Event).save({id: storedId, title: 'Retained binary Event root', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            const reference = {resourceType: 'event' as const, resourceId: canonicalId};
-            const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), ...reference, name: 'Live retained metadata'});
-            const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...reference, audience: 'participant'});
-            await setPolicyCells('audience', policy.id, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
-            await AppDataSource.getRepository(EventRegistration).save({event: {id: storedId}, profile: {id: viewer.id},
-                arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-            const before = await snapshotMigrationDatabase(runner);
+            it(`refuses an accent-expanded ${characterSet} Root lock before permission persistence`, withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const requestedId = `abcdef${randomUUID().slice(6)}`;
+                const storedId = `á${requestedId.slice(1)}`;
+                await AppDataSource.getRepository(Event).save({id: storedId, title: 'Physical CI alias', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                let entered = false;
+                await expect(AppDataSource.transaction(async manager => {
+                    await storageService.requirePermissionResource(manager, {resourceType: 'event', resourceId: requestedId});
+                    entered = true;
+                    await manager.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: requestedId, name: 'Must remain absent'});
+                })).rejects.toMatchObject({name: 'PermissionStorageScopeError'});
+                expect(entered).toBe(false);
+                expect(await AppDataSource.getRepository(PermissionGroup).count()).toBe(0);
+                await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: requestedId, name: 'Wrong-root state must survive'});
+                const beforeDeletion = await snapshotMigrationDatabase(runner);
+                let deleted = false;
+                await expect(deleteRootWithPermissionState({type: 'event', id: requestedId}, async manager => {
+                    deleted = true;
+                    await deleteEvent(requestedId, manager);
+                })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
+                expect(deleted).toBe(false);
+                expect(await snapshotMigrationDatabase(runner)).toEqual(beforeDeletion);
+                const shadow = await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({resourceType: 'event', resourceId: requestedId});
+                const orphan = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: randomUUID(), name: 'Unrelated real orphan'});
+                // This reference must be preserved after its own transaction rolls back;
+                // it cannot halt the worker before the unrelated orphan is inspected.
+                expect(await cleanupOrphanPermissionState(1)).toEqual({removedResources: 1, preservedReferences: 1});
+                expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: shadow.id})).not.toBeNull();
+                expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: orphan.id})).toBeNull();
+                expect(await AppDataSource.getRepository(Event).findOneBy({id: storedId})).not.toBeNull();
+            }), 30_000);
+        });
 
-            // Only a plain identity existence read may preserve this alternate physical
-            // spelling; the worker must never mistake its canonical PK miss for deletion.
-            expect(await cleanupOrphanPermissionState(1)).toEqual({removedResources: 0, preservedReferences: 0});
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-            expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).not.toBeNull();
-            // Canonical requests still resolve the real source and registration. None
-            // of these pure source facts confers a write lock on the physical root.
-            const recipient = {accountKind: 'fullAccount' as const, profileId: viewer.id};
-            const read = {capability: 'resource.read', responsibility: 'use'} as const;
-            const request = {resource: reference, recipient, context: 'ordinary', pairs: [read]} as const;
-            expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
-            expect(await evaluatePermissionBatch({recipient, requests: [request]}))
-                .toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: 'allow'}]}]});
-            expect(await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
-                scope => scope.where(`${scope.alias}.id = :id`, {id: storedId}), query => query.getCount()))
-                .toEqual({status: 'complete', value: 1});
+        // This additional original scenario used UTF-8 only; do not create a new UCS-2 cross-product.
+        if (encoding.characterSet === 'utf8mb4') {
+            describe('identity fixture: keeps UUID Event participation coherent across standalone and associated sources and refuses malformed references', () => {
 
-            await admin.withLockedPermissionWrite(reference, [owner.id], async (manager, context) => {
-                expect(context.root?.id).toBe(storedId);
-                await policies.writePermissionDecisions(manager, reference, {kind: 'personal', profileId: owner.id}, [{...read, value: 'allow'}]);
-                const current = await admin.readCurrentPermissionAccess(manager, reference, PERMISSION_WORD_COUNT * 4);
-                expect(current.resource).toEqual(reference);
-                expect(context.root?.ownerId).toBe(owner.id);
-                expect(current.personal.find(policy => policy.target.kind === 'personal' && policy.target.profileId === owner.id)?.decisions)
-                    .toEqual([{...read, value: 'allow'}]);
+                it('keeps UUID Event participation coherent across standalone and associated sources and refuses malformed references', withIntegrationDatabaseFixture(async () => {
+                    const owner = await persistIntegrationProfile();
+                    const viewer = await persistIntegrationProfile();
+                    const canonicalId = `abcdef${randomUUID().slice(6)}`;
+                    const physicalId = `A${canonicalId.slice(1)}`;
+                    const resource = {resourceType: 'event', resourceId: canonicalId} as const;
+                    const recipient = {accountKind: 'fullAccount', profileId: viewer.id} as const;
+                    const read = {capability: 'resource.read', responsibility: 'use'} as const;
+                    const events = AppDataSource.getRepository(Event);
+                    const registrations = AppDataSource.getRepository(EventRegistration);
+                    const policies = AppDataSource.getRepository(PermissionAudiencePolicy);
+                    const children = AppDataSource.getRepository(PackingList);
+                    await events.save({id: physicalId, title: 'One logical Event across source owners', owner: {id: owner.id},
+                        startDate: '2027-06-01', endDate: '2027-06-03'});
+                    const child = await children.save({id: randomUUID(), title: 'Actual uppercase Event FK',
+                        owner: {id: owner.id}, event: {id: physicalId}});
+                    const childResource = {resourceType: 'packing', resourceId: child.id} as const;
+                    const eventPolicy = await policies.save({...resource, audience: 'participant', policyData: inlinePolicyData('event', [{...read, value: 'allow'}])});
+                    const childPolicy = await policies.save({...childResource, audience: 'participant', policyData: inlinePolicyData('packing', [{...read, value: 'allow'}])});
+                    const genuine = await registrations.save({event: {id: physicalId}, profile: {id: viewer.id},
+                        arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+                    let malformedId: number | undefined;
+                    const eventRequest = {resource, recipient, context: 'ordinary', pairs: [read]} as const;
+                    const childRequest = {...eventRequest, resource: childResource};
+                    try {
+                        // One genuine registration supplies the same UUID relationship to every source owner.
+                        for (const request of [eventRequest, childRequest]) {
+                            expect.soft(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+                        }
+                        for (const requests of [[eventRequest, childRequest], [childRequest, eventRequest]]) {
+                            expect.soft(await evaluatePermissionBatch({recipient, requests}))
+                                .toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: 'allow'}]}, {results: [{effectiveValue: 'allow'}]}]});
+                        }
+                        for (const [resourceType, selectedId] of [['event', physicalId], ['packing', child.id]] as const) {
+                            expect.soft(await withPermissionQuery({resourceType, recipient, context: 'ordinary', requiredPairs: [read]},
+                                scope => scope.where(`${scope.alias}.id = :selectedId`, {selectedId}), query => query.getCount()))
+                                .toEqual({status: 'complete', value: 1});
+                        }
+                        const malformed = await registrations.save({event: {id: `Á${physicalId.slice(1)}`}, profile: {id: viewer.id},
+                            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+                        malformedId = malformed.id;
+                        expect(await registrations.createQueryBuilder('registered').select('registered.event_id', 'eventId')
+                            .where('registered.id = :id', {id: malformed.id}).getRawOne()).toEqual({eventId: `Á${physicalId.slice(1)}`});
+                        for (const request of [eventRequest, childRequest]) {
+                            expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
+                        }
+                        expect(await evaluatePermissionBatch({recipient, requests: [eventRequest, childRequest]}))
+                            .toMatchObject({status: 'failed', reason: 'incomplete'});
+                        for (const [resourceType, selectedId] of [['event', physicalId], ['packing', child.id]] as const) {
+                            expect(await withPermissionQuery({resourceType, recipient, context: 'ordinary', requiredPairs: [read]},
+                                scope => scope.where(`${scope.alias}.id = :selectedId`, {selectedId}), query => query.getCount()))
+                                .toEqual({status: 'failed', reason: 'incomplete'});
+                        }
+                    } finally {
+                        await registrations.delete([genuine.id, ...(malformedId === undefined ? [] : [malformedId])]);
+                        await policies.delete([eventPolicy.id, childPolicy.id]);
+                        await children.delete(child.id);
+                        await events.delete(physicalId);
+                    }
+                }), 30_000);
             });
-            // The restored native business journey receives the Event's exact
-            // stored key; standalone child deletion still owns its R6 cleanup.
-            const childId = await packingService.createPackingListTx(owner.id, 'Retained Event child', '', [], storedId);
-            const childState = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('packing'),
-                resourceType: 'packing', resourceId: childId, name: 'Removed with current child'});
-            const ownerSession = {profile: owner, auth: {user: owner.user!}};
-            expect((await eventController.readEventThingsToDo(storedId, ownerSession)).items.map(item => item.id)).toContain(childId);
-            expect(await eventController.deleteEventChild(storedId, 'packing', childId, ownerSession)).toEqual({changed: true});
-            expect(await AppDataSource.getRepository(PackingList).findOneBy({id: childId})).toBeNull();
-            expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: childState.id})).toBeNull();
-
-            // A different surviving child proves the Event's real cascading command
-            // removes both parent and child permission state after current-root admission.
-            const remainingChildId = await packingService.createPackingListTx(owner.id, 'Cascaded Event child', '', [], storedId);
-            const remainingChildState = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('packing'),
-                resourceType: 'packing', resourceId: remainingChildId, name: 'Removed with cascading child'});
-            expect(await eventController.removeEvent(storedId, ownerSession)).toEqual({changed: true});
-            expect(await AppDataSource.getRepository(Event).findOneBy({id: storedId})).toBeNull();
-            expect(await AppDataSource.getRepository(PackingList).findOneBy({id: remainingChildId})).toBeNull();
-            expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).toBeNull();
-            expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: remainingChildState.id})).toBeNull();
-        }), 30_000);
+        }
     });
 
-    describe.each(['event', 'packing'] as const)('identity fixture: uses prepared physical %s keys for normalized Save, current facts and real Event relinking', (textRoot) => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity(textRoot === 'event' ? 'events' : 'packing_lists', 'varchar'));
+    describe.each(binaryProfileStorage)('historical $characterSet VARCHAR binary Event sources', encoding => {
+        prepareSharedIdentityFixture(() => prepareTextIdentity('events', encoding.storage, encoding.collation, encoding.characterSet));
 
-        it(`uses prepared physical ${textRoot} keys for normalized Save, current facts and real Event relinking`, withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const events = AppDataSource.getRepository(Event);
-            const firstId = 'abcdef' + randomUUID().slice(6);
-            const secondId = 'abcdef' + randomUUID().slice(6);
-            const first = await events.save({id: textRoot === 'event' ? firstId.toUpperCase() : firstId,
-                title: 'Actual first parent', owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
-            const second = await events.save({id: textRoot === 'event' ? secondId.toUpperCase() : secondId,
-                title: 'Actual next parent', owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
-            const id = 'abcdef' + randomUUID().slice(6);
-            const list = await AppDataSource.getRepository(PackingList).save({id: textRoot === 'packing' ? id.toUpperCase() : id,
-                title: 'Actual child source', owner: {id: owner.id}, event: {id: first.id}});
-            const reference = {resourceType: 'packing' as const, resourceId: id};
-            const read = {capability: 'resource.read', responsibility: 'use'} as const;
+        describe(`identity fixture: preserves live mixed-case ${encoding.characterSet} ${encoding.storage} Event roots during the real orphan sweep`, () => {
+            const {storage, characterSet} = encoding;
 
-            // The public normalized entry owns reference coordination and parent-before-
-            // root locking. Logical inputs never replace the actual current PK facts.
-            await admin.withLockedPermissionWrite(reference, [owner.id], async (manager, context) => {
-                expect(context.root?.id).toBe(list.id);
-                expect(context.parents.get(firstId)?.id).toBe(first.id);
-                expect(context.parents.get(secondId)?.id).toBe(second.id);
-                await policies.writePermissionDecisions(manager, reference, {kind: 'personal', profileId: owner.id}, [{...read, value: 'allow'}]);
-                await storageService.replacePermissionAcceptedPairs(manager, reference, [read]);
-                expect(context.root).toMatchObject({ownerId: owner.id, eventId: first.id});
-                expect(await admin.readCurrentPermissionAccess(manager, reference, PERMISSION_WORD_COUNT * 4))
-                    .toMatchObject({resource: reference, acceptedPairs: [read]});
-            }, {additionalEventIds: [secondId]});
+            it(`preserves live mixed-case ${characterSet} ${storage} Event roots during the real orphan sweep`, withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const viewer = await persistIntegrationProfile();
+                const canonicalId = `abcdef${randomUUID().slice(6)}`;
+                const storedId = `${canonicalId.slice(0, 3).toUpperCase()}${canonicalId.slice(3)}`;
+                await AppDataSource.getRepository(Event).save({id: storedId, title: 'Retained binary Event root', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                const reference = {resourceType: 'event' as const, resourceId: canonicalId};
+                const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), ...reference, name: 'Live retained metadata'});
+                const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...reference, audience: 'participant'});
+                await setPolicyCells('audience', policy.id, [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
+                await AppDataSource.getRepository(EventRegistration).save({event: {id: storedId}, profile: {id: viewer.id},
+                    arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+                const before = await snapshotMigrationDatabase(runner);
 
-            const supplied = AppDataSource.createQueryRunner();
-            await supplied.connect();
-            await supplied.startTransaction('REPEATABLE READ');
-            try {
-                // A current primitive consumes its already prepared physical source
-                // key even when this same manager has an older ordinary RR snapshot.
-                await supplied.manager.getRepository(Profile).findOneByOrFail({id: owner.id});
-                await admin.withLockedPermissionWrite(reference, [owner.id], manager => policies.writePermissionDecisions(manager, reference,
-                    {kind: 'personal', profileId: owner.id}, [{...read, value: 'deny'}]));
-                const current = await admin.readCurrentPermissionAccess(supplied.manager, {...reference, resourceId: list.id}, PERMISSION_WORD_COUNT * 4);
-                expect(current.resource).toEqual(reference);
-                expect(current.personal.find(policy => policy.target.kind === 'personal' && policy.target.profileId === owner.id)?.decisions)
-                    .toEqual([{...read, value: 'deny'}]);
-                await supplied.commitTransaction();
-            } finally {
-                if (supplied.isTransactionActive) await supplied.rollbackTransaction();
-                await supplied.release();
-            }
+                // Only a plain identity existence read may preserve this alternate physical
+                // spelling; the worker must never mistake its canonical PK miss for deletion.
+                expect(await cleanupOrphanPermissionState(1)).toEqual({removedResources: 0, preservedReferences: 0});
+                expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).not.toBeNull();
+                // Canonical requests still resolve the real source and registration. None
+                // of these pure source facts confers a write lock on the physical root.
+                const recipient = {accountKind: 'fullAccount' as const, profileId: viewer.id};
+                const read = {capability: 'resource.read', responsibility: 'use'} as const;
+                const request = {resource: reference, recipient, context: 'ordinary', pairs: [read]} as const;
+                expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+                expect(await evaluatePermissionBatch({recipient, requests: [request]}))
+                    .toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: 'allow'}]}]});
+                expect(await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
+                    scope => scope.where(`${scope.alias}.id = :id`, {id: storedId}), query => query.getCount()))
+                    .toEqual({status: 'complete', value: 1});
 
-            const loaded = await packingService.getPackingListById(list.id);
-            expect(loaded?.id).toBe(list.id);
-            const changed = await changeEntityEvent('packing', loaded!, {eventId: second.id, expectedEventId: first.id},
-                {profile: owner, auth: {user: owner.user!}}, undefined, undefined, {
+                await admin.withLockedPermissionWrite(reference, [owner.id], async (manager, context) => {
+                    expect(context.root?.id).toBe(storedId);
+                    await policies.writePermissionDecisions(manager, reference, {kind: 'personal', profileId: owner.id}, [{...read, value: 'allow'}]);
+                    const current = await admin.readCurrentPermissionAccess(manager, reference, PERMISSION_WORD_COUNT * 4);
+                    expect(current.resource).toEqual(reference);
+                    expect(context.root?.ownerId).toBe(owner.id);
+                    expect(current.personal.find(policy => policy.target.kind === 'personal' && policy.target.profileId === owner.id)?.decisions)
+                        .toEqual([{...read, value: 'allow'}]);
+                });
+                // The restored native business journey receives the Event's exact
+                // stored key; standalone child deletion still owns its R6 cleanup.
+                const childId = await packingService.createPackingListTx(owner.id, 'Retained Event child', '', [], storedId);
+                const childState = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('packing'),
+                    resourceType: 'packing', resourceId: childId, name: 'Removed with current child'});
+                const ownerSession = {profile: owner, auth: {user: owner.user!}};
+                expect((await eventController.readEventThingsToDo(storedId, ownerSession)).items.map(item => item.id)).toContain(childId);
+                expect(await eventController.deleteEventChild(storedId, 'packing', childId, ownerSession)).toEqual({changed: true});
+                expect(await AppDataSource.getRepository(PackingList).findOneBy({id: childId})).toBeNull();
+                expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: childState.id})).toBeNull();
+
+                // A different surviving child proves the Event's real cascading command
+                // removes both parent and child permission state after current-root admission.
+                const remainingChildId = await packingService.createPackingListTx(owner.id, 'Cascaded Event child', '', [], storedId);
+                const remainingChildState = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('packing'),
+                    resourceType: 'packing', resourceId: remainingChildId, name: 'Removed with cascading child'});
+                expect(await eventController.removeEvent(storedId, ownerSession)).toEqual({changed: true});
+                expect(await AppDataSource.getRepository(Event).findOneBy({id: storedId})).toBeNull();
+                expect(await AppDataSource.getRepository(PackingList).findOneBy({id: remainingChildId})).toBeNull();
+                expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).toBeNull();
+                expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: remainingChildState.id})).toBeNull();
+            }), 30_000);
+        });
+
+        describe(`identity fixture: refuses ambiguous ${encoding.characterSet} logical Event roots only inside actual selected source scope`, () => {
+            const {characterSet} = encoding;
+
+            it(`refuses ambiguous ${characterSet} logical Event roots only inside actual selected source scope`, withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const events = AppDataSource.getRepository(Event);
+                const id = `abcdef${randomUUID().slice(6)}`;
+                for (const storedId of [id, id.toUpperCase()]) await events.save({id: storedId, title: 'Competing physical source', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                const healthy = await events.save({id: randomUUID(), title: 'Unrelated healthy source', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                const child = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Ambiguous associated Event', owner: {id: owner.id}, event: {id}});
+                await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Ambiguous root state must survive'});
+                const recipient = {accountKind: 'fullAccount' as const, profileId: owner.id};
+                const read = {capability: 'resource.read', responsibility: 'use'} as const;
+                for (const reference of [{resourceType: 'event', resourceId: id}, {resourceType: 'packing', resourceId: child.id}] as const) {
+                    const request = {resource: reference, recipient, context: 'ordinary', pairs: [read]} as const;
+                    expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
+                    expect(await evaluatePermissionBatch({recipient, requests: [request]}))
+                        .toEqual({status: 'failed', resource: reference, reason: 'incomplete'});
+                    let entered = false;
+                    expect(await withPermissionQuery({resourceType: reference.resourceType, recipient, context: 'ordinary', requiredPairs: [read]},
+                        scope => scope.where(`${scope.alias}.id = :id`, {id: reference.resourceId}), query => {
+                            entered = true;
+                            return query.getCount();
+                        })).toEqual({status: 'failed', reason: 'incomplete'});
+                    expect(entered).toBe(false);
+                }
+                const beforeDeletion = await snapshotMigrationDatabase(runner);
+                let deleted = false;
+                await expect(deleteRootWithPermissionState({type: 'event', id}, async manager => {
+                    deleted = true;
+                    await deleteEvent(id, manager);
+                })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
+                expect(deleted).toBe(false);
+                expect(await snapshotMigrationDatabase(runner)).toEqual(beforeDeletion);
+                // An actual owner of an unrelated selected root remains healthy. Root
+                // ambiguity elsewhere is neither a global blocker nor a permission source.
+                expect(await evaluatePermissions({resource: {resourceType: 'event', resourceId: healthy.id}, recipient, context: 'ordinary', pairs: [read]}))
+                    .toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+                expect(await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
+                    scope => scope.where(`${scope.alias}.id = :id`, {id: healthy.id}), query => query.getCount())).toEqual({status: 'complete', value: 1});
+            }), 30_000);
+        });
+
+        describe(`identity fixture: keeps registration and deadline operations scoped to the requested ${encoding.characterSet} physical Event`, () => {
+
+            it(`keeps registration and deadline operations scoped to the requested ${encoding.characterSet} physical Event`, withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const peerOwner = await persistIntegrationProfile();
+                const viewer = await persistIntegrationProfile();
+                const childOwner = await persistIntegrationProfile();
+                const events = AppDataSource.getRepository(Event);
+                const registrations = AppDataSource.getRepository(EventRegistration);
+                const eventId = 'abcdef00-0000-4000-8000-000000000071';
+                const upperId = eventId.toUpperCase();
+                const upper = await events.save({id: upperId, owner: {id: owner.id}, title: 'Exact uppercase Event source',
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                const registration = await registrations.save({event: {id: upperId}, profile: {id: viewer.id},
+                    arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+                expect(await eventService.getRegistrationFor(viewer.id, eventId)).toMatchObject({id: registration.id});
+
+                const lower = await events.save({id: eventId, owner: {id: peerOwner.id}, title: 'Separate retained lowercase Event',
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                await registrations.update(registration.id, {event: {id: lower.id}});
+                expect(await registrations.createQueryBuilder('registration').select('registration.event_id', 'eventId')
+                    .where({id: registration.id}).getRawOne()).toEqual({eventId});
+                expect(await eventService.getRegistrationFor(viewer.id, upper.id)).toBeNull();
+                expect((await eventService.getRegistrationsForEvent(upper.id)).map(row => row.id)).toEqual([]);
+                expect(await getEventParticipationQuery(viewer.id).andWhere({id: upper.id}).getCount()).toBe(0);
+
+                // Current deletion/locking operations retain their physical Event-FK
+                // scope; a differently cased companion cannot select this record.
+                const retainedRegistration = await registrations.findOneByOrFail({id: registration.id});
+                expect(await eventService.deleteRegistration(upperId, registration.id)).toBe(false);
+                await eventService.deleteRegistrationFor(upperId, viewer.id);
+                expect(await registrations.findOneByOrFail({id: registration.id})).toEqual(retainedRegistration);
+                const bypassLinks = AppDataSource.getRepository(EventRegBypassLink);
+                const bypass = await bypassLinks.save({event: {id: eventId}, createdBy: peerOwner.user!.id, token: 'a'.repeat(64), maxUses: 2});
+                const retainedBypass = await bypassLinks.findOneByOrFail({id: bypass.id});
+                expect(await eventService.getDeadlineBypassToken(upperId, bypass.token)).toBeNull();
+                expect((await eventService.getDeadlineBypassToken(eventId, bypass.token))?.id).toBe(bypass.id);
+                expect(await eventService.listDeadlineBypassLinks(upperId)).toEqual([]);
+                await AppDataSource.transaction('READ COMMITTED', async manager => {
+                    expect(await eventService.lockDeadlineBypassLink(manager, upperId, bypass.id)).toBeNull();
+                });
+                await eventService.revokeDeadlineBypassLink(upperId, bypass.id);
+                expect(await bypassLinks.findOneByOrFail({id: bypass.id})).toEqual(retainedBypass);
+
+                // Arbitrary mixed casing is part of the complete identity proof; it
+                // must not become a third route to either physical Event's membership.
+                const mixedId = 'AbCdEf' + eventId.slice(6);
+                await events.save({id: mixedId, owner: {id: childOwner.id}, title: 'Mixed physical Event companion',
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                expect(await eventService.getRegistrationFor(viewer.id, mixedId)).toBeNull();
+                // Byte-exact registration remains valid in an ambiguous namespace.
+                await registrations.update(registration.id, {event: {id: upperId}});
+                await eventService.deleteRegistrationFor(eventId, viewer.id);
+                expect((await registrations.findOneByOrFail({id: registration.id})).eventId).toBe(upperId);
+                await eventService.deleteRegistrationFor(upperId, viewer.id);
+                expect(await registrations.findOneBy({id: registration.id})).toBeNull();
+            }), 30_000);
+        });
+
+        // Keep the original UTF-8-only Save, chunk and private race cases on their exact prior encoding.
+        if (encoding.characterSet === 'utf8mb4') {
+            describe('identity fixture: uses prepared physical event keys for normalized Save, current facts and real Event relinking', () => {
+
+                it('uses prepared physical event keys for normalized Save, current facts and real Event relinking', withIntegrationDatabaseFixture(async () => {
+                    const owner = await persistIntegrationProfile();
+                    const events = AppDataSource.getRepository(Event);
+                    const firstId = 'abcdef' + randomUUID().slice(6);
+                    const secondId = 'abcdef' + randomUUID().slice(6);
+                    const first = await events.save({id: firstId.toUpperCase(),
+                        title: 'Actual first parent', owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+                    const second = await events.save({id: secondId.toUpperCase(),
+                        title: 'Actual next parent', owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+                    const id = 'abcdef' + randomUUID().slice(6);
+                    const list = await AppDataSource.getRepository(PackingList).save({id: id,
+                        title: 'Actual child source', owner: {id: owner.id}, event: {id: first.id}});
+                    const reference = {resourceType: 'packing' as const, resourceId: id};
+                    const read = {capability: 'resource.read', responsibility: 'use'} as const;
+
+                    // The public normalized entry owns reference coordination and parent-before-
+                    // root locking. Logical inputs never replace the actual current PK facts.
+                    await admin.withLockedPermissionWrite(reference, [owner.id], async (manager, context) => {
+                        expect(context.root?.id).toBe(list.id);
+                        expect(context.parents.get(firstId)?.id).toBe(first.id);
+                        expect(context.parents.get(secondId)?.id).toBe(second.id);
+                        await policies.writePermissionDecisions(manager, reference, {kind: 'personal', profileId: owner.id}, [{...read, value: 'allow'}]);
+                        await storageService.replacePermissionAcceptedPairs(manager, reference, [read]);
+                        expect(context.root).toMatchObject({ownerId: owner.id, eventId: first.id});
+                        expect(await admin.readCurrentPermissionAccess(manager, reference, PERMISSION_WORD_COUNT * 4))
+                            .toMatchObject({resource: reference, acceptedPairs: [read]});
+                    }, {additionalEventIds: [secondId]});
+
+                    const supplied = AppDataSource.createQueryRunner();
+                    await supplied.connect();
+                    await supplied.startTransaction('REPEATABLE READ');
+                    try {
+                        // A current primitive consumes its already prepared physical source
+                        // key even when this same manager has an older ordinary RR snapshot.
+                        await supplied.manager.getRepository(Profile).findOneByOrFail({id: owner.id});
+                        await admin.withLockedPermissionWrite(reference, [owner.id], manager => policies.writePermissionDecisions(manager, reference,
+                            {kind: 'personal', profileId: owner.id}, [{...read, value: 'deny'}]));
+                        const current = await admin.readCurrentPermissionAccess(supplied.manager, {...reference, resourceId: list.id}, PERMISSION_WORD_COUNT * 4);
+                        expect(current.resource).toEqual(reference);
+                        expect(current.personal.find(policy => policy.target.kind === 'personal' && policy.target.profileId === owner.id)?.decisions)
+                            .toEqual([{...read, value: 'deny'}]);
+                        await supplied.commitTransaction();
+                    } finally {
+                        if (supplied.isTransactionActive) await supplied.rollbackTransaction();
+                        await supplied.release();
+                    }
+
+                    const loaded = await packingService.getPackingListById(list.id);
+                    expect(loaded?.id).toBe(list.id);
+                    const changed = await changeEntityEvent('packing', loaded!, {eventId: second.id, expectedEventId: first.id},
+                        {profile: owner, auth: {user: owner.user!}}, undefined, undefined, {
+                        async prepare(_manager, outcome) { return {changed: outcome.changed, eventId: outcome.root.eventId}; },
+                    });
+                    expect(changed).toEqual({changed: true, eventId: second.id});
+                    expect((await packingService.getPackingListById(list.id))?.eventId).toBe(second.id);
+                    expect(await admin.readPermissionAccess([reference], PERMISSION_WORD_COUNT * 4))
+                        .toMatchObject([{resource: reference, acceptedPairs: []}]);
+                }), 30_000);
+            });
+
+            describe('identity fixture: attributes registrations to the complete selected UUID Event set across transport chunks', () => {
+
+                it('attributes registrations to the complete selected UUID Event set across transport chunks', withIntegrationDatabaseFixture(async () => {
+                    const owner = await persistIntegrationProfile();
+                    const recipient = {accountKind: 'fullAccount', profileId: owner.id} as const;
+                    const canonicalId = `abcdef${randomUUID().slice(6)}`;
+                    const physicalId = canonicalId.toUpperCase();
+                    const registeredId = randomUUID();
+                    const events = AppDataSource.getRepository(Event);
+                    const selected = [physicalId, randomUUID(), randomUUID(), registeredId];
+                    await events.insert(selected.map(id => ({id, title: 'Complete selected Event identity scope', owner: {id: owner.id},
+                        startDate: '2027-06-01', endDate: '2027-06-03'})));
+                    const registrations = AppDataSource.getRepository(EventRegistration);
+                    const registration = await registrations.save({event: {id: registeredId}, profile: {id: owner.id},
+                        arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+                    const read = {capability: 'resource.read', responsibility: 'use'} as const;
+                    const request = (id: string) => ({resource: {resourceType: 'event' as const, resourceId: id}, recipient,
+                        context: 'ordinary' as const, pairs: [read]});
+                    const sql = (ids: readonly string[]) => withPermissionQuery({resourceType: 'event', recipient,
+                        context: 'ordinary', requiredPairs: [read]}, scope => scope.where(`${scope.alias}.id IN (:...selectedIds)`,
+                        {selectedIds: ids.map(id => id === canonicalId ? physicalId : id)}),
+                        query => query.getCount());
+                    const originalSourceBatchSize = settings.value.permissionSourceBatchSize;
+                    settings.value.permissionSourceBatchSize = 2;
+                    let sourceChunks = 0;
+                    // Observe actual ORM-issued source SELECTs while forwarding every
+                    // statement unchanged. A smaller fixture must still cross real chunks.
+                    const sourceQueries = observeQuery(query => {
+                        if (query.includes('compiledRequestedKeys') && query.includes('compiledReadSeed')) sourceChunks++;
+                        return false;
+                    });
+                    try {
+                        // Neither input order nor the two-ID transport boundary can attribute one Event's
+                        // registration to another selected Event or omit the last chunk's genuine source.
+                        for (const ids of [[canonicalId, registeredId], [registeredId, canonicalId],
+                        [canonicalId, ...selected.slice(1, -1), registeredId], [registeredId, ...selected.slice(1, -1), canonicalId]]) {
+                            const resources = ids.map(id => ({resourceType: 'event' as const, resourceId: id}));
+                            const previousChunks = sourceChunks;
+                            const loaded = await AppDataSource.transaction('REPEATABLE READ', manager =>
+                                loadFullPermissionSourcesForTest(resources, recipient, manager));
+                            expect(sourceChunks - previousChunks).toBe(Math.ceil(ids.length / 2));
+                            expect(loaded).toHaveLength(ids.length);
+                            for (const [index, load] of loaded.entries()) {
+                                expect(load.status).toBe('complete');
+                                if (load.status !== 'complete') throw new Error('Expected complete selected Event sources');
+                                expect(load.facts.participant).toBe(ids[index] === registeredId);
+                            }
+                            expect.soft(await evaluatePermissionBatch({recipient, requests: ids.map(request)}))
+                                .toMatchObject({status: 'complete', entries: expect.any(Array)});
+                            expect.soft(await sql(ids)).toEqual({status: 'complete', value: ids.length});
+                        }
+                        // An unrelated valid registration is outside this source scope and grants no participation.
+                        const [single] = await AppDataSource.transaction('REPEATABLE READ', manager =>
+                            loadFullPermissionSourcesForTest([{resourceType: 'event', resourceId: canonicalId}], recipient, manager));
+                        expect(single).toMatchObject({status: 'complete', facts: {participant: false}});
+                        expect(await evaluatePermissions(request(canonicalId))).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+                        expect(await sql([canonicalId])).toEqual({status: 'complete', value: 1});
+                    } finally {
+                        sourceQueries.stop();
+                        settings.value.permissionSourceBatchSize = originalSourceBatchSize;
+                        await registrations.delete(registration.id);
+                        await events.delete(selected);
+                    }
+                }), 30_000);
+            });
+
+            describe('historical binary Event deletion workflows', () => {
+
+                describe('identity fixture: keeps a canonical birth intact when managed deletion already observed an absent Event', () => {
+                    it('keeps a canonical birth intact when managed deletion already observed an absent Event', withIntegrationDatabaseFixture(async () => {
+                        const owner = await persistIntegrationProfile();
+                        const id = 'abcdef00-0000-4000-8000-000000000054';
+                        const storedId = id.toUpperCase();
+                        await AppDataSource.getRepository(Event).insert({id: storedId, title: 'Captured before deletion', owner: {id: owner.id},
+                            startDate: '2027-06-01', endDate: '2027-06-03'});
+                        const captured = await eventService.getEventById(storedId);
+                        expect(captured?.id).toBe(storedId);
+                        await eventService.deleteEvent(storedId);
+                        let rootReads = 0;
+                        const held = pauseAfterQuery((query, parameters) => {
+                            if (!query.includes('FROM `events`') || query.includes('FOR UPDATE') || !parameters?.includes(id)) return false;
+                            // Discovery is the first ordinary read. The feature's subsequent
+                            // logical-existence check is the already-completed absence fact.
+                            rootReads++;
+                            return rootReads === 2;
+                        });
+                        let entered = false;
+                        const deletion = deleteRootWithPermissionState({type: 'event', id: captured!.id}, manager => {
+                            entered = true;
+                            return eventService.deleteEvent(captured!.id, manager);
+                        });
+                        try {
+                            await requireQueryAttempt(held.reached, deletion);
+                            const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
+                            try {
+                                expect(await eventService.createEventTx(owner.id, {title: 'Created after absence', startDate: '2027-07-01', endDate: '2027-07-03'})).toBe(id);
+                            } finally {
+                                random.mockRestore();
+                            }
+                            await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Fresh Root state'});
+                            const before = await snapshotMigrationDatabase(runner);
+                            held.release();
+                            await deletion;
+                            expect(entered).toBe(false);
+                            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                        } finally {
+                            held.release();
+                            await Promise.allSettled([deletion]);
+                            held.stop();
+                        }
+                    }), 30_000);
+                });
+
+                describe('identity fixture: rolls back cleanup when an admitted deletion captured an obsolete physical Event key', () => {
+                    it('rolls back cleanup when an admitted deletion captured an obsolete physical Event key', withIntegrationDatabaseFixture(async () => {
+                        const owner = await persistIntegrationProfile();
+                        const nextOwner = await persistIntegrationProfile();
+                        const id = 'abcdef00-0000-4000-8000-000000000055';
+                        const storedId = id.toUpperCase();
+                        await AppDataSource.getRepository(Event).insert({id: storedId, title: 'Previously loaded Event', owner: {id: owner.id},
+                            startDate: '2027-06-01', endDate: '2027-06-03'});
+                        const captured = await eventService.getEventById(storedId);
+                        expect(captured?.id).toBe(storedId);
+                        await eventService.deleteEvent(storedId);
+                        const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
+                        try {
+                            expect(await eventService.createEventTx(nextOwner.id, {title: 'Current canonical Event',
+                                startDate: '2027-07-01', endDate: '2027-07-03'})).toBe(id);
+                        } finally {
+                            random.mockRestore();
+                        }
+                        const state = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id,
+                            name: 'Current Root metadata must survive'});
+                        const before = await snapshotMigrationDatabase(runner);
+                        let entered = false;
+                        // Existing one-argument callbacks remain supported. An adapter which
+                        // ignores the newly supplied current Root cannot report false success.
+                        await expect(deleteRootWithPermissionState({type: 'event', id: captured!.id}, async manager => {
+                            entered = true;
+                            await eventService.deleteEvent(captured!.id, manager);
+                        })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
+                        expect(entered).toBe(true);
+                        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                        expect(await AppDataSource.getRepository(Event).findOneByOrFail({id})).toMatchObject({ownerId: nextOwner.id});
+                        expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: state.id})).not.toBeNull();
+                    }), 30_000);
+                });
+
+                describe('identity fixture: refuses an Event replacement owned by someone else after the adapter loaded its earlier owner', () => {
+                    it('refuses an Event replacement owned by someone else after the adapter loaded its earlier owner', withIntegrationDatabaseFixture(async () => {
+                        const owner = await persistIntegrationProfile();
+                        const nextOwner = await persistIntegrationProfile();
+                        const id = 'abcdef00-0000-4000-8000-000000000056';
+                        await AppDataSource.getRepository(Event).insert({id, title: 'Previously owned Event', owner: {id: owner.id},
+                            startDate: '2027-06-01', endDate: '2027-06-03'});
+                        const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('header_img')
+                            && !query.includes('FOR UPDATE') && parameters?.includes(id) === true);
+                        const deletion = eventController.removeEvent(id, {profile: owner, auth: {user: owner.user!}});
+                        const refused = expect(deletion).rejects.toMatchObject({code: 'FORBIDDEN', status: 403});
+                        try {
+                            await requireQueryAttempt(held.reached, deletion);
+                            await eventService.deleteEvent(id);
+                            const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
+                            try {
+                                expect(await eventService.createEventTx(nextOwner.id, {title: 'Replacement belongs to someone else',
+                                    startDate: '2027-07-01', endDate: '2027-07-03'})).toBe(id);
+                            } finally {
+                                random.mockRestore();
+                            }
+                            await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id,
+                                name: 'Replacement permission state must survive'});
+                            const before = await snapshotMigrationDatabase(runner);
+                            held.release();
+                            await refused;
+                            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                            expect(await AppDataSource.getRepository(Event).findOneByOrFail({id})).toMatchObject({ownerId: nextOwner.id});
+                        } finally {
+                            held.release();
+                            await Promise.allSettled([deletion, refused]);
+                            held.stop();
+                        }
+                    }), 30_000);
+                });
+
+                describe('identity fixture: retires the current Event header after commit when its header changed after the adapter read', () => {
+                    it('retires the current Event header after commit when its header changed after the adapter read', withIntegrationDatabaseFixture(async () => {
+                        const owner = await persistIntegrationProfile();
+                        const id = randomUUID();
+                        const oldPath = 'uploads/old-event-header.png';
+                        const currentPath = 'uploads/current-event-header.png';
+                        await AppDataSource.getRepository(Event).insert({id, title: 'Concurrent header change', owner: {id: owner.id},
+                            startDate: '2027-06-01', endDate: '2027-06-03', headerImg: oldPath});
+                        const state = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Deleted with Event'});
+                        const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('header_img')
+                            && !query.includes('FOR UPDATE') && parameters?.includes(id) === true);
+                        let deletionRunner: QueryRunner | undefined;
+                        const realLogQuery = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
+                        const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, source) => {
+                            if (query.startsWith('DELETE FROM `events`') && parameters?.includes(id)) deletionRunner = source;
+                            realLogQuery(query, parameters, source);
+                        });
+                        const completionStates: Array<boolean | undefined> = [];
+                        // Only the external filesystem boundary is replaced; record discovery,
+                        // locking, cleanup, DELETE and commit all run through their real owners.
+                        const removeImage = vi.spyOn(fileCommons, 'removeImage').mockImplementation(() => {
+                            completionStates.push(deletionRunner?.isTransactionActive);
+                        });
+                        const deletion = eventController.removeEvent(id, {profile: owner, auth: {user: owner.user!}});
+                        try {
+                            await requireQueryAttempt(held.reached, deletion);
+                            await eventService.updateHeaderImage(id, currentPath);
+                            held.release();
+                            await deletion;
+                            expect(removeImage.mock.calls).toEqual([[currentPath]]);
+                            expect(completionStates).toEqual([false]);
+                            expect(await AppDataSource.getRepository(Event).findOneBy({id})).toBeNull();
+                            expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: state.id})).toBeNull();
+                        } finally {
+                            held.release();
+                            await Promise.allSettled([deletion]);
+                            held.stop();
+                            observer.mockRestore();
+                            removeImage.mockRestore();
+                        }
+                    }), 30_000);
+                });
+            });
+
+            describe('historical binary Event malformed-source and creation workflows', () => {
+
+                // Empty exercises the falsy path; opaque text exercises UUID
+                // refusal. Whitespace repeats that same validator branch.
+                describe.each(['', 'opaque:root'])('identity fixture: refuses retained malformed Root %j and parent sources before an owner shortcut', (malformedId) => {
+                    it(`refuses retained malformed Root ${JSON.stringify(malformedId)} and parent sources before an owner shortcut`, withIntegrationDatabaseFixture(async () => {
+                        const owner = await persistIntegrationProfile();
+                        const events = AppDataSource.getRepository(Event);
+                        const stored = await events.save({id: randomUUID(), title: 'Malformed retained key', owner: {id: owner.id},
+                            startDate: '2027-06-01', endDate: '2027-06-03'});
+                        await events.update(stored.id, {id: malformedId});
+                        const child = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Malformed Event source',
+                            owner: {id: owner.id}, event: {id: malformedId}});
+                        const before = await snapshotMigrationDatabase(runner);
+                        expect(() => storageService.normalizePermissionResource({resourceType: 'event', resourceId: malformedId})).toThrow(TypeError);
+                        const recipient = {accountKind: 'fullAccount', profileId: owner.id} as const;
+                        const read = {capability: 'resource.read', responsibility: 'use'} as const;
+                        let entered = false;
+                        expect(await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
+                            scope => scope.where(scope.alias + '.id = :id', {id: malformedId}), query => {
+                                entered = true;
+                                return query.getCount();
+                            })).toEqual({status: 'failed', reason: 'incomplete'});
+                        expect(entered).toBe(false);
+                        const resource = {resourceType: 'packing', resourceId: child.id} as const;
+                        expect(await evaluatePermissions({resource, recipient, context: 'ordinary', pairs: [read]}))
+                            .toEqual({status: 'failed', reason: 'incomplete'});
+                        expect(await withPermissionQuery({resourceType: 'packing', recipient, context: 'ordinary', requiredPairs: [read]},
+                            scope => scope.where(scope.alias + '.id = :id', {id: child.id}), query => query.getCount()))
+                            .toEqual({status: 'failed', reason: 'incomplete'});
+                        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                    }), 30_000);
+                });
+
+                describe('identity fixture: fences canonical creation when historical orphan metadata spells its Event UUID in uppercase', () => {
+                    it('fences canonical creation when historical orphan metadata spells its Event UUID in uppercase', withIntegrationDatabaseFixture(async () => {
+                        const owner = await persistIntegrationProfile();
+                        const canonicalId = 'abcdef00-0000-0000-0000-000000000050';
+                        const events = AppDataSource.getRepository(Event);
+                        // The sentinel separates uppercase and lowercase missing-key gaps. A lock
+                        // on the uppercase metadata spelling cannot protect the canonical creator.
+                        await events.save({id: 'abcdef00-0000-0000-0000-000000000001', title: 'Separate physical gaps', owner: {id: owner.id},
+                            startDate: '2027-06-01', endDate: '2027-06-03'});
+                        const orphan = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: canonicalId.toUpperCase(), name: 'Old orphan'});
+                        const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('FOR UPDATE')
+                            && parameters?.includes(canonicalId) === true);
+                        const sweep = cleanupOrphanPermissionState(1);
+                        let creation: Promise<Event> | undefined;
+                        let attempted: ReturnType<typeof observeQuery> | undefined;
+                        try {
+                            await requireQueryAttempt(held.reached, sweep);
+                            attempted = observeQuery((query, parameters) => query.startsWith('INSERT INTO `events`') && parameters?.includes(canonicalId) === true);
+                            creation = events.save({id: canonicalId, title: 'Canonical creator', owner: {id: owner.id},
+                                startDate: '2027-06-01', endDate: '2027-06-03'});
+                            const outcomes = Promise.allSettled([sweep, creation]);
+                            await requireQueryAttempt(attempted.reached, creation);
+                            held.release();
+                            expect(await outcomes).toEqual([{status: 'fulfilled', value: {removedResources: 1, preservedReferences: 0}},
+                            {status: 'fulfilled', value: expect.objectContaining({id: canonicalId})}]);
+                            expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: orphan.id})).toBeNull();
+                            expect(await events.findOneBy({id: canonicalId})).not.toBeNull();
+                        } finally {
+                            held.release();
+                            await Promise.allSettled([sweep, ...(creation ? [creation] : [])]);
+                            attempted?.stop();
+                            held.stop();
+                        }
+                    }), 30_000);
+                });
+            });
+        }
+    });
+
+    describe('historical VARCHAR binary Packing sources', () => {
+        prepareSharedIdentityFixture(() => prepareTextIdentity('packing_lists', 'varchar'));
+
+        describe('identity fixture: uses prepared physical packing keys for normalized Save, current facts and real Event relinking', () => {
+
+            it('uses prepared physical packing keys for normalized Save, current facts and real Event relinking', withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const events = AppDataSource.getRepository(Event);
+                const firstId = 'abcdef' + randomUUID().slice(6);
+                const secondId = 'abcdef' + randomUUID().slice(6);
+                const first = await events.save({id: firstId,
+                    title: 'Actual first parent', owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+                const second = await events.save({id: secondId,
+                    title: 'Actual next parent', owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+                const id = 'abcdef' + randomUUID().slice(6);
+                const list = await AppDataSource.getRepository(PackingList).save({id: id.toUpperCase(),
+                    title: 'Actual child source', owner: {id: owner.id}, event: {id: first.id}});
+                const reference = {resourceType: 'packing' as const, resourceId: id};
+                const read = {capability: 'resource.read', responsibility: 'use'} as const;
+
+                // The public normalized entry owns reference coordination and parent-before-
+                // root locking. Logical inputs never replace the actual current PK facts.
+                await admin.withLockedPermissionWrite(reference, [owner.id], async (manager, context) => {
+                    expect(context.root?.id).toBe(list.id);
+                    expect(context.parents.get(firstId)?.id).toBe(first.id);
+                    expect(context.parents.get(secondId)?.id).toBe(second.id);
+                    await policies.writePermissionDecisions(manager, reference, {kind: 'personal', profileId: owner.id}, [{...read, value: 'allow'}]);
+                    await storageService.replacePermissionAcceptedPairs(manager, reference, [read]);
+                    expect(context.root).toMatchObject({ownerId: owner.id, eventId: first.id});
+                    expect(await admin.readCurrentPermissionAccess(manager, reference, PERMISSION_WORD_COUNT * 4))
+                        .toMatchObject({resource: reference, acceptedPairs: [read]});
+                }, {additionalEventIds: [secondId]});
+
+                const supplied = AppDataSource.createQueryRunner();
+                await supplied.connect();
+                await supplied.startTransaction('REPEATABLE READ');
+                try {
+                    // A current primitive consumes its already prepared physical source
+                    // key even when this same manager has an older ordinary RR snapshot.
+                    await supplied.manager.getRepository(Profile).findOneByOrFail({id: owner.id});
+                    await admin.withLockedPermissionWrite(reference, [owner.id], manager => policies.writePermissionDecisions(manager, reference,
+                        {kind: 'personal', profileId: owner.id}, [{...read, value: 'deny'}]));
+                    const current = await admin.readCurrentPermissionAccess(supplied.manager, {...reference, resourceId: list.id}, PERMISSION_WORD_COUNT * 4);
+                    expect(current.resource).toEqual(reference);
+                    expect(current.personal.find(policy => policy.target.kind === 'personal' && policy.target.profileId === owner.id)?.decisions)
+                        .toEqual([{...read, value: 'deny'}]);
+                    await supplied.commitTransaction();
+                } finally {
+                    if (supplied.isTransactionActive) await supplied.rollbackTransaction();
+                    await supplied.release();
+                }
+
+                const loaded = await packingService.getPackingListById(list.id);
+                expect(loaded?.id).toBe(list.id);
+                const changed = await changeEntityEvent('packing', loaded!, {eventId: second.id, expectedEventId: first.id},
+                    {profile: owner, auth: {user: owner.user!}}, undefined, undefined, {
                     async prepare(_manager, outcome) { return {changed: outcome.changed, eventId: outcome.root.eventId}; },
                 });
-            expect(changed).toEqual({changed: true, eventId: second.id});
-            expect((await packingService.getPackingListById(list.id))?.eventId).toBe(second.id);
-            expect(await admin.readPermissionAccess([reference], PERMISSION_WORD_COUNT * 4))
-                .toMatchObject([{resource: reference, acceptedPairs: []}]);
-        }), 30_000);
-    });
-
-    describe.each(ciIdentityStorage)('identity fixture: preserves a child whose malformed $characterSet Event FK still physically cascades', ({characterSet, collation}) => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar', collation, characterSet));
-
-        it(`preserves a child whose malformed ${characterSet} Event FK still physically cascades`, withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const eventId = 'abcdef' + randomUUID().slice(6);
-            const alias = 'á' + eventId.slice(1);
-            await AppDataSource.getRepository(Event).insert({id: eventId, title: 'Physical cascade parent', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            const list = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Malformed retained FK',
-                owner: {id: owner.id}, event: {id: alias}});
-            expect(await AppDataSource.getRepository(PackingList).createQueryBuilder('root').select('root.event_id', 'eventId')
-                .where({id: list.id}).getRawOne()).toEqual({eventId: alias});
-            await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'packing', resourceId: list.id, name: 'Retained child evidence'});
-            await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: eventId, name: 'Retained Event evidence'});
-            const before = await snapshotMigrationDatabase(runner);
-
-            // Prove the real native FK consequence, then restore it before exercising
-            // the feature guard. Logical mismatch alone does not mean the child moved.
-            const rollback = new Error('Restore observed native cascade');
-            await expect(AppDataSource.transaction(async manager => {
-                await deleteEvent(eventId, manager);
-                expect(await manager.getRepository(PackingList).findOneBy({id: list.id})).toBeNull();
-                throw rollback;
-            })).rejects.toBe(rollback);
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-            let entered = false;
-            await expect(deleteRootWithPermissionState({type: 'event', id: eventId}, async manager => {
-                entered = true;
-                await deleteEvent(eventId, manager);
-            })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
-            expect(entered).toBe(false);
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-        }), 30_000);
-    });
-
-    describe('historical binary Event deletion workflows', () => {
-        prepareSharedIdentityFixture(() => prepareTextIdentity('events', 'varchar'));
-
-        describe('identity fixture: keeps a canonical birth intact when managed deletion already observed an absent Event', () => {
-            it('keeps a canonical birth intact when managed deletion already observed an absent Event', withIntegrationDatabaseFixture(async () => {
-                const owner = await persistIntegrationProfile();
-                const id = 'abcdef00-0000-4000-8000-000000000054';
-                const storedId = id.toUpperCase();
-                await AppDataSource.getRepository(Event).insert({id: storedId, title: 'Captured before deletion', owner: {id: owner.id},
-                    startDate: '2027-06-01', endDate: '2027-06-03'});
-                const captured = await eventService.getEventById(storedId);
-                expect(captured?.id).toBe(storedId);
-                await eventService.deleteEvent(storedId);
-                let rootReads = 0;
-                const held = pauseAfterQuery((query, parameters) => {
-                    if (!query.includes('FROM `events`') || query.includes('FOR UPDATE') || !parameters?.includes(id)) return false;
-                    // Discovery is the first ordinary read. The feature's subsequent
-                    // logical-existence check is the already-completed absence fact.
-                    rootReads++;
-                    return rootReads === 2;
-                });
-                let entered = false;
-                const deletion = deleteRootWithPermissionState({type: 'event', id: captured!.id}, manager => {
-                    entered = true;
-                    return eventService.deleteEvent(captured!.id, manager);
-                });
-                try {
-                    await requireQueryAttempt(held.reached, deletion);
-                    const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
-                    try {
-                        expect(await eventService.createEventTx(owner.id, {title: 'Created after absence', startDate: '2027-07-01', endDate: '2027-07-03'})).toBe(id);
-                    } finally {
-                        random.mockRestore();
-                    }
-                    await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Fresh Root state'});
-                    const before = await snapshotMigrationDatabase(runner);
-                    held.release();
-                    await deletion;
-                    expect(entered).toBe(false);
-                    expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-                } finally {
-                    held.release();
-                    await Promise.allSettled([deletion]);
-                    held.stop();
-                }
+                expect(changed).toEqual({changed: true, eventId: second.id});
+                expect((await packingService.getPackingListById(list.id))?.eventId).toBe(second.id);
+                expect(await admin.readPermissionAccess([reference], PERMISSION_WORD_COUNT * 4))
+                    .toMatchObject([{resource: reference, acceptedPairs: []}]);
             }), 30_000);
         });
 
-        describe('identity fixture: rolls back cleanup when an admitted deletion captured an obsolete physical Event key', () => {
-            it('rolls back cleanup when an admitted deletion captured an obsolete physical Event key', withIntegrationDatabaseFixture(async () => {
+        describe('identity fixture: preserves a logical child companion at another Event before managed Event deletion', () => {
+
+            it('preserves a logical child companion at another Event before managed Event deletion', withIntegrationDatabaseFixture(async () => {
                 const owner = await persistIntegrationProfile();
-                const nextOwner = await persistIntegrationProfile();
-                const id = 'abcdef00-0000-4000-8000-000000000055';
-                const storedId = id.toUpperCase();
-                await AppDataSource.getRepository(Event).insert({id: storedId, title: 'Previously loaded Event', owner: {id: owner.id},
+                const events = AppDataSource.getRepository(Event);
+                const deleting = await events.save({id: randomUUID(), title: 'Event selected for deletion', owner: {id: owner.id},
                     startDate: '2027-06-01', endDate: '2027-06-03'});
-                const captured = await eventService.getEventById(storedId);
-                expect(captured?.id).toBe(storedId);
-                await eventService.deleteEvent(storedId);
-                const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
-                try {
-                    expect(await eventService.createEventTx(nextOwner.id, {title: 'Current canonical Event',
-                        startDate: '2027-07-01', endDate: '2027-07-03'})).toBe(id);
-                } finally {
-                    random.mockRestore();
-                }
-                const state = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id,
-                    name: 'Current Root metadata must survive'});
+                const surviving = await events.save({id: randomUUID(), title: 'Event retaining logical child evidence', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'});
+                const id = 'abcdef' + randomUUID().slice(6);
+                const lists = AppDataSource.getRepository(PackingList);
+                await lists.save({id: id.toUpperCase(), title: 'Physical cascading child', owner: {id: owner.id}, event: {id: deleting.id}});
+                await lists.save({id, title: 'Surviving logical companion', owner: {id: owner.id}, event: {id: surviving.id}});
+                await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'packing', resourceId: id, name: 'Retained child metadata'});
+                await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: deleting.id, name: 'Retained parent metadata'});
                 const before = await snapshotMigrationDatabase(runner);
                 let entered = false;
-                // Existing one-argument callbacks remain supported. An adapter which
-                // ignores the newly supplied current Root cannot report false success.
-                await expect(deleteRootWithPermissionState({type: 'event', id: captured!.id}, async manager => {
+                await expect(deleteRootWithPermissionState({type: 'event', id: deleting.id}, async manager => {
                     entered = true;
-                    await eventService.deleteEvent(captured!.id, manager);
+                    await deleteEvent(deleting.id, manager);
                 })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
-                expect(entered).toBe(true);
-                expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-                expect(await AppDataSource.getRepository(Event).findOneByOrFail({id})).toMatchObject({ownerId: nextOwner.id});
-                expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: state.id})).not.toBeNull();
-            }), 30_000);
-        });
-
-        describe('identity fixture: refuses an Event replacement owned by someone else after the adapter loaded its earlier owner', () => {
-            it('refuses an Event replacement owned by someone else after the adapter loaded its earlier owner', withIntegrationDatabaseFixture(async () => {
-                const owner = await persistIntegrationProfile();
-                const nextOwner = await persistIntegrationProfile();
-                const id = 'abcdef00-0000-4000-8000-000000000056';
-                await AppDataSource.getRepository(Event).insert({id, title: 'Previously owned Event', owner: {id: owner.id},
-                    startDate: '2027-06-01', endDate: '2027-06-03'});
-                const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('header_img')
-                    && !query.includes('FOR UPDATE') && parameters?.includes(id) === true);
-                const deletion = eventController.removeEvent(id, {profile: owner, auth: {user: owner.user!}});
-                const refused = expect(deletion).rejects.toMatchObject({code: 'FORBIDDEN', status: 403});
-                try {
-                    await requireQueryAttempt(held.reached, deletion);
-                    await eventService.deleteEvent(id);
-                    const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(id);
-                    try {
-                        expect(await eventService.createEventTx(nextOwner.id, {title: 'Replacement belongs to someone else',
-                            startDate: '2027-07-01', endDate: '2027-07-03'})).toBe(id);
-                    } finally {
-                        random.mockRestore();
-                    }
-                    await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id,
-                        name: 'Replacement permission state must survive'});
-                    const before = await snapshotMigrationDatabase(runner);
-                    held.release();
-                    await refused;
-                    expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-                    expect(await AppDataSource.getRepository(Event).findOneByOrFail({id})).toMatchObject({ownerId: nextOwner.id});
-                } finally {
-                    held.release();
-                    await Promise.allSettled([deletion, refused]);
-                    held.stop();
-                }
-            }), 30_000);
-        });
-
-        describe('identity fixture: retires the current Event header after commit when its header changed after the adapter read', () => {
-            it('retires the current Event header after commit when its header changed after the adapter read', withIntegrationDatabaseFixture(async () => {
-                const owner = await persistIntegrationProfile();
-                const id = randomUUID();
-                const oldPath = 'uploads/old-event-header.png';
-                const currentPath = 'uploads/current-event-header.png';
-                await AppDataSource.getRepository(Event).insert({id, title: 'Concurrent header change', owner: {id: owner.id},
-                    startDate: '2027-06-01', endDate: '2027-06-03', headerImg: oldPath});
-                const state = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Deleted with Event'});
-                const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('header_img')
-                    && !query.includes('FOR UPDATE') && parameters?.includes(id) === true);
-                let deletionRunner: QueryRunner | undefined;
-                const realLogQuery = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
-                const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, source) => {
-                    if (query.startsWith('DELETE FROM `events`') && parameters?.includes(id)) deletionRunner = source;
-                    realLogQuery(query, parameters, source);
-                });
-                const completionStates: Array<boolean | undefined> = [];
-                // Only the external filesystem boundary is replaced; record discovery,
-                // locking, cleanup, DELETE and commit all run through their real owners.
-                const removeImage = vi.spyOn(fileCommons, 'removeImage').mockImplementation(() => {
-                    completionStates.push(deletionRunner?.isTransactionActive);
-                });
-                const deletion = eventController.removeEvent(id, {profile: owner, auth: {user: owner.user!}});
-                try {
-                    await requireQueryAttempt(held.reached, deletion);
-                    await eventService.updateHeaderImage(id, currentPath);
-                    held.release();
-                    await deletion;
-                    expect(removeImage.mock.calls).toEqual([[currentPath]]);
-                    expect(completionStates).toEqual([false]);
-                    expect(await AppDataSource.getRepository(Event).findOneBy({id})).toBeNull();
-                    expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: state.id})).toBeNull();
-                } finally {
-                    held.release();
-                    await Promise.allSettled([deletion]);
-                    held.stop();
-                    observer.mockRestore();
-                    removeImage.mockRestore();
-                }
-            }), 30_000);
-        });
-    });
-
-    describe('identity fixture: preserves a logical child companion at another Event before managed Event deletion', () => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('packing_lists', 'varchar'));
-
-        it('preserves a logical child companion at another Event before managed Event deletion', withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const events = AppDataSource.getRepository(Event);
-            const deleting = await events.save({id: randomUUID(), title: 'Event selected for deletion', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            const surviving = await events.save({id: randomUUID(), title: 'Event retaining logical child evidence', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            const id = 'abcdef' + randomUUID().slice(6);
-            const lists = AppDataSource.getRepository(PackingList);
-            await lists.save({id: id.toUpperCase(), title: 'Physical cascading child', owner: {id: owner.id}, event: {id: deleting.id}});
-            await lists.save({id, title: 'Surviving logical companion', owner: {id: owner.id}, event: {id: surviving.id}});
-            await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'packing', resourceId: id, name: 'Retained child metadata'});
-            await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: deleting.id, name: 'Retained parent metadata'});
-            const before = await snapshotMigrationDatabase(runner);
-            let entered = false;
-            await expect(deleteRootWithPermissionState({type: 'event', id: deleting.id}, async manager => {
-                entered = true;
-                await deleteEvent(deleting.id, manager);
-            })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
-            expect(entered).toBe(false);
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-        }), 30_000);
-    });
-
-    describe.each([
-        {characterSet: 'utf8mb4', collation: 'utf8mb4_bin'},
-        {characterSet: 'ucs2', collation: 'ucs2_bin'},
-    ] as const)('identity fixture: refuses ambiguous $characterSet logical Event roots only inside actual selected source scope', ({characterSet, collation}) => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar', collation, characterSet));
-
-        it(`refuses ambiguous ${characterSet} logical Event roots only inside actual selected source scope`, withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const events = AppDataSource.getRepository(Event);
-            const id = `abcdef${randomUUID().slice(6)}`;
-            for (const storedId of [id, id.toUpperCase()]) await events.save({id: storedId, title: 'Competing physical source', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            const healthy = await events.save({id: randomUUID(), title: 'Unrelated healthy source', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            const child = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Ambiguous associated Event', owner: {id: owner.id}, event: {id}});
-            await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: id, name: 'Ambiguous root state must survive'});
-            const recipient = {accountKind: 'fullAccount' as const, profileId: owner.id};
-            const read = {capability: 'resource.read', responsibility: 'use'} as const;
-            for (const reference of [{resourceType: 'event', resourceId: id}, {resourceType: 'packing', resourceId: child.id}] as const) {
-                const request = {resource: reference, recipient, context: 'ordinary', pairs: [read]} as const;
-                expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
-                expect(await evaluatePermissionBatch({recipient, requests: [request]}))
-                    .toEqual({status: 'failed', resource: reference, reason: 'incomplete'});
-                let entered = false;
-                expect(await withPermissionQuery({resourceType: reference.resourceType, recipient, context: 'ordinary', requiredPairs: [read]},
-                    scope => scope.where(`${scope.alias}.id = :id`, {id: reference.resourceId}), query => {
-                        entered = true;
-                        return query.getCount();
-                    })).toEqual({status: 'failed', reason: 'incomplete'});
                 expect(entered).toBe(false);
-            }
-            const beforeDeletion = await snapshotMigrationDatabase(runner);
-            let deleted = false;
-            await expect(deleteRootWithPermissionState({type: 'event', id}, async manager => {
-                deleted = true;
-                await deleteEvent(id, manager);
-            })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
-            expect(deleted).toBe(false);
-            expect(await snapshotMigrationDatabase(runner)).toEqual(beforeDeletion);
-            // An actual owner of an unrelated selected root remains healthy. Root
-            // ambiguity elsewhere is neither a global blocker nor a permission source.
-            expect(await evaluatePermissions({resource: {resourceType: 'event', resourceId: healthy.id}, recipient, context: 'ordinary', pairs: [read]}))
-                .toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
-            expect(await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
-                scope => scope.where(`${scope.alias}.id = :id`, {id: healthy.id}), query => query.getCount())).toEqual({status: 'complete', value: 1});
-        }), 30_000);
-    });
-
-    describe('historical binary Event malformed-source and creation workflows', () => {
-        prepareSharedIdentityFixture(() => prepareTextIdentity('events', 'varchar'));
-
-        describe.each(['', 'opaque:root', ' '])('identity fixture: refuses retained malformed Root %j and parent sources before an owner shortcut', (malformedId) => {
-            it(`refuses retained malformed Root ${JSON.stringify(malformedId)} and parent sources before an owner shortcut`, withIntegrationDatabaseFixture(async () => {
-                const owner = await persistIntegrationProfile();
-                const events = AppDataSource.getRepository(Event);
-                const stored = await events.save({id: randomUUID(), title: 'Malformed retained key', owner: {id: owner.id},
-                    startDate: '2027-06-01', endDate: '2027-06-03'});
-                await events.update(stored.id, {id: malformedId});
-                const child = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Malformed Event source',
-                    owner: {id: owner.id}, event: {id: malformedId}});
-                const before = await snapshotMigrationDatabase(runner);
-                expect(() => storageService.normalizePermissionResource({resourceType: 'event', resourceId: malformedId})).toThrow(TypeError);
-                const recipient = {accountKind: 'fullAccount', profileId: owner.id} as const;
-                const read = {capability: 'resource.read', responsibility: 'use'} as const;
-                let entered = false;
-                expect(await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
-                    scope => scope.where(scope.alias + '.id = :id', {id: malformedId}), query => {
-                        entered = true;
-                        return query.getCount();
-                    })).toEqual({status: 'failed', reason: 'incomplete'});
-                expect(entered).toBe(false);
-                const resource = {resourceType: 'packing', resourceId: child.id} as const;
-                expect(await evaluatePermissions({resource, recipient, context: 'ordinary', pairs: [read]}))
-                    .toEqual({status: 'failed', reason: 'incomplete'});
-                expect(await withPermissionQuery({resourceType: 'packing', recipient, context: 'ordinary', requiredPairs: [read]},
-                    scope => scope.where(scope.alias + '.id = :id', {id: child.id}), query => query.getCount()))
-                    .toEqual({status: 'failed', reason: 'incomplete'});
                 expect(await snapshotMigrationDatabase(runner)).toEqual(before);
             }), 30_000);
         });
-
-        describe('identity fixture: fences canonical creation when historical orphan metadata spells its Event UUID in uppercase', () => {
-            it('fences canonical creation when historical orphan metadata spells its Event UUID in uppercase', withIntegrationDatabaseFixture(async () => {
-                const owner = await persistIntegrationProfile();
-                const canonicalId = 'abcdef00-0000-0000-0000-000000000050';
-                const events = AppDataSource.getRepository(Event);
-                // The sentinel separates uppercase and lowercase missing-key gaps. A lock
-                // on the uppercase metadata spelling cannot protect the canonical creator.
-                await events.save({id: 'abcdef00-0000-0000-0000-000000000001', title: 'Separate physical gaps', owner: {id: owner.id},
-                    startDate: '2027-06-01', endDate: '2027-06-03'});
-                const orphan = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: canonicalId.toUpperCase(), name: 'Old orphan'});
-                const held = pauseAfterQuery((query, parameters) => query.includes('FROM `events`') && query.includes('FOR UPDATE')
-                    && parameters?.includes(canonicalId) === true);
-                const sweep = cleanupOrphanPermissionState(1);
-                let creation: Promise<Event> | undefined;
-                let attempted: ReturnType<typeof observeQuery> | undefined;
-                try {
-                    await requireQueryAttempt(held.reached, sweep);
-                    attempted = observeQuery((query, parameters) => query.startsWith('INSERT INTO `events`') && parameters?.includes(canonicalId) === true);
-                    creation = events.save({id: canonicalId, title: 'Canonical creator', owner: {id: owner.id},
-                        startDate: '2027-06-01', endDate: '2027-06-03'});
-                    const outcomes = Promise.allSettled([sweep, creation]);
-                    await requireQueryAttempt(attempted.reached, creation);
-                    held.release();
-                    expect(await outcomes).toEqual([{status: 'fulfilled', value: {removedResources: 1, preservedReferences: 0}},
-                        {status: 'fulfilled', value: expect.objectContaining({id: canonicalId})}]);
-                    expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: orphan.id})).toBeNull();
-                    expect(await events.findOneBy({id: canonicalId})).not.toBeNull();
-                } finally {
-                    held.release();
-                    await Promise.allSettled([sweep, ...(creation ? [creation] : [])]);
-                    attempted?.stop();
-                    held.stop();
-                }
-            }), 30_000);
-        });
     });
-
-    describe.each(ciIdentityStorage)('identity fixture: refuses an accent-expanded $characterSet Root lock before permission persistence', ({characterSet, collation}) => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar', collation, characterSet));
-
-        it(`refuses an accent-expanded ${characterSet} Root lock before permission persistence`, withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const requestedId = `abcdef${randomUUID().slice(6)}`;
-            const storedId = `á${requestedId.slice(1)}`;
-            await AppDataSource.getRepository(Event).save({id: storedId, title: 'Physical CI alias', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            let entered = false;
-            await expect(AppDataSource.transaction(async manager => {
-                await storageService.requirePermissionResource(manager, {resourceType: 'event', resourceId: requestedId});
-                entered = true;
-                await manager.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: requestedId, name: 'Must remain absent'});
-            })).rejects.toMatchObject({name: 'PermissionStorageScopeError'});
-            expect(entered).toBe(false);
-            expect(await AppDataSource.getRepository(PermissionGroup).count()).toBe(0);
-            await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: requestedId, name: 'Wrong-root state must survive'});
-            const beforeDeletion = await snapshotMigrationDatabase(runner);
-            let deleted = false;
-            await expect(deleteRootWithPermissionState({type: 'event', id: requestedId}, async manager => {
-                deleted = true;
-                await deleteEvent(requestedId, manager);
-            })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
-            expect(deleted).toBe(false);
-            expect(await snapshotMigrationDatabase(runner)).toEqual(beforeDeletion);
-            const shadow = await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({resourceType: 'event', resourceId: requestedId});
-            const orphan = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: randomUUID(), name: 'Unrelated real orphan'});
-            // This reference must be preserved after its own transaction rolls back;
-            // it cannot halt the worker before the unrelated orphan is inspected.
-            expect(await cleanupOrphanPermissionState(1)).toEqual({removedResources: 1, preservedReferences: 1});
-            expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: shadow.id})).not.toBeNull();
-            expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: orphan.id})).toBeNull();
-            expect(await AppDataSource.getRepository(Event).findOneBy({id: storedId})).not.toBeNull();
-        }), 30_000);
-    });
-
-    it.each(['char', 'varchar'] as const)('refuses ambiguous case aliases in %s Profiles before creating target tables', withIntegrationDatabaseFixture(async storage => {
-        await AppDataSource.dropDatabase();
-        await runner.query(`CREATE TABLE profiles (id ${storage}(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-            source_note varchar(255) NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB`);
-        const profileId = 'aabbccdd-0000-0000-0000-000000000001';
-        await runner.query('INSERT INTO profiles (id, source_note) VALUES (?, ?), (?, ?)',
-            [profileId, 'First physical identity', profileId.toUpperCase(), 'Distinct physical identity with the same semantic UUID']);
-        const before = await snapshotMigrationDatabase(runner);
-        await expect(migration.up(runner)).rejects.toThrow();
-        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    }));
-
-    it.each(['char', 'varchar'] as const)('refuses a truncated %s Profile primary key without rewriting source evidence', withIntegrationDatabaseFixture(async storage => {
-        await AppDataSource.dropDatabase();
-        await runner.query(`CREATE TABLE profiles (id ${storage}(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
-            source_note varchar(255) NOT NULL, PRIMARY KEY (id(1))) ENGINE=InnoDB`);
-        await runner.query('INSERT INTO profiles (id, source_note) VALUES (?, ?)', [randomUUID(), 'Original truncated-key source evidence']);
-        const before = await snapshotMigrationDatabase(runner);
-        await expect(migration.up(runner)).rejects.toThrow();
-        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    }));
 
     describe('canonical local participation workflows', () => {
         prepareSharedIdentityFixture();
 
-        it.each(localParticipationCases.flatMap(model => [false, true].map(uppercase => ({...model, uppercase}))))(
-            'keeps $type participation and caller-manager visibility with ordinary UUID input uppercase $uppercase', withIntegrationDatabaseFixture(async model => {
+        it.each(localParticipationCases)(
+            'keeps $type participation and caller-manager visibility for both UUID input spellings', withIntegrationDatabaseFixture(async model => {
                 const owner = await persistIntegrationProfile();
                 const actor = await persistIntegrationProfile();
                 const other = await persistIntegrationProfile();
                 const actorId = actor.id;
-                const actorInput = model.uppercase ? actorId.toUpperCase() : actorId;
                 const fixture = await createLocalParticipation(model, owner.id, other.id);
                 const otherRoot = await getRootRepository(AppDataSource.manager, model.type).save({id: randomUUID(),
                     title: 'Different actual participation Root', owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
@@ -1270,9 +1532,13 @@ describe('canonical permission persistence with historical text identities', () 
 
                 /** Both consumers use the actual factory on the supplied connection, not a copied membership rule. */
                 async function assertMembership(expected: boolean, manager: EntityManager = AppDataSource.manager) {
-                    const query = model.query(actorInput, manager);
-                    expect(await query.andWhere(`${query.alias}.id = :selectedRoot`, {selectedRoot: fixture.reference.id}).getCount()).toBe(expected ? 1 : 0);
-                    expect(await userService.isOverviewMember(actorInput, fixture.reference, manager)).toBe(expected);
+                    // Caller spelling changes no stored fixture or transaction.
+                    // Exercise both actual inputs against every same visibility state.
+                    for (const actorInput of [actorId, actorId.toUpperCase()]) {
+                        const query = model.query(actorInput, manager);
+                        expect(await query.andWhere(`${query.alias}.id = :selectedRoot`, {selectedRoot: fixture.reference.id}).getCount()).toBe(expected ? 1 : 0);
+                        expect(await userService.isOverviewMember(actorInput, fixture.reference, manager)).toBe(expected);
+                    }
                 }
                 await assertMembership(false);
                 await AppDataSource.transaction('REPEATABLE READ', async manager => {
@@ -1303,8 +1569,10 @@ describe('canonical permission persistence with historical text identities', () 
                     await rides.update(fixture.item.id, {entity: {id: fixture.reference.id}});
                     await assertMembership(true);
                 }
-                const otherScope = model.query(actorInput);
-                expect(await otherScope.andWhere(`${otherScope.alias}.id = :otherRoot`, {otherRoot: randomUUID()}).getCount()).toBe(0);
+                for (const actorInput of [actorId, actorId.toUpperCase()]) {
+                    const otherScope = model.query(actorInput);
+                    expect(await otherScope.andWhere(`${otherScope.alias}.id = :otherRoot`, {otherRoot: randomUUID()}).getCount()).toBe(0);
+                }
 
                 // The existing absent-actor sentinel grants no participation. It
                 // does not require manufacturing an invalid stored Profile UUID.
@@ -1313,163 +1581,166 @@ describe('canonical permission persistence with historical text identities', () 
             }), 30_000);
     });
 
-    describe.each(binaryProfileStorage.filter(encoding => encoding.storage === 'varchar'))('identity fixture: refuses ambiguous $characterSet Profile identity in P3 single batch and query reads', (encoding) => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('profiles', encoding.storage, encoding.collation, encoding.characterSet));
+    describe.each(binaryProfileStorage)('historical $characterSet VARCHAR binary Profile sources', encoding => {
+        prepareSharedIdentityFixture(() => prepareTextIdentity('profiles', encoding.storage, encoding.collation, encoding.characterSet));
 
-        it(`refuses ambiguous ${encoding.characterSet} Profile identity in P3 single batch and query reads`, withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const other = await persistIntegrationProfile();
-            const canonical = 'abcdef00-0000-4000-8000-000000000070';
-            const upper = canonical.toUpperCase();
-            const mixed = 'AbCdEf' + canonical.slice(6);
-            const profiles = AppDataSource.getRepository(Profile);
-            await profiles.update(owner.id, {id: upper});
-            await profiles.update(other.id, {id: mixed});
-            const ownerSession = {profile: {...owner, id: upper}, auth: {user: owner.user!}};
-            const otherSession = {profile: {...other, id: mixed}, auth: {user: other.user!}};
-            // A present canonical/uppercase candidate is not evidence that another
-            // mixed spelling is absent. This proof must inspect the entire identity.
-            await expect(userService.getProfileReferences(AppDataSource.manager, [canonical]))
-                .rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'ambiguous-profile'});
-            await profiles.update({id: upper}, {id: canonical});
-            await expect(userService.getProfileReferences(AppDataSource.manager, [canonical]))
-                .rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'ambiguous-profile'});
-            await profiles.update({id: canonical}, {id: upper});
+        describe(`identity fixture: refuses ambiguous ${encoding.characterSet} Profile identity in P3 single batch and query reads`, () => {
 
-            const removers = {event: eventController.removeEvent, activity: activityController.deleteActivityPlan,
-                packing: packingController.deletePackingList, drivers: driversController.deleteDriversList, survey: surveyController.deleteSurvey};
-            const types = Object.keys(removers) as Array<keyof typeof removers>;
-            const selected = [];
-            // Both physical Profile spellings are historical source inputs. P3
-            // must refuse their ambiguous normalized recipient before query delivery.
-            for (const type of types) {
-                for (const [ownerId, actor] of [[upper, otherSession], [mixed, ownerSession]] as const) {
-                    const values = {id: randomUUID(), title: 'Ambiguous owner must survive', owner: {id: ownerId},
+            it(`refuses ambiguous ${encoding.characterSet} Profile identity in P3 single batch and query reads`, withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const other = await persistIntegrationProfile();
+                const canonical = 'abcdef00-0000-4000-8000-000000000070';
+                const upper = canonical.toUpperCase();
+                const mixed = 'AbCdEf' + canonical.slice(6);
+                const profiles = AppDataSource.getRepository(Profile);
+                await profiles.update(owner.id, {id: upper});
+                await profiles.update(other.id, {id: mixed});
+                const ownerSession = {profile: {...owner, id: upper}, auth: {user: owner.user!}};
+                const otherSession = {profile: {...other, id: mixed}, auth: {user: other.user!}};
+                // A present canonical/uppercase candidate is not evidence that another
+                // mixed spelling is absent. This proof must inspect the entire identity.
+                await expect(userService.getProfileReferences(AppDataSource.manager, [canonical]))
+                    .rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'ambiguous-profile'});
+                await profiles.update({id: upper}, {id: canonical});
+                await expect(userService.getProfileReferences(AppDataSource.manager, [canonical]))
+                    .rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'ambiguous-profile'});
+                await profiles.update({id: canonical}, {id: upper});
+
+                const removers = {event: eventController.removeEvent, activity: activityController.deleteActivityPlan,
+                    packing: packingController.deletePackingList, drivers: driversController.deleteDriversList, survey: surveyController.deleteSurvey};
+                const types = Object.keys(removers) as Array<keyof typeof removers>;
+                const selected = [];
+                // Both physical Profile spellings are historical source inputs. P3
+                // must refuse their ambiguous normalized recipient before query delivery.
+                for (const type of types) {
+                    for (const [ownerId, actor] of [[upper, otherSession], [mixed, ownerSession]] as const) {
+                        const values = {id: randomUUID(), title: 'Ambiguous owner must survive', owner: {id: ownerId},
+                            startDate: '2027-06-01', endDate: '2027-06-03'};
+                        const root = await getRootRepository(AppDataSource.manager, type).save(values);
+                        const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: type, resourceId: root.id,
+                            name: 'Preserve before owner qualification'});
+                        selected.push({type, root, group, actor});
+                    }
+                }
+                await assertAmbiguousProfilePositiveSources(upper, mixed);
+                const before = await snapshotMigrationDatabase(runner);
+                for (const {type, root, actor} of selected) {
+                    const recipient = {accountKind: 'fullAccount' as const, profileId: actor.profile.id};
+                    const resource = {resourceType: type, resourceId: root.id};
+                    const read = {capability: 'resource.read', responsibility: 'use'} as const;
+                    const request = {resource, recipient, context: 'ordinary', pairs: [read]} as const;
+                    // The dormant core cannot resolve a protected owner or personal/
+                    // participant grant for an ambiguous logical recipient either.
+                    expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
+                    expect(await evaluatePermissionBatch({recipient, requests: [request]}))
+                        .toMatchObject({status: 'failed', resource, reason: 'incomplete'});
+                    let entered = false;
+                    expect(await withPermissionQuery({resourceType: type, recipient, context: 'ordinary', requiredPairs: [read]},
+                        scope => scope.where(`${scope.alias}.id = :profileIdentityKey`, {profileIdentityKey: root.id}), query => {
+                            entered = true;
+                            return query.getCount();
+                        })).toEqual({status: 'failed', reason: 'incomplete'});
+                    expect(entered).toBe(false);
+                }
+                expect(await withPermissionQuery({resourceType: 'event', recipient: {accountKind: 'fullAccount', profileId: mixed},
+                    context: 'ordinary', requiredPairs: [{capability: 'resource.read', responsibility: 'use'}]},
+                    scope => scope.where('1 = 0'), query => query.getCount())).toEqual({status: 'complete', value: 0});
+                expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                // Remove only these deliberately corrupt historical fixtures. A unique
+                // retained uppercase Profile must still admit canonical-case commands.
+                for (const {type, root, group} of selected) {
+                    await getRootRepository(AppDataSource.manager, type).delete(root.id);
+                    await AppDataSource.getRepository(PermissionGroup).delete(group.id);
+                }
+                await profiles.delete({id: mixed});
+                const canonicalSession = {profile: {...owner, id: canonical}, auth: {user: owner.user!}};
+                for (const type of types) {
+                    const values = {id: randomUUID(), title: 'Unique retained owner', owner: {id: upper},
                         startDate: '2027-06-01', endDate: '2027-06-03'};
                     const root = await getRootRepository(AppDataSource.manager, type).save(values);
-                    const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: type, resourceId: root.id,
-                        name: 'Preserve before owner qualification'});
-                    selected.push({type, root, group, actor});
+                    const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: type, resourceId: root.id, name: 'Delete after proof'});
+                    await removers[type](root.id, canonicalSession);
+                    expect(await getRootRepository(AppDataSource.manager, type).findOneBy({id: root.id})).toBeNull();
+                    expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).toBeNull();
                 }
-            }
-            await assertAmbiguousProfilePositiveSources(upper, mixed);
-            const before = await snapshotMigrationDatabase(runner);
-            for (const {type, root, actor} of selected) {
-                const recipient = {accountKind: 'fullAccount' as const, profileId: actor.profile.id};
-                const resource = {resourceType: type, resourceId: root.id};
-                const read = {capability: 'resource.read', responsibility: 'use'} as const;
-                const request = {resource, recipient, context: 'ordinary', pairs: [read]} as const;
-                // The dormant core cannot resolve a protected owner or personal/
-                // participant grant for an ambiguous logical recipient either.
-                expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
-                expect(await evaluatePermissionBatch({recipient, requests: [request]}))
-                    .toMatchObject({status: 'failed', resource, reason: 'incomplete'});
-                let entered = false;
-                expect(await withPermissionQuery({resourceType: type, recipient, context: 'ordinary', requiredPairs: [read]},
-                    scope => scope.where(`${scope.alias}.id = :profileIdentityKey`, {profileIdentityKey: root.id}), query => {
-                        entered = true;
-                        return query.getCount();
-                    })).toEqual({status: 'failed', reason: 'incomplete'});
-                expect(entered).toBe(false);
-            }
-            expect(await withPermissionQuery({resourceType: 'event', recipient: {accountKind: 'fullAccount', profileId: mixed},
-                context: 'ordinary', requiredPairs: [{capability: 'resource.read', responsibility: 'use'}]},
-                scope => scope.where('1 = 0'), query => query.getCount())).toEqual({status: 'complete', value: 0});
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-            // Remove only these deliberately corrupt historical fixtures. A unique
-            // retained uppercase Profile must still admit canonical-case commands.
-            for (const {type, root, group} of selected) {
-                await getRootRepository(AppDataSource.manager, type).delete(root.id);
-                await AppDataSource.getRepository(PermissionGroup).delete(group.id);
-            }
-            await profiles.delete({id: mixed});
-            const canonicalSession = {profile: {...owner, id: canonical}, auth: {user: owner.user!}};
-            for (const type of types) {
-                const values = {id: randomUUID(), title: 'Unique retained owner', owner: {id: upper},
-                    startDate: '2027-06-01', endDate: '2027-06-03'};
-                const root = await getRootRepository(AppDataSource.manager, type).save(values);
-                const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: type, resourceId: root.id, name: 'Delete after proof'});
-                await removers[type](root.id, canonicalSession);
-                expect(await getRootRepository(AppDataSource.manager, type).findOneBy({id: root.id})).toBeNull();
-                expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).toBeNull();
-            }
-        }), 30_000);
-    });
-
-    describe.each(binaryProfileStorage)('identity fixture: writes real policy and membership FKs using retained uppercase $characterSet $storage Profile spelling', (encoding) => {
-        let preparedIdentityFixture: Awaited<ReturnType<typeof createBinaryProfileFixture>>;
-        prepareHistoricalIdentityFixture(async () => {
-            preparedIdentityFixture = await createBinaryProfileFixture(encoding);
+            }), 30_000);
         });
 
-        it(`writes real policy and membership FKs using retained uppercase ${encoding.characterSet} ${encoding.storage} Profile spelling`, withIntegrationDatabaseFixture(async () => {
-            const {owner, profileId, resource} = preparedIdentityFixture;
-            const groupId = await admin.withLockedPermissionWrite(resource, [owner.id, profileId], async (manager, context) => {
-                expect(context.profileReferences).toEqual([{id: profileId, userId: owner.user!.id, guestId: null}]);
-                await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id},
-                    [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
-                const group = await policies.createPermissionGroup(manager, resource, 'Historical spelling member');
-                await storageService.replacePermissionGroupMembers(manager, resource, group.id, [owner.id, profileId]);
-                expect(await manager.getRepository(PermissionGroupMember).findBy({groupId: group.id}))
-                    .toEqual([expect.objectContaining({profileId})]);
-                return group.id;
+        describe(`identity fixture: writes real policy and membership FKs using retained uppercase ${encoding.characterSet} ${encoding.storage} Profile spelling`, () => {
+            let preparedIdentityFixture: Awaited<ReturnType<typeof createBinaryProfileFixture>>;
+            prepareHistoricalIdentityFixture(async () => {
+                preparedIdentityFixture = await createBinaryProfileFixture();
             });
-            const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).findOneByOrFail(resource);
-            expect(personal.profileId).toBe(profileId);
-            const facts = await userService.withUserTransaction(manager => userService.lockProfileReferences(manager, [owner.id]));
-            expect(facts).toEqual([{id: profileId, userId: owner.user!.id, guestId: null}]);
-            const snapshot = await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4);
-            expect(snapshot[0].personal[0]?.decisions).toEqual([{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
-            expect(snapshot[0].groups).toMatchObject([{id: groupId, decisions: []}]);
-            expect(snapshot[0].groups[0]?.memberProfileIds).toEqual([profileId]);
-            const current = await userService.withUserTransaction(manager => admin.readCurrentPermissionAccess(manager, resource, PERMISSION_WORD_COUNT * 4));
-            expect(current).toEqual(snapshot[0]);
 
-            // The shared Event owner must recognize the same UUID when retained binary
-            // FK spelling is uppercase and the admitted/current input is canonical.
-            const event = await AppDataSource.getRepository(Event).save({id: randomUUID(), title: 'Binary registration source',
-                owner: {id: profileId}, startDate: '2027-06-01', endDate: '2027-06-03'});
-            const registration = await AppDataSource.getRepository(EventRegistration).save({event: {id: event.id}, profile: {id: profileId},
-                arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-            expect(await getEventParticipationQuery(owner.id).andWhere('event.id = :id', {id: event.id}).getCount()).toBe(1);
-            expect((await getRegisteredEventsFor(owner.id)).find(registered => registered.id === event.id)?.registrations)
-                .toEqual([expect.objectContaining({profileId})]);
-            const eventReference = {resourceType: 'event', resourceId: event.id} as const;
-            const participant = await AppDataSource.transaction('REPEATABLE READ', manager => loadFullPermissionSourcesForTest([eventReference],
-                {accountKind: 'fullAccount', profileId: owner.id}, manager));
-            expect(participant[0]).toMatchObject({status: 'complete', facts: {participant: true}});
+            it(`writes real policy and membership FKs using retained uppercase ${encoding.characterSet} ${encoding.storage} Profile spelling`, withIntegrationDatabaseFixture(async () => {
+                const {owner, profileId, resource} = preparedIdentityFixture;
+                const groupId = await admin.withLockedPermissionWrite(resource, [owner.id, profileId], async (manager, context) => {
+                    expect(context.profileReferences).toEqual([{id: profileId, userId: owner.user!.id, guestId: null}]);
+                    await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: owner.id},
+                        [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
+                    const group = await policies.createPermissionGroup(manager, resource, 'Historical spelling member');
+                    await storageService.replacePermissionGroupMembers(manager, resource, group.id, [owner.id, profileId]);
+                    expect(await manager.getRepository(PermissionGroupMember).findBy({groupId: group.id}))
+                        .toEqual([expect.objectContaining({profileId})]);
+                    return group.id;
+                });
+                const personal = await AppDataSource.getRepository(PermissionPersonalPolicy).findOneByOrFail(resource);
+                expect(personal.profileId).toBe(profileId);
+                const facts = await userService.withUserTransaction(manager => userService.lockProfileReferences(manager, [owner.id]));
+                expect(facts).toEqual([{id: profileId, userId: owner.user!.id, guestId: null}]);
+                const snapshot = await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4);
+                expect(snapshot[0].personal[0]?.decisions).toEqual([{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
+                expect(snapshot[0].groups).toMatchObject([{id: groupId, decisions: []}]);
+                expect(snapshot[0].groups[0]?.memberProfileIds).toEqual([profileId]);
+                const current = await userService.withUserTransaction(manager => admin.readCurrentPermissionAccess(manager, resource, PERMISSION_WORD_COUNT * 4));
+                expect(current).toEqual(snapshot[0]);
 
-            const poolId = await invoiceService.createPool(event.id, 'Binary Profile retraction scope', undefined, 'EQUAL', false, true, true);
-            const valid = await invoiceService.saveInvoice({pool: {id: poolId}, registration: {id: registration.id}, amount: '3.00', status: 'NEW'}, runner.manager);
-            const pool = await AppDataSource.getRepository(EventInvoicePool).findOneByOrFail({id: poolId});
-            expect(await retractSavedInvoice(poolId, valid.id, owner.id, {confirmed: true, expectedRevision: pool.calculationRevision}))
-                .toMatchObject({id: valid.id, status: 'RETRACTED'});
-            const other = await persistIntegrationProfile();
-            expect(other.user!.id).not.toBe(owner.user!.id);
-            const profiles = AppDataSource.getRepository(Profile);
-            await profiles.update(other.id, {id: owner.id});
-            const mixedId = `AbCdEf${owner.id.slice(6)}`;
-            let retainedId = profileId;
-            try {
-                for (const spelling of [profileId, mixedId]) {
-                    if (spelling !== retainedId) await profiles.update(retainedId, {id: spelling});
-                    retainedId = spelling;
-                    // Distinct account Profiles can spell one logical UUID. A
-                    // canonical hit must not hide an arbitrary mixed-case companion.
-                    expect(await profiles.createQueryBuilder('storedProfile').select('storedProfile.id', 'id')
-                        .addSelect('storedProfile.user_id', 'userId').where('storedProfile.id IN (:...ids)', {ids: [owner.id, retainedId]})
-                        .orderBy('storedProfile.user_id').getRawMany()).toEqual([{id: retainedId, userId: owner.user!.id}, {id: owner.id, userId: other.user!.id}]);
-                    const before = await snapshotMigrationDatabase(runner);
-                    const failure = {name: 'ProfileReferenceScopeError', reason: 'ambiguous-profile'};
-                    await expect(userService.getProfileReferences(runner.manager, [owner.id])).rejects.toMatchObject(failure);
-                    await expect(userService.getProfileReferences(runner.manager, [retainedId])).rejects.toMatchObject(failure);
-                    expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                // The shared Event owner must recognize the same UUID when retained binary
+                // FK spelling is uppercase and the admitted/current input is canonical.
+                const event = await AppDataSource.getRepository(Event).save({id: randomUUID(), title: 'Binary registration source',
+                    owner: {id: profileId}, startDate: '2027-06-01', endDate: '2027-06-03'});
+                const registration = await AppDataSource.getRepository(EventRegistration).save({event: {id: event.id}, profile: {id: profileId},
+                    arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+                expect(await getEventParticipationQuery(owner.id).andWhere('event.id = :id', {id: event.id}).getCount()).toBe(1);
+                expect((await getRegisteredEventsFor(owner.id)).find(registered => registered.id === event.id)?.registrations)
+                    .toEqual([expect.objectContaining({profileId})]);
+                const eventReference = {resourceType: 'event', resourceId: event.id} as const;
+                const participant = await AppDataSource.transaction('REPEATABLE READ', manager => loadFullPermissionSourcesForTest([eventReference],
+                    {accountKind: 'fullAccount', profileId: owner.id}, manager));
+                expect(participant[0]).toMatchObject({status: 'complete', facts: {participant: true}});
+
+                const poolId = await invoiceService.createPool(event.id, 'Binary Profile retraction scope', undefined, 'EQUAL', false, true, true);
+                const valid = await invoiceService.saveInvoice({pool: {id: poolId}, registration: {id: registration.id}, amount: '3.00', status: 'NEW'}, runner.manager);
+                const pool = await AppDataSource.getRepository(EventInvoicePool).findOneByOrFail({id: poolId});
+                expect(await retractSavedInvoice(poolId, valid.id, owner.id, {confirmed: true, expectedRevision: pool.calculationRevision}))
+                    .toMatchObject({id: valid.id, status: 'RETRACTED'});
+                const other = await persistIntegrationProfile();
+                expect(other.user!.id).not.toBe(owner.user!.id);
+                const profiles = AppDataSource.getRepository(Profile);
+                await profiles.update(other.id, {id: owner.id});
+                const mixedId = `AbCdEf${owner.id.slice(6)}`;
+                let retainedId = profileId;
+                try {
+                    for (const spelling of [profileId, mixedId]) {
+                        if (spelling !== retainedId) await profiles.update(retainedId, {id: spelling});
+                        retainedId = spelling;
+                        // Distinct account Profiles can spell one logical UUID. A
+                        // canonical hit must not hide an arbitrary mixed-case companion.
+                        expect(await profiles.createQueryBuilder('storedProfile').select('storedProfile.id', 'id')
+                            .addSelect('storedProfile.user_id', 'userId').where('storedProfile.id IN (:...ids)', {ids: [owner.id, retainedId]})
+                            .orderBy('storedProfile.user_id').getRawMany()).toEqual([{id: retainedId, userId: owner.user!.id}, {id: owner.id, userId: other.user!.id}]);
+                        const before = await snapshotMigrationDatabase(runner);
+                        const failure = {name: 'ProfileReferenceScopeError', reason: 'ambiguous-profile'};
+                        await expect(userService.getProfileReferences(runner.manager, [owner.id])).rejects.toMatchObject(failure);
+                        await expect(userService.getProfileReferences(runner.manager, [retainedId])).rejects.toMatchObject(failure);
+                        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+                    }
+                } finally {
+                    if (retainedId !== profileId) await profiles.update(retainedId, {id: profileId});
+                    await profiles.delete(owner.id);
                 }
-            } finally {
-                if (retainedId !== profileId) await profiles.update(retainedId, {id: profileId});
-                await profiles.delete(owner.id);
-            }
-        }), 30_000);
+            }), 30_000);
+        });
     });
 
     describe.each(ciIdentityStorage)('historical $characterSet Profile sources with one fixed physical encoding', encoding => {
@@ -1482,6 +1753,265 @@ describe('canonical permission persistence with historical text identities', () 
         it.each(emptyProfileSourceKinds)(
             'keeps registration sources absent and restored owner overview matching for an empty Profile %s FK',
             withIntegrationDatabaseFixture(assertEmptyHistoricalProfileSource), 30_000);
+    });
+
+    describe.each(ciIdentityStorage)('historical $characterSet CHAR CI Event sources', encoding => {
+        prepareSharedIdentityFixture(() => prepareTextIdentity('events', 'char', encoding.collation, encoding.characterSet));
+
+        describe(`identity fixture: refuses mixed genuine and accent-aliased ${encoding.characterSet} CI registrations before authorization`, () => {
+            const {characterSet} = encoding;
+
+            it(`refuses mixed genuine and accent-aliased ${characterSet} CI registrations before authorization`, withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const viewer = await persistIntegrationProfile();
+                const event = await AppDataSource.getRepository(Event).save({id: `abcdef${randomUUID().slice(6)}`,
+                    title: 'Mixed physical registration sources', owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+                const resource = {resourceType: 'event', resourceId: event.id} as const;
+                const recipient = {accountKind: 'fullAccount', profileId: viewer.id} as const;
+                const read = {capability: 'resource.read', responsibility: 'use'} as const;
+                const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...resource, audience: 'everyone'});
+                await setPolicyCells('audience', policy.id, [{...read, value: 'allow'}]);
+                const registrations = AppDataSource.getRepository(EventRegistration);
+                const genuine = await registrations.save({event: {id: event.id}, profile: {id: viewer.id},
+                    arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+                const alias = await registrations.save({event: {id: `á${event.id.slice(1)}`}, profile: {id: viewer.id},
+                    arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+                const request = {resource, recipient, context: 'ordinary', pairs: [read]} as const;
+                try {
+                    // Both rows physically satisfy the CI FK. The genuine row and an
+                    // independent Allow must never hide the malformed row from completeness.
+                    const raw = await registrations.createQueryBuilder('registered').select('registered.event_id', 'eventId')
+                        .where('registered.id IN (:...ids)', {ids: [genuine.id, alias.id]}).orderBy('registered.id').getRawMany();
+                    expect(raw).toEqual([{eventId: event.id}, {eventId: `á${event.id.slice(1)}`}]);
+                    expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
+                    expect(await evaluatePermissionBatch({recipient, requests: [request]}))
+                        .toEqual({status: 'failed', resource, reason: 'incomplete'});
+                    let entered = false;
+                    const relational = await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
+                        scope => scope.where(`${scope.alias}.id = :selectedEventId`, {selectedEventId: event.id}), query => {
+                            entered = true;
+                            return query.getCount();
+                        });
+                    expect.soft(relational).toEqual({status: 'failed', reason: 'incomplete'});
+                    expect.soft(entered).toBe(false);
+
+                    // Removing only the bad row restores actual current registration and
+                    // shared authority; this is a live read, not a cached failure marker.
+                    await registrations.delete(alias.id);
+                    expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+                    expect(await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
+                        scope => scope.where(`${scope.alias}.id = :selectedEventId`, {selectedEventId: event.id}), query => query.getCount()))
+                        .toEqual({status: 'complete', value: 1});
+                } finally {
+                    await registrations.delete([genuine.id, alias.id]);
+                    await AppDataSource.getRepository(PermissionAudiencePolicy).delete(policy.id);
+                    await AppDataSource.getRepository(Event).delete(event.id);
+                }
+            }), 30_000);
+        });
+
+        describe(`identity fixture: keeps ${encoding.characterSet} CI Event references exact for registration and owner alternatives`, () => {
+            const {characterSet} = encoding;
+
+            it(`keeps ${characterSet} CI Event references exact for registration and owner alternatives`, withIntegrationDatabaseFixture(async () => {
+                const owner = await persistIntegrationProfile();
+                const viewer = await persistIntegrationProfile();
+                const eventRepository = AppDataSource.getRepository(Event);
+                const event = await eventRepository.save({id: `abcdef${randomUUID().slice(6)}`, title: 'Exact historical Event identity',
+                    owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+                const other = await eventRepository.save({id: randomUUID(), title: 'Unregistered other Event',
+                    owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+                const reference = {resourceType: 'event', resourceId: event.id} as const;
+                const malformedEventId = `á${event.id.slice(1)}`;
+                const recipient = {accountKind: 'fullAccount', profileId: viewer.id} as const;
+                const read = {capability: 'resource.read', responsibility: 'use'} as const;
+                const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...reference, audience: 'participant'});
+                await setPolicyCells('audience', policy.id, [{...read, value: 'allow'}]);
+                const queryErrors = vi.spyOn(AppDataSource.logger, 'logQueryError');
+                try {
+                    expect(await getEventParticipationQuery(owner.id).andWhere('event.id = :id', {id: event.id}).getCount()).toBe(0);
+
+                    const pools = AppDataSource.getRepository(EventInvoicePool);
+                    const exactPoolId = await invoiceService.createPool(event.id, 'Actual default enrollment', undefined, 'EQUAL', true, false, true);
+                    await pools.update(exactPoolId, {event: {id: event.id.toUpperCase()}});
+                    const exactPool = await pools.findOneByOrFail({id: exactPoolId});
+                    expect(await invoiceService.hasEventPools(event.id)).toBe(true);
+                    expect((await invoiceService.listPools(event.id)).map(pool => pool.id)).toEqual([exactPoolId]);
+
+                    for (const uppercase of [false, true]) {
+                        const storedEventId = uppercase ? event.id.toUpperCase() : malformedEventId;
+                        const registration = await AppDataSource.getRepository(EventRegistration).save({event: {id: storedEventId}, profile: {id: viewer.id},
+                            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+                        try {
+                            const physical = await AppDataSource.getRepository(EventRegistration).createQueryBuilder('registered')
+                                .select('registered.event_id', 'eventId').where('registered.id = :id', {id: registration.id}).getRawOne();
+                            expect(physical).toEqual({eventId: storedEventId});
+                            const ownRegistration = await eventService.getRegistrationFor(viewer.id, event.id);
+                            if (uppercase) expect(ownRegistration).toMatchObject({id: registration.id, dietaryChoices: []});
+                            else expect(ownRegistration).toBeNull();
+                            expect(await eventService.getRegistrationFor(viewer.id, malformedEventId)).toBeNull();
+                            expect(await eventService.getRegistrationFor(viewer.id, other.id)).toBeNull();
+                            expect(await getEventParticipationQuery(viewer.id).andWhere('event.id = :id', {id: event.id}).getCount())
+                                .toBe(uppercase ? 1 : 0);
+                            const overview = (await getRegisteredEventsFor(viewer.id)).find(value => value.id === event.id);
+                            if (uppercase) expect(overview?.registrations).toEqual([expect.objectContaining({id: registration.id})]);
+                            else expect(overview).toBeUndefined();
+
+                            const request = {resource: reference, recipient, context: 'ordinary', pairs: [read]} as const;
+                            const direct = await evaluatePermissions(request);
+                            const batch = await evaluatePermissionBatch({recipient, requests: [request]});
+                            const sql = await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
+                                scope => scope.where(`${scope.alias}.id = :id`, {id: event.id}), query => query.getCount());
+                            if (uppercase) {
+                                expect(direct).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
+                                expect(batch).toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: 'allow'}]}]});
+                                expect(sql, queryErrors.mock.calls.map(([error]) => String(error)).join('\n')).toEqual({status: 'complete', value: 1});
+                            } else {
+                                expect(direct).toEqual({status: 'failed', reason: 'incomplete'});
+                                expect(batch).toEqual({status: 'failed', resource: reference, reason: 'incomplete'});
+                                expect(sql).toEqual({status: 'failed', reason: 'incomplete'});
+                            }
+                            const registrations = AppDataSource.getRepository(EventRegistration);
+                            const before = await registrations.findOneByOrFail({id: registration.id});
+                            expect((await eventService.getRegistrationsForEvent(event.id)).map(row => row.id)).toEqual(uppercase ? [registration.id] : []);
+                            // C5 restores the roster's native relation projection. U27's
+                            // registration history/count/mutation scope remains separate.
+                            if (uppercase) expect((await eventService.getEventParticipantRows(event.id)).map(row => row.id)).toEqual([registration.id]);
+                            expect(await eventService.getEventRegistrationCount(event.id)).toBe(uppercase ? 1 : 0);
+                            // Ordinary finance membership/calculation remains exercised;
+                            // C11 removes its extra malformed-FK exclusion guarantee.
+                            if (uppercase) {
+                                const membership = await invoiceService.getPoolMembership(runner.manager, exactPool, registration.id);
+                                expect(membership.registration?.id).toBe(registration.id);
+                                expect((await invoiceService.getCalculationRows(runner.manager, exactPool)).registrations.map(row => row.id))
+                                    .toEqual([registration.id]);
+                            }
+                            expect(await eventService.updateRegistrationDates(event.id, registration.id, '2027-06-02', '2027-06-03')).toBe(uppercase);
+                            if (!uppercase) expect(await registrations.findOneByOrFail({id: registration.id})).toEqual(before);
+                            expect(await eventService.deleteRegistration(event.id, registration.id)).toBe(uppercase);
+                            if (!uppercase) expect(await registrations.findOneByOrFail({id: registration.id})).toEqual(before);
+
+                            const firstId = await eventService.register(event.id, '2027-06-01', '2027-06-03', viewer.id);
+                            expect(firstId).not.toBe(registration.id);
+                            expect((await AppDataSource.getRepository(EventPoolAssignment).find({where: {registration: {id: firstId}}}))
+                                .map(assignment => assignment.poolId)).toEqual([exactPoolId]);
+                            expect(await eventService.register(event.id, '2027-06-02', '2027-06-03', viewer.id)).toBe(firstId);
+                            await registrations.save({event: {id: event.id}, profile: {id: viewer.id},
+                                arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+                            await eventService.deleteRegistrationFor(event.id, viewer.id);
+                            expect(await eventService.getRegistrationsForEvent(event.id)).toEqual([]);
+                            expect(await eventService.getEventRegistrationCount(event.id)).toBe(0);
+                            if (!uppercase) expect(await registrations.findOneByOrFail({id: registration.id})).toEqual(before);
+                            expect((await pools.findOneByOrFail({id: exactPoolId})).calculationRevision).toBeGreaterThan(0);
+                        } finally {
+                            await AppDataSource.getRepository(EventRegistration).delete(registration.id);
+                        }
+                    }
+
+                    const issued = await eventService.createDeadlineBypassLink(event.id, owner.user!.id, {maxUses: 3});
+                    const links = AppDataSource.getRepository(EventRegBypassLink);
+                    const token = 'abcdef0123456789'.repeat(4);
+                    await links.update(issued.id, {token, event: {id: malformedEventId}});
+                    const retained = await links.findOneByOrFail({id: issued.id});
+                    expect(retained.eventId).toBe(malformedEventId);
+                    expect(await eventService.listDeadlineBypassLinks(event.id)).toEqual([]);
+                    expect(await eventService.getDeadlineBypassToken(event.id, token)).toBeNull();
+                    expect(await canBypassDeadlineWithToken(event.id, token)).toEqual({ok: false});
+                    await AppDataSource.transaction('READ COMMITTED', async manager => {
+                        expect(await eventService.lockDeadlineBypassLink(manager, event.id, issued.id)).toBeNull();
+                    });
+                    await eventService.revokeDeadlineBypassLink(event.id, issued.id);
+                    expect(await links.findOneByOrFail({id: issued.id})).toEqual(retained);
+
+                    await links.update(issued.id, {event: {id: event.id.toUpperCase()}});
+                    const active = await links.findOneByOrFail({id: issued.id});
+                    expect((await eventService.listDeadlineBypassLinks(event.id)).map(link => link.id)).toEqual([issued.id]);
+                    expect(await eventService.getDeadlineBypassToken(event.id, token)).toEqual(active);
+                    expect(await canBypassDeadlineWithToken(event.id, token)).toEqual({ok: true, linkId: issued.id});
+                    for (const alias of [token.toUpperCase(), 'á' + token.slice(1), token + ' ']) {
+                        expect(await eventService.getDeadlineBypassToken(event.id, alias)).toBeNull();
+                        expect(await canBypassDeadlineWithToken(event.id, alias)).toEqual({ok: false});
+                    }
+                    expect(await links.findOneByOrFail({id: issued.id})).toEqual(active);
+                    await AppDataSource.transaction('READ COMMITTED', async manager => {
+                        expect(await eventService.lockDeadlineBypassLink(manager, event.id, issued.id)).toEqual(active);
+                    });
+                    await eventService.revokeDeadlineBypassLink(malformedEventId, issued.id);
+                    expect(await links.findOneByOrFail({id: issued.id})).toEqual(active);
+                    await eventService.revokeDeadlineBypassLink(event.id, issued.id);
+                    expect(await links.findOneByOrFail({id: issued.id})).toMatchObject({revokedAt: expect.any(Date),
+                        createdBy: owner.user!.id, maxUses: 3, usedCount: 0, token, track: {createdAt: active.track.createdAt}});
+                    expect(await canBypassDeadlineWithToken(event.id, token)).toEqual({ok: false});
+                } finally {
+                    queryErrors.mockRestore();
+                    await AppDataSource.getRepository(PermissionAudiencePolicy).delete(policy.id);
+                    await eventRepository.delete([event.id, other.id]);
+                }
+            }), 60_000);
+        });
+    });
+
+    describe('historical binary Guest owner workflows', () => {
+        prepareSharedIdentityFixture(() => prepareTextIdentity('guests', 'varchar'));
+
+        describe('identity fixture: rejects different physical Guest aliases in one admitted scope before retaining owner fences', () => {
+            it('rejects different physical Guest aliases in one admitted scope before retaining owner fences', withIntegrationDatabaseFixture(async () => {
+                const {first, second} = await createGuestAliases();
+                const owner = await persistIntegrationProfile();
+                const root = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Ambiguous actual Guest owners', owner: {id: owner.id}});
+                const resource = {resourceType: 'packing' as const, resourceId: root.id};
+                let entered = false;
+                let ownerFenceStarted = false;
+                const realLogQuery = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
+                const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, connection) => {
+                    if (query.includes('FROM `guests`') && query.includes('FOR UPDATE')) ownerFenceStarted = true;
+                    realLogQuery(query, parameters, connection);
+                });
+                try {
+                    await expect(admin.withLockedPermissionWrite(resource, [first.id, second.id], async manager => {
+                        entered = true;
+                        await policies.createPermissionGroup(manager, resource, 'Must not exist');
+                    })).rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'ambiguous-owner'});
+                } finally {
+                    observer.mockRestore();
+                }
+                expect(entered).toBe(false);
+                expect(ownerFenceStarted).toBe(false);
+                expect((await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4))[0].groups).toEqual([]);
+            }), 30_000);
+        });
+
+        describe('identity fixture: rejects drift to an unplanned physical Guest alias after real discovery before entering the Save', () => {
+            it('rejects drift to an unplanned physical Guest alias after real discovery before entering the Save', withIntegrationDatabaseFixture(async () => {
+                const {first, second, lowerId, upperId} = await createGuestAliases();
+                await AppDataSource.getRepository(Profile).delete(second.id);
+                const owner = await persistIntegrationProfile();
+                const root = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Guest physical-owner drift', owner: {id: owner.id}});
+                const resource = {resourceType: 'packing' as const, resourceId: root.id};
+                const discovery = pauseAfterQuery((query, parameters) => isProfileReferenceDiscoveryQuery(query)
+                    && parameters?.includes(first.id) === true);
+                let entered = false;
+                const save = admin.withLockedPermissionWrite(resource, [first.id], async manager => {
+                    entered = true;
+                    await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: first.id},
+                        [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
+                });
+                try {
+                    await requireQueryAttempt(discovery.reached, save);
+                    expect((await runner.query('SELECT guest_id AS guestId FROM profiles WHERE id = ?', [first.id]))[0]).toEqual({guestId: lowerId});
+                    // This is controlled physical drift, not a newly invented Guest-transfer business operation.
+                    await runner.query('UPDATE profiles SET guest_id = ? WHERE id = ?', [upperId, first.id]);
+                    discovery.release();
+                    await expect(save).rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'unplanned-owner'});
+                } finally {
+                    discovery.release();
+                    await Promise.allSettled([save]);
+                    discovery.stop();
+                }
+                expect(entered).toBe(false);
+                expect((await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4))[0].personal).toEqual([]);
+            }), 30_000);
+        });
     });
 
     describe.each(ciIdentityStorage)('historical $characterSet Profile and Guest registration sources', encoding => {
@@ -1592,387 +2122,44 @@ describe('canonical permission persistence with historical text identities', () 
         }), 30_000);
     });
 
-    describe('identity fixture: keeps UUID Event participation coherent across standalone and associated sources and refuses malformed references', () => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar', 'utf8mb4_general_ci'));
+});
 
-        it('keeps UUID Event participation coherent across standalone and associated sources and refuses malformed references', withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const viewer = await persistIntegrationProfile();
-            const canonicalId = `abcdef${randomUUID().slice(6)}`;
-            const physicalId = `A${canonicalId.slice(1)}`;
-            const resource = {resourceType: 'event', resourceId: canonicalId} as const;
-            const recipient = {accountKind: 'fullAccount', profileId: viewer.id} as const;
-            const read = {capability: 'resource.read', responsibility: 'use'} as const;
-            const events = AppDataSource.getRepository(Event);
-            const registrations = AppDataSource.getRepository(EventRegistration);
-            const policies = AppDataSource.getRepository(PermissionAudiencePolicy);
-            const children = AppDataSource.getRepository(PackingList);
-            await events.save({id: physicalId, title: 'One logical Event across source owners', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            const child = await children.save({id: randomUUID(), title: 'Actual uppercase Event FK',
-                owner: {id: owner.id}, event: {id: physicalId}});
-            const childResource = {resourceType: 'packing', resourceId: child.id} as const;
-            const eventPolicy = await policies.save({...resource, audience: 'participant', policyData: inlinePolicyData('event', [{...read, value: 'allow'}])});
-            const childPolicy = await policies.save({...childResource, audience: 'participant', policyData: inlinePolicyData('packing', [{...read, value: 'allow'}])});
-            const genuine = await registrations.save({event: {id: physicalId}, profile: {id: viewer.id},
-                arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-            let malformedId: number | undefined;
-            const eventRequest = {resource, recipient, context: 'ordinary', pairs: [read]} as const;
-            const childRequest = {...eventRequest, resource: childResource};
-            try {
-                // One genuine registration supplies the same UUID relationship to every source owner.
-                for (const request of [eventRequest, childRequest]) {
-                    expect.soft(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
-                }
-                for (const requests of [[eventRequest, childRequest], [childRequest, eventRequest]]) {
-                    expect.soft(await evaluatePermissionBatch({recipient, requests}))
-                        .toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: 'allow'}]}, {results: [{effectiveValue: 'allow'}]}]});
-                }
-                for (const [resourceType, selectedId] of [['event', physicalId], ['packing', child.id]] as const) {
-                    expect.soft(await withPermissionQuery({resourceType, recipient, context: 'ordinary', requiredPairs: [read]},
-                        scope => scope.where(`${scope.alias}.id = :selectedId`, {selectedId}), query => query.getCount()))
-                        .toEqual({status: 'complete', value: 1});
-                }
-                const malformed = await registrations.save({event: {id: `Á${physicalId.slice(1)}`}, profile: {id: viewer.id},
-                    arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-                malformedId = malformed.id;
-                expect(await registrations.createQueryBuilder('registered').select('registered.event_id', 'eventId')
-                    .where('registered.id = :id', {id: malformed.id}).getRawOne()).toEqual({eventId: `Á${physicalId.slice(1)}`});
-                for (const request of [eventRequest, childRequest]) {
-                    expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
-                }
-                expect(await evaluatePermissionBatch({recipient, requests: [eventRequest, childRequest]}))
-                    .toMatchObject({status: 'failed', reason: 'incomplete'});
-                for (const [resourceType, selectedId] of [['event', physicalId], ['packing', child.id]] as const) {
-                    expect(await withPermissionQuery({resourceType, recipient, context: 'ordinary', requiredPairs: [read]},
-                        scope => scope.where(`${scope.alias}.id = :selectedId`, {selectedId}), query => query.getCount()))
-                        .toEqual({status: 'failed', reason: 'incomplete'});
-                }
-            } finally {
-                await registrations.delete([genuine.id, ...(malformedId === undefined ? [] : [malformedId])]);
-                await policies.delete([eventPolicy.id, childPolicy.id]);
-                await children.delete(child.id);
-                await events.delete(physicalId);
-            }
-        }), 30_000);
-    });
+describe('minimal historical permission migration predecessors', () => {
+    beforeEach(async ({signal}) => {
+        await drainIntegrationDatabaseFixtures();
+        signal.throwIfAborted();
+        // These vectors create profiles and the migration-owned tables only.
+        // A full synchronized application graph would be discarded immediately.
+        cleanCanonicalSchemaReady = false;
+        await withIntegrationDatabaseFixture(() => AppDataSource.dropDatabase())();
+    }, 300_000);
+    afterEach(drainIntegrationDatabaseFixtures);
 
-    describe('identity fixture: attributes registrations to the complete selected UUID Event set across transport chunks', () => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar', 'utf8mb4_bin'));
+    // CHAR and VARCHAR success/FK behavior is covered below. Ambiguity and
+    // prefix-index rejection each need one physical predecessor, not both.
+    it.each(['char'] as const)('[mysql] refuses ambiguous case aliases in %s Profiles before creating target tables', withIntegrationDatabaseFixture(async storage => {
+        await runner.query(`CREATE TABLE profiles (id ${storage}(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+            source_note varchar(255) NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB`);
+        const profileId = 'aabbccdd-0000-0000-0000-000000000001';
+        await runner.query('INSERT INTO profiles (id, source_note) VALUES (?, ?), (?, ?)',
+            [profileId, 'First physical identity', profileId.toUpperCase(), 'Distinct physical identity with the same semantic UUID']);
+        const before = await snapshotMigrationDatabase(runner);
+        await expect(migration.up(runner)).rejects.toThrow('Ambiguous case-equivalent Profile UUID identities require explicit repair');
+        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+    }));
 
-        it('attributes registrations to the complete selected UUID Event set across transport chunks', withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const recipient = {accountKind: 'fullAccount', profileId: owner.id} as const;
-            const canonicalId = `abcdef${randomUUID().slice(6)}`;
-            const physicalId = canonicalId.toUpperCase();
-            const registeredId = randomUUID();
-            const events = AppDataSource.getRepository(Event);
-            const selected = [physicalId, ...Array.from({length: 100}, () => randomUUID()), registeredId];
-            await events.insert(selected.map(id => ({id, title: 'Complete selected Event identity scope', owner: {id: owner.id},
-                startDate: '2027-06-01', endDate: '2027-06-03'})));
-            const registrations = AppDataSource.getRepository(EventRegistration);
-            const registration = await registrations.save({event: {id: registeredId}, profile: {id: owner.id},
-                arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-            const read = {capability: 'resource.read', responsibility: 'use'} as const;
-            const request = (id: string) => ({resource: {resourceType: 'event' as const, resourceId: id}, recipient,
-                context: 'ordinary' as const, pairs: [read]});
-            const sql = (ids: readonly string[]) => withPermissionQuery({resourceType: 'event', recipient,
-                context: 'ordinary', requiredPairs: [read]}, scope => scope.where(`${scope.alias}.id IN (:...selectedIds)`,
-                    {selectedIds: ids.map(id => id === canonicalId ? physicalId : id)}),
-            query => query.getCount());
-            const originalSourceBatchSize = settings.value.permissionSourceBatchSize;
-            settings.value.permissionSourceBatchSize = 100;
-            try {
-                // Neither input order nor the 100-ID transport boundary can attribute one Event's
-                // registration to another selected Event or omit the last chunk's genuine source.
-                for (const ids of [[canonicalId, registeredId], [registeredId, canonicalId],
-                    [canonicalId, ...selected.slice(1, -1), registeredId], [registeredId, ...selected.slice(1, -1), canonicalId]]) {
-                    const resources = ids.map(id => ({resourceType: 'event' as const, resourceId: id}));
-                    const loaded = await AppDataSource.transaction('REPEATABLE READ', manager =>
-                        loadFullPermissionSourcesForTest(resources, recipient, manager));
-                    expect(loaded).toHaveLength(ids.length);
-                    for (const [index, load] of loaded.entries()) {
-                        expect(load.status).toBe('complete');
-                        if (load.status !== 'complete') throw new Error('Expected complete selected Event sources');
-                        expect(load.facts.participant).toBe(ids[index] === registeredId);
-                    }
-                    expect.soft(await evaluatePermissionBatch({recipient, requests: ids.map(request)}))
-                        .toMatchObject({status: 'complete', entries: expect.any(Array)});
-                    expect.soft(await sql(ids)).toEqual({status: 'complete', value: ids.length});
-                }
-                // An unrelated valid registration is outside this source scope and grants no participation.
-                const [single] = await AppDataSource.transaction('REPEATABLE READ', manager =>
-                    loadFullPermissionSourcesForTest([{resourceType: 'event', resourceId: canonicalId}], recipient, manager));
-                expect(single).toMatchObject({status: 'complete', facts: {participant: false}});
-                expect(await evaluatePermissions(request(canonicalId))).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
-                expect(await sql([canonicalId])).toEqual({status: 'complete', value: 1});
-            } finally {
-                settings.value.permissionSourceBatchSize = originalSourceBatchSize;
-                await registrations.delete(registration.id);
-                await events.delete(selected);
-            }
-        }), 30_000);
-    });
+    it.each(['varchar'] as const)('[mysql] refuses a truncated %s Profile primary key without rewriting source evidence', withIntegrationDatabaseFixture(async storage => {
+        await runner.query(`CREATE TABLE profiles (id ${storage}(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+            source_note varchar(255) NOT NULL, PRIMARY KEY (id(1))) ENGINE=InnoDB`);
+        await runner.query('INSERT INTO profiles (id, source_note) VALUES (?, ?)', [randomUUID(), 'Original truncated-key source evidence']);
+        const before = await snapshotMigrationDatabase(runner);
+        await expect(migration.up(runner)).rejects.toThrow('Unsupported permission index prefix on profiles');
+        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+    }));
 
-    describe.each(ciIdentityStorage)('identity fixture: refuses mixed genuine and accent-aliased $characterSet CI registrations before authorization', ({characterSet, collation}) => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'char', collation, characterSet));
-
-        it(`refuses mixed genuine and accent-aliased ${characterSet} CI registrations before authorization`, withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const viewer = await persistIntegrationProfile();
-            const event = await AppDataSource.getRepository(Event).save({id: `abcdef${randomUUID().slice(6)}`,
-                title: 'Mixed physical registration sources', owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
-            const resource = {resourceType: 'event', resourceId: event.id} as const;
-            const recipient = {accountKind: 'fullAccount', profileId: viewer.id} as const;
-            const read = {capability: 'resource.read', responsibility: 'use'} as const;
-            const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...resource, audience: 'everyone'});
-            await setPolicyCells('audience', policy.id, [{...read, value: 'allow'}]);
-            const registrations = AppDataSource.getRepository(EventRegistration);
-            const genuine = await registrations.save({event: {id: event.id}, profile: {id: viewer.id},
-                arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-            const alias = await registrations.save({event: {id: `á${event.id.slice(1)}`}, profile: {id: viewer.id},
-                arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-            const request = {resource, recipient, context: 'ordinary', pairs: [read]} as const;
-            try {
-                // Both rows physically satisfy the CI FK. The genuine row and an
-                // independent Allow must never hide the malformed row from completeness.
-                const raw = await registrations.createQueryBuilder('registered').select('registered.event_id', 'eventId')
-                    .where('registered.id IN (:...ids)', {ids: [genuine.id, alias.id]}).orderBy('registered.id').getRawMany();
-                expect(raw).toEqual([{eventId: event.id}, {eventId: `á${event.id.slice(1)}`}]);
-                expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
-                expect(await evaluatePermissionBatch({recipient, requests: [request]}))
-                    .toEqual({status: 'failed', resource, reason: 'incomplete'});
-                let entered = false;
-                const relational = await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
-                    scope => scope.where(`${scope.alias}.id = :selectedEventId`, {selectedEventId: event.id}), query => {
-                        entered = true;
-                        return query.getCount();
-                    });
-                expect.soft(relational).toEqual({status: 'failed', reason: 'incomplete'});
-                expect.soft(entered).toBe(false);
-
-                // Removing only the bad row restores actual current registration and
-                // shared authority; this is a live read, not a cached failure marker.
-                await registrations.delete(alias.id);
-                expect(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
-                expect(await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
-                    scope => scope.where(`${scope.alias}.id = :selectedEventId`, {selectedEventId: event.id}), query => query.getCount()))
-                    .toEqual({status: 'complete', value: 1});
-            } finally {
-                await registrations.delete([genuine.id, alias.id]);
-                await AppDataSource.getRepository(PermissionAudiencePolicy).delete(policy.id);
-                await AppDataSource.getRepository(Event).delete(event.id);
-            }
-        }), 30_000);
-    });
-
-    describe.each(ciIdentityStorage)('identity fixture: keeps $characterSet CI Event references exact for registration and owner alternatives', ({characterSet, collation}) => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'char', collation, characterSet));
-
-        it(`keeps ${characterSet} CI Event references exact for registration and owner alternatives`, withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const viewer = await persistIntegrationProfile();
-            const eventRepository = AppDataSource.getRepository(Event);
-            const event = await eventRepository.save({id: `abcdef${randomUUID().slice(6)}`, title: 'Exact historical Event identity',
-                owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
-            const other = await eventRepository.save({id: randomUUID(), title: 'Unregistered other Event',
-                owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
-            const reference = {resourceType: 'event', resourceId: event.id} as const;
-            const malformedEventId = `á${event.id.slice(1)}`;
-            const recipient = {accountKind: 'fullAccount', profileId: viewer.id} as const;
-            const read = {capability: 'resource.read', responsibility: 'use'} as const;
-            const policy = await AppDataSource.getRepository(PermissionAudiencePolicy).save({policyData: inlinePolicyData('event'), ...reference, audience: 'participant'});
-            await setPolicyCells('audience', policy.id, [{...read, value: 'allow'}]);
-            const queryErrors = vi.spyOn(AppDataSource.logger, 'logQueryError');
-            try {
-                expect(await getEventParticipationQuery(owner.id).andWhere('event.id = :id', {id: event.id}).getCount()).toBe(0);
-
-                const pools = AppDataSource.getRepository(EventInvoicePool);
-                const exactPoolId = await invoiceService.createPool(event.id, 'Actual default enrollment', undefined, 'EQUAL', true, false, true);
-                await pools.update(exactPoolId, {event: {id: event.id.toUpperCase()}});
-                const exactPool = await pools.findOneByOrFail({id: exactPoolId});
-                expect(await invoiceService.hasEventPools(event.id)).toBe(true);
-                expect((await invoiceService.listPools(event.id)).map(pool => pool.id)).toEqual([exactPoolId]);
-
-                for (const uppercase of [false, true]) {
-                    const storedEventId = uppercase ? event.id.toUpperCase() : malformedEventId;
-                    const registration = await AppDataSource.getRepository(EventRegistration).save({event: {id: storedEventId}, profile: {id: viewer.id},
-                        arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-                    try {
-                        const physical = await AppDataSource.getRepository(EventRegistration).createQueryBuilder('registered')
-                            .select('registered.event_id', 'eventId').where('registered.id = :id', {id: registration.id}).getRawOne();
-                        expect(physical).toEqual({eventId: storedEventId});
-                        const ownRegistration = await eventService.getRegistrationFor(viewer.id, event.id);
-                        if (uppercase) expect(ownRegistration).toMatchObject({id: registration.id, dietaryChoices: []});
-                        else expect(ownRegistration).toBeNull();
-                        expect(await eventService.getRegistrationFor(viewer.id, malformedEventId)).toBeNull();
-                        expect(await eventService.getRegistrationFor(viewer.id, other.id)).toBeNull();
-                        expect(await getEventParticipationQuery(viewer.id).andWhere('event.id = :id', {id: event.id}).getCount())
-                            .toBe(uppercase ? 1 : 0);
-                        const overview = (await getRegisteredEventsFor(viewer.id)).find(value => value.id === event.id);
-                        if (uppercase) expect(overview?.registrations).toEqual([expect.objectContaining({id: registration.id})]);
-                        else expect(overview).toBeUndefined();
-
-                        const request = {resource: reference, recipient, context: 'ordinary', pairs: [read]} as const;
-                        const direct = await evaluatePermissions(request);
-                        const batch = await evaluatePermissionBatch({recipient, requests: [request]});
-                        const sql = await withPermissionQuery({resourceType: 'event', recipient, context: 'ordinary', requiredPairs: [read]},
-                            scope => scope.where(`${scope.alias}.id = :id`, {id: event.id}), query => query.getCount());
-                        if (uppercase) {
-                            expect(direct).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
-                            expect(batch).toMatchObject({status: 'complete', entries: [{results: [{effectiveValue: 'allow'}]}]});
-                            expect(sql, queryErrors.mock.calls.map(([error]) => String(error)).join('\n')).toEqual({status: 'complete', value: 1});
-                        } else {
-                            expect(direct).toEqual({status: 'failed', reason: 'incomplete'});
-                            expect(batch).toEqual({status: 'failed', resource: reference, reason: 'incomplete'});
-                            expect(sql).toEqual({status: 'failed', reason: 'incomplete'});
-                        }
-                        const registrations = AppDataSource.getRepository(EventRegistration);
-                        const before = await registrations.findOneByOrFail({id: registration.id});
-                        expect((await eventService.getRegistrationsForEvent(event.id)).map(row => row.id)).toEqual(uppercase ? [registration.id] : []);
-                        // C5 restores the roster's native relation projection. U27's
-                        // registration history/count/mutation scope remains separate.
-                        if (uppercase) expect((await eventService.getEventParticipantRows(event.id)).map(row => row.id)).toEqual([registration.id]);
-                        expect(await eventService.getEventRegistrationCount(event.id)).toBe(uppercase ? 1 : 0);
-                        // Ordinary finance membership/calculation remains exercised;
-                        // C11 removes its extra malformed-FK exclusion guarantee.
-                        if (uppercase) {
-                            const membership = await invoiceService.getPoolMembership(runner.manager, exactPool, registration.id);
-                            expect(membership.registration?.id).toBe(registration.id);
-                            expect((await invoiceService.getCalculationRows(runner.manager, exactPool)).registrations.map(row => row.id))
-                                .toEqual([registration.id]);
-                        }
-                        expect(await eventService.updateRegistrationDates(event.id, registration.id, '2027-06-02', '2027-06-03')).toBe(uppercase);
-                        if (!uppercase) expect(await registrations.findOneByOrFail({id: registration.id})).toEqual(before);
-                        expect(await eventService.deleteRegistration(event.id, registration.id)).toBe(uppercase);
-                        if (!uppercase) expect(await registrations.findOneByOrFail({id: registration.id})).toEqual(before);
-
-                        const firstId = await eventService.register(event.id, '2027-06-01', '2027-06-03', viewer.id);
-                        expect(firstId).not.toBe(registration.id);
-                        expect((await AppDataSource.getRepository(EventPoolAssignment).find({where: {registration: {id: firstId}}}))
-                            .map(assignment => assignment.poolId)).toEqual([exactPoolId]);
-                        expect(await eventService.register(event.id, '2027-06-02', '2027-06-03', viewer.id)).toBe(firstId);
-                        await registrations.save({event: {id: event.id}, profile: {id: viewer.id},
-                            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-                        await eventService.deleteRegistrationFor(event.id, viewer.id);
-                        expect(await eventService.getRegistrationsForEvent(event.id)).toEqual([]);
-                        expect(await eventService.getEventRegistrationCount(event.id)).toBe(0);
-                        if (!uppercase) expect(await registrations.findOneByOrFail({id: registration.id})).toEqual(before);
-                        expect((await pools.findOneByOrFail({id: exactPoolId})).calculationRevision).toBeGreaterThan(0);
-                    } finally {
-                        await AppDataSource.getRepository(EventRegistration).delete(registration.id);
-                    }
-                }
-
-                const issued = await eventService.createDeadlineBypassLink(event.id, owner.user!.id, {maxUses: 3});
-                const links = AppDataSource.getRepository(EventRegBypassLink);
-                const token = 'abcdef0123456789'.repeat(4);
-                await links.update(issued.id, {token, event: {id: malformedEventId}});
-                const retained = await links.findOneByOrFail({id: issued.id});
-                expect(retained.eventId).toBe(malformedEventId);
-                expect(await eventService.listDeadlineBypassLinks(event.id)).toEqual([]);
-                expect(await eventService.getDeadlineBypassToken(event.id, token)).toBeNull();
-                expect(await canBypassDeadlineWithToken(event.id, token)).toEqual({ok: false});
-                await AppDataSource.transaction('READ COMMITTED', async manager => {
-                    expect(await eventService.lockDeadlineBypassLink(manager, event.id, issued.id)).toBeNull();
-                });
-                await eventService.revokeDeadlineBypassLink(event.id, issued.id);
-                expect(await links.findOneByOrFail({id: issued.id})).toEqual(retained);
-
-                await links.update(issued.id, {event: {id: event.id.toUpperCase()}});
-                const active = await links.findOneByOrFail({id: issued.id});
-                expect((await eventService.listDeadlineBypassLinks(event.id)).map(link => link.id)).toEqual([issued.id]);
-                expect(await eventService.getDeadlineBypassToken(event.id, token)).toEqual(active);
-                expect(await canBypassDeadlineWithToken(event.id, token)).toEqual({ok: true, linkId: issued.id});
-                for (const alias of [token.toUpperCase(), 'á' + token.slice(1), token + ' ']) {
-                    expect(await eventService.getDeadlineBypassToken(event.id, alias)).toBeNull();
-                    expect(await canBypassDeadlineWithToken(event.id, alias)).toEqual({ok: false});
-                }
-                expect(await links.findOneByOrFail({id: issued.id})).toEqual(active);
-                await AppDataSource.transaction('READ COMMITTED', async manager => {
-                    expect(await eventService.lockDeadlineBypassLink(manager, event.id, issued.id)).toEqual(active);
-                });
-                await eventService.revokeDeadlineBypassLink(malformedEventId, issued.id);
-                expect(await links.findOneByOrFail({id: issued.id})).toEqual(active);
-                await eventService.revokeDeadlineBypassLink(event.id, issued.id);
-                expect(await links.findOneByOrFail({id: issued.id})).toMatchObject({revokedAt: expect.any(Date),
-                    createdBy: owner.user!.id, maxUses: 3, usedCount: 0, token, track: {createdAt: active.track.createdAt}});
-                expect(await canBypassDeadlineWithToken(event.id, token)).toEqual({ok: false});
-            } finally {
-                queryErrors.mockRestore();
-                await AppDataSource.getRepository(PermissionAudiencePolicy).delete(policy.id);
-                await eventRepository.delete([event.id, other.id]);
-            }
-        }), 60_000);
-    });
-
-    describe('historical binary Guest owner workflows', () => {
-        prepareSharedIdentityFixture(() => prepareTextIdentity('guests', 'varchar'));
-
-        describe('identity fixture: rejects different physical Guest aliases in one admitted scope before retaining owner fences', () => {
-            it('rejects different physical Guest aliases in one admitted scope before retaining owner fences', withIntegrationDatabaseFixture(async () => {
-                const {first, second} = await createGuestAliases();
-                const owner = await persistIntegrationProfile();
-                const root = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Ambiguous actual Guest owners', owner: {id: owner.id}});
-                const resource = {resourceType: 'packing' as const, resourceId: root.id};
-                let entered = false;
-                let ownerFenceStarted = false;
-                const realLogQuery = AppDataSource.logger.logQuery.bind(AppDataSource.logger);
-                const observer = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, connection) => {
-                    if (query.includes('FROM `guests`') && query.includes('FOR UPDATE')) ownerFenceStarted = true;
-                    realLogQuery(query, parameters, connection);
-                });
-                try {
-                    await expect(admin.withLockedPermissionWrite(resource, [first.id, second.id], async manager => {
-                        entered = true;
-                        await policies.createPermissionGroup(manager, resource, 'Must not exist');
-                    })).rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'ambiguous-owner'});
-                } finally {
-                    observer.mockRestore();
-                }
-                expect(entered).toBe(false);
-                expect(ownerFenceStarted).toBe(false);
-                expect((await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4))[0].groups).toEqual([]);
-            }), 30_000);
-        });
-
-        describe('identity fixture: rejects drift to an unplanned physical Guest alias after real discovery before entering the Save', () => {
-            it('rejects drift to an unplanned physical Guest alias after real discovery before entering the Save', withIntegrationDatabaseFixture(async () => {
-                const {first, second, lowerId, upperId} = await createGuestAliases();
-                await AppDataSource.getRepository(Profile).delete(second.id);
-                const owner = await persistIntegrationProfile();
-                const root = await AppDataSource.getRepository(PackingList).save({id: randomUUID(), title: 'Guest physical-owner drift', owner: {id: owner.id}});
-                const resource = {resourceType: 'packing' as const, resourceId: root.id};
-                const discovery = pauseAfterQuery((query, parameters) => isProfileReferenceDiscoveryQuery(query)
-                    && parameters?.includes(first.id) === true);
-                let entered = false;
-                const save = admin.withLockedPermissionWrite(resource, [first.id], async manager => {
-                    entered = true;
-                    await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: first.id},
-                        [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]);
-                });
-                try {
-                    await requireQueryAttempt(discovery.reached, save);
-                    expect((await runner.query('SELECT guest_id AS guestId FROM profiles WHERE id = ?', [first.id]))[0]).toEqual({guestId: lowerId});
-                    // This is controlled physical drift, not a newly invented Guest-transfer business operation.
-                    await runner.query('UPDATE profiles SET guest_id = ? WHERE id = ?', [upperId, first.id]);
-                    discovery.release();
-                    await expect(save).rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'unplanned-owner'});
-                } finally {
-                    discovery.release();
-                    await Promise.allSettled([save]);
-                    discovery.stop();
-                }
-                expect(entered).toBe(false);
-                expect((await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4))[0].personal).toEqual([]);
-            }), 30_000);
-        });
-    });
-
-    it.each(['char', 'varchar'] as const)('preserves %s Profile storage and real FK actions through actual up/down SQL', withIntegrationDatabaseFixture(async storage => {
+    it.each(['char', 'varchar'] as const)('[mysql] preserves %s Profile storage and real FK actions through actual up/down SQL', withIntegrationDatabaseFixture(async storage => {
         // Build a genuinely historical parent shape instead of synchronizing modern UUID metadata.
-        // dropDatabase is confined to this already verified dedicated TEST_DB_NAME and test account.
-        await AppDataSource.dropDatabase();
+        // The setup hook cleared only this verified TEST_DB_NAME and test account.
         await runner.query(`CREATE TABLE profiles (id ${storage}(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
             source_note varchar(255) NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB`);
         const profileId = randomUUID();
@@ -2013,16 +2200,16 @@ describe('canonical permission persistence with historical text identities', () 
         await runner.query(`INSERT INTO permission_personal_policies
             (id, resource_type, resource_id, profile_id, created_by, policy_json, policy_layout, policy_allow, policy_deny)
             VALUES (7, 'survey', ?, ?, 42, ?, ?, ?, ?)`,
-        [resourceId, profileId, JSON.stringify(personalData.canonical), personalData.layout, personalData.allow, personalData.deny]);
+            [resourceId, profileId, JSON.stringify(personalData.canonical), personalData.layout, personalData.allow, personalData.deny]);
         const groupId = randomUUID();
         const groupData = inlinePolicyData('survey');
         await runner.query(`INSERT INTO permission_groups
             (id, resource_type, resource_id, name, policy_json, policy_layout, policy_allow, policy_deny)
             VALUES (?, 'survey', ?, 'Historical direct membership', ?, ?, ?, ?)`,
-        [groupId, resourceId, JSON.stringify(groupData.canonical), groupData.layout, groupData.allow, groupData.deny]);
+            [groupId, resourceId, JSON.stringify(groupData.canonical), groupData.layout, groupData.allow, groupData.deny]);
         await runner.query('INSERT INTO permission_group_members (group_id, profile_id) VALUES (?, ?)', [groupId, profileId]);
         const populated = await snapshotMigrationDatabase(runner);
-        await expect(migration.down(runner)).rejects.toThrow();
+        await expect(migration.down(runner)).rejects.toThrow('Cannot revert populated permission storage without lossless conversion');
         expect(await snapshotMigrationDatabase(runner)).toEqual(populated);
 
         // Actual FK updates retain the numeric policy identity/attribution and direct membership.
@@ -2045,66 +2232,4 @@ describe('canonical permission persistence with historical text identities', () 
         await migration.down(runner);
         expect(await snapshotMigrationDatabase(runner)).toEqual(sourceBeforeDown);
     }), 30_000);
-    describe.each([
-        {characterSet: 'utf8mb4', collation: 'utf8mb4_bin'},
-        {characterSet: 'ucs2', collation: 'ucs2_bin'},
-    ] as const)('identity fixture: keeps registration and deadline operations scoped to the requested $characterSet physical Event', (encoding) => {
-        prepareHistoricalIdentityFixture(() => prepareTextIdentity('events', 'varchar', encoding.collation, encoding.characterSet));
-
-        it(`keeps registration and deadline operations scoped to the requested ${encoding.characterSet} physical Event`, withIntegrationDatabaseFixture(async () => {
-            const owner = await persistIntegrationProfile();
-            const peerOwner = await persistIntegrationProfile();
-            const viewer = await persistIntegrationProfile();
-            const childOwner = await persistIntegrationProfile();
-            const events = AppDataSource.getRepository(Event);
-            const registrations = AppDataSource.getRepository(EventRegistration);
-            const eventId = 'abcdef00-0000-4000-8000-000000000071';
-            const upperId = eventId.toUpperCase();
-            const upper = await events.save({id: upperId, owner: {id: owner.id}, title: 'Exact uppercase Event source',
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            const registration = await registrations.save({event: {id: upperId}, profile: {id: viewer.id},
-                arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-            expect(await eventService.getRegistrationFor(viewer.id, eventId)).toMatchObject({id: registration.id});
-
-            const lower = await events.save({id: eventId, owner: {id: peerOwner.id}, title: 'Separate retained lowercase Event',
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            await registrations.update(registration.id, {event: {id: lower.id}});
-            expect(await registrations.createQueryBuilder('registration').select('registration.event_id', 'eventId')
-                .where({id: registration.id}).getRawOne()).toEqual({eventId});
-            expect(await eventService.getRegistrationFor(viewer.id, upper.id)).toBeNull();
-            expect((await eventService.getRegistrationsForEvent(upper.id)).map(row => row.id)).toEqual([]);
-            expect(await getEventParticipationQuery(viewer.id).andWhere({id: upper.id}).getCount()).toBe(0);
-
-            // Current deletion/locking operations retain their physical Event-FK
-            // scope; a differently cased companion cannot select this record.
-            const retainedRegistration = await registrations.findOneByOrFail({id: registration.id});
-            expect(await eventService.deleteRegistration(upperId, registration.id)).toBe(false);
-            await eventService.deleteRegistrationFor(upperId, viewer.id);
-            expect(await registrations.findOneByOrFail({id: registration.id})).toEqual(retainedRegistration);
-            const bypassLinks = AppDataSource.getRepository(EventRegBypassLink);
-            const bypass = await bypassLinks.save({event: {id: eventId}, createdBy: peerOwner.user!.id, token: 'a'.repeat(64), maxUses: 2});
-            const retainedBypass = await bypassLinks.findOneByOrFail({id: bypass.id});
-            expect(await eventService.getDeadlineBypassToken(upperId, bypass.token)).toBeNull();
-            expect((await eventService.getDeadlineBypassToken(eventId, bypass.token))?.id).toBe(bypass.id);
-            expect(await eventService.listDeadlineBypassLinks(upperId)).toEqual([]);
-            await AppDataSource.transaction('READ COMMITTED', async manager => {
-                expect(await eventService.lockDeadlineBypassLink(manager, upperId, bypass.id)).toBeNull();
-            });
-            await eventService.revokeDeadlineBypassLink(upperId, bypass.id);
-            expect(await bypassLinks.findOneByOrFail({id: bypass.id})).toEqual(retainedBypass);
-
-            // Arbitrary mixed casing is part of the complete identity proof; it
-            // must not become a third route to either physical Event's membership.
-            const mixedId = 'AbCdEf' + eventId.slice(6);
-            await events.save({id: mixedId, owner: {id: childOwner.id}, title: 'Mixed physical Event companion',
-                startDate: '2027-06-01', endDate: '2027-06-03'});
-            expect(await eventService.getRegistrationFor(viewer.id, mixedId)).toBeNull();
-            // Byte-exact registration remains valid in an ambiguous namespace.
-            await registrations.update(registration.id, {event: {id: upperId}});
-            await eventService.deleteRegistrationFor(eventId, viewer.id);
-            expect((await registrations.findOneByOrFail({id: registration.id})).eventId).toBe(upperId);
-            await eventService.deleteRegistrationFor(upperId, viewer.id);
-            expect(await registrations.findOneBy({id: registration.id})).toBeNull();
-        }), 30_000);
-    });
 });

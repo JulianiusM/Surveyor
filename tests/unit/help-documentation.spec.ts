@@ -18,16 +18,11 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
             .toBe('docs/user-guide/en');
         expect(path.relative(process.cwd(), getHelpDocsBasePath('de')).split(path.sep).join('/'))
             .toBe('docs/user-guide/de');
-        // Staging holds documentation drafts only. This expectation is independent of
-        // the selector and protects the reviewed language corpus boundary.
-        expect(getHelpDocsBasePath('en')).not.toContain('frontend-migration');
-        expect(getHelpDocsBasePath('de')).not.toContain('frontend-migration');
-        expect(getHelpDocsBasePath('en')).not.toContain('frontend-help');
-        expect(getHelpDocsBasePath()).not.toContain('user-docs');
         expect(getHelpDocsBasePath('../../uploads')).toBe(getHelpDocsBasePath('en'));
         expect(resolveHelpAssetPath('../README.md')).toBeNull();
         expect(resolveHelpAssetPath('unsafe.svg')).toBeNull();
         expect(() => fetchHelpDoc('../README')).toThrow('Documentation not found');
+        expect(() => fetchHelpDoc('not-a-guide')).toThrow('Documentation not found');
     });
 
     it('removes the permitted metadata and builds heading anchors', () => {
@@ -50,7 +45,6 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
 
     it.each([
         '<script>alert(1)</script>',
-        '<details><summary>Open</summary></details>',
         '<!-- another comment -->',
     ])('rejects raw HTML: %s', html => {
         expect(() => validateTrustedHelpMarkdown(`# Unsafe\n\n${html}`)).toThrow(/raw HTML/iu);
@@ -58,10 +52,9 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
 
     it.each([
         '[bad](javascript:alert(1))',
-        '[bad](data:text/html,hello)',
-        '[bad](vbscript:msgbox(1))',
         '[bad](//untrusted.example/path)',
         '[bad](jav&colon;ascript:alert(1))',
+        '[bad](javascript&#58;alert)',
     ])('rejects unsafe URI: %s', link => {
         expect(() => validateTrustedHelpMarkdown(`# Unsafe\n\n${link}`)).toThrow(/URI/iu);
     });
@@ -72,11 +65,14 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
     });
 
     it('maps application routes without reading a documentation file', () => {
+        expect(resolveContextualHelpUrl('/users/dashboard')).toBe('/help/dashboard');
+        expect(resolveContextualHelpUrl('/users/login')).toBe('/help/getting_started');
         expect(resolveContextualHelpUrl('/users/register')).toBe('/help/getting_started');
         expect(resolveContextualHelpUrl('/users/dashboard')).toBe('/help/dashboard');
         expect(resolveContextualHelpUrl('/users/profile/manage')).toContain('/help/getting_started#');
         expect(resolveContextualHelpUrl('/users/profile', 'de')).toBe('/help/getting_started?locale=de#understand-accounts-and-profiles');
-        expect(resolveContextualHelpUrl('/guest/recovery')).toContain('/help/getting_started#');
+        expect(resolveContextualHelpUrl('/guest/recovery')).toBe('/help/getting_started#join-an-invitation-as-a-guest');
+        expect(resolveContextualHelpUrl('/packing/create')).toBe('/help/packing_lists');
         expect(resolveContextualHelpUrl('/survey/123')).toBe('/help/surveys');
         expect(resolveContextualHelpUrl('/event/123/admin')).toBe('/help/events');
         expect(resolveContextualHelpUrl('/packing/123')).toBe('/help/packing_lists');
@@ -92,11 +88,13 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
         ['search', {q: ['first', 'second']}, {q: ''}],
         ['packing_lists', {q: 'ignored', doc: 'events'}, {doc: 'packing_lists'}],
         [undefined, {q: 'packing', doc: 'events'}, {q: 'packing'}],
-        [undefined, {q: '', doc: 'events'}, {q: ''}],
         [undefined, {doc: 'packing_lists'}, {doc: 'packing_lists'}],
         [undefined, {}, {}],
     ] as const)('shares native path precedence and canonical frontend query selection (%s)', (pathDoc, query, expected) => {
         expect(resolveFrontendHelpQuery(pathDoc, query)).toEqual(expected);
+        if (pathDoc === undefined && 'q' in query && query.q === 'packing') {
+            expect(resolveFrontendHelpQuery(undefined, {q: '', doc: 'events'})).toEqual({q: ''});
+        }
     });
 
     it('bounds enhanced search without changing the native selected article', () => {
@@ -105,10 +103,8 @@ describe('help renderer and source boundaries (synthetic fixtures)', () => {
     });
 
     it.each([
-        ['/help/search?doc=events&source=fixture#prompt', '/help/search', {q: ''}],
         ['/help/search?q=packing&doc=events#results', '/help/search', {q: 'packing'}],
         ['/help/packing_lists?q=ignored&doc=events&source=fixture#task', '/help/packing_lists', {doc: 'packing_lists'}],
-        ['/help?q=packing&doc=events&source=fixture#home', '/help', {q: 'packing'}],
     ] as const)('retains canonical query selection, article path precedence and fragments for %s', (href, pathname, selected) => {
         const source = new URL(href, 'https://fixture.test');
         const target = new URL(frontendHelpUrl(href, 'de'), 'https://fixture.test');

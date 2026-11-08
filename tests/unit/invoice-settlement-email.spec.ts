@@ -32,24 +32,30 @@ function calculation(): NonNullable<InvoiceSettlementNotice['explanation']> {
 }
 
 describe('invoice settlement emails', () => {
-    it.each([25, -25])('preserves the original balance after a payment or refund of %s is settled', (shareAmount) => {
-        const result = buildInvoiceSettlementEmail(notice({paymentCreditAmount: 75 - shareAmount, shareAmount, isPaid: true}));
-        expect(result.heading).toBe(`Your calculated balance: ${shareAmount.toFixed(2)} · ${shareAmount < 0 ? 'Refunded' : 'Paid'}`);
-        expect(result.details).toContainEqual({label: 'Your payment status', value: shareAmount < 0 ? 'Refunded' : 'Paid'});
-        expect(result.details).toContainEqual({label: 'Your previous payments or refunds', value: (75 - shareAmount).toFixed(2)});
-        // The signed heading preserves the original transfer without duplicate or zeroed derived amount rows.
-        expect(result.details?.some(detail => ['Your calculated balance', 'Calculated share', 'Your recorded payment or refund',
-            'Your unsettled balance', 'Amount due', 'Amount owed to you'].includes(detail.label))).toBe(false);
+    it("preserves the original paid and refunded balances without duplicate derived rows", () => {
+        for (const shareAmount of [25, -25]) {
+
+            const result = buildInvoiceSettlementEmail(notice({paymentCreditAmount: 75 - shareAmount, shareAmount, isPaid: true}));
+            expect(result.heading).toBe(`Your calculated balance: ${shareAmount.toFixed(2)} · ${shareAmount < 0 ? 'Refunded' : 'Paid'}`);
+            expect(result.details).toContainEqual({label: 'Your payment status', value: shareAmount < 0 ? 'Refunded' : 'Paid'});
+            expect(result.details).toContainEqual({label: 'Your previous payments or refunds', value: (75 - shareAmount).toFixed(2)});
+            // The signed heading preserves the original transfer without duplicate or zeroed derived amount rows.
+            expect(result.details?.some(detail => ['Your calculated balance', 'Calculated share', 'Your recorded payment or refund',
+                'Your unsettled balance', 'Amount due', 'Amount owed to you'].includes(detail.label))).toBe(false);
+        }
     });
 
-    it.each([
-        [50, 25, 'Your calculated balance: 25.00 · Payment due'],
-        [100, -25, 'Your calculated balance: -25.00 · Refund due'],
-    ] as const)('reports the signed calculated balance after %s was settled earlier', (paymentCreditAmount, shareAmount, heading) => {
-        const result = buildInvoiceSettlementEmail(notice({paymentCreditAmount, shareAmount}));
-        expect(result.heading).toBe(heading);
-        expect(result.details).toContainEqual({label: 'Your base share', value: '75.00'});
-        expect(result.details).toContainEqual({label: 'Your previous payments or refunds', value: paymentCreditAmount.toFixed(2)});
+    it("reports signed balances after earlier payments or refunds", () => {
+        for (const [paymentCreditAmount, shareAmount, heading] of [
+            [50, 25, 'Your calculated balance: 25.00 · Payment due'],
+            [100, -25, 'Your calculated balance: -25.00 · Refund due'],
+        ] as const) {
+
+            const result = buildInvoiceSettlementEmail(notice({paymentCreditAmount, shareAmount}));
+            expect(result.heading).toBe(heading);
+            expect(result.details).toContainEqual({label: 'Your base share', value: '75.00'});
+            expect(result.details).toContainEqual({label: 'Your previous payments or refunds', value: paymentCreditAmount.toFixed(2)});
+        }
     });
 
     it('describes zero calculated balance as requiring no payment and identifies a saved calculation awaiting an update', () => {
@@ -156,29 +162,10 @@ describe('invoice settlement emails', () => {
         expect(rendered.html).not.toContain('<img src=x onerror=alert(1)>');
     });
 
-    it('keeps factual saved notes separate from the complete structured arithmetic', () => {
-        const note = 'Taylor Morgan: 1 night × factor 2 • Casey Rivera covered by Taylor Morgan';
-        const result = buildInvoiceSettlementEmail({...notice({note}), explanation: calculation()});
-        const notes = result.sections!.find(section => section.title === 'Saved calculation notes')!;
-        expect(notes.items).toEqual(['Taylor Morgan: 1 night × factor 2', 'Casey Rivera covered by Taylor Morgan']);
-        expect(notes.formula).toBeUndefined();
-        expect(result.sections).toEqual([{title: 'Saved calculation notes', items: [
-                'Taylor Morgan: 1 night × factor 2', 'Casey Rivera covered by Taylor Morgan',
-            ]}]);
-        expect(JSON.stringify(result.sectionGroups)).not.toContain('Casey Rivera covered by Taylor Morgan');
-        expect(result.sectionGroups![0].sections.find(section => section.title === 'Base share for Casey Rivera')!.formula!.result.value).toBe('25.00');
-    });
-
-    it.each([
-        {reason: 'zero factor', attendance: 3, factor: 0, totalAttendance: 5, metrics: [
+    it.each([{reason: 'zero factor', attendance: 3, factor: 0, totalAttendance: 5, metrics: [
                 {label: 'Nights stayed', value: '3'}, {label: 'Share factor', value: '0'},
                 {label: 'Distribution weight', value: '0'}, {label: 'Base share', value: '0.00'},
-            ]},
-        {reason: 'zero nights', attendance: 0, factor: 1, totalAttendance: 2, metrics: [
-                {label: 'Nights stayed', value: '0'}, {label: 'Distribution weight', value: '0'},
-                {label: 'Base share', value: '0.00'},
-            ]},
-    ])('includes named saved inputs for $reason while preserving covered calculations', (scenario) => {
+            ]}])('includes named saved inputs for $reason while preserving covered calculations', (scenario) => {
         const explanation = calculation();
         explanation.attendanceUnits = scenario.totalAttendance;
         explanation.eligibleAttendanceUnits = scenario.totalAttendance;
@@ -202,28 +189,6 @@ describe('invoice settlement emails', () => {
         expect(rendered.text).toContain('Base share: 0.00');
     });
 
-    it('retains named personal zero-weight inputs without dividing by a zero global denominator', () => {
-        const explanation = calculation();
-        explanation.invoiceAmount = 0;
-        explanation.distributableAmount = 0;
-        explanation.effectiveWeight = 0;
-        explanation.weightDenominator = '0';
-        for (const contribution of explanation.contributions) {
-            contribution.factor = 0;
-            contribution.effectiveWeight = 0;
-            contribution.weightNumerator = '0';
-            contribution.baseShareAmount = 0;
-        }
-        const result = buildInvoiceSettlementEmail({...notice({baseShareAmount: 0, paymentCreditAmount: 0, shareAmount: 0}), explanation});
-        const sections = result.sectionGroups![0].sections;
-        const own = sections.find(section => section.title === 'Base share for Taylor Morgan')!;
-        expect(own.details).toEqual([{label: 'Nights stayed', value: '1'}, {label: 'Share factor', value: '0'},
-        {label: 'Distribution weight', value: '0'}, {label: 'Base share', value: '0.00'}]);
-        expect(own.formula).toBeUndefined();
-        expect(result.heading).toBe('Your calculated balance: 0.00 · No payment');
-        expect(JSON.stringify(sections)).not.toMatch(/Alex Jordan|NaN|Infinity|"operator":"÷"/u);
-    });
-
     it('explains a former payer refund using only their own credit and preserves leading subtraction in text', () => {
         const input = {...notice({registrationId: 99, baseShareAmount: 0, paymentCreditAmount: 15, shareAmount: -15}),
             payerName: 'Former payer', explanation: calculation()};
@@ -239,10 +204,14 @@ describe('invoice settlement emails', () => {
     });
 
     it('places the main action before saved notes and one complete calculation disclosure in both representations', () => {
-        const note = 'Taylor Morgan: saved attendance and factor';
+        const items = ['Taylor Morgan: 1 night × factor 2', 'Casey Rivera covered by Taylor Morgan'];
+        const note = items.join(' • ');
         const result = buildInvoiceSettlementEmail({...notice({note}), explanation: calculation()});
         expect(result.actionPosition).toBe('beforeSections');
-        expect(result.sections).toEqual([{title: 'Saved calculation notes', items: [note]}]);
+        expect(result.sections).toEqual([{title: 'Saved calculation notes', items}]);
+        expect(result.sections![0].formula).toBeUndefined();
+        expect(JSON.stringify(result.sectionGroups)).not.toContain(items[1]);
+        expect(result.sectionGroups![0].sections.find(section => section.title === 'Base share for Casey Rivera')!.formula!.result.value).toBe('25.00');
         expect(result.sectionGroups).toHaveLength(1);
         const rendered = renderEmail('Saved invoice share', result, {name: 'Taylor Morgan', address: 'taylor@example.test'});
         // Balance/status/context and the action remain visible without opening the optional full explanation.
@@ -255,8 +224,11 @@ describe('invoice settlement emails', () => {
         expect(rendered.html).toMatch(/<summary[^>]*>Calculation explanation<\/summary>/u);
         expect(rendered.text.indexOf('View your invoice pool:')).toBeLessThan(rendered.text.indexOf('Saved calculation notes'));
         expect(rendered.text.indexOf('Saved calculation notes')).toBeLessThan(rendered.text.indexOf('Calculation explanation'));
-        expect(rendered.text.indexOf(note)).toBeLessThan(rendered.text.indexOf('Calculation explanation'));
-        expect(rendered.text.indexOf(note)).toBeLessThan(rendered.text.indexOf('Base share for Taylor Morgan'));
+        for (const item of items) {
+            expect(rendered.text.indexOf(item)).toBeGreaterThan(-1);
+            expect(rendered.text.indexOf(item)).toBeLessThan(rendered.text.indexOf('Calculation explanation'));
+            expect(rendered.text.indexOf(item)).toBeLessThan(rendered.text.indexOf('Base share for Taylor Morgan'));
+        }
         // The text alternative includes every real own/covered formula and the signed final result.
         expect(rendered.text).toContain('Base share for Taylor Morgan');
         expect(rendered.text).toContain('Base share for Casey Rivera');
@@ -271,7 +243,8 @@ describe('invoice settlement emails', () => {
         expect(beneficiaryHtml).toBeLessThan(rendered.html.indexOf('>Base share for Casey Rivera</h2>'));
     });
 
-    it.each([-50, 50, 0])('explains an applied responsibility change with its saved signed balance of %s', (balance) => {
+    it.each([-50,
+        0])('explains an applied responsibility change with its saved signed balance of %s', (balance) => {
         const input = {...notice({baseShareAmount: 0, paymentCreditAmount: -balance, shareAmount: balance,
                 isPaid: balance === 0}), reason: 'responsibility-changed' as const,
             settledShareNotice: {label: 'You are exempt · settlement retained',

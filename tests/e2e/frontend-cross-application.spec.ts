@@ -10,7 +10,7 @@ import type {components} from '../../src/types/api/v1';
 
 /** Give this journey a bounded, private collection without deleting another
  * test's resources. All records and images use the application's HTTP owners. */
-async function mixedOverview(request: APIRequestContext) {
+async function privateOverviewProfile(request: APIRequestContext): Promise<string> {
     await loginForE2E(request, createE2ELogin());
     const name = `P10 ${randomUUID().slice(0, 8)}`;
     await createProfileForE2E(request, name);
@@ -18,6 +18,12 @@ async function mixedOverview(request: APIRequestContext) {
     const profile = session.profiles.find(candidate => candidate.name === name)!;
     expect(profile).toBeDefined();
     await selectProfileForE2E(request, profile.id);
+    return name;
+}
+
+async function mixedOverview(request: APIRequestContext, withImages = false,
+    families = ['event', 'packing', 'drivers', 'survey', 'activity']) {
+    const name = await privateOverviewProfile(request);
 
     // Generated commands prepare persisted data; the journey then uses genuine
     // mounted navigation and commands against the same integrated application.
@@ -25,11 +31,14 @@ async function mixedOverview(request: APIRequestContext) {
     const resources = [];
     for (const factory of factories) {
         const input = factory();
+        if (!families.includes(input.createPath.split('/')[1]!)) continue;
         input.title = input.form.title = name + ' ' + input.createPath.split('/')[1];
         const resource = await createResourceViaForm(request, input);
         const type = resource.path.split('/')[1]!;
         const plural = {event: 'events', packing: 'packing-lists', drivers: 'drivers-lists', survey: 'surveys', activity: 'activity-plans'}[type]!;
         const endpoint = `/api/v1/${plural}/${resource.id}`;
+        resources.push({...resource, type, endpoint});
+        if (!withImages) continue;
         // Surveys retain their deliberate owner-only last-write header contract;
         // other families capture a field-specific comparison before replacement.
         let token: string | undefined;
@@ -42,7 +51,6 @@ async function mixedOverview(request: APIRequestContext) {
             headers: {...await frontendEventHeaders(request), ...(token ? {'If-Match': token} : {})},
             multipart: {image: {name: 'p10.png', mimeType: 'image/png', buffer: readFileSync('src/public/img/logo.png')}},
         })).status()).toBe(200);
-        resources.push({...resource, type, endpoint});
     }
 
     // A linked child groups only with its independently admitted Event. The
@@ -69,13 +77,21 @@ async function captureCards(page: Page, info: TestInfo, label: string, region: L
         await expect(card.locator('img')).toBeVisible();
         await expect.poll(() => card.locator('img').evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
         const path = info.outputPath(`${label}-${resource.type}.png`);
-        await card.screenshot({path, animations: 'disabled'});
-        await info.attach(`${label}-${resource.type}`, {path, contentType: 'image/png'});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await card.screenshot({path, animations: 'disabled'});
+        }
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await info.attach(`${label}-${resource.type}`, {path, contentType: 'image/png'});
+        }
         presentations.push(await readVisiblePresentation(card, ['h4', '.card-text', '.badge', '.btn']));
     }
     const path = info.outputPath(label + '-overview.png');
-    await page.screenshot({path, fullPage: true, animations: 'disabled'});
-    await info.attach(label + '-overview', {path, contentType: 'image/png'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await page.screenshot({path, fullPage: true, animations: 'disabled'});
+    }
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await info.attach(label + '-overview', {path, contentType: 'image/png'});
+    }
     return presentations;
 }
 
@@ -121,11 +137,11 @@ async function holdOverviewRead(page: Page, collection = 'participant', defaultO
         }};
 }
 
-for (const width of [1280, 390]) {
+for (const width of [390]) {
     test(`integrates every family through matched Overview cards, detail, duplicate and administration at ${width}px`, async ({page}, info) => {
         test.setTimeout(120_000);
         await page.setViewportSize({width, height: 900});
-        const fixture = await mixedOverview(page.request);
+        const fixture = await mixedOverview(page.request, true);
         await page.goto('/users/dashboard?locale=en', {waitUntil: 'domcontentloaded'});
         await waitForFrontendHydration(page);
         const owner = page.locator('[data-collection="owner"][data-region="main"]');
@@ -179,6 +195,15 @@ for (const width of [1280, 390]) {
         }
         await expectUsableFrontendLayout(owner);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+        await page.setViewportSize({width: 1280, height: 900});
+        await expectUsableFrontendLayout(owner);
+        for (const resource of fixture.resources) {
+            const card = owner.locator(`[data-id="${resource.id}"]`);
+            await expect(card).toBeVisible();
+            await expect(card.locator('img')).toHaveJSProperty('naturalWidth', 200);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+        await page.setViewportSize({width, height: 900});
 
         // Every ordinary destination must remain in the original document,
         // including backward history from another family and Event admin.
@@ -262,7 +287,16 @@ test('keeps parent grouping, personal placement, hidden-region history and count
 });
 
 test('blocks writes from a deleted warm Overview card until its genuine destination read arrives', async ({page}) => {
-    const {resources} = await mixedOverview(page.request);
+    const name = await privateOverviewProfile(page.request);
+    const resources = [];
+    for (const [type, factory, plural] of [
+        ['packing', createE2EPackingList, 'packing-lists'], ['drivers', createE2EDriversList, 'drivers-lists'],
+    ] as const) {
+        const input = factory();
+        input.title = input.form.title = `${name} ${type}`;
+        const resource = await createResourceViaForm(page.request, input);
+        resources.push({...resource, type, endpoint: `/api/v1/${plural}/${resource.id}`});
+    }
     const removed = resources.find(resource => resource.type === 'packing')!;
     await page.goto('/users/dashboard?locale=en', {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
@@ -270,7 +304,7 @@ test('blocks writes from a deleted warm Overview card until its genuine destinat
     await page.locator('header').getByRole('link', {name: 'Your overview', exact: true}).click();
     await expect(page).toHaveURL('/users/dashboard');
     const owner = page.locator('[data-collection="owner"][data-region="main"]');
-    await expect(owner.locator('.js-item')).toHaveCount(5);
+    await expect(owner.locator('.js-item')).toHaveCount(2);
     await expect(owner).toHaveAttribute('aria-busy', 'false');
     const origin = await page.evaluate(() => performance.timeOrigin);
 
@@ -309,7 +343,7 @@ test('blocks writes from a deleted warm Overview card until its genuine destinat
     } finally { await held.finish(); }
 
     await expect(owner.locator(`.js-item[data-id="${removed.id}"]`)).toHaveCount(0);
-    await expect(owner.locator('.js-item')).toHaveCount(4);
+    await expect(owner.locator('.js-item')).toHaveCount(1);
     const survivor = resources.find(resource => resource.type === 'drivers')!;
     await expect(owner.locator(`.js-item[data-id="${survivor.id}"]`)
         .getByRole('button', {name: 'Delete', exact: true})).toBeEnabled();
@@ -319,7 +353,7 @@ test('blocks writes from a deleted warm Overview card until its genuine destinat
 
 test('reconciles confirmed root deletion at the same Overview URL and from a filtered visit into its warm default cache', async ({page}) => {
     test.setTimeout(90_000);
-    const {resources, child} = await mixedOverview(page.request);
+    const {resources, child} = await mixedOverview(page.request, false, ['event', 'packing', 'drivers']);
     await page.goto('/users/dashboard?locale=en', {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     // Commit the exact default destination through existing SPA navigation. Its
@@ -328,8 +362,8 @@ test('reconciles confirmed root deletion at the same Overview URL and from a fil
     await page.locator('header').getByRole('link', {name: 'Your overview', exact: true}).click();
     await expect(page).toHaveURL('/users/dashboard');
     const owner = page.locator('[data-collection="owner"][data-region="main"]');
-    await expect(owner.locator('.js-item')).toHaveCount(5);
-    await expect(owner).toContainText('6 matching entities');
+    await expect(owner.locator('.js-item')).toHaveCount(3);
+    await expect(owner).toContainText('4 matching entities');
     await expect(owner).toHaveAttribute('aria-busy', 'false');
     const documentOrigin = await page.evaluate(() => performance.timeOrigin);
     const deletes: string[] = [];
@@ -367,12 +401,12 @@ test('reconciles confirmed root deletion at the same Overview URL and from a fil
         const projection = await (await reconciled).json() as components['schemas']['OverviewRegion'];
         await expect(page).toHaveURL('/users/dashboard');
         await expect(owner.locator(`.js-item[data-id="${resource.id}"]`)).toHaveCount(0);
-        await expect(owner.locator('.js-item')).toHaveCount(4 - index);
-        await expect(owner).toContainText(`${5 - index} matching entities`);
+        await expect(owner.locator('.js-item')).toHaveCount(2 - index);
+        await expect(owner).toContainText(`${3 - index} matching entities`);
         await expect(owner).toHaveAttribute('aria-busy', 'false');
         expect(projection.q).toBe('');
         expect(projection.type).toBe('all');
-        expect(projection.matchingEntities).toBe(5 - index);
+        expect(projection.matchingEntities).toBe(3 - index);
         const retainedEvent = resources.find(candidate => candidate.type === 'event')!;
         expect(projection.items.find(item => item.type === 'event' && item.id === retainedEvent.id)?.children?.total).toBe(1);
         for (const removed of selected.slice(0, index + 1)) {

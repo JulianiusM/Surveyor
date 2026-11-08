@@ -57,9 +57,19 @@ async function compareHeader(page: Page, info: TestInfo, resource: FrontendEntit
     const measurement = await measureHeader(surface);
     await info.attach(name + '-metrics', {body: JSON.stringify(measurement, null, 2), contentType: 'application/json'});
     const imagePath = info.outputPath(name + '.png');
-    await surface.screenshot({path: imagePath, animations: 'disabled'});
-    await info.attach(name, {path: imagePath, contentType: 'image/png'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await surface.screenshot({path: imagePath, animations: 'disabled'});
+    }
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await info.attach(name, {path: imagePath, contentType: 'image/png'});
+    }
     await expectUsableFrontendLayout(surface);
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({width: 1280, height: 900});
+    await expectUsableFrontendLayout(surface);
+    await expect(surface.locator('h1')).toHaveText(resource.title);
+    if (parent) await expect(surface.getByRole('link', {name: 'Go to event', exact: true})).toHaveAttribute('href', parent.path);
+    await page.setViewportSize(viewport);
     await expectEmbeddedFrontendRefresh(surface);
     if (parent) {
         await page.evaluate(() => {document.documentElement.dataset.frontendDocument = 'entity-header-parent';});
@@ -162,9 +172,13 @@ async function inspectGermanSettings(page: Page, info: TestInfo, path: string, k
     await expectReachable(image.getByRole('button', {name: 'Hochladen', exact: true}), page);
     await expectReachable(dialog.getByRole('button', {name: 'Eigenschaften speichern', exact: true}), page);
     await expectReachable(closes.last(), page);
-    const imagePath = info.outputPath(`${kind}-german-settings.png`);
-    await dialog.screenshot({path: imagePath, animations: 'disabled'});
-    await info.attach(`${kind}-german-settings`, {path: imagePath, contentType: 'image/png'});
+    const imagePath = info.outputPath(`${kind}-german-settings-${page.viewportSize()!.width}.png`);
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await dialog.screenshot({path: imagePath, animations: 'disabled'});
+    }
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await info.attach(`${kind}-german-settings`, {path: imagePath, contentType: 'image/png'});
+    }
 
     // Tabbing beyond the last action must wrap inside the modal. Escape then
     // returns focus to the actual feature's invoking header control.
@@ -177,7 +191,7 @@ async function inspectGermanSettings(page: Page, info: TestInfo, path: string, k
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
 }
 
-for (const width of [1280, 390]) {
+for (const width of [390]) {
     test(`compares shared Event and Packing headers with images, long titles and parent navigation at ${width}px`, async ({page}, info) => {
         test.setTimeout(120_000);
         await page.setViewportSize({width, height: 900});
@@ -206,22 +220,21 @@ for (const width of [1280, 390]) {
 // Halving a 1280x900 layout viewport exercises the reflow pressure of 200% zoom.
 // This is a browser-content reflow approximation, not certification of browser
 // chrome zoom or assistive-technology behavior.
-for (const viewport of [{width: 390, height: 844, name: 'mobile'},
-{width: 640, height: 450, name: '200% desktop reflow equivalent'}]) {
-    test(`keeps German shared headers and settings keyboard-reachable at ${viewport.name}`, async ({page}, info) => {
-        await page.setViewportSize({width: viewport.width, height: viewport.height});
-        const browserErrors: string[] = [];
-        page.on('pageerror', error => browserErrors.push(error.message));
-        const event = await createFrontendEventFixture(page.request);
-        const input = createE2EPackingList();
-        input.createPath += '?eventId=' + event.id;
-        Object.assign(input.form, {event_id: event.id});
-        const packing = await createResourceViaForm(page.request, input);
+test('keeps German shared headers and settings keyboard-reachable on mobile and at the reflow equivalent', async ({page}, info) => {
+    const browserErrors: string[] = [];
+    page.on('pageerror', error => browserErrors.push(error.message));
+    const event = await createFrontendEventFixture(page.request);
+    const input = createE2EPackingList();
+    input.createPath += '?eventId=' + event.id;
+    Object.assign(input.form, {event_id: event.id});
+    const packing = await createResourceViaForm(page.request, input);
 
-        // Both consumers must adopt the same real focus, localization, settings
-        // and overflow owners; one standalone component fixture cannot prove it.
+    // Both consumers must adopt the same real focus, localization, settings
+    // and overflow owners; one standalone component fixture cannot prove it.
+    for (const viewport of [{width: 390, height: 844}, {width: 640, height: 450}]) {
+        await page.setViewportSize(viewport);
         await inspectGermanSettings(page, info, event.path, 'event');
         await inspectGermanSettings(page, info, packing.path, 'packing');
-        expect(browserErrors).toEqual([]);
-    });
-}
+    }
+    expect(browserErrors).toEqual([]);
+});

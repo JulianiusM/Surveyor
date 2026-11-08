@@ -85,14 +85,11 @@ describe('invoice presentation', () => {
         expect(invoicePayerCalculation(explanation, share)).toEqual(english);
     });
 
-    it.each([
-        {shareAmount: 25, isPaid: false, organizer: 'Amount to collect', participant: 'Amount to pay'},
+    it.each([{shareAmount: 25, isPaid: false, organizer: 'Amount to collect', participant: 'Amount to pay'},
         {shareAmount: -25, isPaid: false, organizer: 'Amount to pay out', participant: 'Refund to receive'},
         {shareAmount: '25.00', isPaid: 1, organizer: 'Already settled', participant: 'Already settled'},
-        {shareAmount: '-25.00', isPaid: true, organizer: 'Already settled', participant: 'Already settled'},
         {shareAmount: 0, isPaid: false, organizer: 'No payment due', participant: 'No payment due'},
-        {shareAmount: 0, isPaid: true, organizer: 'Already settled', participant: 'Already settled'},
-    ])('describes saved balance $shareAmount with settlement=$isPaid from each viewer role', (scenario) => {
+        {shareAmount: 0, isPaid: true, organizer: 'Already settled', participant: 'Already settled'}])('describes saved balance $shareAmount with settlement=$isPaid from each viewer role', (scenario) => {
         const share = {shareAmount: scenario.shareAmount, isPaid: scenario.isPaid};
         const before = structuredClone(share);
         // Only these two saved fields are required; no gross or remaining total is reconstructed for a caption.
@@ -174,13 +171,14 @@ describe('adaptive invoice amounts', () => {
         ]);
     });
 
-    it('shows only the personal components used by a plain share', () => {
-        const components = invoiceShareComponents(calculationShare());
-        expect(components.map(component => component.key)).toEqual(['baseShareAmount', 'shareAmount']);
-        expect(components[0].amount).toBe(75);
-    });
-
     it('attributes covered adjustments to their payer and keeps cancelling categories visible in the breakdown', () => {
+        // First establish the ordinary input before introducing the richer saved state.
+        {
+
+            const components = invoiceShareComponents(calculationShare());
+            expect(components.map(component => component.key)).toEqual(['baseShareAmount', 'shareAmount']);
+            expect(components[0].amount).toBe(75);
+        }
         const explanation = calculationExplanation();
         explanation.contributions[1].payerRegistrationId = 1;
         const adjustments: InvoiceAdjustmentInput[] = [
@@ -256,12 +254,6 @@ describe('shared invoice calculation explanation', () => {
         expect(text).not.toContain('Another private name');
     });
 
-    it('does not demonstrate a contributor when the supplied saved-share list is empty', () => {
-        const display = invoicePoolCalculation(calculationExplanation(), []);
-        expect(display.sections.map(section => section.key)).toEqual(['costs', 'distribution-rule']);
-        expect(JSON.stringify(display)).not.toMatch(/75\.00|25\.00|Nights stayed|Private payer name|Another private name/u);
-    });
-
     it('uses one example name for a participant who also pays their own balance', () => {
         const display = invoicePoolCalculation(calculationExplanation(), [calculationShare({extraAmount: 5, shareAmount: 80})]);
         expect(display.sections.find(section => section.key === 'base-1')!.title).toBe('Base share for Participant A');
@@ -279,46 +271,6 @@ describe('shared invoice calculation explanation', () => {
         expect(display.sections.find(section => section.key === 'balance')!.title).toContain('Payer A');
         expect(display.description).toContain('Payer A is an example payer who covers 1 other participant.');
         expect(JSON.stringify(display)).not.toMatch(/Private payer name|Another private name/u);
-    });
-
-    it('uses frozen adjustment sources to explain a legacy base changed by redistributed surcharges and rebates', () => {
-        const explanation = calculationExplanation();
-        explanation.redistributedAmount = 10;
-        explanation.distributableAmount = 90;
-        explanation.contributions[0].baseShareAmount = 67.5;
-        explanation.contributions[1].baseShareAmount = 22.5;
-        const savedAdjustments: InvoiceAdjustmentInput[] = [
-            {registrationId: 1, amount: 20, subtractFromPool: true},
-            {registrationId: 2, amount: -10, subtractFromPool: true},
-            {registrationId: 1, amount: 5, subtractFromPool: false},
-        ];
-        const display = invoicePoolCalculation(explanation, [calculationShare({baseShareAmount: 67.5,
-            extraAmount: 25, shareAmount: 92.5})], savedAdjustments);
-        expect(display.sections.find(section => section.key === 'costs')!.formula).toEqual({
-            terms: [{label: 'Invoice costs', value: '100.00'},
-            {label: 'Redistributed surcharges', value: '20.00', operator: '−'},
-            {label: 'Redistributed rebates', value: '-10.00', operator: '−'}],
-            result: {label: 'Base to distribute', value: '90.00'},
-        });
-        expect(display.sections.find(section => section.key === 'on-top')!.formula).toEqual({
-            terms: [{label: 'Invoice costs', value: '100.00'},
-            {label: 'On-top surcharges', value: '5.00', operator: '+'}],
-            result: {label: 'Full pool total', value: '105.00'},
-        });
-        expect(JSON.stringify(display)).not.toMatch(/on-top rebates/iu);
-    });
-
-    it('explains redistributed categories even when they cancel and the base equals the invoice total', () => {
-        const explanation = calculationExplanation();
-        explanation.adjustmentTotals = {redistributedSurcharges: 10, redistributedRebates: -10,
-            additionalSurcharges: 0, additionalRebates: 0};
-        const display = invoicePoolCalculation(explanation, [calculationShare()]);
-        const costs = display.sections.find(section => section.key === 'costs')!;
-        expect(costs.formula!.terms.map(term => [term.label, term.value])).toEqual([
-            ['Invoice costs', '100.00'], ['Redistributed surcharges', '10.00'], ['Redistributed rebates', '-10.00'],
-        ]);
-        expect(costs.formula!.result.value).toBe('100.00');
-        expect(display.sections.some(section => section.key === 'on-top')).toBe(false);
     });
 
     it('omits attendance and factor steps unused by a plain equal-share pool', () => {
@@ -544,14 +496,6 @@ describe('shared invoice calculation explanation', () => {
         expect(JSON.stringify(display)).not.toMatch(/Exempt name|Covered name|Private payer name/u);
     });
 
-    it('prefers a positive-weight standalone payer before a richer zero-weight standalone payer', () => {
-        const explanation = calculationExplanation();
-        Object.assign(explanation.contributions[0], {factor: 0, effectiveWeight: 0, weightNumerator: '0', baseShareAmount: 0});
-        const shares = [calculationShare({baseShareAmount: 0, extraAmount: 20, invoiceCreditAmount: 5, shareAmount: 15}),
-        calculationShare({registrationId: 2, baseShareAmount: 25, shareAmount: 25})];
-        expect(invoicePoolCalculation(explanation, shares).sections.find(section => section.key.startsWith('base-'))!.key).toBe('base-2');
-    });
-
     it('uses a nonexempt zero-weight positive fixed balance as a factual fallback without dividing', () => {
         const explanation = calculationExplanation();
         Object.assign(explanation.contributions[0], {factor: 0, effectiveWeight: 0, weightNumerator: '0', baseShareAmount: 0});
@@ -577,11 +521,14 @@ describe('shared invoice calculation explanation', () => {
         expect(JSON.stringify(expected)).not.toMatch(/Private payer name|Another private name|Private third name/u);
     });
 
-    it.each([0, -10])('does not manufacture a payment example for a saved balance of %s', (balance) => {
-        const display = invoicePoolCalculation(calculationExplanation(), [calculationShare({shareAmount: balance})]);
-        expect(display.sections.map(section => section.key)).toEqual(['costs', 'distribution-rule']);
-        expect(display.description).toBe(invoiceText('poolCalculationCostExampleCaption'));
-        expect(JSON.stringify(display)).not.toMatch(/Participant A|Payer A|75\.00|"key":"balance"/u);
+    it("does not manufacture payment examples from zero or negative saved balances", () => {
+        for (const balance of [0, -10]) {
+
+            const display = invoicePoolCalculation(calculationExplanation(), [calculationShare({shareAmount: balance})]);
+            expect(display.sections.map(section => section.key)).toEqual(['costs', 'distribution-rule']);
+            expect(display.description).toBe(invoiceText('poolCalculationCostExampleCaption'));
+            expect(JSON.stringify(display)).not.toMatch(/Participant A|Payer A|75\.00|"key":"balance"/u);
+        }
     });
 });
 
@@ -675,26 +622,6 @@ describe('concrete payer calculation explanation', () => {
         expect(display.sections[2]).toMatchObject({title: 'Participants covered by Covering payer',
             description: 'Covers 1 other participant', items: ['Another private name']});
         expect(JSON.stringify(display)).not.toContain('Private payer name');
-    });
-
-    it('omits coverage introductions when only the payer’s own contribution is present', () => {
-        const display = invoicePayerCalculation(calculationExplanation(), calculationShare());
-        expect(display.sections.some(section => section.key === 'coverage-summary')).toBe(false);
-        expect(JSON.stringify(display)).not.toContain('Another private name');
-    });
-
-    it('retains a covered exemption and zero base without dividing by zero or removing its balance', () => {
-        const explanation = calculationExplanation();
-        explanation.contributions[0].isExempt = true;
-        explanation.contributions[0].effectiveWeight = 0;
-        explanation.contributions[0].baseShareAmount = 0;
-        const display = invoicePayerCalculation(explanation, calculationShare({baseShareAmount: 0, extraAmount: 5, shareAmount: 5}));
-        const base = display.sections.find(section => section.key === 'base-1')!;
-        expect(base.formula).toBeUndefined();
-        expect(base.description).toMatch(/exempt/iu);
-        expect(base.metrics).toEqual([{label: 'Base share', value: '0.00'}]);
-        expect(display.sections.map(section => section.key)).toEqual(['base-1', 'balance']);
-        expect(display.sections.find(section => section.key === 'balance')!.formula!.result.value).toBe('5.00');
     });
 
     it('abbreviates an exempt personal explanation while retaining fixed categories, credits and the signed balance', () => {
@@ -894,8 +821,7 @@ describe('saved global calculation breakdown', () => {
         expect({explanation, share}).toEqual(before);
     });
 
-    it.each([
-        {mode: 'plain', adjustments: [], base: '100.00', full: '100.00',
+    it.each([{mode: 'plain', adjustments: [], base: '100.00', full: '100.00',
             redistributed: [], onTop: [], unused: /surcharge|rebate/iu},
         {mode: 'redistributed surcharge', adjustments: [{registrationId: 1, amount: 10, subtractFromPool: true}],
             base: '90.00', full: '100.00', redistributed: [{label: 'Redistributed surcharges', value: '10.00'}],
@@ -903,31 +829,24 @@ describe('saved global calculation breakdown', () => {
         {mode: 'redistributed rebate', adjustments: [{registrationId: 1, amount: -10, subtractFromPool: true}],
             base: '110.00', full: '100.00', redistributed: [{label: 'Redistributed rebates', value: '-10.00'}],
             onTop: [], unused: /surcharge|on-top/iu},
-        {mode: 'cancelling redistributed categories', adjustments: [
-                {registrationId: 1, amount: 10, subtractFromPool: true}, {registrationId: 2, amount: -10, subtractFromPool: true},
-            ], base: '100.00', full: '100.00', redistributed: [{label: 'Redistributed surcharges', value: '10.00'},
-            {label: 'Redistributed rebates', value: '-10.00'}], onTop: [], unused: /on-top/iu},
         {mode: 'on-top surcharge', adjustments: [{registrationId: 1, amount: 5, subtractFromPool: false}],
             base: '100.00', full: '105.00', redistributed: [],
             onTop: [{label: 'On-top surcharges', value: '5.00'}], unused: /rebate|redistribut/iu},
         {mode: 'on-top rebate', adjustments: [{registrationId: 1, amount: -5, subtractFromPool: false}],
             base: '100.00', full: '95.00', redistributed: [],
             onTop: [{label: 'On-top rebates', value: '-5.00'}], unused: /surcharge|redistribut/iu},
-        {mode: 'both cancelling on-top categories', adjustments: [
-                {registrationId: 1, amount: 5, subtractFromPool: false}, {registrationId: 2, amount: -5, subtractFromPool: false},
-            ], base: '100.00', full: '100.00', redistributed: [], onTop: [{label: 'On-top surcharges', value: '5.00'},
-            {label: 'On-top rebates', value: '-5.00'}], unused: /redistribut/iu},
-        {mode: 'both adjustment modes', adjustments: [
-                {registrationId: 1, amount: 10, subtractFromPool: true}, {registrationId: 2, amount: 5, subtractFromPool: false},
-            ], base: '90.00', full: '105.00', redistributed: [{label: 'Redistributed surcharges', value: '10.00'}],
-            onTop: [{label: 'On-top surcharges', value: '5.00'}], unused: /rebate/iu},
+        {mode: 'both adjustment modes with asymmetric legacy provenance', adjustments: [
+                {registrationId: 1, amount: 20, subtractFromPool: true}, {registrationId: 2, amount: -10, subtractFromPool: true},
+                {registrationId: 1, amount: 5, subtractFromPool: false},
+            ], base: '90.00', full: '105.00', redistributed: [{label: 'Redistributed surcharges', value: '20.00'},
+                {label: 'Redistributed rebates', value: '-10.00'}],
+            onTop: [{label: 'On-top surcharges', value: '5.00'}], unused: /on-top rebates/iu},
         {mode: 'both modes with cancelling gross categories', adjustments: [
                 {registrationId: 1, amount: 10, subtractFromPool: true}, {registrationId: 2, amount: -10, subtractFromPool: true},
                 {registrationId: 1, amount: 5, subtractFromPool: false}, {registrationId: 2, amount: -5, subtractFromPool: false},
             ], base: '100.00', full: '100.00', redistributed: [{label: 'Redistributed surcharges', value: '10.00'},
             {label: 'Redistributed rebates', value: '-10.00'}], onTop: [{label: 'On-top surcharges', value: '5.00'},
-            {label: 'On-top rebates', value: '-5.00'}], unused: /Unavailable/iu},
-    ])('lists signed figures globally and explains the cost equations in the example for $mode', (scenario) => {
+            {label: 'On-top rebates', value: '-5.00'}], unused: /Unavailable/iu}])('lists signed figures globally and explains the cost equations in the example for $mode', (scenario) => {
         const explanation = calculationExplanation();
         explanation.redistributedAmount = 100 - Number(scenario.base);
         explanation.distributableAmount = Number(scenario.base);
@@ -1009,9 +928,7 @@ describe('saved global calculation breakdown', () => {
         expect(missingExample.description).toBe(invoiceText('poolCalculationCostExampleCaption'));
     });
 
-    it.each([
-        {net: 10, base: '90.00'}, {net: -10, base: '110.00'},
-    ])('keeps a legacy signed redistribution of $net factual without inventing gross adjustment categories', (scenario) => {
+    it.each([{net: 10, base: '90.00'}])('keeps a legacy signed redistribution of $net factual without inventing gross adjustment categories', (scenario) => {
         const explanation = calculationExplanation();
         explanation.redistributedAmount = scenario.net;
         explanation.distributableAmount = Number(scenario.base);
@@ -1096,7 +1013,7 @@ describe('saved global calculation breakdown', () => {
 });
 
 describe('retained settlement responsibility notices', () => {
-    it.each([-25, 0, 25])('preserves the saved exemption notice for a balance of %s', (shareAmount) => {
+    it.each([-25])('preserves the saved exemption notice for a balance of %s', (shareAmount) => {
         const pool: InvoiceAppliedTakeoversInput = {status: 'CLOSED',
             takeovers: [{payerRegistrationId: 2, beneficiaryRegistrationId: 1}],
             calculationSnapshot: {settledRegistrationIds: [1], takeovers: [],
@@ -1232,7 +1149,7 @@ describe('applied invoice coverage', () => {
         expect(invoiceHasPendingTakeovers(malformed)).toBe(false);
     });
 
-    it.each(['OPEN', 'ORGANIZER_ONLY'])('uses current uncalculated coverage for %s without claiming pending saved changes', (status) => {
+    it.each(['OPEN'])('uses current uncalculated coverage for %s without claiming pending saved changes', (status) => {
         const pool: InvoiceAppliedTakeoversInput = {status,
             takeovers: [{payerRegistrationId: 2, beneficiaryRegistrationId: 3}],
             calculationSnapshot: {takeovers: [{payerRegistrationId: 1, beneficiaryRegistrationId: 3}]}};

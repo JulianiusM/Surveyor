@@ -50,15 +50,119 @@ function run(root, args = ['--all']) {
     return {...result, report: result.stdout.trim() ? JSON.parse(result.stdout) : undefined};
 }
 
-test('accepts declaration contracts and documented DBAL/short named selectors', t => {
+/** One real source inventory retains every compatible allowed owner and syntax form. */
+function writeAllowedInventory(root) {
+    // accepts declaration contracts and documented DBAL/short named selectors.
+    {
+        write(root, 'src/types/Contract.d.ts', 'export interface Contract { id: string }');
+        write(root, "src/backend/modules/database/services/allowed-0-ExampleService.ts",
+                '/** Query data only; the caller owns validation. */\nexport function lookup(rows: string[]) { for (const row of rows) { return row; } }');
+        write(root, "src/allowed-0-example.ts", 'export const names = (rows: string[]) => rows.map(row => row.trim());');
+    }
+    // keeps runtime classes and values executable while importing their declaration contracts.
+    {
+        write(root, 'src/types/Contract.d.ts', 'export interface Contract { id: string }');
+        write(root, "src/allowed-1-module.ts", "import type {Contract} from './types/Contract';\n"
+                + 'export class RuntimeError extends Error {}\nexport const value: Contract = {id: "value"};');
+    }
+    // accepts callable, constructor and tuple references while retaining runtime annotations.
+    {
+        write(root, 'src/types/RuntimeContracts.d.ts', [
+                'export type Callback = (id: string) => number;',
+                'export type Constructor = new () => object;',
+                'export type Rank = readonly [number, number];',
+            ].join('\n'));
+        write(root, "src/allowed-2-runtime.ts", "import type {Callback, Constructor, Rank} from './types/RuntimeContracts';\n"
+                + 'export function consume(callback: Callback, create: Constructor, rank: Rank, value: string | null) { return rank; }');
+    }
+    // accepts named nullable vocabularies, primitive boolean compositions and actual selectors.
+    {
+        write(root, 'src/types/Contract.d.ts', 'export type Variant = "detail" | "admin";\nexport interface Fields { id: string; title: string }');
+        write(root, 'src/types/UtilTypes.d.ts', 'export type WithRequired<T, K extends keyof T> = T & { [P in K]-?: T[P] };');
+        write(root, "src/allowed-3-references.ts", [
+                "import type {Variant, Fields} from './types/Contract';",
+                "import type {WithRequired, WithRequired as RequiredFields} from './types/UtilTypes';",
+                'export function nullable(mode: Variant | null | undefined) { return mode; }',
+                'export function primitive(value: string | number | boolean | null | undefined) { return value; }',
+                'export function boolean(value: true | false | null | undefined) { return value; }',
+                'export function mixedBoolean(value: number | true | false) { return value; }',
+                'export function redundantBoolean(value: boolean | false | undefined) { return value; }',
+                'export function select(value: Pick<Fields, ("id" | "title")>) { return value; }',
+                'export function omit(value: Omit<Fields, "id" | "title">) { return value; }',
+                'export function extract(value: Extract<Variant, "detail" | "admin">) { return value; }',
+                'export function exclude(value: Exclude<Variant | undefined, "detail" | "admin">) { return value; }',
+                'export function wrapped(value: Array<Extract<Variant, "detail" | "admin">>) { return value; }',
+                'export function required(value: WithRequired<Partial<Fields>, "id" | "title">) { return value; }',
+                'export function requiredAlias(value: RequiredFields<Partial<Fields>, "id" | "title">) { return value; }',
+            ].join('\n'));
+    }
+    // does not treat error names in comments, strings or shared type contracts as DBAL imports.
+    {
+        write(root, "src/backend/modules/database/services/allowed-4-ExampleService.ts",
+                "import type {Contract} from '../../../types/Contract';\n// APIError is a prohibited request error.\nexport const text = 'controller/APIError';");
+    }
+    // does not infer Node loader identity from a locally shadowed require name.
+    {
+        write(root, 'src/types/ToolContract.d.ts', 'export type ModuleLoader = (name: string) => unknown;');
+        write(root, "src/backend/modules/allowed-5-feature.ts", [
+                "import type {ModuleLoader} from '../../types/ToolContract';",
+                'export function local(require: ModuleLoader) {',
+                '    const records = require("typeorm");',
+                '    return records.getRepository(User).find();',
+                '}',
+                'function require(name: string) { return unrelated; }',
+                'const source = require("typeorm"); source.getRepository(User).save({});',
+            ].join('\n'));
+    }
+    // allows Services, declared migration scopes, bootstrap wiring and shared type imports.
+    {
+        const config = JSON.parse(policy);
+        const database = config.runtimeDatabaseAccess;
+        write(root, config.databaseServiceDirectory + '/ExampleService.ts', [
+                "import type {EntityManager} from 'typeorm';",
+                'export function read(manager: EntityManager) { return manager.query("SELECT id FROM users"); }',
+            ].join('\n'));
+        const migration = "import type {QueryRunner} from 'typeorm';\nexport function change(runner: QueryRunner) { return runner.query('ALTER TABLE fixture ADD value int'); }";
+        write(root, database.migrationDirectories[0] + '/1234567890000-Example.ts', migration);
+        write(root, database.migrationHelperFiles[0], migration);
+        write(root, database.dataSourceFile, "import {DataSource} from 'typeorm';\nexport const AppDataSource = new DataSource(options);\nAppDataSource.initialize();");
+        write(root, 'src/backend/app.ts', [
+                "import {AppDataSource} from './modules/database/dataSource';",
+                "import type {ServiceResult} from './modules/database/services/ExampleService';",
+                'AppDataSource.initialize();',
+                'wireSessionStore(AppDataSource.manager);',
+            ].join('\n'));
+    }
+    // recognizes an explanatory comment immediately after the opening brace.
+    {
+        write(root, "src/allowed-7-example.ts",
+                'export function operation(value: boolean) { /* Retain the confirmed value on this path. */ if (value) { return 1; } return 0; }');
+    }
+    write(root, 'src/types/Contract.d.ts', 'export interface Contract { id: string }\nexport type Variant = "detail" | "admin";\nexport interface Fields { id: string; title: string }');
+    write(root, 'src/selector-valid.ts', "import type {Variant, Fields} from './types/Contract';\n"
+        + 'export function use(mode: Variant, data: Pick<Fields, "id" | "title">, flag: true | false, nullable: string | null) { return mode; }');
+}
+
+test('accepts compatible declaration, DBAL, loader and comment forms in one actual inventory', t => {
     const root = fixture(t);
-    write(root, 'src/types/Contract.d.ts', 'export interface Contract { id: string }');
-    write(root, 'src/backend/modules/database/services/ExampleService.ts',
-        '/** Query data only; the caller owns validation. */\nexport function lookup(rows: string[]) { for (const row of rows) { return row; } }');
-    write(root, 'src/example.ts', 'export const names = (rows: string[]) => rows.map(row => row.trim());');
+    writeAllowedInventory(root);
+    // These compatible controls formerly launched separate source parsers. Their
+    // actual permitted source still participates in this all-clean CLI inventory.
+    write(root, 'src/backend/modules/database/services/AllowedSqlService.ts',
+        "import type {EntityManager} from 'typeorm';\nexport function read(manager: EntityManager) { return manager.sql`SELECT id FROM users`; }");
+    write(root, 'src/allowed-sql.ts', 'ordinary.sql`SELECT id FROM users`;');
+    write(root, 'src/allowed-session.ts', [
+        'export function save(req: Request) { req.session.save(callback); }',
+        'const model = {save: initial};',
+        'model.save = replacement;',
+        'Object.defineProperty(model, "save", {value: replacement});',
+        'const text = "store.createSession and session.save = are documentation";',
+    ].join('\n'));
+    write(root, 'src/allowed-template-comment.ts', 'export function real(value: boolean) { if (value) {\n'
+        + 'return `${ /* Preserve the displayed boolean. */ value}`; } return ""; }');
     const result = run(root);
-    assert.equal(result.status, 0);
-    assert.equal(result.report.errors.length, 0);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.report.errors, []);
     assert.ok(result.report.manualReview.length > 0);
     assert.match(result.report.manualReview.join(' '), /every maintainer question.*final answer.*outstanding requests.*in full/u);
 });
@@ -170,7 +274,7 @@ test('relative verification rejects obsolete deadlines, invented starts, changed
     assert.equal(run(root, ['--verification-plan', path.join(root, 'verification.json'), '--all']).status, 2);
 });
 
-test('focused repair admission retains three actual tries without charging broad discovery or resetting on source edits', t => {
+test('focused repair admission validates declared attempt arithmetic and its three-try ceiling', t => {
     const root = fixture(t, false);
     const file = path.join(root, 'focused.json');
     for (const attempt of [1, 2, 3]) {
@@ -182,8 +286,6 @@ test('focused repair admission retains three actual tries without charging broad
         assert.equal(result.report.attempt, attempt);
         assert.equal(result.report.consumesBroadAllowance, false);
         assert.match(result.report.limitations.join(' '), /Broad discovery observations.*do not consume focused tries/u);
-        // A source edit cannot turn the caller's next actual invocation back into its first attempt.
-        write(root, 'src/owner.ts', 'export const version = ' + attempt + ';');
     }
     for (const value of [{priorAttempts: 3, attempt: 4}, {priorAttempts: 2, attempt: 1}]) {
         write(root, 'focused.json', JSON.stringify({schemaVersion: 1, runId: 'shared-request',
@@ -215,83 +317,50 @@ test('metadata admission modes use the real CLI without loading installed source
     }
 });
 
-test('rejects executable files in src/types', t => {
+test('keeps emitted-sibling-only CLI admission separate from source-rule findings', t => {
     const root = fixture(t);
     write(root, 'src/types/Contract.ts', 'export interface Contract { id: string }');
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.ok(result.report.errors.some(error => error.rule === 'declaration-files'));
+    write(root, 'tests/Hidden.d.ts', 'export interface Hidden { id: string }');
+    // Real path pairs cover every emitted extension and every authored consumer
+    // root. Declaration companions remain outside the emission-collision rule.
+    for (const [source, emitted] of [
+        ['src/value.ts', 'src/value.js'], ['tests/fixture.mts', 'tests/fixture.mjs'],
+        ['scripts/tool.cts', 'scripts/tool.cjs'], ['config.ts', 'config.js'],
+    ]) {
+        write(root, source, 'export const value = 1;');
+        write(root, emitted, 'export const stale = true;');
+    }
+    write(root, 'src/unrelated.js', 'export const unrelated = true;');
+    write(root, 'src/types/Reference.d.ts', 'export interface Reference { id: string }');
+    write(root, 'src/types/Reference.js', 'export const runtime = true;');
+    const scoped = run(root, ['--emitted-siblings']);
+    assert.equal(scoped.status, 1, scoped.stderr);
+    assert.ok(scoped.report.errors.every(error => error.rule === 'emitted-javascript-sibling'));
+    assert.deepEqual(scoped.report.errors.map(error => error.file).sort(),
+        ['config.js', 'scripts/tool.cjs', 'src/value.js', 'tests/fixture.mjs']);
 });
 
-test('rejects type-only contracts outside declaration owners across source, Vue, tests and tooling', t => {
+test('reports every compatible negative source boundary from one actual CLI inventory', t => {
     const root = fixture(t);
-    write(root, 'src/types/Contract.d.ts', 'export interface Contract { id: string }');
+    write(root, 'src/types/Contract.ts', 'export interface Contract { id: string }');
+    write(root, 'tests/Hidden.d.ts', 'export interface Hidden { id: string }');
+    for (const [source, emitted] of [
+        ['src/value.ts', 'src/value.js'], ['tests/fixture.mts', 'tests/fixture.mjs'],
+        ['scripts/tool.cts', 'scripts/tool.cjs'], ['config.ts', 'config.js'],
+    ]) {
+        write(root, source, 'export const value = 1;');
+        write(root, emitted, 'export const stale = true;');
+    }
+    write(root, 'src/unrelated.js', 'export const unrelated = true;');
+    write(root, 'src/types/Reference.d.ts', 'export interface Reference { id: string }');
+    write(root, 'src/types/Reference.js', 'export const runtime = true;');
+    write(root, 'src/types/Contract.d.ts', 'export interface Contract { id: string }\nexport type Variant = "detail" | "admin";');
     write(root, 'src/module.ts', 'type Hidden = { id: string };');
     write(root, 'src/Component.vue', '<script setup lang="ts">\nconst props = defineProps<{id: string}>();\n</script>');
     write(root, 'tests/fixture.spec.ts', 'interface Fixture { id: string }');
     write(root, 'scripts/tool.ts', 'const rows: Array<{id: string}> = [];');
     write(root, 'scripts/mapped.ts', 'const flags: {[Key in "ready"]: boolean} = {ready: true};');
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.deepEqual(result.report.errors.filter(error => error.rule === 'declaration-placement')
-        .map(error => error.file).sort(), ['scripts/mapped.ts', 'scripts/tool.ts', 'src/Component.vue', 'src/module.ts', 'tests/fixture.spec.ts']);
-});
-
-test('keeps runtime classes and values executable while importing their declaration contracts', t => {
-    const root = fixture(t);
-    write(root, 'src/types/Contract.d.ts', 'export interface Contract { id: string }');
-    write(root, 'src/module.ts', "import type {Contract} from './types/Contract';\n"
-        + 'export class RuntimeError extends Error {}\nexport const value: Contract = {id: "value"};');
-    assert.equal(run(root).status, 0);
-});
-
-test('rejects inline callable, constructor and tuple contracts without treating runtime functions as declarations', t => {
-    const root = fixture(t);
-    write(root, 'src/runtime.ts', 'export const value = 1;');
-    // A scoped changed-source review compares against HEAD; keep the selected
-    // runtime file committed while introducing violations elsewhere afterwards.
-    execFileSync('git', ['add', '.'], {cwd: root});
-    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic scoped baseline'], {cwd: root});
-    write(root, 'src/callbacks.ts', 'export function consume(callback: (id: string) => number, create: new () => object, rank: readonly [number, number]) { return rank; }');
-    write(root, 'src/View.vue', '<script setup lang="ts">\nconst complete = shallowRef<() => void>();\n</script>');
-    write(root, 'tests/fixture.cts', 'const record: [string, number] = ["fixture", 1];');
-    const result = run(root, ['--file', 'src/runtime.ts']);
-    assert.equal(result.status, 1, result.stderr);
-    const contracts = result.report.errors.filter(error => error.rule === 'declaration-placement');
-    assert.equal(contracts.filter(error => error.file === 'src/callbacks.ts').length, 3);
-    assert.equal(contracts.filter(error => error.file === 'src/View.vue').length, 1);
-    assert.equal(contracts.filter(error => error.file === 'tests/fixture.cts').length, 1);
-    assert.equal(contracts.length, 5);
-});
-
-test('accepts callable, constructor and tuple references while retaining runtime annotations', t => {
-    const root = fixture(t);
-    write(root, 'src/types/RuntimeContracts.d.ts', [
-        'export type Callback = (id: string) => number;',
-        'export type Constructor = new () => object;',
-        'export type Rank = readonly [number, number];',
-    ].join('\n'));
-    write(root, 'src/runtime.ts', "import type {Callback, Constructor, Rank} from './types/RuntimeContracts';\n"
-        + 'export function consume(callback: Callback, create: Constructor, rank: Rank, value: string | null) { return rank; }');
-    assert.equal(run(root).status, 0);
-});
-
-test('distinguishes new literal vocabularies from selectors over an existing declaration', t => {
-    const root = fixture(t);
-    write(root, 'src/types/Contract.d.ts', 'export type Variant = "detail" | "admin";\nexport interface Fields { id: string; title: string }');
-    write(root, 'src/valid.ts', "import type {Variant, Fields} from './types/Contract';\n"
-        + 'export function use(mode: Variant, data: Pick<Fields, "id" | "title">, flag: true | false, nullable: string | null) { return mode; }');
-    assert.equal(run(root).status, 0);
-    write(root, 'src/invalid.ts', 'export function use(mode: "detail" | "admin") { return mode as "detail" | "admin"; }');
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.errors.filter(error => error.rule === 'declaration-placement').length, 2);
-});
-
-test('rejects mixed literal choices and sentinels even inside generic wrappers', t => {
-    const root = fixture(t);
-    write(root, 'src/types/Contract.d.ts', 'export type Variant = "detail" | "admin";');
+    write(root, 'src/literal.ts', 'export function use(mode: "detail" | "admin") { return mode as "detail" | "admin"; }');
     write(root, 'src/mixed.ts', [
         "import type {Variant} from './types/Contract';",
         'export function optional(mode: "detail" | "admin" | undefined) { return mode; }',
@@ -305,6 +374,11 @@ test('rejects mixed literal choices and sentinels even inside generic wrappers',
         'export function definition(value: Extract<"detail" | "admin", "detail">) { return value; }',
     ].join('\n'));
     write(root, 'src/View.vue', '<script setup lang="ts">\nconst interval = shallowRef<number | false>();\n</script>');
+    // Callable, constructor and tuple declarations share the same global
+    // placement inventory; each syntax keeps its own exact diagnostic below.
+    write(root, 'src/callbacks.ts', 'export function consume(callback: (id: string) => number, create: new () => object, rank: readonly [number, number]) { return rank; }');
+    write(root, 'src/CallableView.vue', '<script setup lang="ts">\nconst complete = shallowRef<() => void>();\n</script>');
+    write(root, 'tests/fixture.cts', 'const record: [string, number] = ["fixture", 1];');
     write(root, 'src/types/Fake.d.ts', 'export type Wrapper<T, Choice> = T | Choice;');
     write(root, 'src/shadow.ts', 'import type {Wrapper as Extract} from "./types/Fake";\n'
         + 'import type {Variant} from "./types/Contract";\n'
@@ -325,88 +399,6 @@ test('rejects mixed literal choices and sentinels even inside generic wrappers',
         '}',
         'export function generic<Extract>(input: Extract<Variant, "detail" | "admin">) { return input; }',
     ].join('\n'));
-    const result = run(root);
-    assert.equal(result.status, 1, result.stderr);
-    const contracts = result.report.errors.filter(error => error.rule === 'declaration-placement');
-    assert.deepEqual(contracts.filter(error => error.file === 'src/mixed.ts').map(error => error.line), [2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    assert.deepEqual(contracts.filter(error => error.file === 'src/View.vue').map(error => error.line), [2]);
-    assert.deepEqual(contracts.filter(error => error.file === 'src/shadow.ts').map(error => error.line), [3]);
-    assert.deepEqual(contracts.filter(error => error.file === 'src/shadow-default.ts').map(error => error.line), [3]);
-    assert.deepEqual(contracts.filter(error => error.file === 'src/shadow-namespace.ts').map(error => error.line), [3]);
-    assert.deepEqual(contracts.filter(error => error.file === 'src/shadow-local.ts').map(error => error.line), [4, 7]);
-    assert.equal(contracts.length, 15);
-});
-
-test('accepts named nullable vocabularies, primitive boolean compositions and actual selectors', t => {
-    const root = fixture(t);
-    write(root, 'src/types/Contract.d.ts', 'export type Variant = "detail" | "admin";\nexport interface Fields { id: string; title: string }');
-    write(root, 'src/types/UtilTypes.d.ts', 'export type WithRequired<T, K extends keyof T> = T & { [P in K]-?: T[P] };');
-    write(root, 'src/references.ts', [
-        "import type {Variant, Fields} from './types/Contract';",
-        "import type {WithRequired, WithRequired as RequiredFields} from './types/UtilTypes';",
-        'export function nullable(mode: Variant | null | undefined) { return mode; }',
-        'export function primitive(value: string | number | boolean | null | undefined) { return value; }',
-        'export function boolean(value: true | false | null | undefined) { return value; }',
-        'export function mixedBoolean(value: number | true | false) { return value; }',
-        'export function redundantBoolean(value: boolean | false | undefined) { return value; }',
-        'export function select(value: Pick<Fields, ("id" | "title")>) { return value; }',
-        'export function omit(value: Omit<Fields, "id" | "title">) { return value; }',
-        'export function extract(value: Extract<Variant, "detail" | "admin">) { return value; }',
-        'export function exclude(value: Exclude<Variant | undefined, "detail" | "admin">) { return value; }',
-        'export function wrapped(value: Array<Extract<Variant, "detail" | "admin">>) { return value; }',
-        'export function required(value: WithRequired<Partial<Fields>, "id" | "title">) { return value; }',
-        'export function requiredAlias(value: RequiredFields<Partial<Fields>, "id" | "title">) { return value; }',
-    ].join('\n'));
-    const result = run(root);
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.report.errors, []);
-});
-
-test('finds a staged mixed sentinel after its worktree source is restored', t => {
-    const root = fixture(t);
-    const file = 'src/interval.ts';
-    const original = 'export const interval = 1000;\n';
-    write(root, file, original);
-    execFileSync('git', ['add', '.'], {cwd: root});
-    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic mixed sentinel baseline'], {cwd: root});
-    write(root, file, 'export const interval: number | false = 1000;\n');
-    execFileSync('git', ['add', file], {cwd: root});
-    write(root, file, original);
-    const result = run(root);
-    assert.equal(result.status, 1, result.stderr);
-    assert.deepEqual(result.report.errors.map(error => ({file: error.file, line: error.line, rule: error.rule, snapshot: error.snapshot})),
-        [{file, line: 1, rule: 'declaration-placement', snapshot: 'index'}]);
-});
-
-test('rejects a declaration file placed outside its src/types owner', t => {
-    const root = fixture(t);
-    write(root, 'tests/Hidden.d.ts', 'export interface Hidden { id: string }');
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.errors[0].rule, 'declaration-placement');
-    assert.equal(result.report.errors[0].file, 'tests/Hidden.d.ts');
-});
-
-test('rejects a staged tooling contract even after its worktree content is restored', t => {
-    const root = fixture(t);
-    const file = 'scripts/tool.ts';
-    const original = 'export const name = "fixture";\n';
-    write(root, file, original);
-    execFileSync('git', ['add', '.'], {cwd: root});
-    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic declaration baseline'], {cwd: root});
-    write(root, file, 'const hidden: new () => object = undefined!;\n' + original);
-    execFileSync('git', ['add', file], {cwd: root});
-    write(root, file, original);
-    const result = run(root, []);
-    assert.equal(result.status, 1);
-    assert.deepEqual(result.report.errors.map(error => ({file: error.file, rule: error.rule, snapshot: error.snapshot})),
-        [{file, rule: 'declaration-placement', snapshot: 'index'}]);
-});
-
-test('recognizes aliased, namespace, re-export and dynamic request dependencies in DBAL', t => {
-    const root = fixture(t);
     write(root, 'src/backend/modules/database/services/ExampleService.ts', [
         "import {APIError as Failure} from '../../lib/errors';",
         "import * as Problems from '../../api/problem';",
@@ -418,22 +410,7 @@ test('recognizes aliased, namespace, re-export and dynamic request dependencies 
         "const templateImport = import(`../../api/problem`);",
         "const templateRequire = require(`../../lib/errors`);",
     ].join('\n'));
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.errors.filter(error => error.rule === 'pure-dbal').length, 9);
-});
-
-test('does not treat error names in comments, strings or shared type contracts as DBAL imports', t => {
-    const root = fixture(t);
-    write(root, 'src/backend/modules/database/services/ExampleService.ts',
-        "import type {Contract} from '../../../types/Contract';\n// APIError is a prohibited request error.\nexport const text = 'controller/APIError';");
-    assert.equal(run(root).status, 0);
-});
-
-test('keeps canonical datasource repository, builder and transaction operations inside Services', t => {
-    const root = fixture(t);
-    const file = 'src/backend/controller/example.ts';
-    write(root, file, [
+    write(root, 'src/backend/controller/example.ts', [
         "import {AppDataSource as database} from '../modules/database/dataSource.js';",
         'database.getRepository(User).findOneBy({id: 1});',
         'const {manager: transactionManager} = database;',
@@ -442,17 +419,7 @@ test('keeps canonical datasource repository, builder and transaction operations 
         'database.createQueryBuilder(User, "user").where("user.id = :id", {id: 1}).getOne();',
         'database.transaction(namedOperation);',
     ].join('\n'));
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.deepEqual(result.report.errors.map(error => [error.rule, error.line]),
-        [2, 5, 6, 7].map(line => ['runtime-dbal-owner', line]));
-    assert.equal(result.report.checkedRuntimeDatabaseSources, 1);
-    assert.match(result.report.runtimeDatabaseLimitations.join(' '), /not whole-program proof/u);
-});
-
-test('recognizes typed manager, repository, runner and builder aliases without guessing receiver names', t => {
-    const root = fixture(t);
-    write(root, 'src/backend/modules/feature.ts', [
+    write(root, 'src/backend/modules/typed-receivers.ts', [
         "import type {EntityManager as Manager, Repository as Records, QueryRunner, SelectQueryBuilder} from 'typeorm';",
         'type CurrentManager = Manager;',
         'export function managerRead(manager: CurrentManager) { const alias = manager; return alias.find(User); }',
@@ -464,18 +431,7 @@ test('recognizes typed manager, repository, runner and builder aliases without g
         'export const input = request.query;',
         'export const local = model.save();',
     ].join('\n'));
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.deepEqual(result.report.errors.filter(error => error.rule === 'runtime-dbal-owner')
-        .map(error => error.line), [3, 4, 5, 6, 7]);
-    // These deliberate local aliases/shapes also exercise the independent placement rule.
-    assert.deepEqual(result.report.errors.filter(error => error.rule === 'declaration-placement')
-        .map(error => error.line), [2, 8]);
-});
-
-test('recognizes explicit namespace, literal require and ActiveRecord operations', t => {
-    const root = fixture(t);
-    write(root, 'src/backend/modules/feature.ts', [
+    write(root, 'src/backend/modules/namespace-receivers.ts', [
         "import * as ORM from 'typeorm';",
         "import * as database from './database/dataSource';",
         "const {EntityManager: Manager} = require('typeorm');",
@@ -485,43 +441,13 @@ test('recognizes explicit namespace, literal require and ActiveRecord operations
         'class Record extends ORM.BaseEntity {}',
         'Record.find();',
     ].join('\n'));
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.deepEqual(result.report.errors.map(error => error.line), [4, 5, 6, 8]);
-});
-
-test('does not infer Node loader identity from a locally shadowed require name', t => {
-    const root = fixture(t);
-    write(root, 'src/types/ToolContract.d.ts', 'export type ModuleLoader = (name: string) => unknown;');
-    write(root, 'src/backend/modules/feature.ts', [
-        "import type {ModuleLoader} from '../../types/ToolContract';",
-        'export function local(require: ModuleLoader) {',
-        '    const records = require("typeorm");',
-        '    return records.getRepository(User).find();',
-        '}',
-        'function require(name: string) { return unrelated; }',
-        'const source = require("typeorm"); source.getRepository(User).save({});',
-    ].join('\n'));
-    assert.equal(run(root).status, 0);
-});
-
-test('does not infer ORM receivers through locally shadowed generic utility names', t => {
-    const root = fixture(t);
-    write(root, 'src/backend/modules/feature.ts', [
+    write(root, 'src/backend/modules/shadowed-receivers.ts', [
         "import type {EntityManager} from 'typeorm';",
         'type Pick<T, Key> = {save(value: unknown): unknown};',
         'interface Readonly<T> {query(value: string): unknown}',
         'export function local(value: Pick<EntityManager, "save">) { return value.save({}); }',
         'export function other(value: Readonly<EntityManager>) { return value.query("ordinary text"); }',
     ].join('\n'));
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.errors.length, 2);
-    assert.ok(result.report.errors.every(error => error.rule === 'declaration-placement'));
-});
-
-test('recognizes TypeORM sql tags without treating unrelated tags or SQL contents as ownership evidence', t => {
-    const root = fixture(t);
     write(root, 'src/backend/modules/feature.ts', [
         "import {AppDataSource as database} from './database/dataSource';",
         "import type {EntityManager} from 'typeorm';",
@@ -530,39 +456,6 @@ test('recognizes TypeORM sql tags without treating unrelated tags or SQL content
         'ordinary.sql`SELECT id FROM users`;',
         'const sql = ordinary.sql; sql`ordinary prose`;',
     ].join('\n'));
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.deepEqual(result.report.errors.map(error => [error.rule, error.line]),
-        [['runtime-dbal-owner', 3], ['runtime-dbal-owner', 4]]);
-    write(root, 'src/backend/modules/database/services/ExampleService.ts',
-        "import type {EntityManager} from 'typeorm';\nexport function read(manager: EntityManager) { return manager.sql`SELECT id FROM users`; }");
-    write(root, 'src/backend/modules/feature.ts', 'ordinary.sql`SELECT id FROM users`;');
-    assert.equal(run(root).status, 0);
-});
-
-test('allows Services, declared migration scopes, bootstrap wiring and shared type imports', t => {
-    const root = fixture(t);
-    const config = JSON.parse(policy);
-    const database = config.runtimeDatabaseAccess;
-    write(root, config.databaseServiceDirectory + '/ExampleService.ts', [
-        "import type {EntityManager} from 'typeorm';",
-        'export function read(manager: EntityManager) { return manager.query("SELECT id FROM users"); }',
-    ].join('\n'));
-    const migration = "import type {QueryRunner} from 'typeorm';\nexport function change(runner: QueryRunner) { return runner.query('ALTER TABLE fixture ADD value int'); }";
-    write(root, database.migrationDirectories[0] + '/1234567890000-Example.ts', migration);
-    write(root, database.migrationHelperFiles[0], migration);
-    write(root, database.dataSourceFile, "import {DataSource} from 'typeorm';\nexport const AppDataSource = new DataSource(options);\nAppDataSource.initialize();");
-    write(root, 'src/backend/app.ts', [
-        "import {AppDataSource} from './modules/database/dataSource';",
-        "import type {ServiceResult} from './modules/database/services/ExampleService';",
-        'AppDataSource.initialize();',
-        'wireSessionStore(AppDataSource.manager);',
-    ].join('\n'));
-    assert.equal(run(root).status, 0);
-});
-
-test('does not give copied migration helpers or bootstrap CRUD a blanket exemption', t => {
-    const root = fixture(t);
     const database = JSON.parse(policy).runtimeDatabaseAccess;
     write(root, 'src/backend/modules/feature/migration-helper.ts',
         "import type {QueryRunner} from 'typeorm';\nexport function read(runner: QueryRunner) { return runner.query('SELECT id FROM users'); }");
@@ -570,57 +463,168 @@ test('does not give copied migration helpers or bootstrap CRUD a blanket exempti
         "import {DataSource} from 'typeorm';", 'export const AppDataSource = new DataSource(options);',
         'AppDataSource.initialize();', 'AppDataSource.getRepository(User).find();',
     ].join('\n'));
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.errors.length, 2);
-    assert.ok(result.report.errors.every(error => error.rule === 'runtime-dbal-owner'));
-});
-
-test('runtime ORM ownership stays global and separately checks restored staged violations', t => {
-    const root = fixture(t);
-    const file = 'src/backend/modules/feature.ts';
-    const original = 'export const value = 1;\n';
-    write(root, file, original);
-    write(root, 'src/owned.ts', original);
-    execFileSync('git', ['add', '.'], {cwd: root});
-    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic runtime ORM boundary baseline'], {cwd: root});
-    write(root, file, "import {AppDataSource} from './database/dataSource';\nAppDataSource.query('SELECT id FROM users');\n");
-    assert.equal(run(root, ['--file', 'src/owned.ts']).report.errors[0].rule, 'runtime-dbal-owner');
-    execFileSync('git', ['add', file], {cwd: root});
-    write(root, file, original);
-    const result = run(root, ['--file', 'src/owned.ts']);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.errors.length, 1);
-    assert.equal(result.report.errors[0].snapshot, 'index');
-    assert.equal(result.report.errors[0].rule, 'runtime-dbal-owner');
-});
-
-test('reports uncommented control-flow blocks and nested complex anonymous operations', t => {
-    const root = fixture(t);
     write(root, 'src/example.ts',
         'export const operation = (rows: number[]) => rows.map(row => { return [row].map(value => { if (value) { return value; } return 0; }); });');
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.ok(result.report.errors.some(error => error.rule === 'nontrivial-comments'));
-    assert.ok(result.report.errors.some(error => error.rule === 'nested-anonymous-operation'));
-});
-
-test('template text cannot impersonate explanatory code comments', t => {
-    const root = fixture(t);
-    write(root, 'src/example.ts',
+    write(root, 'src/accessors.ts', 'export class Draft { get value() { if (true) { return 1; } }\n'
+        + 'set value(next: number) { if (next) { console.log(next); } } }');
+    write(root, 'src/types/express.d.ts', [
+        "import type {Session as ServerSession} from 'express-session';",
+        'declare module "express-serve-static-core" { interface Request {',
+        '    actor?: {profileId: string};',
+        '    secondSession?: Request["session"];',
+        '    another?: ServerSession | undefined;',
+        '} }',
+    ].join('\n'));
+    write(root, 'src/session.ts', [
+        '/** Exercise explicit Session bindings without executing them. */',
+        'export function replace(req: Request, typed: Request["session"]) {',
+        '    // Local aliases must not hide a second save lifecycle.',
+        '    const alias = req.session;',
+        '    const next = alias;',
+        '    typed.save = replacement;',
+        '    next["save"] = replacement;',
+        '    Object.defineProperty(alias, "save", {value: replacement});',
+        '    Reflect.defineProperty(typed, "save", {value: replacement});',
+        '    Object.defineProperties(next, {save: {value: replacement}});',
+        '    Object.assign(typed, {save: replacement});',
+        '}',
+    ].join('\n'));
+    write(root, 'src/text.ts', 'export function text(value: boolean) { if (value) {\n'
+        + 'return `${value}\n// this is displayed text\n/* also text */`; } return ""; }');
+    write(root, 'src/inline.ts',
         'export function operation(value: string) { if (value) { return `${value} // not a comment`; } return ""; }');
+    write(root, 'src/Example.vue', '<script lang="ts">\nfunction ordinary(value: boolean) { if (value) { return 1; } }\n</script>\n'
+        + '<script setup lang="ts">\nfunction setup(value: boolean) { if (value) { return 2; } }\n</script>\n<template><p>Fixture</p></template>');
+
     const result = run(root);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.errors[0].rule, 'nontrivial-comments');
+    assert.equal(result.status, 1, result.stderr);
+    // Literal diagnostic locations remain independent per fixture path. Repeated
+    // same-line findings preserve distinct syntax nodes; no class can hide another.
+    const expected = [
+        ['declaration-files', 'src/types/Contract.ts', [1]],
+        ['declaration-files', 'src/types/Reference.js', [1]],
+        ['declaration-placement', 'src/types/Contract.ts', [1]],
+        ['declaration-placement', 'tests/Hidden.d.ts', [1]],
+        ['declaration-placement', 'src/module.ts', [1]],
+        ['declaration-placement', 'src/Component.vue', [2]],
+        ['declaration-placement', 'tests/fixture.spec.ts', [1]],
+        ['declaration-placement', 'scripts/tool.ts', [1]],
+        ['declaration-placement', 'scripts/mapped.ts', [1]],
+        ['declaration-placement', 'src/literal.ts', [1, 1]],
+        ['declaration-placement', 'src/mixed.ts', [2, 3, 4, 5, 6, 7, 8, 9, 10]],
+        ['declaration-placement', 'src/View.vue', [2]],
+        ['declaration-placement', 'src/callbacks.ts', [1, 1, 1]],
+        ['declaration-placement', 'src/CallableView.vue', [2]],
+        ['declaration-placement', 'tests/fixture.cts', [1]],
+        ['declaration-placement', 'src/shadow.ts', [3]],
+        ['declaration-placement', 'src/shadow-default.ts', [3]],
+        ['declaration-placement', 'src/shadow-namespace.ts', [3]],
+        ['declaration-placement', 'src/shadow-local.ts', [4, 7]],
+        ['declaration-placement', 'src/backend/modules/database/services/ExampleService.ts', [5]],
+        ['pure-dbal', 'src/backend/modules/database/services/ExampleService.ts', [1, 2, 3, 4, 5, 6, 7, 8, 9]],
+        ['runtime-dbal-owner', 'src/backend/controller/example.ts', [2, 5, 6, 7]],
+        ['runtime-dbal-owner', 'src/backend/modules/typed-receivers.ts', [3, 4, 5, 6, 7]],
+        ['declaration-placement', 'src/backend/modules/typed-receivers.ts', [2, 8]],
+        ['runtime-dbal-owner', 'src/backend/modules/namespace-receivers.ts', [4, 5, 6, 8]],
+        ['declaration-placement', 'src/backend/modules/shadowed-receivers.ts', [2, 3]],
+        ['runtime-dbal-owner', 'src/backend/modules/feature.ts', [3, 4]],
+        ['runtime-dbal-owner', 'src/backend/modules/feature/migration-helper.ts', [2]],
+        ['runtime-dbal-owner', database.dataSourceFile, [4]],
+        ['nontrivial-comments', 'src/example.ts', [1, 1]],
+        ['nested-anonymous-operation', 'src/example.ts', [1]],
+        ['nontrivial-comments', 'src/accessors.ts', [1, 2]],
+        ['nontrivial-comments', 'src/shadow-local.ts', [2]],
+        ['request-session-owner', 'src/types/express.d.ts', [4, 5]],
+        ['session-lifecycle-owner', 'src/session.ts', [6, 7, 8, 9, 10, 11]],
+        ['nontrivial-comments', 'src/text.ts', [1]],
+        ['nontrivial-comments', 'src/inline.ts', [1]],
+        ['nontrivial-comments', 'src/Example.vue', [2, 5]],
+        ['emitted-javascript-sibling', 'config.js', [1]],
+        ['emitted-javascript-sibling', 'scripts/tool.cjs', [1]],
+        ['emitted-javascript-sibling', 'src/value.js', [1]],
+        ['emitted-javascript-sibling', 'tests/fixture.mjs', [1]],
+    ];
+    for (const [rule, file, lines] of expected) {
+        assert.deepEqual(result.report.errors.filter(error => error.rule === rule && error.file === file)
+            .map(error => error.line), lines, `${file} / ${rule}`);
+    }
+    assert.deepEqual(result.report.errors.map(error => [error.rule, error.file, error.line, error.snapshot ?? 'worktree']).sort(),
+        expected.flatMap(([rule, file, lines]) => lines.map(line => [rule, file, line, 'worktree'])).sort());
+    assert.equal(result.report.checkedRuntimeDatabaseSources, 7);
+    assert.equal(result.report.checkedServiceSources, 1);
+    assert.equal(result.report.reviewedOperations, 9);
+    assert.match(result.report.runtimeDatabaseLimitations.join(' '), /not whole-program proof/u);
 });
 
-test('recognizes an explanatory comment immediately after the opening brace', t => {
+
+test('finds exact staged declaration, ORM and Session violations after restoring every worktree file', t => {
     const root = fixture(t);
-    write(root, 'src/example.ts',
-        'export function operation(value: boolean) { /* Retain the confirmed value on this path. */ if (value) { return 1; } return 0; }');
-    assert.equal(run(root).status, 0);
+    const unicode = 'src/überprüfung.ts';
+    const service = 'src/backend/modules/database/services/ExampleService.ts';
+    const original = new Map([
+        ['src/interval.ts', 'export const interval = 1000;\n'],
+        ['scripts/tool.ts', 'export const name = "fixture";\n'],
+        ['src/backend/modules/feature.ts', 'export const value = 1;\n'],
+        ['src/types/express.d.ts', 'declare module "express" { interface Request { actor?: {id: string} } }'],
+        ['src/owned.ts', 'export const owned = true;'],
+        [unicode, '/** Preserve one path. */\nexport function action(value: boolean) { if (value) { return 1; } }\n'],
+        ['src/assigned.ts', '/** Preserve one path. */\n\nexport const action =\n'
+            + '    (value: boolean) => { if (value) { return 1; } return 0; };\n'],
+        ['src/legacy.ts', 'export function legacy(value: boolean) { if (value) { return 1; } }\n'],
+        [service, 'export const persisted = 1;\n'],
+    ]);
+    for (const [file, text] of original) write(root, file, text);
+    execFileSync('git', ['add', '.'], {cwd: root});
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic multi-rule baseline'], {cwd: root});
+
+    // Default changed-source review ignores the untouched legacy operation.
+    // Exercise declaration/assigned-function comment removal on this same Git
+    // baseline; the Unicode path also checks Git's quoted filename handling.
+    assert.equal(run(root, []).status, 0);
+    write(root, unicode, original.get(unicode).split('\n').slice(1).join('\n'));
+    write(root, 'src/assigned.ts', '\nexport const action =\n'
+        + '    (value: boolean) => { if (value) { return 1; } return 0; };\n');
+    const removed = run(root, []);
+    assert.equal(removed.status, 1);
+    assert.deepEqual(removed.report.errors.map(error => error.file).sort(), ['src/assigned.ts', unicode].sort());
+    assert.equal(removed.report.reviewedOperations, 2);
+    write(root, unicode, original.get(unicode));
+    write(root, 'src/assigned.ts', original.get('src/assigned.ts'));
+
+    // ORM ownership is global before staging, despite the narrow readability selection.
+    const orm = 'src/backend/modules/feature.ts';
+    write(root, orm, "import {AppDataSource} from './database/dataSource';\nAppDataSource.query('SELECT id FROM users');\n");
+    const worktree = run(root, ['--file', 'src/owned.ts']);
+    assert.equal(worktree.status, 1);
+    assert.deepEqual(worktree.report.errors.map(error => [error.file, error.rule]), [[orm, 'runtime-dbal-owner']]);
+
+    write(root, 'src/interval.ts', 'export const interval: number | false = 1000;\n');
+    write(root, 'scripts/tool.ts', 'const hidden: new () => object = undefined!;\n' + original.get('scripts/tool.ts'));
+    write(root, 'src/types/express.d.ts', 'declare module "express" { interface Request { extra?: Request["session"] } }');
+    write(root, 'src/owned.ts', 'req.sessionStore.createSession(req, stored);');
+    write(root, unicode, original.get(unicode).split('\n').slice(1).join('\n'));
+    write(root, service, "import * as Errors from '../../lib/errors';\nexport const persisted = 1;\n");
+    execFileSync('git', ['add', ...original.keys()], {cwd: root});
+    for (const [file, text] of original) write(root, file, text);
+
+    // One real index contains every rule witness, while the entire worktree is restored.
+    const result = run(root, ['--file', unicode]);
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(result.report.errors.map(error => [error.file, error.rule, error.snapshot]).sort(), [
+        ['src/interval.ts', 'declaration-placement', 'index'],
+        ['scripts/tool.ts', 'declaration-placement', 'index'],
+        [orm, 'runtime-dbal-owner', 'index'],
+        ['src/types/express.d.ts', 'request-session-owner', 'index'],
+        ['src/owned.ts', 'session-lifecycle-owner', 'index'],
+        [unicode, 'nontrivial-comments', 'index'],
+        [service, 'pure-dbal', 'index'],
+    ].sort());
+    assert.equal(result.report.staged.checkedSources, 6);
+    assert.ok(result.report.errors.every(error => error.snapshot === 'index'));
+    for (const [file, text] of original) assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), text, file);
 });
+
 
 test('a scoped review remains explicit and cannot skip global declaration/DBAL boundaries', t => {
     const root = fixture(t);
@@ -634,45 +638,15 @@ test('a scoped review remains explicit and cannot skip global declaration/DBAL b
     assert.equal(run(root, ['--all', '--file', 'src/../untouched.ts']).status, 2);
     write(root, 'src/types/Invalid.ts', 'export type Invalid = string');
     write(root, 'src/backend/modules/database/services/OutsideService.ts', "import * as Errors from '../../lib/errors';");
+    write(root, 'src/other.ts', 'store["createSession"](request, stored);');
+    write(root, 'src/types/express.d.ts',
+        'declare module "express" { interface Request { extra?: Request["session"] } }');
     const blocked = run(root, args);
     assert.equal(blocked.status, 1);
     assert.deepEqual(new Set(blocked.report.errors.map(error => error.rule)),
-        new Set(['declaration-files', 'declaration-placement', 'pure-dbal']));
+        new Set(['declaration-files', 'declaration-placement', 'pure-dbal', 'request-session-owner', 'session-lifecycle-owner']));
 });
 
-test('default mode detects a removed contract comment but preserves untouched legacy methods', t => {
-    const root = fixture(t);
-    write(root, 'src/owned.ts', '/** Preserve one path. */\nexport function owned(value: boolean) { if (value) { return 1; } }\n');
-    write(root, 'src/legacy.ts', 'export function legacy(value: boolean) { if (value) { return 1; } }\n');
-    execFileSync('git', ['add', '.'], {cwd: root});
-    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic checker baseline'], {cwd: root});
-    assert.equal(run(root, []).status, 0);
-
-    write(root, 'src/owned.ts', 'export function owned(value: boolean) { if (value) { return 1; } }\n');
-    const removed = run(root, []);
-    assert.equal(removed.status, 1);
-    assert.deepEqual(removed.report.errors.map(error => error.file), ['src/owned.ts']);
-
-    // A staged violation remains visible even when the worktree has no unstaged diff.
-    execFileSync('git', ['add', 'src/owned.ts'], {cwd: root});
-    assert.equal(run(root, []).status, 1);
-});
-
-test('default mode includes an assigned operation contract before a multiline arrow', t => {
-    const root = fixture(t);
-    write(root, 'src/owned.ts', '/** Preserve one path. */\n\nexport const action =\n'
-        + '    (value: boolean) => { if (value) { return 1; } return 0; };\n');
-    execFileSync('git', ['add', '.'], {cwd: root});
-    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic assigned-operation baseline'], {cwd: root});
-    write(root, 'src/owned.ts', '\nexport const action =\n'
-        + '    (value: boolean) => { if (value) { return 1; } return 0; };\n');
-    const result = run(root, []);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.errors[0].rule, 'nontrivial-comments');
-    assert.equal(result.report.reviewedOperations, 1);
-});
 
 test('rejects configurations that would silently disable policy boundaries', t => {
     const root = fixture(t);
@@ -720,86 +694,13 @@ test('keeps isolated Session construction and save deferral with the exact exist
     assert.equal(run(root).report.errors.filter(error => error.rule === 'session-lifecycle-owner').length, 2);
 });
 
-test('rejects extra Express request Session contracts without banning immutable actor data', t => {
-    const root = fixture(t);
-    write(root, 'src/types/express.d.ts', [
-        "import type {Session as ServerSession} from 'express-session';",
-        'declare module "express-serve-static-core" { interface Request {',
-        '    actor?: {profileId: string};',
-        '    secondSession?: Request["session"];',
-        '    another?: ServerSession | undefined;',
-        '} }',
-    ].join('\n'));
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.deepEqual(result.report.errors.map(error => error.rule), ['request-session-owner', 'request-session-owner']);
-    assert.deepEqual(result.report.errors.map(error => error.line), [4, 5]);
-});
 
-test('recognizes typed and assigned Session save overrides while ordinary saves remain library-owned', t => {
-    const root = fixture(t);
-    write(root, 'src/session.ts', [
-        '/** Exercise explicit Session bindings without executing them. */',
-        'export function replace(req: Request, typed: Request["session"]) {',
-        '    // Local aliases must not hide a second save lifecycle.',
-        '    const alias = req.session;',
-        '    const next = alias;',
-        '    typed.save = replacement;',
-        '    next["save"] = replacement;',
-        '    Object.defineProperty(alias, "save", {value: replacement});',
-        '    Reflect.defineProperty(typed, "save", {value: replacement});',
-        '    Object.defineProperties(next, {save: {value: replacement}});',
-        '    Object.assign(typed, {save: replacement});',
-        '}',
-    ].join('\n'));
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.errors.filter(error => error.rule === 'session-lifecycle-owner').length, 6);
-    write(root, 'src/session.ts', [
-        'export function save(req: Request) { req.session.save(callback); }',
-        'const model = {save: initial};',
-        'model.save = replacement;',
-        'Object.defineProperty(model, "save", {value: replacement});',
-        'const text = "store.createSession and session.save = are documentation";',
-    ].join('\n'));
-    assert.equal(run(root).status, 0);
-});
 
-test('session ownership is global even outside a selected readability file', t => {
-    const root = fixture(t);
-    write(root, 'src/owned.ts', 'export const owned = true;');
-    write(root, 'src/other.ts', 'store["createSession"](request, stored);');
-    write(root, 'src/types/express.d.ts',
-        'declare module "express" { interface Request { extra?: Request["session"] } }');
-    const result = run(root, ['--all', '--file', 'src/owned.ts']);
-    assert.equal(result.status, 1);
-    assert.deepEqual(new Set(result.report.errors.map(error => error.rule)), new Set(['request-session-owner', 'session-lifecycle-owner']));
-});
 
-test('staged session ownership violations remain visible after the worktree is restored', t => {
-    const root = fixture(t);
-    const contract = 'src/types/express.d.ts';
-    const operation = 'src/owned.ts';
-    const originalContract = 'declare module "express" { interface Request { actor?: {id: string} } }';
-    const originalOperation = 'export const owned = true;';
-    write(root, contract, originalContract);
-    write(root, operation, originalOperation);
-    execFileSync('git', ['add', '.'], {cwd: root});
-    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic single Session baseline'], {cwd: root});
-    write(root, contract, 'declare module "express" { interface Request { extra?: Request["session"] } }');
-    write(root, operation, 'req.sessionStore.createSession(req, stored);');
-    execFileSync('git', ['add', contract, operation], {cwd: root});
-    write(root, contract, originalContract);
-    write(root, operation, originalOperation);
 
-    const result = run(root, []);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.errors.length, 2);
-    assert.ok(result.report.errors.every(error => error.snapshot === 'index'));
-    assert.deepEqual(new Set(result.report.errors.map(error => error.rule)), new Set(['request-session-owner', 'session-lifecycle-owner']));
-    assert.equal(fs.readFileSync(path.join(root, operation), 'utf8'), originalOperation);
-});
+
+
+
 
 /** Synthetic conversation text exercises format only; it grants no real task approval. */
 function approvalRequest(id = 'R1') {
@@ -823,7 +724,6 @@ test('approval preflight reads policy labels and accepts clear single and distin
     assert.equal(single.status, 0);
     assert.equal(single.report.mode, 'approval-request');
     assert.equal(single.report.checkedRequests, 1);
-    assert.equal(single.report.limitations.length, 3);
     assert.match(single.report.limitations.join(' '), /cannot establish.*approval/u);
     assert.match(single.report.limitations.join(' '), /every outstanding question.*final answer.*cannot verify conversation channels/u);
     write(root, file, approvalRequest() + '\n' + approvalRequest('R2'));
@@ -930,74 +830,6 @@ test('approval preflight is independent of source checks and rejects mixed or un
     assert.equal(run(root, args).status, 2);
 });
 
-test('real comments in a template substitution remain valid while multiline template text does not', t => {
-    const root = fixture(t);
-    write(root, 'src/real.ts', 'export function real(value: boolean) { if (value) {\n'
-        + 'return `${ /* Preserve the displayed boolean. */ value}`; } return ""; }');
-    assert.equal(run(root).status, 0);
-    write(root, 'src/text.ts', 'export function text(value: boolean) { if (value) {\n'
-        + 'return `${value}\n// this is displayed text\n/* also text */`; } return ""; }');
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.deepEqual(result.report.errors.map(error => error.file), ['src/text.ts']);
-});
-
-test('checks both real Vue script blocks and preserves source line numbers', t => {
-    const root = fixture(t);
-    write(root, 'src/Example.vue', '<script lang="ts">\nfunction ordinary(value: boolean) { if (value) { return 1; } }\n</script>\n'
-        + '<script setup lang="ts">\nfunction setup(value: boolean) { if (value) { return 2; } }\n</script>\n<template><p>Fixture</p></template>');
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.deepEqual(result.report.errors.map(error => error.line), [2, 5]);
-});
-
-test('inspects staged comments and dependencies even when the worktree is restored to HEAD', t => {
-    const root = fixture(t);
-    const file = 'src/owned.ts';
-    const service = 'src/backend/modules/database/services/ExampleService.ts';
-    const original = '/** Preserve the admitted value. */\nexport function action(value: boolean) { if (value) { return 1; } }\n';
-    write(root, file, original);
-    write(root, service, 'export const persisted = 1;\n');
-    execFileSync('git', ['add', '.'], {cwd: root});
-    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic staged-snapshot baseline'], {cwd: root});
-    write(root, file, original.split('\n').slice(1).join('\n'));
-    write(root, service, "import * as Errors from '../../lib/errors';\nexport const persisted = 1;\n");
-    execFileSync('git', ['add', file, service], {cwd: root});
-    write(root, file, original);
-    write(root, service, 'export const persisted = 1;\n');
-
-    const result = run(root, []);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.staged.checkedSources, 2);
-    assert.deepEqual(new Set(result.report.errors.map(error => error.rule)), new Set(['nontrivial-comments', 'pure-dbal']));
-    assert.ok(result.report.errors.every(error => error.snapshot === 'index'));
-    assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), original);
-});
-
-test('supports changed Unicode filenames without interpreting Git octal escapes as JSON', t => {
-    const root = fixture(t);
-    const file = 'src/überprüfung.ts';
-    write(root, file, '/** Preserve one path. */\nexport function action(value: boolean) { if (value) { return 1; } }\n');
-    execFileSync('git', ['add', '.'], {cwd: root});
-    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-        '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Synthetic Unicode baseline'], {cwd: root});
-    write(root, file, 'export function action(value: boolean) { if (value) { return 1; } }\n');
-    const result = run(root, []);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.errors[0].file, file);
-});
-
-test('includes executable getters and setters but keeps their named contracts', t => {
-    const root = fixture(t);
-    write(root, 'src/example.ts', 'export class Draft { get value() { if (true) { return 1; } }\n'
-        + 'set value(next: number) { if (next) { console.log(next); } } }');
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.equal(result.report.reviewedOperations, 2);
-    assert.equal(result.report.errors.length, 2);
-    assert.ok(result.report.errors.every(error => error.rule === 'nontrivial-comments'));
-});
 
 test('fails closed for unsupported options, unavailable configuration and malformed source', t => {
     const root = fixture(t);

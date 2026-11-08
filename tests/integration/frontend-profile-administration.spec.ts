@@ -2,8 +2,10 @@ import type {TestFrontendProfileAdministrationMethod, FrontendProfileAdministrat
 import type {components} from '../../src/types/api/v1';
 import {randomUUID} from 'node:crypto';
 import http from 'node:http';
-import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
+import {afterAll, beforeAll, describe, expect, it, vi, afterEach} from 'vitest';
+afterEach(drainIntegrationDatabaseFixtures);
 import * as userService from '../../src/backend/modules/database/services/UserService';
+import '../../src/backend/modules/api/contracts';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
@@ -12,35 +14,43 @@ import settings from '../../src/backend/modules/settings';
 import {initializeFrontendRenderer} from '../../src/backend/modules/frontendRenderer';
 import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
 import {createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
-    createSurveyWithCombinations, registerLocalAccount} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+    createSurveyWithCombinations, persistIntegrationProfile, registerLocalAccount} from '../keywords/coreDomainKeywords';
+import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
 import {prepareFrontendSsrModules} from '../support/frontendRenderer';
+
+// Begin loading installed SSR definitions during collection without rendering.
+// Observe rejection immediately, then report it from the tracked setup below.
+// No application, actor, query, listener, job or database connection is created.
+const rendererPreparation = Promise.allSettled([
+    prepareFrontendSsrModules(['OverviewPage', 'PackingEntry', 'DriversEntry']),
+]);
 
 let listener: http.Server | undefined;
 let application: typeof import('../../src/backend/app')['default'] | undefined;
 let origin: string | undefined;
+let resourceOwner: Profile;
+let readOnlyAccount: Promise<Awaited<ReturnType<typeof registerLocalAccount>>> | undefined;
 
 /** The real server needs admitted persistence before installing its listener. */
-async function prepareApplicationListener(rendererReady: Promise<void>): Promise<void> {
+async function prepareApplicationListener(): Promise<void> {
     await initializeIntegrationDatabase();
+    resourceOwner = await persistIntegrationProfile({name: 'Common resource entry owner'});
+    const [prepared] = await rendererPreparation;
+    if (prepared.status === 'rejected') throw prepared.reason;
     // Prepare the real application's cold imports/listener as suite infrastructure,
     // leaving each workflow's ordinary assertion timeout unchanged.
-    await applicationOrigin(rendererReady);
+    await applicationOrigin();
 }
 
-/** Prepare independent server and pure module infrastructure within one hook.
+/** Guard and retain real database/application setup within the existing hook.
  * Each test still owns fresh HTTP requests and rendering under its normal deadline. */
 beforeAll(async function prepareApplicationInfrastructure(): Promise<void> {
-    // Module evaluation creates no app/context and needs no backend listener or
-    // database. Keep the persistence-before-listen dependency in its own branch.
-    const rendererReady = prepareFrontendSsrModules(['OverviewPage', 'PackingEntry', 'DriversEntry']);
-    const preparation = await Promise.allSettled([prepareApplicationListener(rendererReady), rendererReady]);
-    // A failed module lookup must not let teardown race the admitted listener
-    // branch. Finish both preparations before preserving their actual rejection.
-    for (const result of preparation) if (result.status === 'rejected') throw result.reason;
+    await drainIntegrationDatabaseFixtures();
+    await withIntegrationDatabaseFixture(prepareApplicationListener)();
 });
 
 afterAll(async () => {
+    await drainIntegrationDatabaseFixtures();
     // Close the suite-owned listener before its real session store/database.
     // Existing application routes and rendering run unchanged behind this listener.
     if (listener) {
@@ -55,7 +65,7 @@ afterAll(async () => {
 /** Start the actual Express application only after this suite's guarded schema
  * exists. Its real router, session middleware and built SSR renderer supply every
  * HTTP response; no application page or validator is replaced by a fixture. */
-async function applicationOrigin(rendererReady?: Promise<void>): Promise<string> {
+async function applicationOrigin(): Promise<string> {
     if (origin) return origin;
     // Importing the real app installs its ordinary store and routes. The owned
     // listener supplies only a local transport after database admission succeeded.
@@ -64,7 +74,7 @@ async function applicationOrigin(rendererReady?: Promise<void>): Promise<string>
     application = (await vi.importActual<typeof import('../../src/backend/app')>('../../src/backend/app')).default;
     // Normal startup prepares renderer code before listen. The suite additionally
     // prepares only its actual named lazy graphs; no request/private state is made.
-    await (rendererReady ?? initializeFrontendRenderer());
+    await initializeFrontendRenderer();
     listener = http.createServer(application);
     await new Promise<void>(function listenLocally(resolve) { listener!.listen(0, '127.0.0.1', resolve); });
     const address = listener.address();
@@ -131,6 +141,13 @@ async function accountActor(account?: Awaited<ReturnType<typeof registerLocalAcc
     return {agent, session, user};
 }
 
+/** Read-only document and rejected-command cohorts share committed account
+ * records while each actual HTTP login creates its own server-issued Session. */
+async function readOnlyAccountActor() {
+    readOnlyAccount ??= registerLocalAccount('p1-read-only-profile');
+    return accountActor(await readOnlyAccount);
+}
+
 async function guestActor(): Promise<Actor> {
     const guest = await userService.createGuest(`P1 guest ${randomUUID().slice(0, 8)}`);
     const agent = createHttpActor();
@@ -153,7 +170,7 @@ async function readSettings(actor: Actor) {
 }
 
 describe('versioned profile administration shares current business rules', () => {
-    it('returns a private acknowledgement and reads native saved name/default/session fields separately', async function savesNativeFields() {
+    it('preserves native account edit, document identity and sibling-default creation in one actual journey', withIntegrationDatabaseFixture(async () => {
         const actor = await accountActor();
         const name = '  Renamed account profile  ';
         const response = await profileCommand(actor, 'PATCH', {name, isDefault: false});
@@ -171,25 +188,24 @@ describe('versioned profile administration shares current business rules', () =>
         const html = await document.text();
         expect((await documentBootstrap(html)).session.activeProfile).toEqual({id: actor.session.activeProfile!.id, name});
         expect(html).toContain('data-frontend-initial-loading');
-    });
+        actor.session = await (await actor.agent.dispatch('/api/v1/session')).json();
+        {
+            const name = `Additional ${randomUUID().slice(0, 8)}`;
+            const response = await profileCommand(actor, 'POST', {name});
+            expect(response.status).toBe(200);
+            expect(await response.json()).toEqual({changed: true});
+            const created = await AppDataSource.getRepository(Profile).findOneByOrFail({name});
+            expect(created).toMatchObject({userId: actor.user.id, defaultForOwner: false});
+            const session = await (await actor.agent.dispatch('/api/v1/session')).json();
+            expect(session.activeProfile.id).toBe(actor.session.activeProfile!.id);
+            expect(session.profiles).toContainEqual({id: created.id, name});
+            await userService.updateProfileDefault(created.id, true);
+            expect((await profileCommand(actor, 'PATCH', {name: actor.session.activeProfile!.name, isDefault: true})).status).toBe(200);
+            expect(await userService.getProfileById(created.id)).toMatchObject({name, defaultForOwner: false});
+        }
+    }));
 
-    it('keeps sibling-default semantics and separate profile creation without switching identity', async function createsNativeProfile() {
-        const actor = await accountActor();
-        const name = `Additional ${randomUUID().slice(0, 8)}`;
-        const response = await profileCommand(actor, 'POST', {name});
-        expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({changed: true});
-        const created = await AppDataSource.getRepository(Profile).findOneByOrFail({name});
-        expect(created).toMatchObject({userId: actor.user.id, defaultForOwner: false});
-        const session = await (await actor.agent.dispatch('/api/v1/session')).json();
-        expect(session.activeProfile.id).toBe(actor.session.activeProfile!.id);
-        expect(session.profiles).toContainEqual({id: created.id, name});
-        await userService.updateProfileDefault(created.id, true);
-        expect((await profileCommand(actor, 'PATCH', {name: actor.session.activeProfile!.name, isDefault: true})).status).toBe(200);
-        expect(await userService.getProfileById(created.id)).toMatchObject({name, defaultForOwner: false});
-    });
-
-    it('allows account and guest editing while denying guest roster and creation', async function preservesGuestAdmission() {
+    it('allows account and guest editing while denying guest roster and creation', withIntegrationDatabaseFixture(async function preservesGuestAdmission() {
         const actor = await guestActor();
         const name = `Edited guest ${randomUUID().slice(0, 8)}`;
         expect((await profileCommand(actor, 'PATCH', {name, isDefault: true})).status).toBe(200);
@@ -200,9 +216,9 @@ describe('versioned profile administration shares current business rules', () =>
         expect((await profileCommand(actor, 'POST', {name: 'Unsupported guest profile'})).status).toBe(403);
         expect(await AppDataSource.getRepository(Profile).countBy({name: 'Unsupported guest profile'})).toBe(0);
         expect((await (await actor.agent.dispatch('/api/v1/session')).json()).kind).toBe('guest');
-    });
+    }));
 
-    it('projects only the current account roster and rejects a formerly owned profile before writing', async function preservesPrivateOwnership() {
+    it('projects only the current account roster and rejects a formerly owned profile before writing', withIntegrationDatabaseFixture(async function preservesPrivateOwnership() {
         const actor = await accountActor();
         const recipient = await accountActor();
         const roster = await actor.agent.dispatch('/api/v1/profiles', 'GET', undefined,
@@ -214,10 +230,10 @@ describe('versioned profile administration shares current business rules', () =>
         expect((await profileCommand(actor, 'PATCH', {name: 'Unauthorized rename', isDefault: true})).status).toBe(401);
         expect(await userService.getProfileById(actor.session.activeProfile!.id)).toMatchObject({
             name: actor.session.activeProfile!.name, userId: recipient.user.id});
-    });
+    }));
 
-    it('rejects retired context, invalid CSRF and malformed fields before the existing native operation', async function rejectsInvalidAdmission() {
-        const actor = await accountActor();
+    it('rejects retired context, invalid CSRF and malformed fields before the existing native operation', withIntegrationDatabaseFixture(async function rejectsInvalidAdmission() {
+        const actor = await readOnlyAccountActor();
         const changedProof = {...actor.session, context: 'retired-profile-context-1234567890'};
         expect((await profileCommand(actor, 'POST', {name: 'Retired actor creation'}, changedProof)).status).toBe(409);
         const invalidCsrf = {...actor.session, csrfToken: 'invalid-profile-csrf-1234567890'};
@@ -227,9 +243,9 @@ describe('versioned profile administration shares current business rules', () =>
         expect((await profileCommand(actor, 'PATCH', {name: 'Missing default field'})).status).toBe(400);
         expect((await profileCommand(actor, 'PATCH', {name: 'Invalid checkbox', isDefault: 'false'})).status).toBe(400);
         expect((await userService.getProfilesForUser(actor.user.id)).map(profile => profile.name)).toEqual([actor.session.activeProfile!.name]);
-    });
+    }));
 
-    it('serializes independent sessions selecting different defaults within complete profile edits', async function sharesNativeDefaultTransaction() {
+    it('serializes independent sessions selecting different defaults within complete profile edits', withIntegrationDatabaseFixture(async function sharesNativeDefaultTransaction() {
         const first = await accountActor();
         const sibling = await userService.createProfile(first.user.id, 'Independent sibling');
         const second = await accountActor(first.user);
@@ -245,11 +261,11 @@ describe('versioned profile administration shares current business rules', () =>
         const profiles = await userService.getProfilesForUser(first.user.id);
         expect(profiles.filter(profile => profile.defaultForOwner)).toHaveLength(1);
         expect(profiles.map(profile => profile.name).sort()).toEqual(['First concurrent profile', 'Second concurrent profile']);
-    });
+    }));
 });
 
 describe('admitted common documents through the actual Express application', () => {
-    it('carries an account-required notice through a native anonymous session and consumes it once', async function preservesAnonymousFlash() {
+    it('carries an account-required notice through a native anonymous session and consumes it once', withIntegrationDatabaseFixture(async function preservesAnonymousFlash() {
         const visitor = createHttpActor();
         const repository = AppDataSource.getRepository(Session);
         const before = await repository.count();
@@ -281,12 +297,12 @@ describe('admitted common documents through the actual Express application', () 
         expect(second.status).toBe(200);
         expect((await documentBootstrap(await second.text())).pageNotice).toBeUndefined();
         expect(await repository.count()).toBe(before + 1);
-    });
+    }));
 
-    it('keeps public Home at the root and personal Overview at the dashboard path', async function preservesHomeAndOverview() {
+    it('keeps public Home at the root and personal Overview at the dashboard path', withIntegrationDatabaseFixture(async function preservesHomeAndOverview() {
         const base = await applicationOrigin();
         const landing = await fetch(`${base}/`);
-        const actor = await accountActor();
+        const actor = await readOnlyAccountActor();
         const overview = await actor.agent.dispatch('/users/dashboard');
         expect(landing.status).toBe(200);
         expect(overview.status).toBe(200);
@@ -303,10 +319,10 @@ describe('admitted common documents through the actual Express application', () 
         expect(overviewState.commonPage).toBeUndefined();
         expect(overviewHtml).toContain('data-frontend-initial-loading');
         expect(landingHtml).toContain('property="og:title"');
-    });
+    }));
 
     it.each(['/users/dashboard', '/USERS/DASHBOARD/'])(
-        'keeps anonymous Dashboard entry %s on the native Login journey', async path => {
+        'keeps anonymous Dashboard entry %s on the native Login journey', withIntegrationDatabaseFixture(async path => {
             const visitor = createHttpActor();
             const target = path + '?owner_main_q=equipment&locale=de';
             const response = await visitor.dispatch(target);
@@ -327,33 +343,35 @@ describe('admitted common documents through the actual Express application', () 
             expect(state.pageNotice).toEqual({kind: 'info', messageKey: 'auth.loginRequired'});
             expect(html).not.toContain('data-loading-skeleton="overview"');
             expect((await documentBootstrap(await (await visitor.dispatch(destination)).text())).pageNotice).toBeUndefined();
-        });
+        }));
 
-    it.each([
-        ['/USERS/PROFILE/MANAGE/', null], ['/USERS/PROFILE/CREATE/', null], ['/USERS/PROFILE/DELETE/', null],
-        ['/USERS/PROFILE/', 'edit'], ['/USERS/ACCOUNT/DELETE/', 'delete-account'],
-    ] as const)('uses registered profile intent for admitted mixed-case route %s', async (path, admitted) => {
+    it('uses every registered mixed-case Profile intent with one actual Guest Session', withIntegrationDatabaseFixture(async () => {
         const actor = await guestActor();
-        const target = path + '?locale=de';
-        const response = await actor.agent.dispatch(target);
-        if (!admitted) {
-            // Guests cannot gain account-only profile creation/management or
-            // deactivation by changing an otherwise valid URL's spelling.
-            expect(response.status).toBe(302);
-            const destination = new URL(response.headers.get('location')!, await applicationOrigin());
-            expect(destination.pathname).toBe('/users/login');
-            expect(destination.searchParams.get('next')).toBe(target);
-        } else {
-            expect(response.status).toBe(200);
-            const state = await documentBootstrap(await response.text());
-            expect(state.pageEntry).toEqual({kind: 'render'});
-            expect(state.session.activeProfile?.id).toBe(actor.session.activeProfile!.id);
-            expect(state.profileWorkflow?.kind).toBe(admitted === 'edit' ? undefined : admitted);
+        for (const [path, admitted] of [
+            ['/USERS/PROFILE/MANAGE/', null], ['/USERS/PROFILE/CREATE/', null], ['/USERS/PROFILE/DELETE/', null],
+            ['/USERS/PROFILE/', 'edit'], ['/USERS/ACCOUNT/DELETE/', 'delete-account'],
+        ] as const) {
+            const target = path + '?locale=de';
+            const response = await actor.agent.dispatch(target);
+            if (!admitted) {
+                // Guests cannot gain account-only profile creation/management or
+                // deactivation by changing an otherwise valid URL's spelling.
+                expect(response.status).toBe(302);
+                const destination = new URL(response.headers.get('location')!, await applicationOrigin());
+                expect(destination.pathname).toBe('/users/login');
+                expect(destination.searchParams.get('next')).toBe(target);
+            } else {
+                expect(response.status).toBe(200);
+                const state = await documentBootstrap(await response.text());
+                expect(state.pageEntry).toEqual({kind: 'render'});
+                expect(state.session.activeProfile?.id).toBe(actor.session.activeProfile!.id);
+                expect(state.profileWorkflow?.kind).toBe(admitted === 'edit' ? undefined : admitted);
+            }
         }
-    });
+    }));
 
     it.each(['/USERS/LOGIN/', '/USERS/REGISTER/'])(
-        'preserves configured provider entry for admitted mixed-case route %s', async path => {
+        'preserves configured provider entry for admitted mixed-case route %s', withIntegrationDatabaseFixture(async path => {
             const previous = settings.value;
             const configured = vi.spyOn(settings, 'value', 'get').mockReturnValue({...previous,
                 localLoginEnabled: false, oidcEnabled: false});
@@ -366,14 +384,15 @@ describe('admitted common documents through the actual Express application', () 
                 expect(destination.searchParams.get('next')).toBe('/help');
                 expect(destination.searchParams.get('locale')).toBe('de');
             } finally { configured.mockReturnValue(previous); }
-        });
+        }));
 
     // Each family owns its real creation and two HTTP documents within the
     // ordinary case deadline; sibling fixtures do not consume its assertion time.
     it.each(['packing', 'drivers', 'survey', 'activity', 'event'] as const)(
-        'retains %s guest resource admission for every admitted case and trailing-slash equivalent', async family => {
-            const owner = await accountActor();
-            const ownerId = owner.session.activeProfile!.id;
+        'retains %s guest resource admission for every admitted case and trailing-slash equivalent', withIntegrationDatabaseFixture(async family => {
+            // This assertion concerns the anonymous document reader, so only
+            // the actual persisted root owner is a predecessor.
+            const ownerId = resourceOwner.id;
             let id: string;
             if (family === 'packing') [id] = await createPackingListWithItem(ownerId);
             else if (family === 'drivers') [id] = await createDriversListWithItem(ownerId);
@@ -392,11 +411,10 @@ describe('admitted common documents through the actual Express application', () 
             const guest = family === 'event' ? state.eventEntry?.guest : state.guestEntry;
             expect(guest, family).toEqual(family === 'event' ? expected.eventEntry?.guest : expected.guestEntry);
             expect(guest?.id, family).toBe(id);
-        });
+        }));
 
-    it('retains denied Event administration admission for an equivalent mixed-case route', async () => {
-        const owner = await accountActor();
-        const eventId = await createIntegrationEvent(owner.session.activeProfile!.id, 'Case-admitted Event');
+    it('retains denied Event administration admission for an equivalent mixed-case route', withIntegrationDatabaseFixture(async () => {
+        const eventId = await createIntegrationEvent(resourceOwner.id, 'Case-admitted Event');
         // Admin admission must not fall back to participant detail for a valid
         // alternative spelling. The real controller denies this unrelated guest.
         const unrelated = await guestActor();
@@ -407,9 +425,9 @@ describe('admitted common documents through the actual Express application', () 
         // accepted alternative route spelling must preserve that catalog key.
         expect((await documentBootstrap(await denied.text())).eventEntry?.entry).toEqual({
             kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'});
-    });
+    }));
 
-    it('keeps the localized Packing not-found outcome for an admitted uppercase namespace', async () => {
+    it('keeps the localized Packing not-found outcome for an admitted uppercase namespace', withIntegrationDatabaseFixture(async () => {
         const visitor = createHttpActor();
         const id = randomUUID();
         const response = await visitor.dispatch(`/PACKING/${id}/?locale=de`);
@@ -417,9 +435,9 @@ describe('admitted common documents through the actual Express application', () 
         const state = await documentBootstrap(await response.text());
         expect(state.packingError).toBe('packing.notFound');
         expect(state.commonPage).toBeUndefined();
-    });
+    }));
 
-    it('renders an admitted HTML404 without interactive content or query-selected diagnostics', async function rendersSafeMissingDocument() {
+    it('renders an admitted HTML404 without interactive content or query-selected diagnostics', withIntegrationDatabaseFixture(async function rendersSafeMissingDocument() {
         const base = await applicationOrigin();
         const previousEnvironment = application!.get('env');
         application!.set('env', 'production');
@@ -440,9 +458,9 @@ describe('admitted common documents through the actual Express application', () 
             expect(html).not.toContain('data-frontend-initial-loading');
             expect(html).not.toContain('id="name"');
         } finally { application!.set('env', previousEnvironment); }
-    });
+    }));
 
-    it('retains the Help owner contextual message and404 in the selected language', async function preservesContextualHelpError() {
+    it('retains the Help owner contextual message and404 in the selected language', withIntegrationDatabaseFixture(async function preservesContextualHelpError() {
         const base = await applicationOrigin();
         const response = await fetch(`${base}/help/p1-missing-article?locale=de`);
         const state = await documentBootstrap(await response.text());
@@ -453,9 +471,9 @@ describe('admitted common documents through the actual Express application', () 
         expect(response.headers.get('content-language')).toBe('de');
         expect(state.commonPage).toMatchObject({kind: 'message', severity: 'error', status: 404,
             message: createTranslator('de').t('help.notFound')});
-    });
+    }));
 
-    it('preserves the native400 for an Express route-parameter decode failure', async function preservesMalformedParameterStatus() {
+    it('preserves the native400 for an Express route-parameter decode failure', withIntegrationDatabaseFixture(async function preservesMalformedParameterStatus() {
         const base = await applicationOrigin();
         const response = await fetch(`${base}/help/%E0%A4%A`);
         const state = await documentBootstrap(await response.text());
@@ -464,9 +482,9 @@ describe('admitted common documents through the actual Express application', () 
         // not become an internal server error merely because the body uses Vue.
         expect(response.status).toBe(400);
         expect(state.commonPage).toMatchObject({kind: 'error', status: 400});
-    });
+    }));
 
-    it('retains API, health and missing-asset HTTP boundaries outside common documents', async function preservesNonDocumentBoundaries() {
+    it('retains API, health and missing-asset HTTP boundaries outside common documents', withIntegrationDatabaseFixture(async function preservesNonDocumentBoundaries() {
         const base = await applicationOrigin();
         const api = await fetch(`${base}/api/v1/p1-missing-operation`);
         expect(api.status).toBe(404);
@@ -481,5 +499,5 @@ describe('admitted common documents through the actual Express application', () 
         const asset = await fetch(`${base}/app/p1-missing-chunk.js`);
         expect(asset.status).toBe(404);
         expect(await asset.text()).not.toContain('id="surveyor-frontend"');
-    });
+    }));
 });

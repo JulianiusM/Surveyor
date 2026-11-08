@@ -27,7 +27,7 @@ const requireSourceParser = createRequire(import.meta.url);
 /** Accept only explicit read-only modes. Unknown options fail rather than reduce scope. */
 function parseOptions(args) {
     const options = {root: process.cwd(), all: false, json: false, files: [], approvalRequest: undefined,
-        verificationPlan: undefined, focusedTestPlan: undefined};
+        verificationPlan: undefined, focusedTestPlan: undefined, emittedSiblings: false};
     // Scope narrows readability ownership only. It cannot suppress declaration
     // DBAL or session-ownership boundaries, and there is no ignore-findings option.
     for (let index = 0; index < args.length; index += 1) {
@@ -40,6 +40,7 @@ function parseOptions(args) {
         }
         else if (argument === '--all') options.all = true;
         else if (argument === '--json') options.json = true;
+        else if (argument === '--emitted-siblings') options.emittedSiblings = true;
         else if (argument === '--approval-request' && args[index + 1] && !options.approvalRequest) {
             options.approvalRequest = path.resolve(args[++index]);
         }
@@ -58,6 +59,8 @@ function parseOptions(args) {
     if (options.focusedTestPlan && (options.verificationPlan || options.approvalRequest || options.all || options.files.length)) {
         throw new Error('Focused test admission is separate from broad verification, source and approval review');
     }
+    if (options.emittedSiblings && (options.verificationPlan || options.focusedTestPlan || options.approvalRequest
+        || options.all || options.files.length)) throw new Error('Emitted sibling inspection is separate from other review modes');
     return options;
 }
 
@@ -1102,14 +1105,34 @@ function checkStagedSources(options, config, errors) {
     return {checkedSources: checked, reviewedOperations};
 }
 
-/**
- * Declaration/DBAL/session boundaries apply to the entire authored inventory. Readability
- * checks apply to touched operations, avoiding an unrelated legacy formatting sweep.
- */
+/** Detect stale emitted siblings at the existing static-review boundary.
+ * Inspect every authored consumer root, but only the root-level configurations
+ * in '.', so build/dependency directories never become another source tree. */
+function checkEmittedJavascriptSiblings(root, errors) {
+    for (const directory of ['src', 'tests', 'scripts', '.']) {
+        const absolute = path.join(root, directory);
+        if (!fs.existsSync(absolute)) continue;
+        const files = new Set(fs.readdirSync(absolute, {recursive: directory !== '.'}));
+        for (const file of files) {
+            if (/\.d\.(?:ts|mts|cts)$/u.test(file)) continue;
+            const extension = path.extname(file);
+            const emittedExtension = extension === '.ts' ? '.js' : extension === '.mts' ? '.mjs'
+                : extension === '.cts' ? '.cjs' : null;
+            if (emittedExtension === null) continue;
+            const emitted = file.slice(0, -extension.length) + emittedExtension;
+            if (files.has(emitted)) errors.push({file: toPosix(path.join(directory, emitted)), line: 1,
+                rule: 'emitted-javascript-sibling', message: 'An emitted JavaScript sibling can shadow maintained TypeScript; build output belongs outside authored source.'});
+        }
+    }
+}
+
+/** Declaration/DBAL/session boundaries apply to the entire authored inventory.
+ * Readability applies to touched operations, avoiding an unrelated formatting sweep. */
 function buildReport(options) {
     const config = JSON.parse(readSource(options.root, 'docs/policies/development-check.json'));
     validateConfig(config);
     const errors = [];
+    checkEmittedJavascriptSiblings(options.root, errors);
     checkDeclarationPlacement(options.root, config, errors);
     const files = sourceInventory(options.root);
     for (const file of options.files) {
@@ -1163,14 +1186,20 @@ function buildReport(options) {
 async function main() {
     try {
         const options = parseOptions(process.argv.slice(2));
-        if (!options.verificationPlan && !options.approvalRequest && !options.focusedTestPlan) {
+        if (!options.verificationPlan && !options.approvalRequest && !options.focusedTestPlan && !options.emittedSiblings) {
             const typescript = await import('typescript');
             ts = typescript.default;
         }
-        const report = options.verificationPlan ? checkVerificationPlan(options)
+        const emittedErrors = [];
+        if (options.emittedSiblings) checkEmittedJavascriptSiblings(options.root, emittedErrors);
+        const report = options.emittedSiblings ? {errors: emittedErrors} : options.verificationPlan ? checkVerificationPlan(options)
             : options.focusedTestPlan ? checkFocusedTestPlan(options)
                 : options.approvalRequest ? checkApprovalRequest(options) : buildReport(options);
         if (options.json) console.log(JSON.stringify(report, null, 2));
+        else if (options.emittedSiblings) {
+            console.log(`Emitted JavaScript siblings: ${report.errors.length} findings.`);
+            for (const error of report.errors) console.log(`${error.file}:${error.line} [${error.rule}] ${error.message}`);
+        }
         else if (options.verificationPlan) {
             console.log(`Broad verification batch ${report.batch}: ${report.remainingMs} ms admission allowance remains; active commands are never cancelled for that allowance. Identity ${report.identity}.`);
             for (const limitation of report.limitations) console.log(limitation);

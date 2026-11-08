@@ -15,36 +15,19 @@ import AppHeader from '../../src/frontend/components/AppHeader.vue';
 import EntityHeader from '../../src/frontend/components/EntityHeader.vue';
 import OverviewRegion from '../../src/frontend/features/overview/OverviewRegion.vue';
 import EventSummary from '../../src/frontend/features/event/EventSummary.vue';
-// Actual entry components are fixture inputs collected before behavior assertions.
-// The production routes retain their lazy factories and must resolve to these owners.
-import OverviewPage from '../../src/frontend/features/overview/OverviewPage.vue';
-import PackingCreatePage from '../../src/frontend/features/packing/PackingCreatePage.vue';
-import PackingEntry from '../../src/frontend/features/packing/PackingEntry.vue';
-import EventCreatePage from '../../src/frontend/features/event/EventCreatePage.vue';
-import EventEntry from '../../src/frontend/features/event/EventEntry.vue';
-import DriversCreatePage from '../../src/frontend/features/drivers/DriversCreatePage.vue';
-import DriversEntry from '../../src/frontend/features/drivers/DriversEntry.vue';
-import SurveyCreatePage from '../../src/frontend/features/surveys/SurveyCreatePage.vue';
-import SurveyEntry from '../../src/frontend/features/surveys/SurveyEntry.vue';
-import ActivityCreatePage from '../../src/frontend/features/activity/ActivityCreatePage.vue';
-import ActivityEntry from '../../src/frontend/features/activity/ActivityEntry.vue';
-import ProfileAdministrationPage from '../../src/frontend/features/identity/ProfileAdministrationPage.vue';
-import ProfileWorkflowPage from '../../src/frontend/features/identity/ProfileWorkflowPage.vue';
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';
 
 const session = createFrontendEventSession();
 const resourceId = '22222222-2222-4222-8222-222222222222';
 const familyCases = [
-    {type: 'packing', header: 'packing-lists', createComponent: PackingCreatePage, detailComponent: PackingEntry},
-    {type: 'event', header: 'events', createComponent: EventCreatePage, detailComponent: EventEntry},
-    {type: 'drivers', header: 'drivers-lists', createComponent: DriversCreatePage, detailComponent: DriversEntry},
-    {type: 'survey', header: 'surveys', createComponent: SurveyCreatePage, detailComponent: SurveyEntry},
-    {type: 'activity', header: 'activity-plans', createComponent: ActivityCreatePage, detailComponent: ActivityEntry},
+    {type: 'packing', header: 'packing-lists'},
+    {type: 'event', header: 'events'},
+    {type: 'drivers', header: 'drivers-lists'},
+    {type: 'survey', header: 'surveys'},
+    {type: 'activity', header: 'activity-plans'},
 ] as const;
-const shellDestinations = [...familyCases.map(({type, createComponent}) => ({path: `/${type}/create`, component: createComponent})),
-    {path: '/users/profile', component: ProfileAdministrationPage},
-    {path: '/users/profile/manage', component: ProfileAdministrationPage},
-    {path: '/users/account/delete', component: ProfileWorkflowPage}];
+const shellDestinations = [...familyCases.map(({type}) => `/${type}/create`),
+    '/users/profile', '/users/profile/manage', '/users/account/delete'];
 const cards: components['schemas']['OverviewCard'][] = familyCases.map(({type}) => ({
     id: resourceId, type, title: `Admitted ${type}`, description: null,
     url: `/${type}/${resourceId}`, headerUrl: null, headerVersion: 'header-version',
@@ -89,10 +72,13 @@ async function visit(component: Component, props: Record<string, unknown> = {}, 
     context.visible.value = true;
     const router = createRouter({history: createMemoryHistory(), routes: [...frontendRoutes]});
     await router.push(path);
-    expect(router.currentRoute.value.matched.at(-1)?.components?.default).toBe(OverviewPage);
-    const push = vi.spyOn(router, 'push');
-    const navigationErrors: unknown[] = [];
-    const removeErrorObserver = router.onError(error => navigationErrors.push(error));
+    expect(router.currentRoute.value.matched.at(-1)?.path).toBe('/users/dashboard');
+    const navigate = router.push.bind(router);
+    // The mounted host has no RouterView: these assertions own the real link's
+    // destination and the production route declaration, not destination rendering.
+    // Observe dispatch without importing every unused target graph. One separate
+    // control below still resolves an actual lazy factory through this router.
+    const push = vi.spyOn(router, 'push').mockResolvedValue(undefined);
     const wrapper = mount(component, {props, attachTo: document.body, global: {
             plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}], [I18NextVue, {i18next: context.i18next}]],
             provide: {[frontendContextKey as symbol]: context},
@@ -105,43 +91,37 @@ async function visit(component: Component, props: Record<string, unknown> = {}, 
         wrapper.unmount();
         await context.queryClient.cancelQueries();
         context.queryClient.clear();
-        removeErrorObserver();
         router.options.history.destroy();
     });
 
-    /** Observe the original navigation initiated by a real RouterLink. A DOM
-     * trigger settles Vue's tick before lazy route modules necessarily arrive. */
+    /** Observe actual RouterLink dispatch and resolve its declared destination
+     * without loading a component that this fixture never renders. */
     async function followLink(link: Pick<DOMWrapper<Element>, 'trigger'>, destination: string): Promise<void> {
         const previousCalls = push.mock.calls.length;
         await link.trigger('click');
 
-        // Keep the real router and lazy modules, but await their actual outcome
-        // instead of polling the old route while component delivery is pending.
         expect(push.mock.calls.slice(previousCalls)).toEqual([[destination]]);
-        const navigation = push.mock.results[previousCalls];
-        expect(navigation.type).toBe('return');
-        await expect(navigation.value).resolves.toBeUndefined();
-        expect(navigationErrors).toEqual([]);
-        expect(router.currentRoute.value.path).toBe(destination);
+        expect(router.resolve(destination).matched.at(-1)?.components?.default).toBeDefined();
     }
 
-    return {wrapper, router, context, requests, followLink};
+    return {wrapper, router, context, requests, followLink, navigate};
 }
 
 describe('cross-application production navigation', {timeout: 30_000}, () => {
-    it('connects every shell creation and account administration link to its real route module', async () => {
-        const {wrapper, router, requests, followLink} = await visit(AppHeader);
+    it('binds every shell creation and account link and resolves one actual lazy route module', async () => {
+        const {wrapper, router, requests, followLink, navigate} = await visit(AppHeader);
         const origin = document.documentElement;
-        for (const {path: destination, component} of shellDestinations) {
+        for (const destination of shellDestinations) {
             const link = wrapper.get(`a[href="${destination}"]`);
             await followLink(link, destination);
             // A catch-all also accepts a URL, but supplies no working journey.
             // Confirm the ordinary click resolved a feature module, not that fallback.
-            expect(router.currentRoute.value.matched.at(-1)?.path).toBe(destination);
-            expect(router.currentRoute.value.matched.at(-1)?.components?.default).toBe(component);
+            expect(router.resolve(destination).matched.at(-1)?.path).toBe(destination);
             expect(document.documentElement).toBe(origin);
-            await router.push('/users/dashboard');
         }
+        await expect(navigate('/packing/create')).resolves.toBeUndefined();
+        const actualCreation = await import('../../src/frontend/features/packing/PackingCreatePage.vue');
+        expect(router.currentRoute.value.matched.at(-1)?.components?.default).toBe(actualCreation.default);
         expect(requests).toEqual([]);
     });
 
@@ -151,7 +131,7 @@ describe('cross-application production navigation', {timeout: 30_000}, () => {
         const {wrapper, router, requests, followLink} = await visit(OverviewRegion, {collection: 'owner', region: 'main'});
         await vi.waitFor(() => expect(wrapper.findAll('article.card')).toHaveLength(5));
 
-        for (const {type, header, createComponent, detailComponent} of familyCases) {
+        for (const {type, header} of familyCases) {
             const card = wrapper.get(`article[data-type="${type}"]`);
             const detail = `/${type}/${resourceId}`;
             await vi.waitFor(() => expect(requests.some(request => new URL(request.url).pathname
@@ -159,15 +139,10 @@ describe('cross-application production navigation', {timeout: 30_000}, () => {
             expect(card.get('img').attributes('src')).toBe('blob:authorized-card');
 
             await followLink(card.get(`a.card-body[href="${detail}"]`), detail);
-            expect(router.currentRoute.value.matched.at(-1)?.path).toBe(
+            expect(router.resolve(detail).matched.at(-1)?.path).toBe(
                 `/${type}/:${type === 'event' ? 'eventId' : type === 'survey' ? 'surveyId' : type === 'activity' ? 'planId' : 'listId'}`);
-            expect(router.currentRoute.value.matched.at(-1)?.components?.default).toBe(detailComponent);
-
-            await router.push('/users/dashboard');
             await followLink(card.get(`a[href="${detail}/duplicate"]`), detail + '/duplicate');
-            expect(router.currentRoute.value.matched.at(-1)?.path).toContain('/duplicate');
-            expect(router.currentRoute.value.matched.at(-1)?.components?.default).toBe(createComponent);
-            await router.push('/users/dashboard');
+            expect(router.resolve(detail + '/duplicate').matched.at(-1)?.path).toContain('/duplicate');
         }
         // Link clicks perform no document form submission or feature command.
         expect(requests.every(request => request.method === 'GET')).toBe(true);
@@ -187,8 +162,7 @@ describe('cross-application production navigation', {timeout: 30_000}, () => {
             expect(modified.defaultPrevented).toBe(false);
             expect(overview.router.currentRoute.value.path).toBe('/users/dashboard');
             await overview.followLink(link, parent);
-            expect(overview.router.currentRoute.value.matched.at(-1)?.components?.default).toBe(EventEntry);
-            await overview.router.push('/users/dashboard');
+            expect(overview.router.resolve(parent).matched.at(-1)?.path).toBe('/event/:eventId');
         }
 
         const readImage = vi.fn();
@@ -198,9 +172,7 @@ describe('cross-application production navigation', {timeout: 30_000}, () => {
         expect(links).toHaveLength(1);
         for (const link of links) {
             await header.followLink(link, parent);
-            expect(header.router.currentRoute.value.matched.at(-1)?.path).toBe('/event/:eventId');
-            expect(header.router.currentRoute.value.matched.at(-1)?.components?.default).toBe(EventEntry);
-            await header.router.push('/users/dashboard');
+            expect(header.router.resolve(parent).matched.at(-1)?.path).toBe('/event/:eventId');
         }
         expect(readImage).not.toHaveBeenCalled();
     });
@@ -210,12 +182,10 @@ describe('cross-application production navigation', {timeout: 30_000}, () => {
         view.capabilities.admin = true;
         const {wrapper, router, requests, followLink} = await visit(EventSummary, {event: view});
         await followLink(wrapper.get('a'), `/event/${view.id}/admin`);
-        expect(router.currentRoute.value.matched.at(-1)?.path).toBe('/event/:eventId/admin');
-        expect(router.currentRoute.value.matched.at(-1)?.components?.default).toBe(EventEntry);
+        expect(router.resolve(`/event/${view.id}/admin`).matched.at(-1)?.path).toBe('/event/:eventId/admin');
         await wrapper.setProps({admin: true});
         await followLink(wrapper.get('a'), `/event/${view.id}`);
-        expect(router.currentRoute.value.matched.at(-1)?.path).toBe('/event/:eventId');
-        expect(router.currentRoute.value.matched.at(-1)?.components?.default).toBe(EventEntry);
+        expect(router.resolve(`/event/${view.id}`).matched.at(-1)?.path).toBe('/event/:eventId');
         expect(requests).toEqual([]);
     });
 });

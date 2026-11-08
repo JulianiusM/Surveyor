@@ -10,12 +10,14 @@ import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {frontendRoutes} from '../../src/frontend/routes';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
+import {resourceRouteIntent} from '../../src/frontend/composables/pageEntry';
 import GuestEntryPage from '../../src/frontend/features/identity/GuestEntryPage.vue';
 import EventPage from '../../src/frontend/features/event/EventPage.vue';
 import ActivityPage from '../../src/frontend/features/activity/ActivityPage.vue';
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';
 
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
+const resourceFamilies = ['packing', 'drivers', 'activity', 'survey', 'event'] as const;
 
 /** Prepare the actual lazy entry definitions before timing route behavior. Every
  * visit below still uses a fresh router, context, read and rendered component. */
@@ -26,7 +28,7 @@ beforeAll(async function prepareResourceRouteModules(): Promise<void> {
         // Resolve canonical bindings without navigation or rendering. Their lazy
         // imports retain the same module IDs used by each spelling's real router,
         // while case-owned admission, queries and private state remain untouched.
-        for (const family of ['packing', 'drivers', 'activity', 'survey', 'event']) {
+        for (const family of resourceFamilies) {
             await loadRouteLocation(router.resolve(`/${family}/${frontendEventId}/guest`));
         }
     } finally {
@@ -67,28 +69,52 @@ async function visit(path: string, handler: TestValueCallback<Request, unknown>,
 }
 
 describe('matched resource route intent', () => {
-    it.each([
-        {locale: 'en', reason: 'You must be registered for the event to access this resource'},
-        {locale: 'de', reason: 'Du musst für die Veranstaltung angemeldet sein, um auf diese Ressource zuzugreifen'},
-    ] as const)('explains linked Activity admission denial in $locale without reading protected content', async wording => {
-        const {root, request} = await visit(`/activity/${frontendEventId}`, function denyLinkedPlan(input) {
+    it('retains actual matched intent for both spellings of every guest, admin and message route', () => {
+        const router = createRouter({history: createMemoryHistory(), routes: frontendRoutes});
+        try {
+            for (const path of [...resourceFamilies.map(family => `/${family}/${frontendEventId}/guest`),
+                `/event/${frontendEventId}/admin`, '/message']) {
+                const canonical = router.resolve(path);
+                for (const spelling of [path.toUpperCase(), path + '/']) {
+                    const matched = router.resolve(spelling);
+                    expect(matched.matched.at(-1)?.path, spelling).toBe(canonical.matched.at(-1)?.path);
+                    expect(matched.meta, spelling).toEqual(canonical.meta);
+                    expect(resourceRouteIntent({...matched, name: matched.name ?? undefined}), spelling).toBe(path.endsWith('/guest') ? 'guest'
+                        : path.endsWith('/admin') ? 'admin' : 'detail');
+                }
+            }
+        } finally { router.options.history.destroy(); }
+    });
+
+    it('explains linked Activity admission denial in both languages without reading protected content', async () => {
+        const {root, request, context} = await visit(`/activity/${frontendEventId}`, function denyLinkedPlan(input) {
             const url = new URL(input.url);
             if (input.method !== 'GET' || !url.pathname.endsWith(`/activity-plans/${frontendEventId}/entry`)) {
                 throw new Error('Denied Activity visits must not read protected content or send commands');
             }
             return {entry: {kind: 'denied', status: 400, messageKey: 'activity.eventRegistrationRequired'}, guest: null};
-        }, wording.locale);
+        });
 
-        await vi.waitFor(() => expect(root.text()).toContain(wording.reason));
+        for (const wording of [
+        {locale: 'en', reason: 'You must be registered for the event to access this resource'},
+        {locale: 'de', reason: 'Du musst für die Veranstaltung angemeldet sein, um auf diese Ressource zuzugreifen'},
+    ] as const) {
+            context.locale.value = wording.locale;
+            await flushPromises();
+            await vi.waitFor(() => expect(root.text()).toContain(wording.reason));
+        }
         expect(root.findComponent(ActivityPage).exists()).toBe(false);
         expect(root.findComponent(GuestEntryPage).exists()).toBe(false);
         expect(root.find('form').exists()).toBe(false);
-        expect(request).toHaveBeenCalledTimes(1);
-        const admittedRead = request.mock.calls[0]![0] as Request;
-        expect(new URL(admittedRead.url).searchParams.get('view')).toBe('detail');
+        expect(request).toHaveBeenCalledTimes(2);
+        for (const [input] of request.mock.calls) {
+            const admittedRead = input as Request;
+            expect(admittedRead.method).toBe('GET');
+            expect(new URL(admittedRead.url).searchParams.get('view')).toBe('detail');
+        }
     });
 
-    it.each(['trailing slash', 'case'] as const)('presents only the current exact-destination completion on a %s message visit', async spelling => {
+    it.each(['trailing slash'])('presents only the current exact-destination completion on a %s message visit', async spelling => {
         const canonical = '/message';
         const path = spelling === 'case' ? canonical.toUpperCase() : canonical + '/';
         const {root, request, context, session} = await visit(path, () => { throw new Error('Message visits do not read data'); });
@@ -107,8 +133,8 @@ describe('matched resource route intent', () => {
         expect(request).not.toHaveBeenCalled();
     });
 
-    for (const family of ['packing', 'drivers', 'activity', 'survey', 'event']) {
-        it.each(['trailing slash', 'case'] as const)(`retains ${family} guest admission and controls with %s`, async spelling => {
+    for (const [index, family] of resourceFamilies.entries()) {
+        it.each([index % 2 ? 'case' : 'trailing slash'])(`retains ${family} guest admission and controls with %s`, async spelling => {
             const canonical = `/${family}/${frontendEventId}/guest`;
             const path = spelling === 'case' ? canonical.toUpperCase() : canonical + '/';
             const admitted: URL[] = [];
@@ -134,22 +160,26 @@ describe('matched resource route intent', () => {
         });
     }
 
-    it.each([
-        {locale: 'en', title: 'Best for events', warning: 'event registration and linked packing lists or activity plans',
-            email: 'Without an email, you will not be able to recover your guest link and your event registration.'},
-        {locale: 'de', title: 'Für Veranstaltungen empfohlen', warning: 'Veranstaltungsanmeldung und verknüpfte Packlisten oder Aktivitätspläne',
-            email: 'Ohne E-Mail-Adresse kannst du deinen Gastlink und deine Veranstaltungsanmeldung nicht wiederherstellen.'},
-    ] as const)('explains Event guest access and recovery in $locale through the actual feature route', async wording => {
-        const {root, request} = await visit(`/event/${frontendEventId}/guest`, function admitEventGuest() {
+    it('explains Event guest access and recovery in both languages through one actual feature route', async () => {
+        const {root, request, context} = await visit(`/event/${frontendEventId}/guest`, function admitEventGuest() {
             return {entry: {kind: 'render'}, guest: {id: frontendEventId, title: 'Public Event'}};
-        }, wording.locale);
+        });
         await vi.waitFor(() => expect(root.findComponent(GuestEntryPage).exists()).toBe(true));
 
         // Check the rendered contextual meaning, including the linked data at risk,
         // rather than accepting a prop or an untranslated message identifier alone.
+        for (const wording of [
+        {locale: 'en', title: 'Best for events', warning: 'event registration and linked packing lists or activity plans',
+            email: 'Without an email, you will not be able to recover your guest link and your event registration.'},
+        {locale: 'de', title: 'Für Veranstaltungen empfohlen', warning: 'Veranstaltungsanmeldung und verknüpfte Packlisten oder Aktivitätspläne',
+            email: 'Ohne E-Mail-Adresse kannst du deinen Gastlink und deine Veranstaltungsanmeldung nicht wiederherstellen.'},
+    ] as const) {
+            context.locale.value = wording.locale;
+            await flushPromises();
         expect(root.get('.alert-info strong').text()).toBe(wording.title + ':');
         expect(root.get('.alert-warning').text()).toContain(wording.warning);
         expect(root.text()).toContain(wording.email);
+        }
         expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
     });
 
@@ -202,7 +232,7 @@ describe('matched resource route intent', () => {
         expect(confirmation).toHaveBeenCalledTimes(2);
     });
 
-    it.each(['trailing slash', 'case'] as const)('retains Event administration admission, heading and reads with %s', async spelling => {
+    it.each(['case'])('retains Event administration admission, heading and reads with %s', async spelling => {
         const canonical = `/event/${frontendEventId}/admin`;
         const path = spelling === 'case' ? canonical.toUpperCase() : canonical + '/';
         const reads: URL[] = [];

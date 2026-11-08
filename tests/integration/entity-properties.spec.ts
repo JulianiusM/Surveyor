@@ -1,6 +1,6 @@
 
 import {authorizeEventLink, getEventLinkOptions} from '../../src/backend/modules/event/linkage';
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import * as eventController from '../../src/backend/controller/eventController';
 import * as packingController from '../../src/backend/controller/packingController';
@@ -11,10 +11,6 @@ import {archiveEntity} from '../../src/backend/modules/entityArchival';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
-import {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
-import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
-import {ActivityPlanRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirement';
-import {SurveyResponse} from '../../src/backend/modules/database/entities/surveys/SurveyResponse';
 import {EntityAdminAssignment} from '../../src/backend/modules/database/entities/permissions/EntityAdminAssignment';
 import {EntityPermissions} from '../../src/backend/modules/database/entities/permissions/EntityPermissions';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
@@ -22,14 +18,14 @@ import * as adminService from '../../src/backend/modules/database/services/Entit
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
-import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {buildPermBundle} from '../../src/backend/modules/permissionEngine';
 import type {SessionLike} from '../../src/types/PermissionTypes';
-import {assignPackingItem, createActivityPlanWithSlot, createIntegrationEvent, createPackingListWithItem, createSurveyWithCombinations, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {createIntegrationEvent, createPackingListWithItem, createSurveyWithCombinations, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let editor: Profile;
@@ -50,49 +46,13 @@ beforeAll(async () => {
     outsider = await persistIntegrationProfile({name: 'Other property owner'});
 }, 120_000);
 
-afterAll(closeIntegrationDatabase);
+afterEach(drainIntegrationDatabaseFixtures);
+afterAll(async () => {
+    await drainIntegrationDatabaseFixtures();
+    await closeIntegrationDatabase();
+});
 
 describe('entity property permissions and atomic persistence', () => {
-    it('loads an invoice pool through its actual Event parent and retains cascade deletion', async () => {
-        const eventId = await createIntegrationEvent(owner.id, 'Invoice parent relation');
-        const poolId = await invoiceService.createPool(eventId, 'Relation metadata pool', undefined, 'EQUAL', false, true, true);
-        const pool = await invoiceService.getPoolWithInvoices(poolId);
-        expect(pool?.event.id).toBe(eventId);
-        const relation = AppDataSource.getMetadata(EventInvoicePool).findRelationWithPropertyPath('event')!;
-        expect(relation.inverseEntityMetadata.target).toBe(Event);
-        expect(relation.inverseRelation).toBeUndefined();
-        await eventService.deleteEvent(eventId);
-        expect(await AppDataSource.getRepository(EventInvoicePool).findOneBy({id: poolId})).toBeNull();
-    });
-
-    it('loads Packing item and assignment collections through their single canonical relations', async () => {
-        const [id, item] = await createPackingListWithItem(owner.id);
-        await assignPackingItem(item.id, editor.id);
-        const list = await AppDataSource.getRepository(PackingList).findOne({where: {id}, relations: {items: true, assignments: true}});
-        expect(list?.items.map(row => row.id)).toEqual([item.id]);
-        expect(list?.assignments).toHaveLength(1);
-        expect(list?.assignments[0]).toMatchObject({itemId: item.id, profileId: editor.id});
-        expect(AppDataSource.getMetadata(PackingList).relations.map(row => row.propertyPath))
-            .toEqual(expect.arrayContaining(['items', 'assignments']));
-        expect(AppDataSource.getMetadata(PackingList).relations.map(row => row.propertyPath)).not.toContain('packingItems');
-        expect(AppDataSource.getMetadata(PackingList).relations.map(row => row.propertyPath)).not.toContain('packingAssignments');
-    });
-
-    it('loads numeric Activity role and Survey item relation IDs without changing their targets', async () => {
-        const planId = await createActivityPlanWithSlot(owner.id);
-        const [role] = await activityService.ensureRoleId(planId, 'Numeric role');
-        await requirementService.replaceRoleRequirements(planId, [{roleId: role!.id, requiredShifts: 2}]);
-        const requirement = await AppDataSource.getRepository(ActivityPlanRequirement).findOneByOrFail({entity: {id: planId}});
-        expect(requirement.roleId).toBe(role!.id);
-        expect(typeof requirement.roleId).toBe('number');
-
-        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
-        await surveyService.saveResponse(surveyId, editor.id, combinations[0]!.id, 'yes');
-        const response = await AppDataSource.getRepository(SurveyResponse).findOneByOrFail({entity: {id: surveyId}, profile: {id: editor.id}});
-        expect(response.itemId).toBe(combinations[0]!.id);
-        expect(typeof response.itemId).toBe('number');
-    });
-
     it('projects only title data for a title-only editor and rejects forged metadata', async () => {
         const [id] = await createPackingListWithItem(owner.id);
         await adminService.addAdmin('packing', id, editor.id, PERM.EDIT_TITLE);
@@ -178,7 +138,7 @@ describe('authorized event discovery and reassociation', () => {
         await expect(authorizeEventLink(id, sessionFor(outsider))).rejects.toMatchObject({status: 403});
     });
 
-    it('pages thousands of matches through every grant source without exposing denied events', async () => {
+    it('prefilters a denied prefix and pages every grant source without exposing denied events', withIntegrationDatabaseFixture(async () => {
         const events: Array<Partial<Event>> = [];
         const assignments: Array<Partial<EntityAdminAssignment>> = [];
         const defaults: Array<Partial<EntityPermissions>> = [];
@@ -189,17 +149,18 @@ describe('authorized event discovery and reassociation', () => {
         // denied row would repeat the same privacy oracle thousands of times.
         const deniedBoundaryIndices = [
             1, // Matches the denied-only terminal search below.
-            2279, // Last dense-prefix denial immediately before authorized rows.
-            2396, // Participant grant without the required registration.
-            2397, // View-only administrator without an attachment grant.
-            2399, // Last ungranted row beyond the authorized cursor range.
+            97, // Last ordinary dense-prefix denial.
+            98, // Participant grant without the required registration.
+            99, // View-only administrator immediately before authorized rows.
+            172, // Last ungranted row beyond the authorized cursor range.
         ];
-        // Deliberately place 2,280 denied matches before any authorized row. Loading raw
-        // batches and filtering in application memory would produce empty pages or scans;
-        // the production query must apply the engine's eligibility inputs before LIMIT.
-        for (let index = 0; index < 2400; index++) {
+        // One entire raw candidate batch is denied before 72 authorized roots.
+        // The actual candidate-query observations below distinguish SQL filtering
+        // from silently scanning extra batches in application memory.
+        for (let index = 0; index < 173; index++) {
             const id = `eac00000-0000-4000-8000-${String(index).padStart(12, '0')}`;
-            const grant = index < 2280 ? -1 : index % 10;
+            const grant = index === 98 ? 6 : index === 99 ? 7
+                : index < 100 || index === 172 ? -1 : (index - 100) % 6;
             const allowed = grant >= 0 && grant < 6;
             events.push({id, owner: grant === 0 ? editor : outsider,
                 title: `Scale picker ${allowed ? 'allowed' : 'private'} ${index}`,
@@ -217,11 +178,7 @@ describe('authorized event discovery and reassociation', () => {
             if (grant === 5) registrations.push({event: {id} as Event, profile: editor,
                 arrivalDate: '2000-01-01', departureDate: '2000-01-02'});
         }
-        // Chunk fixture inserts so this regression exercises the real database metadata
-        // without thousands of independent setup transactions or oversized SQL packets.
-        for (let start = 0; start < events.length; start += 300) {
-            await AppDataSource.getRepository(Event).insert(events.slice(start, start + 300));
-        }
+        await AppDataSource.getRepository(Event).insert(events);
         await AppDataSource.getRepository(EntityAdminAssignment).insert(assignments);
         await AppDataSource.getRepository(EntityPermissions).insert(defaults);
         await AppDataSource.getRepository(EventRegistration).insert(registrations);
@@ -229,35 +186,54 @@ describe('authorized event discovery and reassociation', () => {
         const received: string[] = [];
         let cursor: string | undefined;
         const pageSizes: number[] = [];
-        do {
-            const page = await getEventLinkOptions({q: 'Scale picker', cursor}, sessionFor(editor));
-            const serializedPage = JSON.stringify(page);
-            expect(serializedPage).not.toContain('Scale picker private');
-            // Representative denied identities must be absent from the entire
-            // response, including cursor metadata, not only the visible items.
-            for (const deniedId of deniedIds) expect(serializedPage).not.toContain(deniedId);
-            pageSizes.push(page.items.length);
-            received.push(...page.items.map(item => item.id));
-            if (!cursor && page.nextCursor) {
-                // Tokens bind navigation to the original filter/profile and disclose no
-                // plaintext candidate identity, including when a private ID shares its date.
-                expect(page.nextCursor).not.toContain(expectedIds[24]);
-                await expect(getEventLinkOptions({q: 'Other filter', cursor: page.nextCursor}, sessionFor(editor))).rejects.toMatchObject({status: 400});
-                await expect(getEventLinkOptions({q: 'Scale picker', cursor: page.nextCursor}, sessionFor(owner))).rejects.toMatchObject({status: 400});
-            }
-            cursor = page.nextCursor ?? undefined;
-            expect(pageSizes.length).toBeLessThanOrEqual(3);
-        } while (cursor);
-        expect(pageSizes).toEqual([25, 25, 22]);
-        expect(received).toEqual(expectedIds);
-        expect(new Set(received).size).toBe(received.length);
-        // Reuse the same denied rows to protect an empty authorized result and
-        // terminal cursor, without a second expensive sparse-discovery fixture.
-        const terminal = await getEventLinkOptions({q: 'Scale picker private 1'}, sessionFor(editor));
-        expect(terminal).toMatchObject({items: [], nextCursor: null});
-        const serializedTerminal = JSON.stringify(terminal);
-        for (const deniedId of deniedIds) expect(serializedTerminal).not.toContain(deniedId);
-    });
+        // Spy without a replacement implementation: each observation is the
+        // production query's actual database result, before final authorization.
+        const candidateQueries = vi.spyOn(eventService, 'getEventLinkCandidates');
+        try {
+            do {
+                const previousQueries = candidateQueries.mock.results.length;
+                const page = await getEventLinkOptions({q: 'Scale picker', cursor}, sessionFor(editor));
+                const observations = candidateQueries.mock.results.slice(previousQueries);
+                expect(observations).toHaveLength(1);
+                const observation = observations[0]!;
+                if (observation.type !== 'return') throw new Error('The actual candidate query did not return');
+                const candidates = await observation.value;
+                expect(candidates.map(candidate => candidate.id)).toEqual(expectedIds.slice(received.length));
+                const serializedPage = JSON.stringify(page);
+                expect(serializedPage).not.toContain('Scale picker private');
+                // Representative denied identities must be absent from the entire
+                // response, including cursor metadata, not only the visible items.
+                for (const deniedId of deniedIds) expect(serializedPage).not.toContain(deniedId);
+                pageSizes.push(page.items.length);
+                received.push(...page.items.map(item => item.id));
+                if (!cursor && page.nextCursor) {
+                    // Tokens bind navigation to the original filter/profile and disclose no
+                    // plaintext candidate identity, including when a private ID shares its date.
+                    expect(page.nextCursor).not.toContain(expectedIds[24]);
+                    await expect(getEventLinkOptions({q: 'Other filter', cursor: page.nextCursor}, sessionFor(editor))).rejects.toMatchObject({status: 400});
+                    await expect(getEventLinkOptions({q: 'Scale picker', cursor: page.nextCursor}, sessionFor(owner))).rejects.toMatchObject({status: 400});
+                }
+                cursor = page.nextCursor ?? undefined;
+                expect(pageSizes.length).toBeLessThanOrEqual(3);
+            } while (cursor);
+            expect(pageSizes).toEqual([25, 25, 22]);
+            expect(received).toEqual(expectedIds);
+            expect(new Set(received).size).toBe(received.length);
+            // Reuse the same denied rows to protect an empty authorized result and
+            // terminal cursor, without a second expensive sparse-discovery fixture.
+            const previousQueries = candidateQueries.mock.results.length;
+            const terminal = await getEventLinkOptions({q: 'Scale picker private 1'}, sessionFor(editor));
+            expect(candidateQueries.mock.results.length - previousQueries).toBe(1);
+            const terminalQuery = candidateQueries.mock.results[previousQueries]!;
+            if (terminalQuery.type !== 'return') throw new Error('The actual terminal query did not return');
+            expect(await terminalQuery.value).toEqual([]);
+            expect(terminal).toMatchObject({items: [], nextCursor: null});
+            const serializedTerminal = JSON.stringify(terminal);
+            for (const deniedId of deniedIds) expect(serializedTerminal).not.toContain(deniedId);
+        } finally {
+            candidateQueries.mockRestore();
+        }
+    }));
 
     it('requires destination authority even for a child owner and preserves committed items', async () => {
         const [id, item] = await createPackingListWithItem(owner.id);

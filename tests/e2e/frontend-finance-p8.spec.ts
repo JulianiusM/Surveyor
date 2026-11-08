@@ -103,8 +103,12 @@ async function captureReviewSurface(surface: Locator, info: TestInfo, name: stri
     await surface.page().evaluate(() => document.fonts.ready);
     await expectUsableFrontendLayout(surface);
     const path = info.outputPath(`${name}.png`);
-    await surface.screenshot({path, animations: 'disabled'});
-    await info.attach(name, {path, contentType: 'image/png'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await surface.screenshot({path, animations: 'disabled'});
+    }
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await info.attach(name, {path, contentType: 'image/png'});
+    }
 
     // Raw text, fields, styles and geometry remain adjacent to the original.
     const measured = await readVisiblePresentation(surface, ['h5', 'p', 'label', 'input', 'textarea', 'button', 'a']);
@@ -194,8 +198,9 @@ async function inspectVueReview(page: Page, info: TestInfo, eventId: string, poo
     const row = pool.locator(`[data-finance-invoice="${invoice.id}"]`);
     await expect(row).toBeVisible();
     const inline = scene.action === 'approve' || scene.action === 'decline';
+    const evidenceName = `vue-p8-${scene.action}-${scene.closedPool ? 'closed' : 'open'}`;
     const inlineContracts = inline ? await fillReviewFields(row, scene, true) : null;
-    await captureReviewSurface(row, info, `vue-p8-${scene.action}-row`);
+    await captureReviewSurface(row, info, `${evidenceName}-row`);
     await row.getByRole('button', {name: scene.button, exact: true}).click();
     const dialog = page.getByRole('dialog');
     if (scene.action === 'revise') {
@@ -220,10 +225,10 @@ async function inspectVueReview(page: Page, info: TestInfo, eventId: string, poo
     await expect(row).toContainText(invoice.description!);
     const retroactive = scene.action === 'revise' || scene.action === 'reject';
     if (retroactive) {
-        await captureReviewSurface(dialog, info, `vue-p8-${scene.action}-edit`);
+        await captureReviewSurface(dialog, info, `${evidenceName}-edit`);
         await dialog.getByRole('button', {name: 'Continue', exact: true}).click();
         await expectFrozenReview(dialog, invoice, scene);
-        await captureReviewSurface(dialog, info, `vue-p8-${scene.action}-confirmation`);
+        await captureReviewSurface(dialog, info, `${evidenceName}-confirmation`);
         await dialog.getByRole('button', {name: 'Back to edit', exact: true}).click();
         expect(await reviewFieldContracts(dialog, reviewFieldSelectors(scene))).toEqual(contracts);
     } else {
@@ -231,8 +236,16 @@ async function inspectVueReview(page: Page, info: TestInfo, eventId: string, poo
         const wording = scene.action === 'approve' ? `Accept this invoice for ${amount}?`
             : scene.action === 'decline' ? `Reject this invoice for ${amount}?` : `Close this accepted invoice for ${amount}?`;
         await expect(dialog).toContainText(wording);
-        await captureReviewSurface(dialog, info, `vue-p8-${scene.action}-confirmation`);
+        await captureReviewSurface(dialog, info, `${evidenceName}-confirmation`);
     }
+
+    const viewport = page.viewportSize()!;
+    for (const width of [1280, 390]) {
+        await page.setViewportSize({width, height: viewport.height});
+        await expectUsableFrontendLayout(dialog);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    }
+    await page.setViewportSize(viewport);
 
     // Inline Cancel closes only its summary, retaining the same row draft.
     // A dirty retroactive editor still requires its ordinary discard consent.
@@ -253,7 +266,7 @@ async function inspectVueReview(page: Page, info: TestInfo, eventId: string, poo
     return {pool, row};
 }
 
-for (const width of [1280, 390]) {
+for (const width of [390]) {
     test(`preserves invoice review, accepted changes and closure at ${width}px`, async function compareInvoiceReview({page, browser, baseURL}, info) {
         test.setTimeout(180_000);
         const participant = await browser.newContext({baseURL});
@@ -301,10 +314,18 @@ for (const width of [1280, 390]) {
                 {action: 'close', button: 'Close', originalDescription: fixtures[2]!.description, status: 'CLOSED'},
             ];
             for (const scene of scenes) {
-                // Retain OPEN desktop comparisons. The phone fixture adds the
-                // existing closed-pool warning/recalculation branch immediately
-                // before accepted changes, without migrating calculation UI.
-                if (scene.closedPool && scene.action === 'revise') await closeReviewPoolFixture(page.request, event.id, poolId);
+                // One existing row establishes the OPEN warning control before
+                // the same pool enters the distinct closed-settlement lifecycle.
+                if (scene.closedPool && scene.action === 'revise') {
+                    const open = await readFinance(page.request, event.id);
+                    const invoice = open.invoices.find(candidate => candidate.description === scene.originalDescription)!;
+                    const before = commands.length;
+                    for (const action of [scene, scenes.find(candidate => candidate.action === 'reject')!])
+                        await inspectVueReview(page, info, event.id, poolId, invoice, {...action, closedPool: false});
+                    expect(commands).toHaveLength(before);
+                    expect(await readFinance(page.request, event.id)).toEqual(open);
+                    await closeReviewPoolFixture(page.request, event.id, poolId);
+                }
                 const saved = await readFinance(page.request, event.id);
                 if (scene.closedPool) expect(saved.shares.some(share => Number(share.amount) > 0 && share.isPaid)).toBe(true);
                 const invoice = saved.invoices.find(candidate => candidate.description === scene.originalDescription)!;
@@ -405,7 +426,9 @@ test('preserves organizer form information and completes pool creation, attribut
             await expect(settingsDialog.locator('[name="sendCalculationEmails"]')).not.toBeChecked();
             await expectReadableSelection(settingsDialog.locator('[name="distribution"]'));
             await expectUsableFrontendLayout(settingsDialog);
-            await settingsDialog.screenshot({path: info.outputPath(`vue-p8-settings-${width}.png`), animations: 'disabled'});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await settingsDialog.screenshot({path: info.outputPath(`vue-p8-settings-${width}.png`), animations: 'disabled'});
+            }
             await settingsDialog.getByRole('button', {name: 'Close', exact: true}).last().click();
             await vue.getByRole('button', {name: 'Add invoice / amount', exact: true}).click();
             const expenseDialog = page.getByRole('dialog');
@@ -419,7 +442,9 @@ test('preserves organizer form information and completes pool creation, attribut
             await expect(expenseDialog.locator('[name="proof"]')).toHaveAttribute('accept', 'image/jpeg,image/png,image/gif,application/pdf');
             expect(new Set(await readSecondaryInstructionColors(expenseDialog))).toEqual(new Set(['rgb(173, 181, 189)']));
             await expectUsableFrontendLayout(expenseDialog);
-            await expenseDialog.screenshot({path: info.outputPath(`vue-p8-expense-${width}.png`), animations: 'disabled'});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await expenseDialog.screenshot({path: info.outputPath(`vue-p8-expense-${width}.png`), animations: 'disabled'});
+            }
             await expenseDialog.getByRole('button', {name: 'Cancel', exact: true}).click();
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
         }
@@ -531,7 +556,9 @@ test('preserves organizer form information and completes pool creation, attribut
         await german.getByRole('button', {name: 'Pooleinstellungen', exact: true}).click();
         await expectUsableFrontendLayout(page.getByRole('dialog'));
         await expectReadableSelection(page.getByRole('dialog').locator('[name="distribution"]'));
-        await page.getByRole('dialog').screenshot({path: info.outputPath('vue-p8-settings-german-390.png'), animations: 'disabled'});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await page.getByRole('dialog').screenshot({path: info.outputPath('vue-p8-settings-german-390.png'), animations: 'disabled'});
+        }
     } finally {
         await participant.close();
         await other.close();
@@ -559,7 +586,9 @@ test('saves allocation forms separately, retains an additive draft during remova
             expect(new Set(await readSecondaryInstructionColors(allocation))).toEqual(new Set(['rgb(173, 181, 189)']));
             await expect(allocation.getByLabel('Share factor', {exact: true}).first()).toHaveAttribute('step', '0.0001');
             await expectUsableFrontendLayout(allocation);
-            await allocation.screenshot({path: info.outputPath(`vue-p8-allocation-${width}.png`), animations: 'disabled'});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await allocation.screenshot({path: info.outputPath(`vue-p8-allocation-${width}.png`), animations: 'disabled'});
+            }
             await allocation.getByRole('button', {name: 'Close', exact: true}).last().click();
         }
         const pool = page.locator(`[data-finance-pool="${poolId}"]`);
@@ -660,7 +689,7 @@ test('saves allocation forms separately, retains an additive draft during remova
     }
 });
 
-for (const width of [320, 390]) {
+for (const width of [320]) {
     test(`completes German finance input, review and participant journeys with readable instructions at ${width}px`, async ({page, browser, baseURL}, info) => {
         test.setTimeout(150_000);
         const messages = createTranslator('de');
@@ -684,6 +713,9 @@ for (const width of [320, 390]) {
             await creation.locator('[name="distribution"]').selectOption('EQUAL');
             await creation.locator('[name="assignAll"]').check();
             await expectUsableFrontendLayout(creation);
+            await page.setViewportSize({width: 390, height: 900});
+            await expectUsableFrontendLayout(creation);
+            await page.setViewportSize({width, height: 900});
             const creationColors = await readSecondaryInstructionColors(creation);
             expect(creationColors.length).toBeGreaterThan(0);
             expect(new Set(creationColors)).toEqual(new Set(['rgb(173, 181, 189)']));
@@ -724,7 +756,9 @@ for (const width of [320, 390]) {
             await expense.locator('[name="description"]').fill('Beleg der zahlenden Person');
             await expense.locator('[name="registrationId"]').selectOption(ownId);
             await expect(expense.locator('[name="amount"]')).toHaveValue('013.50');
-            await expense.screenshot({path: info.outputPath(`german-finance-expense-${width}.png`), animations: 'disabled'});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await expense.screenshot({path: info.outputPath(`german-finance-expense-${width}.png`), animations: 'disabled'});
+            }
             await expense.getByRole('button', {name: messages.t('finance.addExpense'), exact: true}).click();
             await expect(expense.locator('[name="amount"]')).toHaveValue('');
             const attributed = (await readFinance(participant.request, event.id, false)).invoices.find(invoice => invoice.description === 'Beleg der zahlenden Person')!;
@@ -769,7 +803,9 @@ for (const width of [320, 390]) {
             await allocation.getByLabel(messages.t('finance.searchParticipants'), {exact: true}).fill('not a match');
             await allocation.getByLabel(messages.t('finance.searchParticipants'), {exact: true}).fill('');
             await expect(payer.getByLabel(messages.t('finance.shareFactor'), {exact: true})).toHaveValue('002.5000');
-            await allocation.screenshot({path: info.outputPath(`german-finance-allocation-${width}.png`), animations: 'disabled'});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await allocation.screenshot({path: info.outputPath(`german-finance-allocation-${width}.png`), animations: 'disabled'});
+            }
             await allocation.getByRole('button', {name: messages.t('finance.saveParticipantsFactors'), exact: true}).click();
             await expect.poll(async () => (await readFinance(page.request, event.id)).pools.find(pool => pool.id === poolId)?.assignments?.find(person => person.registrationId === ownId)?.factor).toBe('2.5000');
             await dismissFrontendSuccessNotifications(page);

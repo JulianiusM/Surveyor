@@ -16,6 +16,7 @@
     "playwright.integration.config.ts",
     "playwright.authentication-disabled.config.ts",
     "tests/**/*.ts",
+    "tests/fixtures/**/*.mts",
     "tests/**/*.d.ts"
   ]
 }

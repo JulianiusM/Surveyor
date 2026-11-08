@@ -14,7 +14,7 @@ import {
     createRequirementPlan,
     createRoleRequirement,
     createStayRequirement,
-} from '../factories/activityRequirementFactory';
+} from '../factories/unitEntityFactory';
 
 describe('activity plan stay-duration requirements', () => {
     it('builds one rounded proportional default for every stay length', () => {

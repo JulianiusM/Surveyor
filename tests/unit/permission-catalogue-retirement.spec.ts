@@ -97,6 +97,13 @@ describe('historical catalogue retirement without read-time compilation or stora
         expect(JSON.stringify(original)).toBe(before);
         expect(compile).not.toHaveBeenCalled();
         expect(writePolicy).not.toHaveBeenCalled();
+        const allow = [...original.allow];
+        allow[31] = allow[31]! | (1 << 8);
+        expect(() => compiler.validateCompiledPermissionFrame('event', {...original, allow})).toThrow(compiler.PermissionCompiledFrameError);
+        expect(() => compiler.validateCompiledPermissionFrame('event', {...original, deny: [...original.allow]})).toThrow(compiler.PermissionCompiledFrameError);
+        expect(() => compiler.validateCompiledPermissionFrame('event', {...original, layout: 'unrecognized-format'})).toThrow(compiler.PermissionCompiledFrameError);
+        expect(() => compiler.readCanonicalPolicy('event', {version: 1,
+            cells: [{capability: 'never.allocated', responsibility: 'use', value: 'allow'}]})).toThrow(RangeError);
         compile.mockRestore();
     });
 
@@ -127,16 +134,7 @@ describe('historical catalogue retirement without read-time compilation or stora
             eventSource: {...child.eventSource!, participant: false}}, recipient), [read])).toBe(false);
     });
 
-    it('still refuses unknown bits, malformed overlap and an unknown byte format', () => {
-        const unknown = historicalFrame();
-        const allow = [...unknown.allow];
-        allow[31] = allow[31]! | (1 << 8);
-        expect(() => compiler.validateCompiledPermissionFrame('event', {...unknown, allow})).toThrow(compiler.PermissionCompiledFrameError);
-        expect(() => compiler.validateCompiledPermissionFrame('event', {...unknown, deny: [...unknown.allow]})).toThrow(compiler.PermissionCompiledFrameError);
-        expect(() => compiler.validateCompiledPermissionFrame('event', {...unknown, layout: 'unrecognized-format'})).toThrow(compiler.PermissionCompiledFrameError);
-        expect(() => compiler.readCanonicalPolicy('event', {version: 1,
-            cells: [{capability: 'never.allocated', responsibility: 'use', value: 'allow'}]})).toThrow(RangeError);
-    });
+
 
     it('leaves an unchanged policy untouched and preserves retired canonical cells on an unrelated actual write', async () => {
         const record: ExistingPolicyRecord = {parent: {kind: 'audience', id: 1}, canonical: {version: 1, cells: oldCells}, compiled: historicalFrame()};

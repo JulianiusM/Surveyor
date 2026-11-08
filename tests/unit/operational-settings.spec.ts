@@ -1,0 +1,195 @@
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {SettingsStore} from '../../src/backend/modules/settings';
+
+const directories: string[] = [];
+const keys = ['PERMISSION_STORAGE_BATCH_SIZE', 'PERMISSION_SOURCE_BATCH_SIZE',
+    'PERMISSION_CLEANUP_BATCH_SIZE', 'PERMISSION_CLEANUP_MAX_BATCH_SIZE', 'PERMISSION_SOURCE_TEMPLATE_CACHE_MAX_ENTRIES',
+    'IDENTITY_LOOKUP_BATCH_SIZE',
+    'PERMISSION_POLICY_CACHE_TTL_MS', 'PERMISSION_POLICY_CACHE_CLEANUP_INTERVAL_MS',
+    'PERMISSION_POLICY_CACHE_MAX_ENTRIES', 'PERMISSION_POLICY_CACHE_MAX_BYTES', 'PERMISSION_POLICY_CACHE_MAX_PENDING_LOADS',
+    'PERMISSION_POLICY_CACHE_ENTRY_OVERHEAD_BYTES', 'PERMISSION_POLICY_CACHE_PREPARED_OVERHEAD_BYTES',
+    'MAINTENANCE_JOB_INTERVAL_MS', 'PERMISSION_READ_BATCH_SIZE',
+    'OIDC_LINK_BY_EMAIL', 'OIDC_ALLOW_EMAIL_REBINDING', 'ACTIVITY_MAX_DURATION_DAYS', 'AUTH_LOGIN_FAILURE_CLIENT_LIMIT'];
+
+/** Keep this settings fixture on its own CSV and let the production loader apply precedence. */
+async function readSettings(csv: string, forceCsv = false) {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'surveyor-permission-operational-settings-'));
+    directories.push(directory);
+    const file = path.join(directory, 'settings.csv');
+    await writeFile(file, csv);
+    const settings = new SettingsStore();
+    await settings.read(file, forceCsv);
+    return {settings, file};
+}
+
+/** Clear only this configuration surface so an operator's environment cannot change the fixture. */
+function ordinaryEnvironment() {
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('SETTINGS_FILE', '');
+    for (const key of [...keys, 'PERMISSION_READ_CONCURRENCY', 'PERMISSION_READ_QUEUE_LIMIT', 'PERMISSION_READ_WAIT_MS']) {
+        vi.stubEnv(key, ''); vi.stubEnv('E2E_' + key, '');
+    }
+}
+
+afterEach(async () => {
+    vi.unstubAllEnvs();
+    for (const directory of directories.splice(0)) {
+        // Recursive removal stays confined to the exact temporary targets created above.
+        expect(path.dirname(directory)).toBe(path.resolve(os.tmpdir()));
+        expect(path.basename(directory)).toMatch(/^surveyor-permission-operational-settings-/);
+        await rm(directory, {recursive: true, force: true});
+    }
+});
+
+describe('shared operator settings', () => {
+    it('preserves the existing storage, source and orphan-page defaults', () => {
+        expect(new SettingsStore().value).toMatchObject({permissionStorageBatchSize: 100,
+            permissionSourceBatchSize: 100, permissionCleanupBatchSize: 200, permissionCleanupMaxBatchSize: 1000,
+            permissionSourceTemplateCacheMaxEntries: 20, identityLookupBatchSize: 100,
+            permissionPolicyCacheTtlMs: 1000, permissionPolicyCacheCleanupIntervalMs: 5000,
+            permissionPolicyCacheMaxEntries: 4096, permissionPolicyCacheMaxBytes: 16777216,
+            permissionPolicyCacheMaxPendingLoads: 4096, permissionReadConcurrency: 8,
+            permissionReadQueueLimit: 4096, permissionReadWaitMs: 2000, permissionReadBatchSize: 128, maintenanceJobIntervalMs: 3600000,
+            permissionPolicyCacheEntryOverheadBytes: 128, permissionPolicyCachePreparedOverheadBytes: 256,
+            oidcLinkByEmail: false, oidcAllowEmailRebinding: false, authLoginAccountLimit: 10});
+    });
+
+    it('loads and writes operational bounds through the existing CSV map', async () => {
+        ordinaryEnvironment();
+        const values = [25, 30, 50, 75, 9, 40, 500, 2000, 100, 1000000, 20, 64, 128, 60000, 7, 'true', 'on', 730, 9];
+        const {settings, file} = await readSettings(keys.map((key, index) => key + ',' + values[index]).join('\n'));
+        expect(settings.value).toMatchObject({permissionStorageBatchSize: 25, permissionSourceBatchSize: 30,
+            permissionCleanupBatchSize: 50, permissionCleanupMaxBatchSize: 75, permissionSourceTemplateCacheMaxEntries: 9,
+            identityLookupBatchSize: 40, permissionPolicyCacheTtlMs: 500, permissionPolicyCacheCleanupIntervalMs: 2000,
+            permissionPolicyCacheMaxEntries: 100, permissionPolicyCacheMaxBytes: 1000000, permissionPolicyCacheMaxPendingLoads: 20,
+            permissionPolicyCacheEntryOverheadBytes: 64, permissionPolicyCachePreparedOverheadBytes: 128, maintenanceJobIntervalMs: 60000,
+            permissionReadBatchSize: 7, oidcLinkByEmail: true, oidcAllowEmailRebinding: true,
+            activityMaxDurationDays: 730, authLoginFailureClientLimit: 9});
+        await settings.write(file);
+        const written = await readFile(file, 'utf8');
+        for (const [index, key] of keys.entries()) {
+            const stored = values[index] === 'on' ? 'true' : values[index];
+            expect(written).toContain(key + ',' + stored + '\n');
+        }
+    });
+
+    it('applies ordinary environment overrides before cross-validating cleanup bounds', async () => {
+        ordinaryEnvironment();
+        for (const [index, key] of keys.entries()) vi.stubEnv(key, String(index + 10));
+        vi.stubEnv('OIDC_LINK_BY_EMAIL', '0');
+        vi.stubEnv('OIDC_ALLOW_EMAIL_REBINDING', 'yes');
+        vi.stubEnv('ACTIVITY_MAX_DURATION_DAYS', '120');
+        vi.stubEnv('AUTH_LOGIN_FAILURE_CLIENT_LIMIT', '7');
+        const {settings} = await readSettings(keys.map(key => key + ',1').join('\n'));
+        expect(settings.value).toMatchObject({permissionStorageBatchSize: 10, permissionSourceBatchSize: 11,
+            permissionCleanupBatchSize: 12, permissionCleanupMaxBatchSize: 13, permissionSourceTemplateCacheMaxEntries: 14,
+            identityLookupBatchSize: 15, oidcLinkByEmail: false, oidcAllowEmailRebinding: true,
+            activityMaxDurationDays: 120, authLoginFailureClientLimit: 7});
+    });
+
+    it('keeps the existing E2E-prefixed precedence for all operational bounds', async () => {
+        ordinaryEnvironment();
+        vi.stubEnv('NODE_ENV', 'e2e');
+        vi.stubEnv('E2E_DB_NAME', 'surveyor_e2e_operational_settings');
+        for (const [index, key] of keys.entries()) {
+            vi.stubEnv(key, String(index + 10));
+            vi.stubEnv('E2E_' + key, String(index + 20));
+        }
+        vi.stubEnv('OIDC_LINK_BY_EMAIL', 'false');
+        vi.stubEnv('OIDC_ALLOW_EMAIL_REBINDING', 'true');
+        vi.stubEnv('E2E_OIDC_LINK_BY_EMAIL', '1');
+        vi.stubEnv('E2E_OIDC_ALLOW_EMAIL_REBINDING', '0');
+        vi.stubEnv('ACTIVITY_MAX_DURATION_DAYS', '120');
+        vi.stubEnv('E2E_ACTIVITY_MAX_DURATION_DAYS', '42');
+        vi.stubEnv('AUTH_LOGIN_FAILURE_CLIENT_LIMIT', '7');
+        vi.stubEnv('E2E_AUTH_LOGIN_FAILURE_CLIENT_LIMIT', undefined);
+        const csv = keys.map(key => key + ',1').join('\n');
+        const {settings} = await readSettings(csv);
+        expect(settings.value).toMatchObject({permissionStorageBatchSize: 20, permissionSourceBatchSize: 21,
+            permissionCleanupBatchSize: 22, permissionCleanupMaxBatchSize: 23, permissionSourceTemplateCacheMaxEntries: 24,
+            identityLookupBatchSize: 25, permissionPolicyCacheTtlMs: 26, permissionPolicyCacheCleanupIntervalMs: 27,
+            permissionPolicyCacheMaxEntries: 28, permissionPolicyCacheMaxBytes: 29, permissionPolicyCacheMaxPendingLoads: 30,
+            permissionPolicyCacheEntryOverheadBytes: 31, permissionPolicyCachePreparedOverheadBytes: 32,
+            maintenanceJobIntervalMs: 33, permissionReadBatchSize: 34,
+            oidcLinkByEmail: true, oidcAllowEmailRebinding: false, activityMaxDurationDays: 42,
+            authLoginFailureClientLimit: 7, authLoginAccountLimit: 10});
+
+        // An explicitly empty E2E value suppresses the ordinary override,
+        // retaining CSV; absence above falls back to the ordinary environment.
+        vi.stubEnv('E2E_AUTH_LOGIN_FAILURE_CLIENT_LIMIT', '');
+        expect((await readSettings(csv)).settings.value.authLoginFailureClientLimit).toBe(1);
+        vi.stubEnv('E2E_AUTH_LOGIN_FAILURE_CLIENT_LIMIT', '3');
+        expect((await readSettings(csv)).settings.value.authLoginFailureClientLimit).toBe(3);
+    });
+
+    it('retains the explicit CSV-only read behavior', async () => {
+        ordinaryEnvironment();
+        vi.stubEnv('PERMISSION_STORAGE_BATCH_SIZE', '0');
+        const {settings} = await readSettings('PERMISSION_STORAGE_BATCH_SIZE,7\n', true);
+        expect(settings.value.permissionStorageBatchSize).toBe(7);
+    });
+
+    it.each(keys.slice(0, 6).flatMap((key, index) => (index === 0 ? ['0', '-1', '1.5', 'NaN', '9007199254740992'] : ['0'])
+        .map(value => [key, value])))
+    ('rejects unusable %s=%s before initialization', async (key, value) => {
+        ordinaryEnvironment();
+        vi.stubEnv(key, value);
+        await expect(readSettings('APP_NAME,Operational settings fixture\n')).rejects.toThrow(key);
+    });
+
+    it.each([
+        ['PERMISSION_POLICY_CACHE_TTL_MS', '0'], ['PERMISSION_POLICY_CACHE_TTL_MS', '1.5'],
+        ['PERMISSION_POLICY_CACHE_CLEANUP_INTERVAL_MS', '0'], ['PERMISSION_POLICY_CACHE_CLEANUP_INTERVAL_MS', '2147483648'],
+        ['PERMISSION_POLICY_CACHE_MAX_ENTRIES', '-1'],
+        ['PERMISSION_POLICY_CACHE_MAX_BYTES', '9007199254740992'],
+        ['PERMISSION_POLICY_CACHE_MAX_PENDING_LOADS', '0'],
+        ['PERMISSION_POLICY_CACHE_ENTRY_OVERHEAD_BYTES', '-1'], ['PERMISSION_POLICY_CACHE_PREPARED_OVERHEAD_BYTES', 'NaN'],
+        ['MAINTENANCE_JOB_INTERVAL_MS', '0'], ['MAINTENANCE_JOB_INTERVAL_MS', '2147483648'],
+        ['PERMISSION_READ_BATCH_SIZE', '0'], ['PERMISSION_READ_BATCH_SIZE', '1.5'], ['PERMISSION_READ_BATCH_SIZE', '9007199254740992'],
+    ])('retains the distinct cache/timer bound %s=%s', async (key, value) => {
+        ordinaryEnvironment();
+        vi.stubEnv(key, value);
+        await expect(readSettings('APP_NAME,Operator settings fixture\n')).rejects.toThrow(key);
+    });
+
+    it('refuses a default cleanup page larger than the configured maximum', async () => {
+        ordinaryEnvironment();
+        await expect(readSettings('PERMISSION_CLEANUP_BATCH_SIZE,51\nPERMISSION_CLEANUP_MAX_BATCH_SIZE,50\n'))
+            .rejects.toThrow('PERMISSION_CLEANUP_BATCH_SIZE must not exceed PERMISSION_CLEANUP_MAX_BATCH_SIZE');
+    });
+
+    it('accepts equal cleanup bounds and one-row storage/source pages', async () => {
+        ordinaryEnvironment();
+        const {settings} = await readSettings(keys.map(key => key + ',1').join('\n'));
+        expect(settings.value).toMatchObject({permissionStorageBatchSize: 1, permissionSourceBatchSize: 1,
+            permissionCleanupBatchSize: 1, permissionCleanupMaxBatchSize: 1, permissionSourceTemplateCacheMaxEntries: 1,
+            identityLookupBatchSize: 1, permissionPolicyCacheTtlMs: 1, permissionPolicyCacheCleanupIntervalMs: 1,
+            permissionPolicyCacheMaxEntries: 1, permissionPolicyCacheMaxBytes: 1, permissionPolicyCacheMaxPendingLoads: 1,
+            permissionPolicyCacheEntryOverheadBytes: 1, permissionPolicyCachePreparedOverheadBytes: 1,
+            maintenanceJobIntervalMs: 1, permissionReadBatchSize: 1});
+    });
+
+    it('applies read bounds through the shared CSV/environment owner with zero queue allowed', async () => {
+        ordinaryEnvironment();
+        vi.stubEnv('PERMISSION_READ_CONCURRENCY', '3');
+        vi.stubEnv('PERMISSION_READ_QUEUE_LIMIT', '0');
+        vi.stubEnv('PERMISSION_READ_WAIT_MS', '500');
+        const {settings} = await readSettings('PERMISSION_READ_CONCURRENCY,2\nPERMISSION_READ_QUEUE_LIMIT,10\nPERMISSION_READ_WAIT_MS,100\n');
+        expect(settings.value).toMatchObject({permissionReadConcurrency: 3, permissionReadQueueLimit: 0, permissionReadWaitMs: 500});
+    });
+
+    it.each([
+        ['ACTIVITY_MAX_DURATION_DAYS', '0'], ['ACTIVITY_MAX_DURATION_DAYS', '1.5'],
+        ['AUTH_LOGIN_CLIENT_LIMIT', '-1'], ['AUTH_MAIL_RECIPIENT_LIMIT', 'not-a-number'],
+        ['AUTH_GUEST_CREATION_CLIENT_LIMIT', '9007199254740992'], ['AUTH_LOGIN_WINDOW_MINUTES', '40000'],
+        ['PERMISSION_READ_CONCURRENCY', '0'], ['PERMISSION_READ_QUEUE_LIMIT', '-1'],
+        ['PERMISSION_READ_WAIT_MS', '1.5'], ['PERMISSION_READ_WAIT_MS', '2147483648'],
+    ])('rejects unusable %s configuration before admission becomes ready', async (key, value) => {
+        ordinaryEnvironment();
+        vi.stubEnv(key, value);
+        await expect(readSettings('APP_NAME,Bounded settings fixture\n')).rejects.toThrow(key);
+    });
+});

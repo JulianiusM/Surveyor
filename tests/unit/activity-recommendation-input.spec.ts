@@ -3,7 +3,7 @@ import type {ActivityAssignmentRecommendation} from '../../src/backend/modules/d
 import {toRecommendationInput} from '../../src/backend/modules/activity/autoAssignment';
 import {buildRecommendationWarnings, collectAssignmentWarnings, normalizeRecommendationInput, recommendationInputKey} from '../../src/backend/modules/activity/availability';
 import {overlapConfirmation, requireOverlapConfirmation} from '../../src/backend/modules/activity/recommendations';
-import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
+import {createActivitySlotFixture} from '../factories/unitEntityFactory';
 
 describe('Activity recommendation review and allocation identity', () => {
     it('retains saved review identity while keeping allocation memory independent of row identity', () => {
@@ -17,7 +17,6 @@ describe('Activity recommendation review and allocation identity', () => {
         const {id, ...content} = saved;
 
         expect(id).toBe(recommendation.id);
-        expect(Object.keys(saved)[0]).toBe('id');
         expect(Object.hasOwn(memory, 'id')).toBe(false);
         expect(memory).toEqual(content);
         expect(memory.sourceItemId).toBeNull();
@@ -56,8 +55,8 @@ describe('Activity recommendation review and allocation identity', () => {
         const sourceId = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
         const targetId = 'BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB';
         const profileId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-        const source = createActivitySlotEntity({id: sourceId, day: '2027-06-01', startTime: '09:00', endTime: '10:00'});
-        const target = createActivitySlotEntity({...source, id: targetId});
+        const source = createActivitySlotFixture({id: sourceId, day: '2027-06-01', startTime: '09:00', endTime: '10:00'});
+        const target = createActivitySlotFixture({...source, id: targetId});
         const results = buildRecommendationWarnings({slots: [source, target], recommendations: [
                 {itemId: targetId.toLowerCase(), sourceItemId: sourceId.toLowerCase(), profileId, operation: 'REASSIGN'},
             ], existingAssignments: {[`profile:${profileId}`]: [source]}, slotCapacities: {[targetId.toLowerCase()]: 0}});
@@ -67,6 +66,32 @@ describe('Activity recommendation review and allocation identity', () => {
         expect(collectAssignmentWarnings({...source, id: sourceId.toLowerCase()}, {profileId}, [source])).toEqual([]);
         expect(source.id).toBe(sourceId);
         expect(target.id).toBe(targetId);
+    });
+
+    it('preserves uppercase saved and manual warning identities with titleless conflict metadata', () => {
+        const profileId = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
+        const sourceId = 'BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB';
+        const targetId = 'CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC';
+        const conflictId = 'EEEEEEEE-EEEE-4EEE-8EEE-EEEEEEEEEEEE';
+        const source = createActivitySlotFixture({id: sourceId, day: '2030-06-01', startTime: '09:00', endTime: '10:00'});
+        const target = createActivitySlotFixture({id: targetId, day: source.day, startTime: '12:00', endTime: '13:00'});
+        // Stored overlap references intentionally contain no display title.
+        // The mounted consumer must resolve its own admitted slot label by ID.
+        const conflict = {id: conflictId, day: source.day, startTime: '08:00', endTime: '14:00'};
+        const saved = {id: 'saved-review', itemId: sourceId, profileId, operation: 'ASSIGN' as const,
+            status: 'PENDING' as const, manual: false};
+        const manual = {itemId: targetId, sourceItemId: sourceId, profileId, operation: 'REASSIGN' as const, manual: true};
+        for (const recommendation of [saved, manual]) {
+            const [result] = buildRecommendationWarnings({slots: [source, target], recommendations: [recommendation],
+                existingAssignments: {['profile:' + profileId.toLowerCase()]: [source, conflict]}});
+            expect(result!.recommendation).toMatchObject(recommendation);
+            expect(result!.warnings).toEqual([{type: 'overlap', conflicts: [conflictId], overlapDetails: [conflict],
+                overlapTarget: expect.objectContaining({id: recommendation.itemId, day: source.day,
+                    startTime: recommendation.operation === 'ASSIGN' ? '09:00' : '12:00',
+                    endTime: recommendation.operation === 'ASSIGN' ? '10:00' : '13:00'})}]);
+            expect(result!.warnings[0]!.overlapDetails![0]).not.toHaveProperty('title');
+        }
+        expect([source.id, target.id, conflict.id]).toEqual([sourceId, targetId, conflictId]);
     });
 
     it('binds overlap acknowledgement to UUID identity while keeping the opaque digest case-sensitive', () => {

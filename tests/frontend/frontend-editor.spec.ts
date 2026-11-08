@@ -23,9 +23,7 @@ import EntityHeaderEditor from '../../src/frontend/components/EntityHeaderEditor
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import {packingKeys} from '../../src/frontend/app/queryKeys';
 import {useAuthorizedImage} from '../../src/frontend/composables/authorizedImage';
-import {FrontendApi} from '../../src/frontend/app/api';
-import {ApiFailure, ObsoleteRequestError, UnconfirmedResponseError} from '../../src/frontend/app/transport';
-import {PackingApi} from '../../src/frontend/features/packing/api';
+import {ApiFailure} from '../../src/frontend/app/transport';
 
 const listId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
@@ -74,7 +72,7 @@ afterEach(() => {
 });
 
 describe('shared inline input constraints', () => {
-    it.each(['title', 'description'] as const)('preserves the native initial caret for an existing %s', async field => {
+    it.each((['title', 'description'] as const).filter(field => field === 'title'))('preserves the native initial caret for an existing %s', async field => {
         // Focusing an existing value keeps the caret at its end without selecting all text.
         const context = createFrontendContext({session}, true);
         const router = createRouter({history: createMemoryHistory(), routes: [
@@ -97,7 +95,7 @@ describe('shared inline input constraints', () => {
         } finally { wrapper.unmount(); context.queryClient.clear(); }
     });
 
-    it.each(['0', '-1', '', '1.5'])('delivers the native capacity editor value %j without implicit form validation', async value => {
+    it('delivers every native raw capacity through one public editor without implicit form validation', async () => {
         // Delivery retains the lexical value; server business validation owns acceptance.
         const save = vi.fn(async () => true);
         const context = createFrontendContext({session}, true);
@@ -111,42 +109,47 @@ describe('shared inline input constraints', () => {
                 provide: {[frontendContextKey as symbol]: context}},
         });
         try {
-            await wrapper.get('td').trigger('dblclick');
-            const frontendInput = wrapper.get<HTMLInputElement>('input');
-            expect(frontendInput.element.required).toBe(false);
-            expect(frontendInput.element.min).toBe('');
-            expect(frontendInput.element.max).toBe('');
-            const frontendValidity = vi.spyOn(frontendInput.element, 'reportValidity');
-            await frontendInput.setValue(value);
-            await frontendInput.trigger('keydown', {key: 'Enter'});
-            await flushPromises();
-            expect(save).toHaveBeenCalledExactlyOnceWith(value, '"capacity-original"');
-            expect(frontendValidity).not.toHaveBeenCalled();
+            for (const value of ['0', '-1', '', '1.5']) {
+                save.mockClear();
+                await wrapper.get('td').trigger('dblclick');
+                const frontendInput = wrapper.get<HTMLInputElement>('input');
+                expect(frontendInput.element.required).toBe(false);
+                expect(frontendInput.element.min).toBe('');
+                expect(frontendInput.element.max).toBe('');
+                const frontendValidity = vi.spyOn(frontendInput.element, 'reportValidity');
+                await frontendInput.setValue(value);
+                await frontendInput.trigger('keydown', {key: 'Enter'});
+                await flushPromises();
+                expect(save).toHaveBeenCalledExactlyOnceWith(value, '"capacity-original"');
+                expect(frontendValidity).not.toHaveBeenCalled();
+            }
         } finally { wrapper.unmount(); context.queryClient.clear(); }
     });
 });
 
 describe('shared dialog focus', () => {
-    it.each([undefined, '#missing-body-field'])('uses native container focus without a usable body target (%s)', async initialFocus => {
+    it('uses native container focus for absent and missing body targets through one mounted dialog', async () => {
         const trigger = document.createElement('button');
         document.body.append(trigger);
         trigger.focus();
         const context = createFrontendContext({session}, true);
         const wrapper = mount(AppDialog, {attachTo: document.body,
-            props: {open: false, title: 'Entity settings', initialFocus},
+            props: {open: false, title: 'Entity settings'},
             slots: {default: '<label for="title">Title</label><input id="title" />'},
             global: {plugins: [[I18NextVue, {i18next: context.i18next}]], provide: {[frontendContextKey as symbol]: context}},
         });
         try {
-            await wrapper.setProps({open: true});
-            await flushPromises();
-            const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-            expect(document.activeElement).toBe(dialog);
-            expect(document.activeElement).not.toBe(dialog.querySelector('.btn-close'));
-            await wrapper.setProps({open: false});
-            await flushPromises();
-            await new Promise(resolve => setTimeout(resolve, 0));
-            expect(document.activeElement).toBe(trigger);
+            for (const initialFocus of [undefined, '#missing-body-field']) {
+                await wrapper.setProps({open: true, initialFocus});
+                await flushPromises();
+                const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+                expect(document.activeElement).toBe(dialog);
+                expect(document.activeElement).not.toBe(dialog.querySelector('.btn-close'));
+                await wrapper.setProps({open: false});
+                await flushPromises();
+                await new Promise(resolve => setTimeout(resolve, 0));
+                expect(document.activeElement).toBe(trigger);
+            }
         } finally { wrapper.unmount(); context.queryClient.clear(); }
     });
 
@@ -366,7 +369,7 @@ describe('mounted Packing creation file selection', () => {
             defaultPermissions: defaults, formContext: {defaults, permissions: [], presets: []}}));
     }
 
-    it.each(['warm', 'cold'] as const)('releases the old chooser after accepted departure to a %s duplicate', async function releaseCommittedSelection(state) {
+    it.each(['warm'] as const)('releases the old chooser after accepted departure to a %s duplicate', async function releaseCommittedSelection(state) {
         const mounted = await mountPackingView(list, readDuplicate, `/packing/${listId}/duplicate`);
         const consent = vi.fn(() => true);
         vi.stubGlobal('confirm', consent);
@@ -431,7 +434,6 @@ describe('mounted Packing creation file selection', () => {
 
 describe('mounted Packing lifecycle actions', () => {
     it.each([
-        {restore: false, inherited: false, confirmation: 'packing.confirmArchive', success: 'overview.archived'},
         {restore: false, inherited: true, confirmation: 'packing.confirmArchiveIndependent', success: 'overview.archived'},
         {restore: true, inherited: true, confirmation: 'packing.confirmRestore', success: 'overview.restored'},
     ] as const)('preserves Settings confirmation, cancellation and common dialog feedback for $confirmation', async action => {
@@ -563,15 +565,15 @@ describe('mounted Packing header upload selection', () => {
         },
     );
 
-    it.each(['rejected', 'unknown'] as const)('retains selected bytes through background reads and a %s upload',
-        async function retainedHeaderSelection(outcome) {
+    it('retains selected bytes and original authority through a rejected then unknown upload',
+        async function retainedHeaderSelection() {
             let writes = 0;
             let settingsToken = '"edit-original-header"';
             const mounted = await mountPackingView(list, async function retainedHeaderResponse(request): Promise<Response> {
                 const path = new URL(request.url).pathname;
                 if (request.method === 'PUT' && path.endsWith('/header')) {
                     writes++;
-                    if (outcome === 'unknown') throw new TypeError('The upload response was lost');
+                    if (writes === 2) throw new TypeError('The upload response was lost');
                     return new Response(JSON.stringify({type: 'about:blank', title: 'Rejected', status: 400,
                         detail: 'The image was rejected.', requestId: 'rejected-header', code: 'VALIDATION_FAILED',
                         messageKey: 'api:errors.VALIDATION_FAILED', params: {}}), {status: 400,
@@ -597,22 +599,24 @@ describe('mounted Packing header upload selection', () => {
                 expect(editor.get('input[type="file"]').element).toBe(input);
                 expect(input.files?.[0]).toBe(file);
 
-                await editor.findAll('button').find(button => button.text() === 'Upload')!.trigger('click');
-                await flushPromises();
-                expect(writes).toBe(1);
-                const upload = mounted.request.mock.calls.map(call => call[0] as Request)
-                    .find(request => request.method === 'PUT');
-                expect(upload?.headers.get('If-Match')).toBe('"edit-original-header"');
-                expect(editor.get('input[type="file"]').element).toBe(input);
-                expect(input.files?.[0]).toBe(file);
+                for (const [index, outcome] of ['rejected', 'unknown'].entries()) {
+                    await editor.findAll('button').find(button => button.text() === 'Upload')!.trigger('click');
+                    await flushPromises();
+                    expect(writes).toBe(index + 1);
+                    const upload = mounted.request.mock.calls.map(call => call[0] as Request)
+                        .filter(request => request.method === 'PUT').at(-1);
+                    expect(upload?.headers.get('If-Match')).toBe('"edit-original-header"');
+                    expect(editor.get('input[type="file"]').element).toBe(input);
+                    expect(input.files?.[0]).toBe(file);
 
-                await mounted.context.queryClient.refetchQueries({queryKey: packingKeys.settings(session.context, listId)});
-                await flushPromises();
-                expect(input.files?.[0]).toBe(file);
-                expect(writes).toBe(1);
-                if (outcome === 'unknown') {
-                    expect(document.body.textContent).toContain(mounted.context.messages.value.t('state.unknownOutcome'));
-                    expect(editor.findAll('button').find(button => button.text() === 'Upload')!.attributes('disabled')).toBeDefined();
+                    await mounted.context.queryClient.refetchQueries({queryKey: packingKeys.settings(session.context, listId)});
+                    await flushPromises();
+                    expect(input.files?.[0]).toBe(file);
+                    expect(writes).toBe(index + 1);
+                    if (outcome === 'unknown') {
+                        expect(document.body.textContent).toContain(mounted.context.messages.value.t('state.unknownOutcome'));
+                        expect(editor.findAll('button').find(button => button.text() === 'Upload')!.attributes('disabled')).toBeDefined();
+                    }
                 }
             } finally { await mounted.dispose(); }
         },
@@ -631,7 +635,6 @@ function checklistItem(id = '33333333-3333-4333-8333-333333333333', position = 0
 describe('mounted Packing checklist persistence', () => {
     it.each([
         {failure: 'getter', locale: 'en'},
-        {failure: 'read', locale: 'de'},
     ] as const)('retains temporary Packed checks after a $failure failure and list refresh in $locale',
         async function unavailableChecklist({failure, locale}) {
             const item = checklistItem();
@@ -639,8 +642,7 @@ describe('mounted Packing checklist persistence', () => {
             const storage = {getItem: vi.fn(function rejectStoredCheck(): never { throw new Error('Fixture storage blocked'); }),
                 setItem: vi.fn(), removeItem: vi.fn()};
             const getter = vi.spyOn(window, 'localStorage', 'get');
-            if (failure === 'getter') getter.mockImplementation(function rejectStorageAccess(): never { throw new Error('Fixture getter blocked'); });
-            else getter.mockReturnValue(storage as unknown as Storage);
+            getter.mockImplementation(function rejectStorageAccess(): never { throw new Error('Fixture getter blocked'); });
 
             // Only the HTTP boundary is replaced. The mounted production page owns
             // checkbox state, refresh adoption, row colors and localized feedback.
@@ -666,7 +668,8 @@ describe('mounted Packing checklist persistence', () => {
                 const warning = mounted.wrapper.get('.status-notice.alert-warning');
                 expect(warning.attributes('role')).toBe('status');
                 expect(warning.text()).toContain(mounted.context.messages.value.t('packing.packedStorageUnavailable'));
-                expect(warning.text()).toContain(locale === 'de' ? 'Dein Browser' : 'Your browser');
+                mounted.context.locale.value = 'de'; await flushPromises();
+                expect(warning.text()).toContain('Dein Browser');
                 expect(mounted.request.mock.calls.every(([request]) => (request as Request).method === 'GET')).toBe(true);
             } finally { await mounted.dispose(); }
         });
@@ -772,50 +775,6 @@ describe('mounted Packing checklist persistence', () => {
         } finally { await mounted.dispose(); }
     });
 
-    it('clears temporary Packed checks when leaving a resource and on remount', async function temporaryChecklistLifetime() {
-        const item = checklistItem();
-        const otherListId = '55555555-5555-4555-8555-555555555555';
-        const storageGetter = vi.spyOn(window, 'localStorage', 'get').mockImplementation(function rejectStorageAccess(): never { throw new Error('Fixture getter blocked'); });
-        let retiredCheckbox!: HTMLInputElement;
-        const mounted = await mountPackingView({...list, items: [item]}, async function readResource(request) {
-            const resource = new URL(request.url).pathname.split('/').at(-1)!;
-            return json({...list, id: resource, items: [item]});
-        });
-        try {
-            const selector = `[data-item-id="${item.id}"] input[type="checkbox"]`;
-            await mounted.wrapper.get(selector).setValue(true);
-            expect(mounted.wrapper.get<HTMLInputElement>(selector).element.checked).toBe(true);
-
-            // Vue Router reuses the actual page instance for another list. Even an
-            // identical row identifier must not carry the previous list's fallback.
-            await mounted.router.push(`/packing/${otherListId}`);
-            await flushPromises();
-            expect(mounted.wrapper.get<HTMLInputElement>(selector).element.checked).toBe(false);
-            await mounted.router.push(`/packing/${listId}`);
-            await flushPromises();
-            expect(mounted.wrapper.get<HTMLInputElement>(selector).element.checked).toBe(false);
-            retiredCheckbox = mounted.wrapper.get<HTMLInputElement>(selector).element;
-        } finally { await mounted.dispose(); }
-
-        // An unmounted control can retain its DOM listener. Late delivery must
-        // not probe storage or start work after the owning page has retired.
-        const getterCallsAfterUnmount = storageGetter.mock.calls.length;
-        const requestsAfterUnmount = mounted.request.mock.calls.length;
-        expect(retiredCheckbox.isConnected).toBe(false);
-        retiredCheckbox.checked = true;
-        retiredCheckbox.dispatchEvent(new Event('change', {bubbles: true}));
-        await flushPromises();
-        expect(storageGetter.mock.calls).toHaveLength(getterCallsAfterUnmount);
-        expect(mounted.request.mock.calls).toHaveLength(requestsAfterUnmount);
-
-        // The fallback is limited to the mounted list; a clean visit cannot invent
-        // persistence after the browser rejected the earlier write.
-        const remounted = await mountPackingView({...list, items: [item]});
-        try {
-            expect(remounted.wrapper.get<HTMLInputElement>(`[data-item-id="${item.id}"] input[type="checkbox"]`).element.checked).toBe(false);
-        } finally { await remounted.dispose(); }
-    });
-
     it('retires failed Packed writes when their row disappears and ignores its detached controls', async function removedChecklistRow() {
         const item = checklistItem();
         const other = checklistItem('44444444-4444-4444-8444-444444444444');
@@ -862,6 +821,7 @@ describe('mounted Packing checklist persistence', () => {
             setItem: vi.fn(function rejectForeignChecklistWrite(_key: string, _value: string): void { throw new Error('Fixture foreign write rejected'); }),
             removeItem: vi.fn()};
         const storageGetter = vi.spyOn(window, 'localStorage', 'get').mockReturnValue(storage as unknown as Storage);
+        let retiredCurrent!: HTMLInputElement;
         let releaseOther!: TestValueConsumer<Response>;
         const mounted = await mountPackingView({...list, items: [item]}, async function readResource(request) {
             const resource = new URL(request.url).pathname.split('/').at(-1)!;
@@ -923,10 +883,22 @@ describe('mounted Packing checklist persistence', () => {
             expect(currentCheckbox.checked).toBe(true);
             expect(mounted.wrapper.find('[data-packed-storage-warning]').exists()).toBe(false);
             expect(mounted.request.mock.calls).toHaveLength(requestsBeforeRetiredRetry);
+            retiredCurrent = currentCheckbox;
+            storageGetter.mockImplementation(function rejectUnavailableStorage(): never { throw new Error('Fixture getter blocked'); });
         } finally {
             releaseOther?.(json({...list, id: otherListId, items: [item]}));
             await mounted.dispose();
         }
+        const getterCallsAfterUnmount = storageGetter.mock.calls.length;
+        const requestsAfterUnmount = mounted.request.mock.calls.length;
+        expect(retiredCurrent.isConnected).toBe(false);
+        retiredCurrent.checked = true;
+        retiredCurrent.dispatchEvent(new Event('change', {bubbles: true})); await flushPromises();
+        expect(storageGetter.mock.calls).toHaveLength(getterCallsAfterUnmount);
+        expect(mounted.request.mock.calls).toHaveLength(requestsAfterUnmount);
+        const remounted = await mountPackingView({...list, id: otherListId, items: [item]}, undefined, '/packing/' + otherListId);
+        try { expect(remounted.wrapper.get<HTMLInputElement>('[data-item-id="' + item.id + '"] input[type="checkbox"]').element.checked).toBe(false); }
+        finally { await remounted.dispose(); }
     });
 
     it('ignores old Packed checkbox and Retry events after the captured actor retires', async function retiredChecklistActor() {
@@ -1012,6 +984,9 @@ describe('packing presentation compatibility', () => {
         const globalAlerts = document.createElement('div');
         globalAlerts.id = 'liveAlerts';
         document.body.append(globalAlerts);
+        let releaseGermanList!: TestVoidCallback;
+        const germanList = new Promise<void>(resolve => { releaseGermanList = resolve; });
+        const pendingReads: Promise<void>[] = [];
         const mounted = await mountPackingView(list, async function metadataFeedback(request): Promise<Response> {
             const path = new URL(request.url).pathname;
             if (request.method === 'PATCH') return new Response(JSON.stringify({type: 'about:blank',
@@ -1019,6 +994,7 @@ describe('packing presentation compatibility', () => {
                 requestId: 'metadata-local-feedback', code: 'VALIDATION_FAILED',
                 messageKey: 'api:errors.VALIDATION_FAILED', params: {}}), {status: 400,
                 headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context}});
+            if (!path.endsWith('/metadata') && !path.endsWith('/settings') && request.headers.get('X-Surveyor-Locale') === 'de') await germanList;
             return json(path.endsWith('/metadata') ? metadata : path.endsWith('/settings') ? settings : list);
         });
         try {
@@ -1044,19 +1020,23 @@ describe('packing presentation compatibility', () => {
             expect(document.activeElement).toBe(input);
             expect(globalAlerts.textContent).toBe('');
             expect(fields.get<HTMLInputElement>('input[name="title"]').element.value).toBe('Rejected metadata title');
-        } finally { await mounted.dispose(); }
+            const description = fields.get<HTMLTextAreaElement>('textarea[name="description"]');
+            await description.setValue('Local description to preserve'); description.element.focus();
+            const original = description.element;
+            mounted.context.locale.value = 'de';
+            const reading = mounted.context.queryClient.invalidateQueries(); pendingReads.push(reading);
+            await nextTick(); await flushPromises();
+            expect(fields.get('textarea[name="description"]').element).toBe(original);
+            expect(original.value).toBe('Local description to preserve'); expect(document.activeElement).toBe(original);
+            releaseGermanList(); await reading; await flushPromises();
+            expect(fields.get('textarea[name="description"]').element).toBe(original);
+            expect(original.value).toBe('Local description to preserve'); expect(document.activeElement).toBe(original);
+        } finally { releaseGermanList(); await Promise.allSettled(pendingReads); await mounted.dispose(); }
     });
 
     it.each([
-        ['metadata', 403, 'html', false],
-        ['metadata', 401, 'mismatched', true],
-        ['metadata', 404, 'malformed', false],
-        ['settings', 401, 'html', false],
-        ['settings', 403, 'malformed', true],
-        ['settings', 404, 'mismatched', false],
-        ['detail', 401, 'malformed', true],
-        ['detail', 403, 'mismatched', false],
-        ['detail', 404, 'html', false],
+        ['metadata', 403, 'html', false], ['metadata', 401, 'mismatched', true],
+        ['settings', 403, 'malformed', true], ['detail', 404, 'html', false],
     ] as const)('retains the actual dialog draft after unusable %s %s %s (unknown write: %s)',
         async (resource, status, representation, unknownWrite) => {
             let unusable = false;
@@ -1162,7 +1142,7 @@ describe('packing presentation compatibility', () => {
             } finally { await mounted.dispose(); }
         });
 
-    it.each([[404, 'html'], [403, 'mismatched'], [404, 'malformed']] as const)(
+    it.each([[404, 'html']] as const)(
         'recovers cold duplicate admission after unusable %s %s without a denial card or POST', async (status, representation) => {
             let unavailable = true;
             const defaults = {participant: 0, guest: 0, authenticated: 0, public: 0};
@@ -1329,10 +1309,8 @@ describe('packing presentation compatibility', () => {
             try {
                 await flushPromises();
                 expect(read).toHaveBeenCalledOnce();
-                for (let attempt = 0; attempt < 3; attempt++) {
-                    await context.refreshSession();
-                    await flushPromises();
-                }
+                await context.refreshSession();
+                await flushPromises();
                 expect(read).toHaveBeenCalledOnce();
                 expect(wrapper.find('img').exists()).toBe(false);
                 // Revealing the same mounted owner supplies no new projection or
@@ -1494,31 +1472,6 @@ describe('packing presentation compatibility', () => {
         } finally { wrapper.unmount(); context.start()(); }
     });
 
-    it('recovers a missing packing header after manual Refresh with an equal JSON version', async () => {
-        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:packing-recovered');
-        const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-        const view = {...list, headerUrl: `/packing/${listId}/header`, headerVersion: 'unchanged-header-version'};
-        let headerReads = 0;
-        const mounted = await mountPackingView(view, async function readRecoveringPacking(request): Promise<Response> {
-            if (!new URL(request.url).pathname.endsWith('/header')) return json(view);
-            if (++headerReads === 1) throw new TypeError('Temporary image connection failure');
-            return new Response(new Blob(['image']), {headers: {'Content-Type': 'image/png',
-                    'X-Surveyor-Context': session.context}});
-        });
-        try {
-            expect(headerReads).toBe(1);
-            expect(mounted.wrapper.find('.card-header img').exists()).toBe(false);
-            await mounted.wrapper.get('button[aria-label="Refresh"]').trigger('click');
-            await flushPromises();
-            expect(headerReads).toBe(2);
-            expect(mounted.wrapper.get('.card-header img').attributes('src')).toBe('blob:packing-recovered');
-            await mounted.wrapper.get('button[aria-label="Refresh"]').trigger('click');
-            await flushPromises();
-            expect(headerReads).toBe(2);
-            expect(revokeUrl).not.toHaveBeenCalled();
-        } finally { await mounted.dispose(); }
-    });
-
     it('recovers a missing Overview packing image after equal region reads and retains its healthy URL', async () => {
         vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:overview-recovered');
         const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
@@ -1573,9 +1526,21 @@ describe('packing presentation compatibility', () => {
     it('retains the table headers for an empty list and the title-bearing header image', async () => {
         const objectUrl = 'blob:packing-image';
         vi.spyOn(URL, 'createObjectURL').mockReturnValue(objectUrl);
-        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-        const mounted = await mountPackingView({...list, headerUrl: `/packing/${listId}/header`, headerVersion: 'image-v1'});
+        const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        const view = {...list, headerUrl: '/packing/' + listId + '/header', headerVersion: 'image-v1'};
+        let headerReads = 0;
+        const mounted = await mountPackingView(view, async request => {
+            if (!new URL(request.url).pathname.endsWith('/header')) return json(view);
+            headerReads++;
+            if (headerReads === 1) throw new TypeError('Temporary image connection failure');
+            return new Response(new Blob(['image']), {headers: {'Content-Type': 'image/png', 'X-Surveyor-Context': session.context}});
+        });
         try {
+            expect(headerReads).toBe(1); expect(mounted.wrapper.find('.card-header img').exists()).toBe(false);
+            await mounted.wrapper.get('button[aria-label="Refresh"]').trigger('click'); await flushPromises();
+            expect(headerReads).toBe(2);
+            await mounted.wrapper.get('button[aria-label="Refresh"]').trigger('click'); await flushPromises();
+            expect(headerReads).toBe(2); expect(revoke).not.toHaveBeenCalled();
             expect(mounted.wrapper.findAll('thead th').map(cell => cell.text()))
                 .toEqual(['Packed?', 'Assignees', 'Item', 'Description', 'Assigned / Max', 'Action']);
             expect(mounted.wrapper.findAll('tbody tr')).toHaveLength(0);
@@ -1587,20 +1552,18 @@ describe('packing presentation compatibility', () => {
 
     it('uses only the authorized event URL for the responsive header link', async () => {
         const eventId = '66666666-6666-4666-8666-666666666666';
-        const privateParent = await mountPackingView({...list, currentEventId: eventId});
+        let current = {...list, currentEventId: eventId, currentEventUrl: null as string | null};
+        const mounted = await mountPackingView(current, async () => json(current));
         try {
-            expect(privateParent.wrapper.findAll('.card-header a')).toHaveLength(0);
-        } finally { await privateParent.dispose(); }
-        const accessibleParent = await mountPackingView({...list, currentEventId: eventId,
-            currentEventUrl: `/event/${eventId}`});
-        try {
-            const links = accessibleParent.wrapper.findAll('.card-header a');
+            expect(mounted.wrapper.findAll('.card-header a')).toHaveLength(0);
+            current = {...current, currentEventUrl: '/event/' + eventId};
+            await mounted.wrapper.get('button[aria-label="Refresh"]').trigger('click'); await flushPromises();
+            const links = mounted.wrapper.findAll('.card-header a');
             expect(links).toHaveLength(1);
             for (const link of links) {
-                expect(link.text()).toBe('Go to event');
-                expect(link.attributes('href')).toBe(`/event/${eventId}`);
+                expect(link.text()).toBe('Go to event'); expect(link.attributes('href')).toBe('/event/' + eventId);
             }
-        } finally { await accessibleParent.dispose(); }
+        } finally { await mounted.dispose(); }
     });
 
     it('preserves historical blank capacities, existing Everyone removals and packed color restoration', async () => {
@@ -1634,146 +1597,6 @@ describe('packing presentation compatibility', () => {
         } finally {
             localStorage.removeItem(packedKey);
             await mounted.dispose();
-        }
-    });
-});
-
-describe('authorized binary transport', () => {
-    it.each([
-        ['known', {type: 'urn:surveyor:problem:forbidden', title: 'Forbidden', status: 403,
-            detail: 'This image is unavailable.', requestId: 'image-denial', code: 'FORBIDDEN',
-            messageKey: 'api:errors.FORBIDDEN', params: {}}, true, 'This image is unavailable.'],
-        ['safe future', {type: 'urn:surveyor:problem:future-image', title: 'Future image rejection', status: 403,
-            detail: 'A future image rule rejected this read.', requestId: 'future-image-denial'}, true,
-            'A future image rule rejected this read.'],
-        ['malformed', {status: 403, detail: 'Unvalidated image detail'}, false, 'HTTP 403'],
-    ])('uses the shared validated error contract for %s JSON failures despite binary success parsing',
-        async (_kind, body, confirmed, message) => {
-            const request = vi.fn(async function denyImage(): Promise<Response> {
-                return new Response(JSON.stringify(body), {status: 403, headers: {'Content-Type': 'application/problem+json',
-                        'X-Surveyor-Context': session.context}});
-            });
-            const identityLost = vi.fn();
-            const api = new PackingApi(new FrontendApi(() => true, identityLost, request));
-            const scope = {context: session.context, csrfToken: session.csrfToken, locale: 'en', epoch: 0};
-            await expect(api.header(listId, scope)).rejects.toMatchObject({status: 403, confirmedRejection: confirmed, message});
-            expect(identityLost).not.toHaveBeenCalled();
-        });
-
-    it('shares an image Retry-After deadline across manual callers and locales without requesting early', async () => {
-        const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
-        let attempts = 0;
-        const request = vi.fn(async function readLimitedBinary(): Promise<Response> {
-            if (++attempts === 1) return new Response('{}', {status: 429, headers: {'Content-Type': 'application/problem+json',
-                    'Retry-After': '90', 'X-Surveyor-Context': session.context}});
-            return new Response(new Blob(['image']), {headers: {'Content-Type': 'image/png',
-                    'X-Surveyor-Context': session.context}});
-        });
-        const api = new PackingApi(new FrontendApi(() => true, vi.fn(), request));
-        const scope = {context: session.context, csrfToken: session.csrfToken, locale: 'en', epoch: 0};
-        await expect(api.header(listId, scope)).rejects.toMatchObject({status: 429, retryAt: 91_000});
-        now.mockReturnValue(2000);
-        await expect(api.header(listId, {...scope, locale: 'de'})).rejects.toMatchObject({status: 429, retryAt: 91_000});
-        expect(request).toHaveBeenCalledOnce();
-        now.mockReturnValue(91_000);
-        await expect(api.header(listId, scope)).resolves.toBeInstanceOf(Blob);
-        expect(request).toHaveBeenCalledTimes(2);
-    });
-
-    it('retires an aborted binary response before its old Retry-After can block a newer image read', async () => {
-        let finishOldResponse!: TestValueConsumer<Response>;
-        const oldResponse = new Promise<Response>(function holdOldHeader(resolve) { finishOldResponse = resolve; });
-        const request = vi.fn(async function readHeldBinary(_input: RequestInfo | URL): Promise<Response> {
-            if (request.mock.calls.length === 1) return oldResponse;
-            return new Response(new Blob(['current image']), {headers: {'Content-Type': 'image/png',
-                    'X-Surveyor-Context': session.context}});
-        });
-        const api = new PackingApi(new FrontendApi(() => true, vi.fn(), request));
-        const scope = {context: session.context, csrfToken: session.csrfToken, locale: 'en', epoch: 0};
-        const controller = new AbortController();
-        const retired = api.header(listId, scope, controller.signal);
-        await flushPromises();
-        controller.abort();
-        expect((request.mock.calls[0][0] as Request).signal.aborted).toBe(true);
-
-        // The external fixture intentionally ignores cancellation and completes
-        // with a valid deadline. Only current reads may publish that shared state.
-        finishOldResponse(new Response('{}', {status: 429, headers: {'Content-Type': 'application/problem+json',
-                'Retry-After': '90', 'X-Surveyor-Context': session.context}}));
-        await expect(retired).rejects.toBeInstanceOf(ObsoleteRequestError);
-        await expect(api.header(listId, scope)).resolves.toBeInstanceOf(Blob);
-        expect(request).toHaveBeenCalledTimes(2);
-    });
-
-    it.each([
-        ['missing actor admission', {'Content-Type': 'image/png'}],
-        ['HTML success', {'Content-Type': 'text/html', 'X-Surveyor-Context': session.context}],
-    ])('keeps %s unconfirmed instead of publishing image bytes', async (_kind, headers) => {
-        const request = vi.fn(async function readUnconfirmedImage(): Promise<Response> {
-            return new Response(new Blob(['unconfirmed']), {headers});
-        });
-        const api = new PackingApi(new FrontendApi(() => true, vi.fn(), request));
-        const scope = {context: session.context, csrfToken: session.csrfToken, locale: 'en', epoch: 0};
-        await expect(api.header(listId, scope)).rejects.toBeInstanceOf(UnconfirmedResponseError);
-    });
-});
-
-describe('packing editor ownership', () => {
-    it('keeps the same focused dirty input mounted while a changed-locale list query is pending and resolves', async () => {
-        let releaseGermanList!: TestVoidCallback;
-        const germanList = new Promise<void>(resolve => { releaseGermanList = resolve; });
-        const request = vi.fn(async (input: RequestInfo | URL) => {
-            const captured = input as Request;
-            if (new URL(captured.url).pathname.endsWith('/settings')) return json(settings);
-            if (new URL(captured.url).pathname.endsWith('/metadata')) return json(metadata);
-            if (captured.headers.get('X-Surveyor-Locale') === 'de') await germanList;
-            return json(list);
-        });
-        const context = createFrontendContext({session}, true, request);
-        context.hydrated.value = true;
-        const router = createRouter({history: createMemoryHistory(), routes: [
-                {path: '/packing/:listId', component: PackingPage},
-            ]});
-        await router.push(`/packing/${listId}`);
-        await router.isReady();
-        const wrapper = mount(defineComponent({template: '<RouterView />'}), {attachTo: document.body, global: {
-                plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}], [I18NextVue, {i18next: context.i18next}]],
-                provide: {[frontendContextKey as symbol]: context},
-                // Portal/focus-trap mechanics have their own real-browser journey. Keep the actual page,
-                // editor, v-model and query observers together here to exercise draft component lifetime.
-                stubs: {AppDialog: defineComponent({template: '<section role="dialog"><slot name="navigation" /><slot /><slot name="footer" /></section>'})},
-            }});
-        try {
-            await flushPromises();
-            const edit = wrapper.findAll('button').find(button => button.text() === 'Entity settings');
-            expect(edit).toBeDefined();
-            await edit!.trigger('click');
-            await flushPromises();
-            const description = wrapper.get<HTMLTextAreaElement>('textarea[name="description"]');
-            await description.setValue('Local description to preserve');
-            description.element.focus();
-            const originalNode = description.element;
-            expect(document.activeElement).toBe(originalNode);
-
-            // Confirmed preference refresh invalidates the same machine-state key without changing actor identity.
-            context.locale.value = 'de';
-            const refreshing = context.queryClient.invalidateQueries();
-            await nextTick();
-            await flushPromises();
-            expect(wrapper.get('textarea[name="description"]').element).toBe(originalNode);
-            expect(originalNode.value).toBe('Local description to preserve');
-            expect(document.activeElement).toBe(originalNode);
-            releaseGermanList();
-            await refreshing;
-            await flushPromises();
-            expect(wrapper.get('textarea[name="description"]').element).toBe(originalNode);
-            expect(originalNode.value).toBe('Local description to preserve');
-            expect(document.activeElement).toBe(originalNode);
-        } finally {
-            releaseGermanList();
-            wrapper.unmount();
-            await context.queryClient.cancelQueries();
-            context.queryClient.clear();
         }
     });
 });

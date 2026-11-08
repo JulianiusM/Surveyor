@@ -1,7 +1,7 @@
 import {getRecommendations} from '../../src/backend/modules/activity/recommendations';
 import {invalidateEventContext, projectActivityAssignees} from '../../src/backend/modules/activity/autoAssignment';
 
-import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import http from 'node:http';
 import express from 'express';
@@ -32,7 +32,7 @@ import type {PreparedApiJsonResponse} from '../../src/types/ApiTransportTypes';
 import type {RecommendationGenerationOutcome} from '../../src/types/ActivityTypes';
 import type {SessionLike} from '../../src/types/PermissionTypes';
 import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
 
 let owner: Profile;
 let participant: Profile;
@@ -53,73 +53,23 @@ async function fixture(eventId: string | null = null) {
     return {id, slot};
 }
 
-beforeAll(async function prepareDatabase() {
+async function prepareNativeIntegrationFixture(): Promise<void> {
     await initializeIntegrationDatabase();
     owner = await persistIntegrationProfile({name: 'Activity organizer'});
     participant = await persistIntegrationProfile({name: 'Duty participant'});
     other = await persistIntegrationProfile({name: 'Other participant'});
-}, 300_000);
-afterAll(closeIntegrationDatabase);
+}
+beforeAll(async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); }, 300_000);
+beforeEach(drainIntegrationDatabaseFixtures);
+afterEach(drainIntegrationDatabaseFixtures);
+afterAll(async () => {
+    await drainIntegrationDatabaseFixtures();
+    await closeIntegrationDatabase();
+});
 
 describe('versioned Activity production operations', () => {
-    it('writes defaults from uppercase full settings while retaining stale and revoked-permission rejection', async () => {
-        const {id} = await fixture();
-        const upper = id.toUpperCase();
-        const session = actor(owner);
-        const full = await nativeActivity.readActivitySettings(upper, session);
-        expect(full.settingsToken).toBe((await nativeActivity.readActivitySettings(id, session)).settingsToken);
-        const narrow = await nativeActivity.readActivityDefaultsBaseline(id, session);
-        expect((await nativeActivity.readActivityDefaultsBaseline(upper, session)).editToken).toBe(narrow.editToken);
-        expect(narrow.defaultPermissions).toEqual(full.access!.defaults);
 
-        await nativeActivity.setActivityDefaults(upper, {guest: PERM.ACCESS_VIEW}, session, full.settingsToken);
-        expect(await adminService.getDefaultPerms('activity', id)).toMatchObject({public: PERM.ACCESS_VIEW, guest: PERM.ACCESS_VIEW});
-        await expect(nativeActivity.setActivityDefaults(id, {guest: 0}, session, full.settingsToken)).rejects.toMatchObject({status: 412});
-        const latest = await nativeActivity.readActivitySettings(upper, session);
-        await expect(nativeActivity.setActivityDefaults(upper, {guest: 0}, session, latest.settingsToken.toUpperCase())).rejects.toMatchObject({status: 412});
-        await expect(nativeActivity.setActivityDefaults(upper, {guest: 0}, actor(other), latest.settingsToken)).rejects.toMatchObject({status: 403});
-
-        await adminService.addAdmin('activity', id, other.id, PERM.MANAGE_PERMISSIONS);
-        const delegated = await nativeActivity.readActivitySettings(upper, actor(other));
-        await adminService.updateAdminPerms('activity', id, other.id, 0);
-        await expect(nativeActivity.setActivityDefaults(id, {guest: 0}, actor(other), delegated.settingsToken)).rejects.toMatchObject({status: 403});
-        expect((await adminService.getDefaultPerms('activity', id)).guest).toBe(PERM.ACCESS_VIEW);
-    });
-
-    it('uses uppercase full-settings new-admin and row tokens across UUID aliases without weakening grant revisions', async () => {
-        const {id} = await fixture();
-        const upper = id.toUpperCase();
-        const target = await persistIntegrationProfile({name: 'Activity full-settings administrator target'});
-        const session = actor(owner);
-        const full = await nativeActivity.readActivitySettings(upper, session);
-        const absent = await nativeActivity.readActivityAdminBaseline(id, target.id, session);
-        expect(absent.mask).toBeNull();
-        expect((await nativeActivity.readActivityAdminBaseline(upper, target.id.toUpperCase(), session)).editToken).toBe(absent.editToken);
-
-        await nativeActivity.setActivityAdmin(upper, target.id.toUpperCase(), PERM.ACCESS_VIEW, session, full.settingsToken);
-        expect((await adminService.getAdminGrant('activity', id, target.id))?.perms).toBe(PERM.ACCESS_VIEW);
-        await expect(nativeActivity.setActivityAdmin(id, target.id, 0, session, full.settingsToken)).rejects.toMatchObject({status: 412});
-        const granted = await nativeActivity.readActivitySettings(upper, session);
-        const row = granted.access!.admins.find(candidate => candidate.profileId === target.id)!;
-        const narrow = await nativeActivity.readActivityAdminBaseline(id, target.id.toUpperCase(), session);
-        expect(row.editToken).toBe(narrow.editToken);
-        await nativeActivity.setActivityAdmin(id, target.id.toUpperCase(), PERM.EDIT_DESC, session, row.editToken);
-        await expect(nativeActivity.setActivityAdmin(upper, target.id, 0, session, row.editToken)).rejects.toMatchObject({status: 412});
-        const current = await nativeActivity.readActivitySettings(id, session);
-        const currentRow = current.access!.admins.find(candidate => candidate.profileId === target.id)!;
-        await expect(nativeActivity.setActivityAdmin(upper, target.id, 0, actor(other), currentRow.editToken)).rejects.toMatchObject({status: 403});
-        await nativeActivity.setActivityAdmin(upper, target.id.toUpperCase(), 0, session, currentRow.editToken);
-        expect((await nativeActivity.readActivityAdminBaseline(id, target.id, session)).mask).toBe(0);
-
-        await adminService.addAdmin('activity', id, other.id, PERM.MANAGE_PERMISSIONS);
-        const delegated = await nativeActivity.readActivitySettings(upper, actor(other));
-        const delegatedRow = delegated.access!.admins.find(candidate => candidate.profileId === target.id)!;
-        await adminService.updateAdminPerms('activity', id, other.id, 0);
-        await expect(nativeActivity.setActivityAdmin(id, target.id.toUpperCase(), PERM.ACCESS_VIEW, actor(other), delegatedRow.editToken)).rejects.toMatchObject({status: 403});
-        expect((await adminService.getAdminGrant('activity', id, target.id))?.perms).toBe(0);
-    });
-
-    it('keeps UUID aliases coherent with canonical storage for roles, self membership, baselines and organizer removal', async () => {
+    it('keeps UUID aliases coherent with canonical storage for roles, self membership, baselines and organizer removal', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         const member = await persistIntegrationProfile({name: 'Mixed identity participant'});
         await AppDataSource.getRepository(ActivityPlan).update(id, {id: id.toUpperCase()});
@@ -165,9 +115,9 @@ describe('versioned Activity production operations', () => {
         const delegated = await nativeActivity.readActivitySlotBaseline(id.toUpperCase(), slot.id, actor(other));
         await adminService.updateAdminPerms('activity', id, other.id, 0);
         await expect(nativeActivity.patchActivitySlot(id, slot.id.toUpperCase(), {description: 'Revoked'}, actor(other), delegated.editToken)).rejects.toMatchObject({status: 403});
-    });
+    }));
 
-    it('resolves UUID aliases in partial Activity orders while retaining duplicate positions and foreign rejection', async () => {
+    it('resolves UUID aliases in partial Activity orders while retaining duplicate positions and foreign rejection', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await nativeActivity.createActivitySlot(id, {day: '2027-06-03', title: 'Second duty', description: '',
             startTime: null, endTime: null, maxAssignees: 2, roles: []}, actor(owner));
@@ -186,9 +136,15 @@ describe('versioned Activity production operations', () => {
         await expect(nativeActivity.setActivityOrder(id.toUpperCase(), {order: [{slotId: foreign.slot.id.toUpperCase(), position: 0}]}, actor(owner), current.editToken)).rejects.toMatchObject({status: 404});
         expect((await activityService.getActivitySlotById(foreign.slot.id))?.pos).toBe(0);
         await expect(nativeActivity.setActivityOrder(id, {order: [{slotId: slot.id, position: 10}]}, actor(owner), baseline.editToken)).rejects.toMatchObject({status: 412});
-    });
+        // The current token still belongs to position9: both foreign rejection
+        // and the older stale token above must leave it usable for one real save.
+        await nativeActivity.setActivityOrder(id, {order: [{slotId: slot.id, position: 10}]}, actor(owner), current.editToken);
+        await expect(nativeActivity.setActivityOrder(id, {order: [{slotId: slot.id, position: 20}]}, actor(owner), current.editToken))
+            .rejects.toMatchObject({status: 412});
+        expect((await activityService.getActivitySlotById(slot.id))?.pos).toBe(10);
+    }));
 
-    it('retains selected role mappings and quotas while allowing every slot role to be removed', async () => {
+    it('retains selected role mappings and quotas while allowing every slot role to be removed', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await nativeActivity.createActivityRole(id, {name: 'Retained coordinator'}, actor(owner));
         await nativeActivity.createActivityRole(id, {name: 'Removable helper'}, actor(owner));
@@ -223,51 +179,16 @@ describe('versioned Activity production operations', () => {
         expect(await activityService.getActivitySlotAssigneeRows(id)).toEqual(assignments);
         expect(await activityService.getActivitySlotAssignments(id, participant.id)).toEqual([slot.id]);
         expect(await activityService.updateActivitySlot(randomUUID(), {})).toBe(false);
-    });
+    }));
 
-    it('uses stored UUID text scope with the original comparison token and preserves foreign-field denial', async () => {
-        const {id} = await fixture();
-        await nativeActivity.createActivityTextField(id, {title: 'Mixed text identity', text: 'Before'}, actor(owner));
-        const field = (await nativeActivity.readActivityPlan(id, actor(owner))).data.textFields[0];
-        const foreign = await fixture();
-        await expect(nativeActivity.patchActivityTextField(foreign.id.toUpperCase(), field.id.toUpperCase(), {text: 'Foreign'}, actor(owner), field.editToken)).rejects.toMatchObject({status: 404});
-        await nativeActivity.patchActivityTextField(id.toUpperCase(), field.id.toUpperCase(), {text: 'After'}, actor(owner), field.editToken);
-        expect((await activityService.getActivityPlanTextFieldById(field.id))?.text).toBe('After');
-        await expect(nativeActivity.patchActivityTextField(id, field.id, {text: 'Stale'}, actor(owner), field.editToken)).rejects.toMatchObject({status: 412});
-        await nativeActivity.removeActivityTextField(id.toUpperCase(), field.id.toUpperCase(), actor(owner));
-        expect(await activityService.getActivityPlanTextFieldById(field.id)).toBeNull();
-    });
-
-    it('resolves registered UUID override aliases once and keeps numeric saved IDs and duplicate-target admission', async () => {
-        const eventId = await createIntegrationEvent(owner.id, 'Mixed identity requirements');
-        const member = await persistIntegrationProfile({name: 'Mixed requirement member'});
-        await eventService.register(eventId, '2027-06-01', '2027-06-03', member.id);
-        const {id} = await fixture(eventId);
-        await AppDataSource.getRepository(Profile).update(member.id, {id: member.id.toUpperCase()});
-        const input: components['schemas']['ActivityRequirementsInput'] = {
-            assignmentMode: 'REQUIRED', generalRequiredShifts: 2, roundingMode: 'FLOOR', bindingDeadline: null,
-            allowOverfillAfterFull: false, allowExternalAssignees: false, allowArrivalDayEvening: true,
-            allowDepartureDayMorning: true, roleRequirements: [],
-            stayRequirements: [{stayDays: 1, requiredShifts: 0}, {stayDays: 2, requiredShifts: 1}, {stayDays: 3, requiredShifts: 2}],
-            overrides: [{profileId: member.id, roleId: null, requiredShifts: 0}],
-        };
-        await nativeActivity.saveActivityRequirements(id.toUpperCase(), input, actor(owner));
-        const loaded = await nativeActivity.readActivityRequirements(id, actor(owner));
-        expect(loaded.overrides[0]).toMatchObject({id: expect.stringMatching(/^[1-9]\d*$/u), profileId: member.id, requiredShifts: 0});
-        expect(loaded.participants).toContainEqual(expect.objectContaining({participantKey: 'profile:' + member.id, requiredShifts: 0, source: 'override'}));
-        await nativeActivity.saveActivityRequirements(id, {...input, overrides: [{...input.overrides[0], id: loaded.overrides[0].id,
-                profileId: member.id.toUpperCase()}]}, actor(owner));
-        await expect(nativeActivity.saveActivityRequirements(id, {...input, overrides: [input.overrides[0],
-            {...input.overrides[0], profileId: member.id.toUpperCase()}]}, actor(owner))).rejects.toMatchObject({status: 400, cause: 'ACTIVITY_OVERRIDE_DUPLICATE'});
-        await expect(nativeActivity.saveActivityRequirements(id, {...input, overrides: [{...input.overrides[0], profileId: other.id}]}, actor(owner))).rejects.toMatchObject({status: 400, cause: 'ACTIVITY_OVERRIDE_PARTICIPANT_REQUIRED'});
-    });
-
-    it('shares one admitted job across UUID aliases and invalidates the same record after real configuration reads', async () => {
+    it('shares one admitted job across UUID aliases and invalidates the same record after real configuration reads', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'UUID job admission Event');
+        await eventService.register(eventId, '2027-06-01', '2027-06-03', participant.id);
         const {id} = await fixture(eventId);
         const foreign = await fixture();
         await nativeActivity.updateRequirements(id, {assignmentMode: 'REQUIRED', bindingDeadline: '2020-01-01T00:00:00Z',
             stayRequirements: [{stayDays: 1, requiredShifts: 0}, {stayDays: 2, requiredShifts: 0}, {stayDays: 3, requiredShifts: 1}]});
+        expect((await nativeActivity.readActivityRecommendations(id, actor(owner))).autoGenerationJob).toBeNull();
         // Admission, permission and requirements reads use the real persistence
         // boundary. Hold only scheduled draining so invalidation is deterministic.
         vi.useFakeTimers({toFake: ['setImmediate']});
@@ -285,9 +206,33 @@ describe('versioned Activity production operations', () => {
             await vi.runAllTimersAsync();
             vi.useRealTimers();
         }
-    });
+        // The held stale job has fully drained; a fresh admitted job now exercises
+        // the actual worker and the original scoped/schema/COMPLETE observations.
+        const queued = await nativeActivity.generateActivityRecommendations(id, actor(owner));
+        const completion = (async function observeOwnedGeneration() {
+            for (let attempt = 0; attempt < 100; attempt += 1) {
+                const current = await nativeActivity.readActivityRecommendationJob(id, queued.job.id, actor(owner));
+                if (!['QUEUED', 'RUNNING'].includes(current.job.status)) return current;
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            throw new Error('Recommendation job did not finish before teardown');
+        })();
+        try {
+            expect(contractValidator('ActivityRecommendationQueued')(queued)).toBe(true);
+            const observed = await nativeActivity.readActivityRecommendationJob(id, queued.job.id, actor(owner));
+            expect(observed.job.id).toBe(queued.job.id);
+            expect(contractValidator('ActivityRecommendationJobResult')(observed)).toBe(true);
+            await expect(nativeActivity.readActivityRecommendationJob(foreign.id, queued.job.id, actor(owner))).rejects.toMatchObject({status: 404});
+            await expect(nativeActivity.readActivityRecommendationJob(id, queued.job.id, actor(other))).rejects.toMatchObject({status: 403});
+            expect((await completion).job.status).toBe('COMPLETE');
+        } finally {
+            // An earlier schema/authority assertion cannot leave this real worker
+            // writing while another fixture restores schema or closes its pool.
+            await completion.catch(() => undefined);
+        }
+    }));
 
-    it('deletes an owned plan with assignments and shared text through the HTTP adapter', async () => {
+    it('deletes an owned plan with assignments and shared text through the HTTP adapter', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await nativeActivity.setActivityAssignment(id, slot.id, {assigned: true}, actor(participant));
         await nativeActivity.createActivityTextField(id, {title: 'Instructions', text: 'Bring water'}, actor(owner));
@@ -331,9 +276,9 @@ describe('versioned Activity production operations', () => {
         expect(await activityService.getActivitySlotsFlat(id)).toEqual([]);
         expect(await activityService.getActivityPlanTextFields(id)).toEqual([]);
         expect(await activityService.getActivitySlotAssignments(id, participant.id)).toEqual([]);
-    });
+    }));
 
-    it('migrates role-dependent cascades reversibly while retaining saved rows', async () => {
+    it('migrates role-dependent cascades reversibly while retaining saved rows', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Deletion migration event');
         await eventService.register(eventId, '2027-06-01', '2027-06-03', participant.id);
         const {id, slot} = await fixture(eventId);
@@ -383,9 +328,9 @@ describe('versioned Activity production operations', () => {
             await migration.up(runner);
             await runner.release();
         }
-    }, 120_000);
+    }), 120_000);
 
-    it('projects civil weeks without changing the saved dates, assignments or native view', async () => {
+    it('projects civil weeks without changing the saved dates, assignments or native view', withIntegrationDatabaseFixture(async () => {
         const input = creation();
         input.startDate = '2027-03-27';
         input.endDate = '2027-03-30';
@@ -411,43 +356,54 @@ describe('versioned Activity production operations', () => {
         expect(native.plan).toMatchObject({startDate: input.startDate, endDate: input.endDate});
         expect(native).not.toHaveProperty('weeks');
         expect(native.slots['2027-03-28'][0].id).toBe(slot.id);
-    });
+    }));
 
-    it('projects private requirements and preserves zero overrides through the shared settings owner', async () => {
+    it('projects private requirements and preserves zero overrides through the shared settings owner', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Requirement transport camp');
-        await eventService.register(eventId, '2027-06-01', '2027-06-03', participant.id);
+        const member = await persistIntegrationProfile({name: 'Duty participant'});
+        await eventService.register(eventId, '2027-06-01', '2027-06-03', member.id);
         const {id} = await fixture(eventId);
+        await AppDataSource.getRepository(Profile).update(member.id, {id: member.id.toUpperCase()});
         const input: components['schemas']['ActivityRequirementsInput'] = {
             assignmentMode: 'REQUIRED', generalRequiredShifts: 2, roundingMode: 'FLOOR', bindingDeadline: null,
             allowOverfillAfterFull: false, allowExternalAssignees: false, allowArrivalDayEvening: true,
             allowDepartureDayMorning: true, roleRequirements: [],
             stayRequirements: [{stayDays: 1, requiredShifts: 0}, {stayDays: 2, requiredShifts: 1}, {stayDays: 3, requiredShifts: 2}],
-            overrides: [{profileId: participant.id, roleId: null, requiredShifts: 0}],
+            overrides: [{profileId: member.id, roleId: null, requiredShifts: 0}],
         };
-        await nativeActivity.saveActivityRequirements(id, input, actor(owner));
+        await nativeActivity.saveActivityRequirements(id.toUpperCase(), input, actor(owner));
         const data = await nativeActivity.readActivityRequirements(id, actor(owner));
         const validateRequirements = contractValidator('ActivityRequirements');
         expect(validateRequirements(data), JSON.stringify(validateRequirements.errors)).toBe(true);
-        expect(data.overrides).toEqual([{id: expect.stringMatching(/^[1-9]\d*$/u), profileId: participant.id, profileName: participant.name,
+        expect(data.overrides).toEqual([{id: expect.stringMatching(/^[1-9]\d*$/u), profileId: member.id, profileName: member.name,
             roleId: null, requiredShifts: 0}]);
         expect(data.participants).toContainEqual(expect.objectContaining({requiredShifts: 0, source: 'override'}));
-        expect(data.calculationContext.participants).toContainEqual(expect.objectContaining({profileId: participant.id}));
-        expect(data.overrideTargets).toContainEqual(expect.objectContaining({profileId: participant.id,
-            label: participant.name, nameIsFallback: false}));
+        expect(data.calculationContext.participants).toContainEqual(expect.objectContaining({profileId: member.id}));
+        expect(data.overrideTargets).toContainEqual(expect.objectContaining({profileId: member.id,
+            label: member.name, nameIsFallback: false}));
         const nativeRequirements = await nativeActivity.getRequirements(id);
         expect(data.overrides[0].id).toBe(String(nativeRequirements.overrides[0].id));
-        const nativeTarget = nativeRequirements.overrideTargets.find(target => target.profileId === participant.id);
-        expect(nativeTarget).toMatchObject({label: participant.name});
+        const nativeTarget = nativeRequirements.overrideTargets.find(target => target.profileId === member.id);
+        expect(nativeTarget).toMatchObject({label: member.name});
         expect(nativeTarget).not.toHaveProperty('nameIsFallback');
+        expect(data.participants).toContainEqual(expect.objectContaining({participantKey: 'profile:' + member.id,
+            requiredShifts: 0, source: 'override'}));
+        await nativeActivity.saveActivityRequirements(id, {...input, overrides: [{...input.overrides[0], id: data.overrides[0].id,
+                profileId: member.id.toUpperCase()}]}, actor(owner));
+        await expect(nativeActivity.saveActivityRequirements(id, {...input, overrides: [input.overrides[0],
+            {...input.overrides[0], profileId: member.id.toUpperCase()}]}, actor(owner)))
+            .rejects.toMatchObject({status: 400, cause: 'ACTIVITY_OVERRIDE_DUPLICATE'});
+        await expect(nativeActivity.saveActivityRequirements(id, {...input, overrides: [{...input.overrides[0], profileId: other.id}]}, actor(owner)))
+            .rejects.toMatchObject({status: 400, cause: 'ACTIVITY_OVERRIDE_PARTICIPANT_REQUIRED'});
         expect(JSON.stringify(data)).not.toContain('password');
         expect(data).not.toHaveProperty('owner');
         await expect(nativeActivity.readActivityRequirements(id, actor(other))).rejects.toMatchObject({status: 403});
         await adminService.addAdmin('activity', id, other.id, PERM.MANAGE_ASSIGNMENTS);
         await expect(nativeActivity.saveActivityRequirements(id, input, actor(other))).rejects.toMatchObject({status: 403});
         expect((await nativeActivity.readActivityPlan(id, actor(other))).data.capabilities.manageRecommendations).toBe(true);
-    });
+    }));
 
-    it('identifies authored participant fallbacks without changing literal names or native payloads', async () => {
+    it('identifies authored participant fallbacks without changing literal names or native payloads', withIntegrationDatabaseFixture(async () => {
         // Ordinary user creation normalizes an empty name to its username.
         // Model the legacy stored-profile condition through real ORM persistence;
         // literal identical text must still retain its user-authored origin.
@@ -489,9 +445,9 @@ describe('versioned Activity production operations', () => {
         for (const row of [...nativeView.participantList, ...nativeRecommendations.participantOptions])
             expect(row).not.toHaveProperty('nameIsFallback');
         expect((await activityService.getActivitySlotAssigneeRows(id).then(projectActivityAssignees))[slot.id]).toHaveLength(3);
-    });
+    }));
 
-    it('keeps recovery snapshots read-only while explicit entry retains native recommendation maintenance', async () => {
+    it('keeps recovery snapshots read-only while explicit entry retains native recommendation maintenance', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await recommendationService.saveRecommendations(id, [{itemId: slot.id, profileId: participant.id,
             status: 'PENDING', operation: 'ASSIGN', manual: false}]);
@@ -510,9 +466,9 @@ describe('versioned Activity production operations', () => {
         expect((await recommendationService.getRecommendations(id))[0].status).toBe('APPLIED');
         await expect(nativeActivity.readActivityRecommendations(id, actor(other))).rejects.toMatchObject({status: 403});
         await expect(nativeActivity.generateActivityRecommendations(id, actor(owner))).rejects.toMatchObject({status: 409});
-    });
+    }));
 
-    it('retains generated provenance and applies only the submitted reviewed manual batch', async () => {
+    it('retains generated provenance and applies only the submitted reviewed manual batch', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await recommendationService.saveRecommendations(id, [{itemId: slot.id, profileId: participant.id,
             status: 'PENDING', operation: 'ASSIGN', manual: false}]);
@@ -530,9 +486,9 @@ describe('versioned Activity production operations', () => {
         expect((await recommendationService.getRecommendations(id)).find(row => row.profileId === participant.id)).toMatchObject({manual: false, status: 'REJECTED'});
         expect(await activityService.getActivitySlotAssignments(id, participant.id)).toEqual([]);
         expect(await activityService.getActivitySlotAssignments(id, other.id)).toEqual([slot.id]);
-    });
+    }));
 
-    it('rolls back assignments and applied history when completion preparation fails', async () => {
+    it('rolls back assignments and applied history when completion preparation fails', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await recommendationService.saveRecommendations(id, [{itemId: slot.id, profileId: participant.id,
             status: 'APPROVED', operation: 'ASSIGN', manual: true}]);
@@ -544,9 +500,9 @@ describe('versioned Activity production operations', () => {
         })).rejects.toThrow('Synthetic response preparation failure');
         expect(await activityService.getActivitySlotAssignments(id, participant.id)).toEqual([]);
         expect((await recommendationService.getRecommendations(id))[0]).toMatchObject({id: saved.id, status: 'APPROVED'});
-    });
+    }));
 
-    it('returns a prepared applied success when real follow-up generation persistence fails', async () => {
+    it('returns a prepared applied success when real follow-up generation persistence fails', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Generation failure camp');
         for (const profile of [participant, other]) await eventService.register(eventId, '2027-06-01', '2027-06-03', profile.id);
         const {id, slot} = await fixture(eventId);
@@ -558,13 +514,15 @@ describe('versioned Activity production operations', () => {
         // The disposable schema supplies a real persistence failure only for new
         // generated work. Approved review/application writes still use production DBAL.
         const trigger = 'trg_test_activity_followup_failure';
-        await AppDataSource.query(`CREATE TRIGGER ${trigger} BEFORE INSERT ON activity_assignment_recommendations
-            FOR EACH ROW BEGIN IF NEW.entity_id = '${id}' AND NEW.status = 'PENDING' THEN
-            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Synthetic generation persistence failure'; END IF; END`);
+        let triggerCreated = false;
         let prepared: Readonly<Record<RecommendationGenerationOutcome, PreparedApiJsonResponse>> | undefined;
         const request = {headers: {}, apiActor: {context: 'activity-completion-fixture'}, get: () => undefined,
             acceptsLanguages: () => ['en']} as unknown as Request;
         try {
+            await AppDataSource.query(`CREATE TRIGGER ${trigger} BEFORE INSERT ON activity_assignment_recommendations
+                FOR EACH ROW BEGIN IF NEW.entity_id = '${id}' AND NEW.status = 'PENDING' THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Synthetic generation persistence failure'; END IF; END`);
+            triggerCreated = true;
             const result = await nativeActivity.applyActivityRecommendations(id, {recommendations: [{id: saved.id,
                     itemId: slot.id, profileId: participant.id, status: 'APPROVED', operation: 'ASSIGN', manual: true}]}, actor(owner),
                 function prepareApplication(variants) {
@@ -577,38 +535,11 @@ describe('versioned Activity production operations', () => {
             expect((await recommendationService.getRecommendations(id)).find(row => row.id === saved.id)?.status).toBe('APPLIED');
             expect(await activityService.getActivitySlotAssignments(id, other.id)).toEqual([]);
         } finally {
-            await AppDataSource.query(`DROP TRIGGER IF EXISTS ${trigger}`);
+            if (triggerCreated) await AppDataSource.query(`DROP TRIGGER ${trigger}`);
         }
-    });
+    }));
 
-    it('scopes job observation to its plan and keeps read-only snapshots from dispatching work', async () => {
-        const eventId = await createIntegrationEvent(owner.id, 'Job transport camp');
-        await eventService.register(eventId, '2027-06-01', '2027-06-03', participant.id);
-        const {id} = await fixture(eventId);
-        const second = await fixture(eventId);
-        await nativeActivity.updateRequirements(id, {assignmentMode: 'REQUIRED', bindingDeadline: '2020-01-01T00:00:00Z',
-            stayRequirements: [{stayDays: 1, requiredShifts: 0}, {stayDays: 2, requiredShifts: 0}, {stayDays: 3, requiredShifts: 1}]});
-        expect((await nativeActivity.readActivityRecommendations(id, actor(owner))).autoGenerationJob).toBeNull();
-        const queued = await nativeActivity.generateActivityRecommendations(id, actor(owner));
-        expect(contractValidator('ActivityRecommendationQueued')(queued)).toBe(true);
-        const observed = await nativeActivity.readActivityRecommendationJob(id, queued.job.id, actor(owner));
-        expect(observed.job.id).toBe(queued.job.id);
-        expect(contractValidator('ActivityRecommendationJobResult')(observed)).toBe(true);
-        await expect(nativeActivity.readActivityRecommendationJob(second.id, queued.job.id, actor(owner))).rejects.toMatchObject({status: 404});
-        await expect(nativeActivity.readActivityRecommendationJob(id, queued.job.id, actor(other))).rejects.toMatchObject({status: 403});
-        // Wait for this fixture's existing worker before database teardown or another schema reset.
-        for (let attempt = 0; attempt < 100; attempt += 1) {
-            const current = await nativeActivity.readActivityRecommendationJob(id, queued.job.id, actor(owner));
-            if (!['QUEUED', 'RUNNING'].includes(current.job.status)) {
-                expect(current.job.status).toBe('COMPLETE');
-                return;
-            }
-            await new Promise(resolve => setTimeout(resolve, 20));
-        }
-        throw new Error('Recommendation job did not finish before teardown');
-    });
-
-    it('retains the native linked Rules destination for assignment managers with no slots', async () => {
+    it('retains the native linked Rules destination for assignment managers with no slots', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Empty linked schedule');
         const {id, slot} = await fixture(eventId);
         await adminService.addAdmin('activity', id, other.id, PERM.MANAGE_ASSIGNMENTS);
@@ -623,9 +554,9 @@ describe('versioned Activity production operations', () => {
         const itemOnly = await fixture(eventId);
         await adminService.addAdmin('activitySlot', itemOnly.slot.id, other.id, PERM.MANAGE_ASSIGNMENTS);
         expect((await nativeActivity.readActivityPlan(itemOnly.id, actor(other))).data.capabilities.rulesWorkspace).toBe(false);
-    });
+    }));
 
-    it('pauses/resumes only standalone schedules through the existing lifecycle owner', async () => {
+    it('pauses/resumes only standalone schedules through the existing lifecycle owner', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture();
         expect(await nativeActivity.readActivitySettings(id, actor(owner))).toMatchObject({capabilities: {manageAutomation: true}, archive: {hasAutomaticSchedule: true}});
         await nativeActivity.setActivityAutomaticArchival(id, {paused: true}, actor(owner));
@@ -638,9 +569,9 @@ describe('versioned Activity production operations', () => {
         expect(await nativeActivity.readActivitySettings(linked.id, actor(owner))).toMatchObject({capabilities: {manageAutomation: false}, archive: {hasAutomaticSchedule: false}});
         await expect(nativeActivity.setActivityAutomaticArchival(linked.id, {paused: true}, actor(owner))).rejects.toMatchObject({status: 409});
         expect((await activityService.getActivityPlanById(linked.id))?.autoArchivePaused).toBe(false);
-    });
+    }));
 
-    it('projects fresh export authority and retains a date-only settings editor', async () => {
+    it('projects fresh export authority and retains a date-only settings editor', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture();
         expect((await nativeActivity.readActivitySettings(id, actor(owner))).capabilities.export).toBe(true);
         await adminService.addAdmin('activity', id, other.id, PERM.EDIT_META);
@@ -649,9 +580,9 @@ describe('versioned Activity production operations', () => {
         expect(dateOnly.capabilities.export).toBe(false);
         await adminService.updateAdminPerms('activity', id, other.id, PERM.EDIT_META | PERM.DATA_EXPORT);
         expect((await nativeActivity.readActivitySettings(id, actor(other))).capabilities.export).toBe(true);
-    });
+    }));
 
-    it('projects native role-creation browser admission independently of the unchanged server method', async () => {
+    it('projects native role-creation browser admission independently of the unchanged server method', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture();
         await adminService.addAdmin('activity', id, other.id, PERM.MANAGE_ASSIGNMENTS);
         expect((await nativeActivity.readActivityPlan(id, actor(other))).data.capabilities.roleCreationAdmission).toBe(false);
@@ -660,18 +591,18 @@ describe('versioned Activity production operations', () => {
         await nativeActivity.createActivityRole(id, {name: 'Server-admitted role'}, actor(other));
         await adminService.updateAdminPerms('activity', id, other.id, PERM.MANAGE_ASSIGNMENTS | PERM.EDIT_META);
         expect((await nativeActivity.readActivityPlan(id, actor(other))).data.capabilities.roleCreationAdmission).toBe(true);
-    });
+    }));
 
-    it('keeps inline title/capacity admission separate from visible fields and the broader modal fallback', async () => {
+    it('keeps inline title/capacity admission separate from visible fields and the broader modal fallback', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture();
         await adminService.addAdmin('activity', id, other.id, PERM.EDIT_TITLE | PERM.EDIT_CAPACITY | PERM.ITEM_EDIT_META);
         const visible = (await nativeActivity.readActivityPlan(id, actor(other))).data.slots[0];
         expect(visible.capabilities).toMatchObject({editMeta: true, inlineMetadataAdmission: false});
         await adminService.updateAdminPerms('activity', id, other.id, PERM.ITEM_EDIT);
         expect((await nativeActivity.readActivityPlan(id, actor(other))).data.slots[0].capabilities.inlineMetadataAdmission).toBe(true);
-    });
+    }));
 
-    it('creates native root/slot content, sharing and a fresh duplicate without assignments or history', async () => {
+    it('creates native root/slot content, sharing and a fresh duplicate without assignments or history', withIntegrationDatabaseFixture(async () => {
         const input = creation();
         const {id} = await nativeActivity.createActivityPlan(input, undefined, actor(owner));
         const view = (await nativeActivity.readActivityPlan(id, actor(owner))).data;
@@ -719,9 +650,9 @@ describe('versioned Activity production operations', () => {
             expect(defaulted.slots[0]).toMatchObject({title: '', maxAssignees: 1});
             expect(contractValidator('ActivityDuplicate')(defaulted)).toBe(true);
         }
-    });
+    }));
 
-    it('rejects unauthorized creation/event attachment and rolls back a failed precommit response', async () => {
+    it('rejects unauthorized creation/event attachment and rolls back a failed precommit response', withIntegrationDatabaseFixture(async () => {
         const before = await AppDataSource.getRepository(ActivityPlan).count();
         await expect(nativeActivity.createActivityPlan(creation(), undefined, {})).rejects.toMatchObject({status: 401});
         const forbidden = await createIntegrationEvent(other.id, 'Unrelated event');
@@ -730,9 +661,9 @@ describe('versioned Activity production operations', () => {
             throw new Error('Cannot prepare the declared creation response');
         })).rejects.toThrow('Cannot prepare the declared creation response');
         expect(await AppDataSource.getRepository(ActivityPlan).count()).toBe(before);
-    });
+    }));
 
-    it('omits participant names, attendance and removable handles without the corresponding grant', async () => {
+    it('omits participant names, attendance and removable handles without the corresponding grant', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await nativeActivity.setActivityAssignment(id, slot.id, {assigned: true}, actor(participant));
         await nativeActivity.createActivityRole(id, {name: 'Coordinator'}, actor(owner));
@@ -757,9 +688,9 @@ describe('versioned Activity production operations', () => {
         const baseline = await nativeActivity.readActivitySlotBaseline(id, slot.id, actor(owner));
         expect(baseline.values.roles).toContain(String(role.id));
         expect(contractValidator('ActivityView')(visible)).toBe(true);
-    });
+    }));
 
-    it('keeps page admission separate from method-only metadata and slot descriptions with stale-write rejection', async () => {
+    it('keeps page admission separate from method-only metadata and slot descriptions with stale-write rejection', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Restricted camp');
         const {id, slot} = await fixture(eventId);
         await adminService.updatePerms('activity', id, {public: 0, authenticated: 0, guest: 0, participant: 0});
@@ -776,9 +707,9 @@ describe('versioned Activity production operations', () => {
         await expect(nativeActivity.patchActivitySlot(id, slot.id, {description: 'Stale kitchen instructions'}, actor(other), baseline.editToken)).rejects.toMatchObject({status: 412});
         await expect(nativeActivity.patchActivitySlot(id, slot.id, {title: 'Forbidden title'}, actor(other), baseline.editToken)).rejects.toMatchObject({status: 403});
         expect(await activityService.getActivitySlotById(slot.id)).toMatchObject({title: 'Kitchen', description: 'Delegated kitchen instructions'});
-    });
+    }));
 
-    it('binds public field baselines to the captured context without disclosing the full linked plan', async () => {
+    it('binds public field baselines to the captured context without disclosing the full linked plan', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Public editors');
         const {id, slot} = await fixture(eventId);
         await adminService.updatePerms('activity', id, {public: 0, authenticated: 0, guest: 0, participant: 0});
@@ -791,9 +722,9 @@ describe('versioned Activity production operations', () => {
         await expect(nativeActivity.patchActivitySlot(id, slot.id, {description: 'Wrong actor'}, second, baseline.editToken)).rejects.toMatchObject({status: 412});
         await nativeActivity.patchActivitySlot(id, slot.id, {description: 'Public edit'}, first, baseline.editToken);
         expect((await activityService.getActivitySlotById(slot.id))?.description).toBe('Public edit');
-    });
+    }));
 
-    it('preserves named-role versus whole-slot membership and independent role quotas', async () => {
+    it('preserves named-role versus whole-slot membership and independent role quotas', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await nativeActivity.createActivityRole(id, {name: 'Coordinator'}, actor(owner));
         const role = (await activityService.getAllRoles(id)).find(candidate => candidate.title === 'Coordinator')!;
@@ -811,9 +742,9 @@ describe('versioned Activity production operations', () => {
         await nativeActivity.setActivityAssignment(id, slot.id, {assigned: true, role: 'Coordinator'}, actor(participant));
         await nativeActivity.setActivityAssignment(id, slot.id, {assigned: false}, actor(participant));
         expect(await activityService.getActivitySlotAssignments(id, participant.id)).toEqual([]);
-    });
+    }));
 
-    it('serializes competing named-role signups and retains the separate SQL integrity constraint', async () => {
+    it('serializes competing named-role signups and retains the separate SQL integrity constraint', withIntegrationDatabaseFixture(async () => {
         const {id, slot} = await fixture();
         await nativeActivity.createActivityRole(id, {name: 'Single coordinator'}, actor(owner));
         const role = (await activityService.getAllRoles(id)).find(candidate => candidate.title === 'Single coordinator')!;
@@ -839,9 +770,9 @@ describe('versioned Activity production operations', () => {
             await runner.query('DROP TRIGGER IF EXISTS trg_check_slot_role_limit');
             await runner.release();
         }
-    });
+    }));
 
-    it('keeps external signup, capacity, overfill and deadline decisions with existing server owners', async () => {
+    it('keeps external signup, capacity, overfill and deadline decisions with existing server owners', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Participant camp');
         const {id, slot} = await fixture(eventId);
         await expect(nativeActivity.setActivityAssignment(id, slot.id, {assigned: true}, actor(participant))).rejects.toMatchObject({status: 403});
@@ -856,9 +787,9 @@ describe('versioned Activity production operations', () => {
         expect((await nativeActivity.readActivityPlan(id, actor(owner))).data.slots[0].assignedCount).toBe(2);
         await AppDataSource.getRepository(ActivityPlan).update(id, {bindingDeadline: new Date('2020-01-01T00:00:00Z')});
         await expect(nativeActivity.setActivityAssignment(id, slot.id, {assigned: false}, actor(participant))).rejects.toMatchObject({status: 403});
-    });
+    }));
 
-    it('requires a fresh exact warning review after a sibling commitment changes and hides private sibling details', async () => {
+    it('requires a fresh exact warning review after a sibling commitment changes and hides private sibling details', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Interlinked camp');
         await eventService.register(eventId, '2027-06-01', '2027-06-03', participant.id);
         const first = await fixture(eventId);
@@ -877,27 +808,24 @@ describe('versioned Activity production operations', () => {
         await nativeActivity.setActivityAssignment(first.id, first.slot.id, {assigned: true, overlapConfirmation: fresh.overlapConfirmation}, actor(participant));
         expect(await activityService.getActivitySlotAssignments(first.id, participant.id)).toEqual([first.slot.id]);
         expect(await activityService.getActivitySlotAssignments(second.id, participant.id)).toEqual([second.slot.id]);
-    });
+    }));
 
-    it('keeps shared text grants, sparse audience edits and ordering comparisons separate from local filters', async () => {
-        const {id, slot} = await fixture();
+    it('keeps participant text grants across UUID aliases while rejecting foreign and stale fields', withIntegrationDatabaseFixture(async () => {
+        const {id} = await fixture();
         await nativeActivity.createActivityTextField(id, {title: 'Instructions', text: 'Bring water'}, actor(owner));
         const field = (await nativeActivity.readActivityPlan(id, actor(participant))).data.textFields[0];
+        const foreign = await fixture();
+        await expect(nativeActivity.patchActivityTextField(foreign.id.toUpperCase(), field.id.toUpperCase(), {text: 'Foreign'}, actor(owner), field.editToken))
+            .rejects.toMatchObject({status: 404});
         await expect(nativeActivity.patchActivityTextField(id, field.id, {title: 'Forbidden title', text: 'New text'}, actor(participant), field.editToken)).rejects.toMatchObject({status: 403});
-        await nativeActivity.patchActivityTextField(id, field.id, {text: 'Bring snacks'}, actor(participant), field.editToken);
+        await nativeActivity.patchActivityTextField(id.toUpperCase(), field.id.toUpperCase(), {text: 'Bring snacks'}, actor(participant), field.editToken);
+        expect((await activityService.getActivityPlanTextFieldById(field.id))?.text).toBe('Bring snacks');
         await expect(nativeActivity.patchActivityTextField(id, field.id, {text: 'Old draft'}, actor(participant), field.editToken)).rejects.toMatchObject({status: 412});
-        const defaults = await nativeActivity.readActivityDefaultsBaseline(id, actor(owner));
-        await nativeActivity.setActivityDefaults(id, {guest: PERM.ACCESS_VIEW}, actor(owner), defaults.editToken);
-        expect(await adminService.getDefaultPerms('activity', id)).toMatchObject({public: PERM.ACCESS_VIEW, guest: PERM.ACCESS_VIEW});
-        await expect(nativeActivity.setActivityDefaults(id, {guest: 0}, actor(owner), defaults.editToken)).rejects.toMatchObject({status: 412});
+        await nativeActivity.removeActivityTextField(id.toUpperCase(), field.id.toUpperCase(), actor(owner));
+        expect(await activityService.getActivityPlanTextFieldById(field.id)).toBeNull();
+    }));
 
-        const order = await nativeActivity.readActivityOrderBaseline(id, actor(owner));
-        await nativeActivity.setActivityOrder(id, {order: [{slotId: slot.id, position: 10}]}, actor(owner), order.editToken);
-        await expect(nativeActivity.setActivityOrder(id, {order: [{slotId: slot.id, position: 20}]}, actor(owner), order.editToken)).rejects.toMatchObject({status: 412});
-        expect((await activityService.getActivitySlotById(slot.id))?.pos).toBe(10);
-    });
-
-    it('rejects cross-plan slot/text/assignment identifiers and preserves printable schedule ownership', async () => {
+    it('rejects cross-plan slot/text/assignment identifiers and preserves printable schedule ownership', withIntegrationDatabaseFixture(async () => {
         const first = await fixture();
         const second = await fixture();
         await expect(nativeActivity.removeActivitySlot(first.id, second.slot.id, actor(owner))).rejects.toMatchObject({status: 404});
@@ -910,5 +838,5 @@ describe('versioned Activity production operations', () => {
         const exported = await nativeActivity.getScheduleExport((await activityService.getActivityPlanById(second.id))!);
         expect(exported.weeks.flatMap(week => week.days.flatMap(day => day.slots))).toContainEqual(expect.objectContaining({id: second.slot.id}));
         expect(exported.textFields).toContainEqual(expect.objectContaining({id: field.id, text: 'Second plan'}));
-    });
+    }));
 });

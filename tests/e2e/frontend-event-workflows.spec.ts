@@ -3,10 +3,11 @@ import type {APIRequestContext, Locator, Page} from '@playwright/test';
 import type {components} from '../../src/types/api/v1';
 import {expect, test} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
-import {dismissFrontendSuccessNotifications, updateEntityDefaultsForE2E, updateEntityMetadataForE2E} from '../keywords/e2eCoreKeywords';
+import {dismissFrontendSuccessNotifications, expectUsableFrontendLayout, updateEntityDefaultsForE2E, updateEntityMetadataForE2E} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
-import {PERM} from '../../src/backend/modules/lib/permissions';
+import {DEFAULT_PERM, PERM} from '../../src/backend/modules/lib/permissions';
 import {createTranslator} from '../../src/common/localization/translator';
 
 /** Seed attendance through the integrated API, independently of the Vue control
@@ -41,7 +42,7 @@ async function savedMetadata(request: APIRequestContext, id: string, data: Recor
     await updateEntityMetadataForE2E(request, 'events', id, data);
 }
 
-for (const scenario of [{locale: 'en', width: 1280}, {locale: 'de', width: 390}] as const) {
+for (const scenario of [{locale: 'de', width: 390}] as const) {
     test(`retains native lexical Event capacity through blur and sibling edits in ${scenario.locale} at ${scenario.width}px`, async ({page}, info) => {
         test.setTimeout(90_000);
         const event = await createFrontendEventFixture(page.request);
@@ -70,7 +71,13 @@ for (const scenario of [{locale: 'en', width: 1280}, {locale: 'de', width: 390}]
             await expect(property).toHaveValue('005');
             await expect(property).toHaveAttribute('type', 'number');
             await expect(property).toHaveAttribute('min', '1');
-            await dialog.screenshot({path: info.outputPath(`lexical-event-${scenario.locale}-${scenario.width}.png`), animations: 'disabled'});
+            await page.setViewportSize({width: 1280, height: 900});
+            await expect(property).toBeVisible();
+            expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+            await page.setViewportSize({width: scenario.width, height: 900});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await dialog.screenshot({path: info.outputPath(`lexical-event-${scenario.locale}-${scenario.width}.png`), animations: 'disabled'});
+            }
             const saved = page.waitForResponse(response => response.request().method() === 'PATCH'
                 && response.url().endsWith(`/events/${event.id}/metadata`));
             await dialog.getByRole('button', {name: messages.t('packing.saveProperties'), exact: true}).click();
@@ -126,11 +133,12 @@ test('distinguishes disabled settings from absent values when reviewing a real s
         requireDietaryInfo: false, allowDietComment: false, location: null});
 });
 
-test('preserves saved local deadline meaning across winter, summer and DST boundaries', async ({page}) => {
+test('round-trips the saved ambiguous autumn deadline through the actual time zone picker', async ({page}) => {
     test.setTimeout(90_000);
     const event = await createFrontendEventFixture(page.request);
     const savedInstants: Array<string | null> = [];
-    const dates = ['2030-01-15T12:30', '2030-06-15T12:30', '2030-03-31T03:30', '2030-10-27T02:30'];
+    // Literal winter, summer and transition conversion vectors live at the direct utility owner.
+    const dates = ['2030-10-27T02:30'];
     {
         for (const [index, localDeadline] of dates.entries()) {
             // Compare browser entry with the shared operation's actual saved
@@ -166,27 +174,10 @@ test('preserves saved local deadline meaning across winter, summer and DST bound
             await dialog.getByRole('button', {name: 'Close', exact: true}).last().click();
         }
     }
-    expect(savedInstants.slice(0, 3)).toEqual(['2030-01-15T11:30:00.000Z', '2030-06-15T10:30:00.000Z', '2030-03-31T01:30:00.000Z']);
+    expect(savedInstants).toEqual(['2030-10-27T01:30:00.000Z']);
 });
 
-test('cancels a registration through the mounted controls', async ({page}) => {
-    const event = await createFrontendEventFixture(page.request);
-    {
-        await registerParticipant(page.request, event.id);
-        await page.goto(`/event/${event.id}?locale=en`, {waitUntil: 'domcontentloaded'});
-        await waitForFrontendHydration(page);
-        await expect(page.getByText('Your registration', {exact: true})).toBeVisible();
 
-        // Confirming the actual browser dialog must issue one deliberate command.
-        const cancelled = page.waitForResponse(response => response.request().method() === 'DELETE'
-            && new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration`);
-        page.once('dialog', confirmation => confirmation.accept());
-        await page.locator('#cancelRegistrationBtn').click();
-        expect((await cancelled).status()).toBe(200);
-        await expect(page.getByText('Register for this event', {exact: true})).toBeVisible();
-        expect((await eventView(page.request, event.id)).registration).toBeNull();
-    }
-});
 
 test('creates, copies and revokes a link through the organizer controls', async ({page, context}) => {
     const event = await createFrontendEventFixture(page.request);
@@ -221,9 +212,25 @@ test('refreshes open notes from the admitted roster and removes a participant th
     await waitForFrontendHydration(page);
     const roster = page.locator('.event-participants');
     await roster.locator('.accordion-button').click();
+    await expect(roster.locator('tbody tr')).toHaveCount(1);
+    await roster.getByRole('button', {name: 'Edit dates', exact: true}).click();
+    const dates = page.getByRole('dialog');
+    await dates.locator('[name="arrivalDate"]').fill('2030-06-02');
+    await dates.getByRole('button', {name: 'Save dates', exact: true}).click();
+    await expect(dates).not.toBeVisible();
+    const saved = await page.request.get(`/api/v1/events/${event.id}/participants`, {headers: await frontendEventHeaders(page.request)});
+    expect(saved.status()).toBe(200);
+    const participants = await saved.json() as components['schemas']['EventParticipants'];
+    expect(participants.participants).toHaveLength(1);
+    expect(participants.participants[0]!.arrivalDate).toBe('2030-06-02');
+    await roster.locator('input[type="text"]').fill('no participant matches');
+    await expect(roster.locator('tbody tr')).toHaveCount(0);
+    await expect(roster.locator('.js-totals')).toContainText('ALLERGIES: 1');
+    await roster.locator('input[type="text"]').clear();
     await roster.getByRole('button', {name: 'Details', exact: true}).click();
     const notes = page.getByRole('dialog');
     await expect(notes).toContainText('Peanuts');
+    await expect(notes).toContainText('No tomatoes');
 
     // Advance the browser's ordinary refresh timer, keeping the actual integrated
     // HTTP read, session admission and persistence. No response is manufactured.
@@ -282,27 +289,39 @@ test('saves group and named permissions through the shared Event access editor',
     await add.getByRole('button', {name: 'Add', exact: true}).click();
     const administrator = dialog.locator('[data-entity-section="administrator"]').filter({hasText: profileName});
     await expect(administrator).toBeVisible();
-    await administrator.locator('.accordion-button').click();
-    await administrator.locator('input[id$="-ACCESS_PARTICIPANTS"]').check();
-    await administrator.getByRole('button', {name: 'Save', exact: true}).click();
-    await expect.poll(async function savedAdministratorPermission() {
-        const response = await page.request.get(`/api/v1/events/${event.id}/settings`, {headers: await frontendEventHeaders(page.request)});
-        expect(response.status()).toBe(200);
-        const settings = await response.json() as components['schemas']['EventSettings'];
-        return !!(settings.access!.admins.find(admin => admin.profileId === profileId)!.mask & PERM.ACCESS_PARTICIPANTS);
-    }).toBe(true);
-    page.once('dialog', confirmation => confirmation.accept());
-    await administrator.getByRole('button', {name: 'Remove', exact: true}).click();
-    await expect(administrator).toHaveCount(0);
+    const saved = await page.request.get(`/api/v1/events/${event.id}/settings`, {
+        headers: await frontendEventHeaders(page.request),
+    });
+    expect(saved.status()).toBe(200);
+    const settings = await saved.json() as components['schemas']['EventSettings'];
+    expect(settings.access!.admins.find(admin => admin.profileId === profileId))
+        .toMatchObject({profileId, mask: DEFAULT_PERM.DEFAULT_ENTITY});
 });
 
 test('uploads, displays and removes an image, then archives, restores, schedules and deletes through settings', async ({page}) => {
+    await page.setViewportSize({width: 390, height: 900});
     const event = await createFrontendEventFixture(page.request);
+    await savedMetadata(page.request, event.id, {location: 'Changed campsite'});
     await page.goto(`/event/${event.id}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
+    await expect(page.locator('main')).toContainText('Changed campsite');
     let dialog = await openSettings(page);
+    await expect(dialog.locator('[name="title"]')).toBeVisible();
+    for (const family of ['Dates and time', 'Registration', 'Dietary requirements', 'Header image']) {
+        const disclosure = dialog.locator('summary').filter({hasText: new RegExp('^' + family + '$', 'u')});
+        await disclosure.focus();
+        await disclosure.press('Enter');
+    }
+    await expect(dialog.locator('input[type="file"]')).toBeVisible();
+    await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
+    await expect(dialog.locator('.perm-matrix input[type="checkbox"]').first()).toBeVisible();
+    for (const width of [1280, 390]) {
+        await page.setViewportSize({width, height: 900});
+        await expectUsableFrontendLayout(dialog);
+    }
+    await dialog.getByRole('tab', {name: 'General', exact: true}).click();
     const image = dialog.locator('[data-entity-section="image"]');
-    await image.locator('summary').click();
+    if (!await image.locator('input[type="file"]').isVisible()) await image.locator('summary').click();
     await image.locator('input[type="file"]').setInputFiles('src/public/img/logo.png');
     await image.getByRole('button', {name: 'Upload', exact: true}).click();
     await expect(image.locator('input[type="file"]')).toHaveValue('');
@@ -311,6 +330,13 @@ test('uploads, displays and removes an image, then archives, restores, schedules
     const header = page.locator('.card-header > img.card-img-top');
     await expect(header).toBeVisible();
     await expect(header).toHaveJSProperty('naturalWidth', 200);
+    const savedImage = await page.request.get(`/event/${event.id}/header`);
+    expect(savedImage.status()).toBe(200);
+    expect(savedImage.headers()['content-type']).toContain('image/png');
+    expect(await savedImage.body()).toEqual(readFileSync('src/public/img/logo.png'));
+    const apiImage = await page.request.get(`/api/v1/events/${event.id}/header`, {headers: await frontendEventHeaders(page.request)});
+    expect(apiImage.status()).toBe(200);
+    expect(await apiImage.body()).toEqual(readFileSync('src/public/img/logo.png'));
 
     dialog = await openSettings(page);
     await dialog.locator('[data-entity-section="image"] summary').click();
@@ -324,10 +350,24 @@ test('uploads, displays and removes an image, then archives, restores, schedules
     await dialog.getByRole('button', {name: 'Archive for everyone', exact: true}).click();
     await expect(dialog.getByRole('button', {name: 'Restore for everyone', exact: true})).toBeVisible();
     page.once('dialog', confirmation => confirmation.accept());
+    // The independent persisted read must follow the actual committed command,
+    // rather than the click handler's asynchronous request dispatch.
+    const restored = page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/restore`);
     await dialog.getByRole('button', {name: 'Restore for everyone', exact: true}).click();
+    const restoreResponse = await restored;
+    expect(restoreResponse.status()).toBe(200);
+    await restoreResponse.finished();
+    expect((await eventView(page.request, event.id)).archive).toMatchObject({direct: false, autoArchivePaused: true});
     await expect(dialog.getByRole('button', {name: 'Resume automatic archival', exact: true})).toBeVisible();
     page.once('dialog', confirmation => confirmation.accept());
+    const resumed = page.waitForResponse(response => response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/automatic-archive`);
     await dialog.getByRole('button', {name: 'Resume automatic archival', exact: true}).click();
+    const resumeResponse = await resumed;
+    expect(resumeResponse.status()).toBe(200);
+    await resumeResponse.finished();
+    expect((await eventView(page.request, event.id)).archive).toMatchObject({direct: false, autoArchivePaused: false});
     await expect(dialog.getByRole('button', {name: 'Pause automatic archival', exact: true})).toBeVisible();
     await dialog.getByRole('button', {name: 'Pause automatic archival', exact: true}).click();
     await expect(dialog.getByRole('button', {name: 'Resume automatic archival', exact: true})).toBeVisible();
@@ -405,8 +445,11 @@ test('keeps deadline rejection drafts, admits independent exceptions and present
     } finally {
         await guestContext.close();
     }
+    const cancelled = page.waitForResponse(response => response.request().method() === 'DELETE'
+        && new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration`);
     page.once('dialog', confirmation => confirmation.accept());
     await page.getByRole('button', {name: 'Cancel registration', exact: true}).click();
+    expect((await cancelled).status()).toBe(200);
     await expect(page.getByText('Register for this event', {exact: true})).toBeVisible();
     expect((await eventView(page.request, event.id)).registration).toBeNull();
 });

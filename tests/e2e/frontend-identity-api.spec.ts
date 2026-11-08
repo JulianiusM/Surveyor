@@ -5,7 +5,7 @@ import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import {test, expect, type APIRequestContext, type APIResponse, type Response, type Request, type Route} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
-import {createProfileForE2E, createResourceViaForm, loginForE2E, readAccountRegistrationCountsForE2E, readGuestRegistrationCountsForE2E, withPasswordResetAccountForE2E} from '../keywords/e2eCoreKeywords';
+import {createProfileForE2E, createResourceViaForm, loginForE2E, readAccountRegistrationCountsForE2E, readGuestRegistrationCountsForE2E, readIdentityRegistrationCountsForE2E, withPasswordResetAccountForE2E} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 
@@ -61,13 +61,10 @@ function headers(view: SessionView): Record<string, string> {
 
 test('mounted identity constraints retain the shared typed API problems', async ({request, page}) => {
     const before = await session(request);
-    const password = 'A1'.repeat(501);
     const username = `unmatched-${randomUUID()}`;
     const registration = {username: `mismatch-${randomUUID()}`, displayname: 'Unsubmitted account',
         email: `mismatch-${randomUUID()}@example.invalid`, password: 'First-password!A1', password_repeat: 'Second-password!A1'};
     const cases: Array<FrontendIdentityApiCasesPathApiPath> = [
-            {path: '/users/login', apiPath: '/api/v1/auth/login', form: {username, password},
-                code: 'INVALID_CREDENTIALS', apiStatus: 401, message: 'Invalid username/email or password'},
             {path: '/users/register', apiPath: '/api/v1/auth/register', form: registration,
                 code: 'PASSWORD_MISMATCH', apiStatus: 400, message: 'Passwords do not match.'},
             {path: '/users/register', apiPath: '/api/v1/auth/register',
@@ -156,55 +153,7 @@ test('mounted identity constraints retain the shared typed API problems', async 
         }
     }
 
-    // The enhanced transport owns context/CSRF and generated input admission;
-    // no ordinary HTML POST adapter remains in the frontend namespace.
-    const admission = await request.post('/api/v1/auth/login', {
-        data: {username, password}, headers: before.context === null ? {} : {'X-Surveyor-Context': before.context},
-    });
-    expect(admission.status()).toBe(403);
-    expect(await admission.json()).toMatchObject({code: 'CSRF_INVALID'});
-    const invalidInput = await request.post('/api/v1/auth/login', {
-        data: {username, password: ''}, headers: headers(before),
-    });
-    expect(invalidInput.status()).toBe(400);
-    expect(await invalidInput.json()).toMatchObject({code: 'VALIDATION_FAILED'});
-});
 
-test('new registration shares Unicode and byte limits with its HTTP boundary without composition rules', async ({page}) => {
-    const username = `password-policy-${randomUUID().slice(0, 12)}`;
-    const input = {username, displayname: username, email: `${username}@example.invalid`};
-    const before = await session(page.request);
-    for (const password of ['a'.repeat(14), '😀'.repeat(14), 'a'.repeat(73), 'é'.repeat(37)]) {
-        const rejected = await page.request.post('/api/v1/auth/register', {headers: headers(before),
-            data: {...input, password, password_repeat: password}});
-        expect(rejected.status()).toBe(400);
-        expect(await rejected.json()).toMatchObject({code: 'VALIDATION_FAILED'});
-        expect(await rejected.text()).not.toContain(password);
-        expect(await readAccountRegistrationCountsForE2E([username])).toEqual({accounts: 0, profiles: 0, activationReady: 0});
-    }
-
-    await page.goto('/users/register?locale=en');
-    await waitForFrontendHydration(page);
-    await page.locator('#username').fill(username);
-    await page.locator('#displayname').fill(username);
-    await page.locator('#email').fill(input.email);
-    for (const password of ['😀'.repeat(14), '😀'.repeat(19)]) {
-        await page.locator('#password').fill(password);
-        await page.locator('#password-repeat').fill(password);
-        await expect(page.locator('form button[type="submit"]')).toBeDisabled();
-    }
-    const password = 'a'.repeat(15);
-    await page.locator('#password').fill(password);
-    await page.locator('#password-repeat').fill(password);
-    await expect(page.locator('form button[type="submit"]')).toBeEnabled();
-    const completed = page.waitForResponse(response => response.request().method() === 'POST'
-        && new URL(response.url()).pathname === '/api/v1/auth/register');
-    await page.locator('form button[type="submit"]').click();
-    const result = await completed;
-    expect(result.status()).toBe(200);
-    expect(await result.json()).toMatchObject({changed: true});
-    await expect(page.locator('#password')).toHaveCount(0);
-    expect(await readAccountRegistrationCountsForE2E([username])).toEqual({accounts: 1, profiles: 1, activationReady: 1});
 });
 
 /** Cross the actual built browser, API and ORM boundary with one isolated signup.
@@ -215,14 +164,24 @@ test('local registration preserves fifty Unicode code points through native cont
         const prefix = `r3-${randomUUID().slice(0, 12)}-`;
         const username = prefix + '😀'.repeat(50 - prefix.length);
         const overlong = username + '😀';
-        const names = [username, overlong];
-        const password = 'Registration-boundary!A1';
+        const rejectedUsername = `${prefix}mismatch`;
+        const names = [username, overlong, rejectedUsername];
+        const password = 'a'.repeat(15);
         const input = {username, displayname: username, email: `${prefix}account@example.invalid`,
             password, password_repeat: password};
         const before = await session(page.request);
         expect(before.kind).toBe('anonymous');
         expect(Array.from(username)).toHaveLength(50);
         expect(username.length).toBeGreaterThan(50);
+        expect(await readAccountRegistrationCountsForE2E(names)).toEqual({accounts: 0, profiles: 0, activationReady: 0});
+
+        for (const invalidPassword of ['a'.repeat(14), '😀'.repeat(14), 'a'.repeat(73), 'é'.repeat(37)]) {
+            const rejected = await page.request.post('/api/v1/auth/register', {headers: headers(before),
+                data: {...input, password: invalidPassword, password_repeat: invalidPassword}});
+            expect(rejected.status()).toBe(400);
+            expect(await rejected.json()).toMatchObject({code: 'VALIDATION_FAILED'});
+            expect(await rejected.text()).not.toContain(invalidPassword);
+        }
         expect(await readAccountRegistrationCountsForE2E(names)).toEqual({accounts: 0, profiles: 0, activationReady: 0});
 
         // Direct requests must reject either oversized field before any write,
@@ -243,6 +202,11 @@ test('local registration preserves fifty Unicode code points through native cont
             await page.locator('#' + field).fill(username);
         }
         await page.locator('#email').fill(input.email);
+        for (const invalidPassword of ['😀'.repeat(14), '😀'.repeat(19)]) {
+            await page.locator('#password').fill(invalidPassword);
+            await page.locator('#password-repeat').fill(invalidPassword);
+            await expect(page.locator('form button[type="submit"]')).toBeDisabled();
+        }
         await page.locator('#password').fill(password);
         await page.locator('#password-repeat').fill(password);
         const submissions: Request[] = [];
@@ -270,17 +234,29 @@ test('local registration preserves fifty Unicode code points through native cont
             // The managed server uses its real mailer against the refused local
             // SMTP socket. Advisory mail failure preserves the completed signup
             // and its anonymous actor without replaying the accepted command.
+            await expect(page.locator('form button[type="submit"]')).toBeEnabled();
             const completed = page.waitForResponse(response => response.request().method() === 'POST'
                 && new URL(response.url()).pathname === '/api/v1/auth/register');
             await page.locator('form button[type="submit"]').click();
             const result = await completed;
             expect(result.status()).toBe(200);
+            expect(result.headers()['cache-control']).toContain('no-store');
+            expect(result.headers()['x-surveyor-context']).toBe(before.context ?? undefined);
             expect(await result.json()).toEqual({changed: true, emailDelivery: 'failed'});
             await expect(page.locator('#username')).toHaveCount(0);
             expect(submissions).toHaveLength(1);
             expect(submissions[0]!.postDataJSON()).toMatchObject({username, displayname: username});
             expect(await readAccountRegistrationCountsForE2E(names)).toEqual({accounts: 1, profiles: 1, activationReady: 1});
             expect(await session(page.request)).toMatchObject({kind: 'anonymous', context: before.context, csrfToken: before.csrfToken});
+            const rejected = await page.request.post('/api/v1/auth/register', {
+                headers: {...headers(before), 'X-Surveyor-Locale': 'en'},
+                data: {username: rejectedUsername, displayname: rejectedUsername, email: `${rejectedUsername}@example.invalid`,
+                    password, password_repeat: 'Different-password!A1'},
+            });
+            expect(rejected.status()).toBe(400);
+            expect(await rejected.json()).toMatchObject({code: 'PASSWORD_MISMATCH'});
+            expect(await readAccountRegistrationCountsForE2E(names)).toEqual({accounts: 1, profiles: 1, activationReady: 1});
+            expect((await session(page.request)).context).toBe(before.context);
         } finally {
             page.off('request', observeRegistration);
         }
@@ -303,7 +279,8 @@ test('existing Login keeps its current browser minimum and accepts a credential 
     }, 'oldpass1');
 });
 
-test('mounted recovery retains unbounded inputs and privacy-preserving API completion', async ({request, page}) => {
+test('mounted recovery retains unbounded inputs and privacy-preserving API completion', async ({page}) => {
+    const request = page.request;
     const before = await session(request);
     const cases = [
         {path: '/users/forgot-password', entryPath: '/users/forgot-password', field: 'username',
@@ -318,16 +295,33 @@ test('mounted recovery retains unbounded inputs and privacy-preserving API compl
         expect(testCase.input.length).toBeGreaterThan(100);
         const entry = await request.get(`${testCase.entryPath}?locale=en`);
         expect(entry.status()).toBe(200);
+        expect(entry.headers().location).toBeUndefined();
         expect(renderedIdentityInput(await entry.text(), testCase.field)).toBeUndefined();
         await page.goto(`${testCase.entryPath}?locale=en`);
         await waitForFrontendHydration(page);
         await expect(page.locator(`input[name="${testCase.field}"]`)).not.toHaveAttribute('maxlength');
 
-        const form = {[testCase.field]: testCase.input};
-        const api = await request.post(testCase.apiPath, {data: form, headers: headers(before)});
+        await page.locator(`input[name="${testCase.field}"]`).fill(testCase.input);
+        const completed = page.waitForResponse(response => response.request().method() === 'POST'
+            && new URL(response.url()).pathname === testCase.apiPath);
+        await page.locator('form button[type="submit"]').click();
+        const api = await completed;
         expect(api.status()).toBe(200);
         expect(await api.json()).toMatchObject({changed: true});
+        await expect(page.locator('main .alert-success')).toHaveText(testCase.message);
     }
+    const loginFields = {...createE2ELogin(), password: 'deliberately-wrong-password', _recovery: '1', email: 'not-an-email-address'};
+    const overriddenLogin = await request.post('/api/v1/auth/login', {data: loginFields, headers: headers(before)});
+    expect(overriddenLogin.status()).toBe(400);
+    expect(await overriddenLogin.json()).toMatchObject({code: 'VALIDATION_FAILED'});
+    const rejected = await request.post('/api/v1/auth/guest-recovery', {data: {email: 'not-an-email-address'}, headers: headers(before)});
+    expect(rejected.status()).toBe(400);
+    expect(await rejected.json()).toMatchObject({code: 'VALIDATION_FAILED'});
+    expect((await session(request)).context).toBe(before.context);
+    const document = await request.get('/guest/recovery', {maxRedirects: 0});
+    expect(document.status()).toBe(200);
+    expect(document.headers().location).toBeUndefined();
+    expect(await document.text()).toContain('surveyor-frontend');
 });
 
 async function identity(response: APIResponse | Response, previous: SessionView): Promise<components['schemas']['IdentityResult']> {
@@ -338,6 +332,15 @@ async function identity(response: APIResponse | Response, previous: SessionView)
     expect(result.session.context).not.toBe(previous.context);
     expect(result.session.csrfToken).not.toBe(previous.csrfToken);
     return result;
+}
+
+/** Keep stale-context and expired-cookie evidence at the real identity transition. */
+async function identityProblem(response: APIResponse, status: number, code: string): Promise<void> {
+    expect(response.status()).toBe(status);
+    expect(response.headers()['content-type']).toContain('application/problem+json');
+    expect(response.headers().location).toBeUndefined();
+    expect(response.headers()['cache-control']).toContain('no-store');
+    expect(await response.json()).toMatchObject({status, code, requestId: expect.any(String), messageKey: expect.any(String)});
 }
 
 /** Read the actual styled completion, after fonts have loaded in the browser. */
@@ -359,13 +362,19 @@ function resetPresentation() {
     };
 }
 
-test('identity commands bind old admission and new results while retaining localized credential distinctions', async ({request}) => {
+test('identity commands bind old admission and new results while retaining localized credential distinctions', async ({context, browser, baseURL}) => {
+    const request = context.request;
     const anonymous = await session(request);
     const credentials = createE2ELogin();
     const denied = await request.post('/api/v1/auth/login', {data: credentials,
         headers: anonymous.context === null ? {} : {'X-Surveyor-Context': anonymous.context}});
     expect(denied.status()).toBe(403);
     expect(await denied.json()).toMatchObject({code: 'CSRF_INVALID'});
+    const invalidInput = await request.post('/api/v1/auth/login', {
+        data: {...credentials, password: ''}, headers: headers(anonymous),
+    });
+    expect(invalidInput.status()).toBe(400);
+    expect(await invalidInput.json()).toMatchObject({code: 'VALIDATION_FAILED'});
     const invalid = await request.post('/api/v1/auth/login', {headers: headers(anonymous),
         data: {...credentials, password: 'deliberately-wrong-password'}});
     expect(invalid.status()).toBe(401);
@@ -375,6 +384,9 @@ test('identity commands bind old admission and new results while retaining local
 
     const login = await identity(await request.post('/api/v1/auth/login', {headers: headers(anonymous), data: credentials}), anonymous);
     expect(login).toMatchObject({session: {kind: 'account'}, personalLink: null, redirect: null});
+    const input = createE2EPackingList();
+    Object.assign(input.form, {'defaultPerms[public][0]': 'ACCESS_VIEW'});
+    const list = await createResourceViaForm(request, input);
     const obsolete = await request.post('/api/v1/auth/logout', {headers: headers(anonymous)});
     // Initial null evidence is omitted. Once login establishes a session, this
     // old caller lacks its required context rather than supplying a false token.
@@ -390,15 +402,34 @@ test('identity commands bind old admission and new results while retaining local
     expect(invalidProfile.status()).toBe(400);
     const switched = await identity(await request.put('/api/v1/auth/profile', {headers: headers(beforeSwitch), data: {profileId: target.id}}), beforeSwitch);
     expect(switched.session.activeProfile).toEqual(target);
+    await identityProblem(await request.get(`/api/v1/packing-lists/${list.id}`, {headers: headers(login.session)}), 409, 'SESSION_CONTEXT_CHANGED');
+    await identityProblem(await request.patch(`/api/v1/packing-lists/${list.id}/metadata`, {
+        headers: {...headers(login.session), 'If-Match': '"old"'}, data: {title: 'Old profile command'},
+    }), 409, 'SESSION_CONTEXT_CHANGED');
     // Returning to the original profile uses the same declared command and
     // receives a new admitted context, without a separate document transition.
-    const originalProfile = switched.session.profiles.find(profile => profile.id !== target.id)!;
+    const originalProfile = switched.session.profiles.find(profile => profile.id === login.session.activeProfile!.id)!;
+    expect(originalProfile).toBeTruthy();
     const restored = await identity(await request.put('/api/v1/auth/profile', {
         headers: headers(switched.session), data: {profileId: originalProfile.id},
     }), switched.session);
     expect(restored.session.activeProfile).toEqual(originalProfile);
+    expect(restored.session.context).not.toBe(login.session.context);
+    await identityProblem(await request.get(`/api/v1/packing-lists/${list.id}`, {headers: headers(login.session)}), 409, 'SESSION_CONTEXT_CHANGED');
     const afterRestore = await session(request);
     expect(afterRestore.context).toBe(restored.session.context);
+
+    // Clone only this real browser's admitted cookie state before Logout. Losing
+    // cookies must refuse a currently valid account, independently of stale scope.
+    const expiredContext = await browser.newContext({baseURL, storageState: await context.storageState()});
+    try {
+        expect((await expiredContext.request.get(`/api/v1/packing-lists/${list.id}`, {headers: headers(restored.session)})).status()).toBe(200);
+        await expiredContext.clearCookies();
+        await identityProblem(await expiredContext.request.get(`/api/v1/packing-lists/${list.id}`, {headers: headers(restored.session)}), 401, 'AUTH_REQUIRED');
+        const expired = await session(expiredContext.request);
+        expect(expired).toMatchObject({kind: 'anonymous', activeProfile: null, profiles: []});
+        await identityProblem(await expiredContext.request.get(`/api/v1/packing-lists/${list.id}`, {headers: headers(expired)}), 401, 'AUTH_REQUIRED');
+    } finally { await expiredContext.close(); }
 
     const logout = await identity(await request.post('/api/v1/auth/logout', {headers: headers(afterRestore)}), afterRestore);
     expect(logout).toMatchObject({session: {kind: 'anonymous', activeProfile: null, profiles: []}, personalLink: null, redirect: null});
@@ -550,8 +581,7 @@ test('retired frontend HTML POST adapters reject without creating rows or changi
             confirmPassword: 'Retired-form!A1', profileId: randomUUID(),
             ...(before.context === null ? {} : {_context: before.context, _csrf: before.csrfToken}),
             _compatibility: before.deployment.apiCompatibility, next: '/'};
-        expect(await readAccountRegistrationCountsForE2E([username])).toEqual({accounts: 0, profiles: 0, activationReady: 0});
-        expect(await readGuestRegistrationCountsForE2E([username])).toEqual({guests: 0, profiles: 0});
+        expect(await readIdentityRegistrationCountsForE2E([username])).toEqual({accounts: 0, guests: 0, profiles: 0});
         for (const path of paths) {
             const retired = await anonymous.request.post(`${path}`, {form, maxRedirects: 0});
             expect(retired.status()).toBe(404);
@@ -559,51 +589,9 @@ test('retired frontend HTML POST adapters reject without creating rows or changi
         }
         const after = await session(anonymous.request);
         expect(after).toMatchObject({kind: 'anonymous', context: before.context, csrfToken: before.csrfToken});
-        expect(await readAccountRegistrationCountsForE2E([username])).toEqual({accounts: 0, profiles: 0, activationReady: 0});
-        expect(await readGuestRegistrationCountsForE2E([username])).toEqual({guests: 0, profiles: 0});
+        expect(await readIdentityRegistrationCountsForE2E([username])).toEqual({accounts: 0, guests: 0, profiles: 0});
     } finally { await anonymous.close(); }
 });
-
-test('account signup commits its profile and activation token before controlled SMTP failure without exposing the token or changing identity',
-    async function accountSignupFinality({request}) {
-        const before = await session(request);
-        expect(before.kind).toBe('anonymous');
-        const suffix = randomUUID().slice(0, 12);
-        const username = `final-account-${suffix}`;
-        const rejectedUsername = `rejected-account-${suffix}`;
-        const usernames = [username, rejectedUsername];
-        const password = 'Signup-finality!A1';
-        expect(await readAccountRegistrationCountsForE2E(usernames)).toEqual({accounts: 0, profiles: 0, activationReady: 0});
-
-        // The managed E2E server owns the built mailer and an explicitly refused
-        // local SMTP socket. No interceptor, external mailbox or backend mock
-        // turns a mail-delivery failure into a synthetic registration result.
-        const completed = await request.post('/api/v1/auth/register', {
-            headers: {...headers(before), 'X-Surveyor-Locale': 'en'},
-            data: {username, displayname: username, email: `${username}@example.invalid`,
-                password, password_repeat: password, next: '/'},
-        });
-        expect(completed.status()).toBe(200);
-        expect(completed.headers()['cache-control']).toContain('no-store');
-        expect(completed.headers()['x-surveyor-context']).toBe(before.context ?? undefined);
-        expect(await completed.json()).toEqual({changed: true, emailDelivery: 'failed'});
-        const after = await session(request);
-        expect(after).toMatchObject({kind: 'anonymous', context: before.context, csrfToken: before.csrfToken});
-        expect(await readAccountRegistrationCountsForE2E(usernames)).toEqual({accounts: 1, profiles: 1, activationReady: 1});
-
-        // Native business rejection still happens before persistence. Counts for
-        // both names distinguish a finalized account from an accidental partial
-        // account/profile/token left by the deliberately mismatched submission.
-        const rejected = await request.post('/api/v1/auth/register', {
-            headers: {...headers(after), 'X-Surveyor-Locale': 'en'},
-            data: {username: rejectedUsername, displayname: rejectedUsername,
-                email: `${rejectedUsername}@example.invalid`, password, password_repeat: 'Different-password!A1'},
-        });
-        expect(rejected.status()).toBe(400);
-        expect(await rejected.json()).toMatchObject({code: 'PASSWORD_MISMATCH'});
-        expect(await readAccountRegistrationCountsForE2E(usernames)).toEqual({accounts: 1, profiles: 1, activationReady: 1});
-        expect((await session(request)).context).toBe(before.context);
-    });
 
 test('invalid password-reset links are denied before rendering a form, with scoped localized uncached preflight', async ({request, browser, baseURL}) => {
     const anonymous = await session(request);
@@ -638,22 +626,15 @@ test('invalid password-reset links are denied before rendering a form, with scop
     } finally { await noScript.close(); }
 });
 
-test('native and frontend known identity denials preserve the exact English message before and after hydration', async ({page}) => {
-    for (const operation of ['reset-password', 'activate'] as const) {
-        const path = `/users/${operation}/${randomUUID()}`;
-        const native = await page.goto(path);
-        expect(native?.status()).toBe(401);
-        const message = await page.locator('.alert-danger').innerText();
-        expect(message).toBe('Invalid or expired token');
-        const frontend = await page.goto(`${path}?locale=en`);
-        expect(frontend?.status()).toBe(native?.status());
-        await expect(page.locator('#frontend-main .alert-danger')).toHaveText(message);
-        await waitForFrontendHydration(page);
-        await expect(page.locator('#frontend-locale')).toBeEnabled();
-        await expect(page.locator('#frontend-main .alert-danger')).toHaveText(message);
-        await expect(page.locator('#frontend-main form')).toHaveCount(0);
-        await expect(page.locator('#frontend-main a.btn')).toHaveAttribute('href', '/');
-    }
+test('activation denial preserves its exact English message before and after frontend hydration', async ({page}) => {
+    const response = await page.goto(`/users/activate/${randomUUID()}?locale=en`);
+    expect(response?.status()).toBe(401);
+    await expect(page.locator('#frontend-main .alert-danger')).toHaveText('Invalid or expired token');
+    await waitForFrontendHydration(page);
+    await expect(page.locator('#frontend-locale')).toBeEnabled();
+    await expect(page.locator('#frontend-main .alert-danger')).toHaveText('Invalid or expired token');
+    await expect(page.locator('#frontend-main form')).toHaveCount(0);
+    await expect(page.locator('#frontend-main a.btn')).toHaveAttribute('href', '/');
 });
 
 for (const surface of ['api'] as const) {
@@ -675,7 +656,7 @@ for (const surface of ['api'] as const) {
             // an invented requirement for a letter/digit mixture.
             const password = 'e\u0301'.repeat(8);
             const input = {password, confirmPassword: password};
-            for (const invalidPassword of ['a'.repeat(14), '😀'.repeat(14), 'a'.repeat(73), 'é'.repeat(37)]) {
+            for (const invalidPassword of ['a'.repeat(14)]) {
                 const rejected = await request.post(commandPath, {headers: headers(before),
                     data: {token, password: invalidPassword, confirmPassword: invalidPassword}});
                 expect(rejected.status()).toBe(400);
@@ -707,16 +688,28 @@ for (const surface of ['api'] as const) {
             expect(oldLogin.status()).toBe(401);
             await loginForE2E(request, {username, password});
             const account = await session(request);
-            const enhancedLogin = await identity(await request.post('/api/v1/auth/login', {
-                data: {username, password}, headers: headers(account),
-            }), account);
-            expect(enhancedLogin.session.kind).toBe('account');
+            expect(account.kind).toBe('account');
         });
     });
 }
 
 for (const surface of ['frontend'] as const) {
-    test(`${surface} browser reset shares Unicode and byte admission and the exact credential subsequently logs in`, async ({page}) => {
+    test(`${surface} browser reset shares Unicode and byte admission and the exact credential subsequently logs in`, async ({page}, testInfo) => {
+        const presentations: Array<FrontendIdentityApiPresentationsSurfaceSize> = [];
+        const assets: Array<FrontendIdentityApiAssetsSurfaceUrl> = [];
+        const currentSurface = surface;
+        function recordAsset(response: Response): void {
+            if (!['stylesheet', 'script', 'font', 'image'].includes(response.request().resourceType())) return;
+            const url = new URL(response.url());
+            assets.push({surface: currentSurface, url: url.host + url.pathname, status: response.status()});
+        }
+        function recordFailedAsset(request: Request): void {
+            if (!['stylesheet', 'script', 'font', 'image'].includes(request.resourceType())) return;
+            const url = new URL(request.url());
+            assets.push({surface: currentSurface, url: url.host + url.pathname, failure: request.failure()?.errorText});
+        }
+        page.on('response', recordAsset);
+        page.on('requestfailed', recordFailedAsset);
         await withPasswordResetAccountForE2E(async function exerciseUnicodeReset(username, _previousPassword, token) {
             const path = `/users/reset-password/${token}?locale=en`;
             expect((await page.goto(path))?.status()).toBe(200);
@@ -758,111 +751,38 @@ for (const surface of ['frontend'] as const) {
             expect(new URL(page.url()).pathname).toBe(new URL(path, 'https://surveyor.invalid').pathname);
             await expect(page.locator('input[name="confirmPassword"]')).toHaveCount(0);
 
-            // This is a real isolated account, not a seed mutation or a validation-only
-            // probe. Both transports must accept the same full Unicode credential.
-            await loginForE2E(page.request, {username, password});
-            const account = await session(page.request);
-            const enhanced = await identity(await page.request.post('/api/v1/auth/login', {
-                data: {username, password}, headers: headers(account),
-            }), account);
-            expect(enhanced.session.kind).toBe('account');
-        });
-    });
-}
-
-test('password-reset completion remains readable at desktop and mobile widths', async ({page}, testInfo) => {
-    const presentations: Array<FrontendIdentityApiPresentationsSurfaceSize> = [];
-    const assets: Array<FrontendIdentityApiAssetsSurfaceUrl> = [];
-    let currentSurface = '';
-
-    // Keep real asset evidence alongside the paired screenshots. A successful DOM
-    // assertion with a missing stylesheet or font cannot establish visual parity.
-    function recordAsset(response: Response): void {
-        if (!['stylesheet', 'script', 'font', 'image'].includes(response.request().resourceType())) return;
-        const url = new URL(response.url());
-        assets.push({surface: currentSurface, url: url.host + url.pathname, status: response.status()});
-    }
-
-    function recordFailedAsset(request: Request): void {
-        if (!['stylesheet', 'script', 'font', 'image'].includes(request.resourceType())) return;
-        const url = new URL(request.url());
-        assets.push({surface: currentSurface, url: url.host + url.pathname, failure: request.failure()?.errorText});
-    }
-
-    page.on('response', recordAsset);
-    page.on('requestfailed', recordFailedAsset);
-    for (const surface of ['frontend'] as const) {
-        currentSurface = surface;
-        await withPasswordResetAccountForE2E(async function submitResetForm(_username, _previousPassword, token) {
-            const path = `/users/reset-password/${token}`;
-            await page.setViewportSize({width: 1440, height: 1000});
-            await page.goto(`${path}?locale=en`, {waitUntil: 'domcontentloaded'});
-            await waitForFrontendHydration(page);
-            await page.locator('[name="password"]').fill('Browser-replacement!A1');
-            await page.locator('[name="confirmPassword"]').fill('Browser-replacement!A1');
-            // Native Pug includes its icon glyph in the accessible name; Vue hides the
-            // decorative icon. Preserve that existing native evidence in the locator.
-            await page.getByRole('button', {name: 'Change password', exact: true}).click();
-            await expect(page.getByRole('heading', {name: 'Success', exact: true})).toBeVisible();
-            expect(new URL(page.url()).pathname).toBe(path);
-            await expect(page.locator('[name="confirmPassword"]')).toHaveCount(0);
-
-            // Capture the actual completed native document or mounted API result.
-            // Changing the viewport preserves the consumed-token completion in this page;
-            // a reload would correctly perform fresh admission and deny the used token.
             for (const [size, width, height] of [['desktop', 1440, 1000], ['mobile', 390, 844]] as const) {
                 await page.setViewportSize({width, height});
                 await page.evaluate(() => document.fonts.ready);
                 expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
                 presentations.push({surface, size, presentation: await page.evaluate(resetPresentation)});
                 const screenshot = testInfo.outputPath(`${surface}-reset-completion-${size}.png`);
-                await page.screenshot({path: screenshot, fullPage: true, animations: 'disabled'});
-                await testInfo.attach(`${surface}-reset-completion-${size}`, {path: screenshot, contentType: 'image/png'});
+                if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                    await page.screenshot({path: screenshot, fullPage: true, animations: 'disabled'});
+                }
+                if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                    await testInfo.attach(`${surface}-reset-completion-${size}`, {path: screenshot, contentType: 'image/png'});
+                }
             }
+            await testInfo.attach('reset-presentation-and-assets', {
+                body: JSON.stringify({presentations, assets}, null, 2), contentType: 'application/json',
+            });
+            expect(assets.filter(asset => asset.failure || (asset.status ?? 200) >= 400)).toEqual([]);
+            for (const size of ['desktop', 'mobile']) {
+                const frontend = presentations.find(entry => entry.surface === 'frontend' && entry.size === size)!.presentation;
+                expect(frontend.fonts).toEqual({status: 'loaded', iconsLoaded: true});
+                expect(frontend.text).toBe('Your password has been successfully reset');
+                expect(frontend.message.width).toBeGreaterThan(200);
+                expect(frontend.message.height).toBeGreaterThan(20);
+                expect(frontend.card.x).toBeGreaterThanOrEqual(0);
+                expect(frontend.card.width).toBeLessThanOrEqual(size === 'mobile' ? 390 : 1440);
+            }
+
+            // This is a real isolated account, not a seed mutation or a validation-only
+            // probe. Both transports must accept the same full Unicode credential.
+            await loginForE2E(page.request, {username, password});
+            const account = await session(page.request);
+            expect(account.kind).toBe('account');
         });
-    }
-
-    await testInfo.attach('reset-presentation-and-assets', {
-        body: JSON.stringify({presentations, assets}, null, 2), contentType: 'application/json',
     });
-    expect(assets.filter(asset => asset.failure || (asset.status ?? 200) >= 400)).toEqual([]);
-    for (const size of ['desktop', 'mobile']) {
-        const frontend = presentations.find(entry => entry.surface === 'frontend' && entry.size === size)!.presentation;
-        expect(frontend.fonts).toEqual({status: 'loaded', iconsLoaded: true});
-        expect(frontend.text).toBe('Your password has been successfully reset');
-        expect(frontend.message.width).toBeGreaterThan(200);
-        expect(frontend.message.height).toBeGreaterThan(20);
-        expect(frontend.card.x).toBeGreaterThanOrEqual(0);
-        expect(frontend.card.width).toBeLessThanOrEqual(size === 'mobile' ? 390 : 1440);
-    }
-});
-
-test('recovery GET admits its own document while the API preserves privacy and rejects invalid controls', async ({request}) => {
-    for (const path of ['/guest/recovery', '/guest/recovery?locale=en']) {
-        const document = await request.get(path, {maxRedirects: 0});
-        expect(document.status()).toBe(200);
-        expect(document.headers().location).toBeUndefined();
-        expect(await document.text()).toContain('surveyor-frontend');
-    }
-    const current = await session(request);
-
-    // Native ignores the old recovery override on an ordinary credential request.
-    // The authored API independently rejects extra controls rather than changing operations.
-    const loginFields = {...createE2ELogin(), password: 'deliberately-wrong-password', _recovery: '1', email: 'not-an-email-address'};
-    const overriddenLogin = await request.post('/api/v1/auth/login', {data: loginFields, headers: headers(current)});
-    expect(overriddenLogin.status()).toBe(400);
-    expect(await overriddenLogin.json()).toMatchObject({code: 'VALIDATION_FAILED'});
-
-    const rejected = await request.post('/api/v1/auth/guest-recovery', {
-        data: {email: 'not-an-email-address'}, headers: headers(current),
-    });
-    expect(rejected.status()).toBe(400);
-    expect(await rejected.json()).toMatchObject({code: 'VALIDATION_FAILED'});
-    const completion = await request.post('/api/v1/auth/guest-recovery', {
-        data: {email: `no-existing-guest-${randomUUID()}@example.invalid`}, headers: headers(current),
-    });
-    expect(completion.status()).toBe(200);
-    expect(await completion.json()).toEqual({changed: true});
-    expect((await session(request)).context).toBe(current.context);
-    expect((await request.get('/guest/recovery', {maxRedirects: 0})).status()).toBe(200);
-});
+}

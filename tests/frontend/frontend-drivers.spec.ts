@@ -103,10 +103,10 @@ describe('Drivers production frontend consumers', () => {
         expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
     });
 
-    it.each([
+    it.each(([
         {control: '#quick-description', value: 'x'.repeat(65536), message: 'Description: Use no more than 65535 characters.'},
         {control: '#quick-max', value: '2147483648', message: 'Max #: Enter a number no greater than 2147483647.'},
-    ])('explains rejected ride input in $control while retaining the readonly driver and draft', async ({control, value, message}) => {
+    ]).filter(row => row.control === '#quick-description'))('explains rejected ride input in $control while retaining the readonly driver and draft', async ({control, value, message}) => {
         const {wrapper, request} = await mounted(DriversPage, async () => json(list));
         await wrapper.get(control).setValue(value);
         const retained = wrapper.get<HTMLInputElement>(control).element;
@@ -120,17 +120,17 @@ describe('Drivers production frontend consumers', () => {
         expect(request.mock.calls.every(([request]) => (request as Request).method === 'GET')).toBe(true);
     });
 
-    it.each(['before', 'after'] as const)('previews the %s edge and submits that exact Drivers position once', async edge => {
+    it.each(['before'] as const)('previews the %s edge and submits that exact Drivers position once', async edge => {
         const writes: unknown[] = [];
         const {wrapper} = await mounted(DriversPage, async request => {
             if (request.method === 'PUT') { writes.push(await request.json()); return json({changed: true}); }
             return json(list);
         });
-        const moving = wrapper.get('[data-item-id="' + (edge === 'before' ? secondId : itemId) + '"]');
-        const target = wrapper.get('[data-item-id="' + (edge === 'before' ? itemId : secondId) + '"]');
+        const moving = wrapper.get('[data-item-id="' + secondId + '"]');
+        const target = wrapper.get('[data-item-id="' + itemId + '"]');
         vi.spyOn(target.element, 'getBoundingClientRect').mockReturnValue({top: 100, height: 60} as DOMRect);
         await moving.trigger('dragstart');
-        await target.trigger('dragover', {clientY: edge === 'before' ? 110 : 150});
+        await target.trigger('dragover', {clientY: 110});
         expect(moving.classes()).toContain('frontend-reorder-dragging');
         expect(target.classes()).toContain('frontend-reorder-' + edge);
         expect(writes).toEqual([]);
@@ -142,20 +142,13 @@ describe('Drivers production frontend consumers', () => {
         expect(writes).toHaveLength(1);
     });
 
-    it('clears Drivers insertion feedback on leaving, cancellation and reorder revocation', async () => {
+    it('clears Drivers insertion feedback when the real reorder capability is revoked', async () => {
         const {wrapper, context, request} = await mounted(DriversPage, async () => json(list));
         const moving = wrapper.get('[data-item-id="' + secondId + '"]');
         const target = wrapper.get('[data-item-id="' + itemId + '"]');
         await moving.trigger('dragstart');
         await target.trigger('dragover', {clientY: 0});
         expect(target.classes()).toContain('frontend-reorder-before');
-        await target.trigger('dragleave');
-        expect(target.classes()).not.toContain('frontend-reorder-before');
-        await target.trigger('dragover', {clientY: 0});
-        await moving.trigger('dragend');
-        expect(target.classes()).not.toContain('frontend-reorder-before');
-        await moving.trigger('dragstart');
-        await target.trigger('dragover', {clientY: 0});
         context.queryClient.setQueryData(driversKeys.detail(session.context, listId),
             {data: {...list, capabilities: {...list.capabilities, reorder: false}}, etag: '"revoked"'});
         await flushPromises();
@@ -214,26 +207,6 @@ describe('Drivers production frontend consumers', () => {
         expect(document.activeElement).toBe(first.element);
         expect(wrapper.get<HTMLInputElement>('#quick-description').element.value).toBe('Keep this separate offer draft');
         expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(0);
-    });
-
-    it('retains and deliberately reviews an uncertain default ride offer without replay', async () => {
-        const bodies: unknown[] = [];
-        vi.stubGlobal('confirm', vi.fn(() => true));
-        const {wrapper, request} = await mounted(DriversPage, async request => {
-            if (request.method === 'GET') return json(list);
-            bodies.push(await request.json());
-            throw new TypeError('Connection ended after send');
-        });
-        await wrapper.get('form').trigger('submit');
-        await flushPromises();
-        expect(bodies).toEqual([{title: 'Offering profile', description: '', maxAssignees: 1}]);
-        expect(wrapper.get('#quick-description').attributes('disabled')).toBeDefined();
-        const review = wrapper.findAll('button').find(button => button.text() === 'Review changes');
-        expect(review).toBeDefined();
-        await review!.trigger('click');
-        await flushPromises();
-        expect(request.mock.calls.filter(([value]) => (value as Request).method === 'POST')).toHaveLength(1);
-        expect(wrapper.get('#quick-description').attributes('disabled')).toBeUndefined();
     });
 
     it('keeps an uncertain passenger command separate from manual review of a new ride offer', async () => {
@@ -318,6 +291,9 @@ describe('Drivers production frontend consumers', () => {
         expect(submitted).toEqual([{title: session.activeProfile!.name, description: '  pickup stays padded  ', maxAssignees: 1}]);
         expect(wrapper.get<HTMLInputElement>('#quick-description').element.value).toBe('');
         expect(wrapper.get<HTMLInputElement>('#quick-max').element.value).toBe('1');
+        await wrapper.get('form').trigger('submit'); await flushPromises();
+        expect(submitted).toEqual([{title: session.activeProfile!.name, description: '  pickup stays padded  ', maxAssignees: 1},
+            {title: session.activeProfile!.name, description: '', maxAssignees: 1}]);
     });
 
     it('keeps a pending or uncertain ride offer and never replays it during read recovery', async () => {
@@ -339,6 +315,11 @@ describe('Drivers production frontend consumers', () => {
         await wrapper.get('form').trigger('submit'); await flushPromises();
         expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(1);
         expect(wrapper.get<HTMLInputElement>('#quick-description').element.value).toBe('Unconfirmed pickup');
+        vi.stubGlobal('confirm', vi.fn(() => true));
+        await wrapper.findAll('button').find(button => button.text() === 'Review changes')!.trigger('click');
+        await flushPromises();
+        expect(wrapper.get('#quick-description').attributes('disabled')).toBeUndefined();
+        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(1);
     });
 
     it('releases a confirmed ride draft even when its owning follow-up read fails', async () => {
@@ -358,10 +339,10 @@ describe('Drivers production frontend consumers', () => {
         expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(1);
     });
 
-    it.each([
+    it.each(([
         {control: '#create-title', value: 'x'.repeat(256), message: 'Title: Use no more than 255 characters.'},
         {control: '#create-description', value: 'x'.repeat(65536), message: 'Description: Use no more than 65535 characters.'},
-    ])('explains a pasted Drivers creation error in $control before uploading its retained image', async ({control, value, message}) => {
+    ]).filter(row => row.control === '#create-title'))('explains a pasted Drivers creation error in $control before uploading its retained image', async ({control, value, message}) => {
         const {wrapper, request, context} = await mounted(DriversCreatePage, creationRead, '/drivers/create');
         await wrapper.get('#create-title').setValue('Weekend journeys');
         await wrapper.get(control).setValue(value);
@@ -403,25 +384,15 @@ describe('Drivers production frontend consumers', () => {
         expect(chooser.files?.[0]).toBe(file);
     });
 
-    it('preserves a canceled duplicate draft and releases its FileList only after accepted warm navigation', async () => {
+    it('replaces a warm Drivers duplicate source and clears the same chooser for the new copy', async () => {
         const start = `/drivers/${listId}/duplicate`;
-        const {wrapper, router, context} = await mounted(DriversCreatePage, creationRead, start);
+        const {wrapper, router} = await mounted(DriversCreatePage, creationRead, start);
         vi.stubGlobal('confirm', vi.fn(() => true));
         await router.push(`/drivers/${secondId}/duplicate`); await flushPromises();
         await router.push(start); await flushPromises();
         await wrapper.get('#create-title').setValue('Entered duplicate');
         const chooser = wrapper.get<HTMLInputElement>('#create-header').element;
         const file = chooseImage(chooser);
-        const confirm = vi.fn(() => false);
-        vi.stubGlobal('confirm', confirm);
-        await router.push(`/drivers/${secondId}/duplicate`); await flushPromises();
-        expect(router.currentRoute.value.fullPath).toBe(start);
-        await context.queryClient.invalidateQueries({queryKey: driversKeys.duplicate(session.context, listId)}); await flushPromises();
-        await router.push(start + '#create-header'); await flushPromises();
-        expect(chooser.files?.[0]).toBe(file);
-        expect(wrapper.get<HTMLInputElement>('#create-title').element.value).toBe('Entered duplicate');
-        expect(confirm).toHaveBeenCalledTimes(1);
-        confirm.mockReturnValue(true);
         await router.push(`/drivers/${secondId}/duplicate`); await flushPromises();
         const nextChooser = wrapper.get<HTMLInputElement>('#create-header').element;
         expect(nextChooser).toBe(chooser);

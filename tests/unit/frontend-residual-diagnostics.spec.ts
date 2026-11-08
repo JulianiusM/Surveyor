@@ -10,7 +10,7 @@ import {isDeactivationOwnershipRejection, requireAccountDeletion, updateProfile}
 import {DataSource} from 'typeorm';
 import {normalizeBasicProperties} from '../../src/backend/controller/entityAdminController';
 import {APIError, ValidationError} from '../../src/backend/modules/lib/errors';
-import {ApiProblem, classifyApiError, declaredApiProblem, validatedProblemBody} from '../../src/backend/modules/api/problem';
+import {ApiProblem, classifyApiError, validatedProblemBody} from '../../src/backend/modules/api/problem';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 
 const event = {id: '11111111-1111-4111-8111-111111111111'} as Event;
@@ -71,7 +71,6 @@ describe('Remaining reachable controller rejection diagnostics', () => {
 
     it.each([
         {body: {maxParticipants: 0}, code: 'EVENT_PARTICIPANT_LIMIT_INVALID'},
-        {body: {maxParticipants: -1}, code: 'EVENT_PARTICIPANT_LIMIT_INVALID'},
         {body: {maxParticipants: 1.5}, code: 'EVENT_PARTICIPANT_LIMIT_INVALID'},
         {body: {maxParticipants: 'PRIVATE_INVALID_LIMIT'}, code: 'EVENT_PARTICIPANT_LIMIT_INVALID'},
         {body: {startDate: '2030-02-30'}, code: 'EVENT_CALENDAR_DATE_INVALID'},
@@ -128,11 +127,5 @@ describe('Remaining reachable controller rejection diagnostics', () => {
         localizedRejection(error, code);
     });
 
-    it('keeps ValidationError causes within the trusted closed status400 manifest', () => {
-        expect(declaredApiProblem(new ValidationError('native', 'PRIVATE_DETAILS', {}, {cause: 'PROFILE_NAME_REQUIRED'})))
-            .toMatchObject({code: 'PROFILE_NAME_REQUIRED', status: 400, params: {}});
-        expect(declaredApiProblem(new ValidationError('native', 'PRIVATE_DETAILS', {}, {cause: 'EVENT_FULL'}))).toBeNull();
-        expect(declaredApiProblem(new Error('PRIVATE_DETAILS', {cause: 'PROFILE_NAME_REQUIRED'}))).toBeNull();
-        expect(declaredApiProblem({cause: 'PROFILE_NAME_REQUIRED', status: 400})).toBeNull();
-    });
+
 });

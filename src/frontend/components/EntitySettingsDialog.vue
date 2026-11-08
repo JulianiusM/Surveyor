@@ -472,13 +472,13 @@ async function remove(): Promise<void> {
     const scope = context.capture();
     pendingAction.value = 'remove';
     try {
-        await removal.remove({operation: deleteResource, confirmation: 'packing.confirmDelete',
+        const removed = await removal.remove({operation: deleteResource, confirmation: 'packing.confirmDelete',
             success: props.deletedKey});
         // A confirmed DELETE has released this entity's editable state, even
         // when loading Overview failed. Close its obsolete modal so the common
         // read/navigation recovery remains reachable; sibling drafts keep their
         // own departure guards. Pending, rejected and unknown writes stay open.
-        if (active && context.isCurrent(scope) && command.outcome.value?.confirmation === 'confirmed') emit('close');
+        if (active && context.isCurrent(scope) && removed) emit('close');
     } finally {
         pendingAction.value = null;
     }

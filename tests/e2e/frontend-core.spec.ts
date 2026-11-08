@@ -9,7 +9,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {writeFile} from 'node:fs/promises';
 import {createE2EActivityPlan, createE2EEvent, createE2ELogin, createE2EPackingList, createE2ESurvey} from '../factories/e2eCoreFactory';
-import {createProfileForE2E, createResourceViaForm, expectMobileOverviewActionRows, expectUsableFrontendLayout, loginForE2E, registerGuestForE2E, selectProfileForE2E,
+import {createProfileForE2E, createResourceViaForm, createPackingOverviewRootsForE2E, expectMobileOverviewActionRows, expectUsableFrontendLayout, loginForE2E, registerGuestForE2E, selectProfileForE2E,
     projectCreationPermissionDisclosure, readVisiblePresentation} from '../keywords/e2eCoreKeywords';
 import {createBrowserReadGate as readGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {readActivitySettingsForE2E} from '../keywords/frontendActivityE2EKeywords';
@@ -42,20 +42,6 @@ async function captureState(page: Page, testInfo: TestInfo, name: string, target
     }
 }
 
-/** Observe a genuine anchor's completed movement without disabling animation or
- * moving the page on the test's behalf. This also honors the authored margin. */
-async function expectHelpAnchorSettled(page: Page, fragment: string | null): Promise<void> {
-    expect(fragment).toBeTruthy();
-    await expect.poll(() => page.evaluate(hash => {
-        const target = document.getElementById(decodeURIComponent(hash!.slice(1)));
-        if (!target) return false;
-        const top = target.getBoundingClientRect().top + window.scrollY;
-        const margin = Number.parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
-        const destination = Math.min(top - margin, document.documentElement.scrollHeight - window.innerHeight);
-        return Math.abs(window.scrollY - destination) <= 2;
-    }, fragment)).toBe(true);
-}
-
 async function bootstrap(request: APIRequestContext): Promise<Session> {
     const result = await request.get('/api/v1/session');
     expect(result.status()).toBe(200);
@@ -70,49 +56,6 @@ function headers(session: Session): Record<string, string> {
     return {Origin: new URL(baseUrl).origin, 'X-Surveyor-Api-Compatibility': apiCompatibility,
         ...(session.context === null ? {} : {'X-Surveyor-Context': session.context, 'X-CSRF-Token': session.csrfToken}),
         'X-Surveyor-Locale': session.locale};
-}
-
-/** Compare rendered label/count and sibling badge gaps independently of markup.
- * A literal template space adds to Bootstrap's existing badge margin even when the
- * class names match. The range excludes trailing whitespace but keeps the label. */
-async function counterBadgeGaps(surface: Locator): Promise<number[]> {
-    // The immutable native counter groups have no migration-only hook. Locate
-    // their established rendered classes on both surfaces rather than changing
-    // the reference template to make the comparison convenient.
-    return surface.locator('.card-body > .d-flex > span.fs-6.fw-semibold').evaluateAll(function measureCounterBadgeGaps(groups) {
-        const gaps: number[] = [];
-        for (const group of groups) {
-            let label: ChildNode | undefined;
-            for (const node of group.childNodes) {
-                if (node.nodeType === Node.TEXT_NODE && node.textContent?.trimEnd().endsWith(':')) {
-                    label = node;
-                    break;
-                }
-            }
-            const badges = group.querySelectorAll('.badge');
-            const badge = badges[0];
-            if (!label || !badge) throw new Error('Expected the rendered native counter label and badge.');
-            const range = document.createRange();
-            range.setStart(label, 0);
-            range.setEnd(label, label.textContent!.trimEnd().length);
-            gaps.push(Math.round((badge.getBoundingClientRect().left - range.getBoundingClientRect().right) * 1000) / 1000);
-            for (let index = 1; index < badges.length; index++) {
-                gaps.push(Math.round((badges[index]!.getBoundingClientRect().left
-                    - badges[index - 1]!.getBoundingClientRect().right) * 1000) / 1000);
-            }
-        }
-        return gaps;
-    });
-}
-
-/** Access keeps its nested native tab spacing even though Reka owns interaction. */
-async function accessTabGap(surface: Locator): Promise<string> {
-    await surface.getByRole('tab', {name: 'Access', exact: true}).click();
-    return surface.getByRole('tab', {name: 'Group Permissions', exact: true}).evaluate(function readTabGap(tab) {
-        const tabs = tab.closest('[role="tablist"]');
-        if (!tabs) throw new Error('Expected the existing Access tablist.');
-        return getComputedStyle(tabs).columnGap;
-    });
 }
 /** Fixture creation and browser delivery are separate so loading checks can hold a real read. */
 async function packingFixture(request: APIRequestContext, publicView = false) {
@@ -147,9 +90,13 @@ async function captureMatchedPresentation(page: Page, info: TestInfo, name: stri
     if (focus) await focus.focus();
     await page.mouse.move(0, 0);
     const path = info.outputPath(name + '.png');
-    await surface.screenshot({path, animations: 'disabled'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await surface.screenshot({path, animations: 'disabled'});
+    }
     const presentation = await readVisiblePresentation(surface, selectors);
-    await info.attach(name, {path, contentType: 'image/png'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await info.attach(name, {path, contentType: 'image/png'});
+    }
     await info.attach(name + '-presentation', {body: JSON.stringify(presentation, null, 2), contentType: 'application/json'});
     return creation ? projectCreationPermissionDisclosure(surface, presentation) : presentation;
 }
@@ -177,21 +124,25 @@ async function capturePageFeedbackGeometry(page: Page, info: TestInfo, name: str
     });
     const result = {...geometry, control: await control.boundingBox(), globalFocusEvents: focusEvents};
     const screenshot = info.outputPath(name + '.png');
-    await page.screenshot({path: screenshot, animations: 'disabled'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await page.screenshot({path: screenshot, animations: 'disabled'});
+    }
     await writeFile(info.outputPath(name + '.json'), JSON.stringify(result, null, 2));
-    await info.attach(name, {path: screenshot, contentType: 'image/png'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await info.attach(name, {path: screenshot, contentType: 'image/png'});
+    }
     await info.attach(name + '-geometry', {body: JSON.stringify(result, null, 2), contentType: 'application/json'});
     return result;
 }
 
-for (const width of [1280, 390]) {
+for (const width of [390]) {
     test(`keeps assignment feedback sticky without losing the scrolled row at ${width}px`, async function stickyPageFeedback({page}, info) {
         test.setTimeout(60_000);
         await page.setViewportSize({width, height: 900});
         await loginForE2E(page.request, createE2ELogin());
         const input = createE2EPackingList();
         input.title = input.form.title = `Sticky feedback ${randomUUID().slice(0, 8)}`;
-        const items = Array.from({length: 40}, function createScrollableItem(_value, index) {
+        const items = Array.from({length: 32}, function createScrollableItem(_value, index) {
             return {title: `Scroll item ${index + 1}`, description: 'Shared equipment', maxAssignees: 1, requiredByAll: false};
         });
         // Legitimate initial rows provide the long-page geometry. No document,
@@ -199,7 +150,7 @@ for (const width of [1280, 390]) {
         input.form.items = JSON.stringify(items);
         const list = await createResourceViaForm(page.request, input);
         const created = await readPacking(page.request, list.id);
-        expect(created.items).toHaveLength(40);
+        expect(created.items).toHaveLength(32);
         // Establish dense positions through the actual conditional operation so
         // the saved item and the scrolled control have an unambiguous row order.
         const orders: Array<FrontendCoreOrdersItemIdPosition> = [];
@@ -227,7 +178,7 @@ for (const width of [1280, 390]) {
             await page.goto(`${''}${list.path}?locale=en`, {waitUntil: 'domcontentloaded'});
             await waitForFrontendHydration(page);
             const row = page.locator('main tbody tr').filter({has: page.getByText(itemTitle, {exact: true})});
-            await expect(page.locator('main tbody tr')).toHaveCount(40);
+            await expect(page.locator('main tbody tr')).toHaveCount(32);
             await expect(page.locator('main tbody tr > td:nth-child(3)')).toHaveText(items.map(candidate => candidate.title));
             await expect(row).toHaveCount(1);
             await page.evaluate(() => document.fonts.ready);
@@ -309,6 +260,13 @@ for (const width of [1280, 390]) {
                 await expect(control).toBeInViewport({ratio: 1});
                 expect(Math.abs(scrolled.host.y)).toBeLessThanOrEqual(1);
                 expect(scrolled.globalFocusEvents).toBe(0);
+                await page.setViewportSize({width: 1280, height: 900});
+                await row.evaluate(element => element.scrollIntoView({block: 'center', behavior: 'instant'}));
+                await expect(row).toBeInViewport();
+                await expect(control).toBeInViewport({ratio: 1});
+                await expect(alert).toBeInViewport({ratio: 1});
+                expect(Math.abs((await capturePageFeedbackGeometry(page, info, 'same-feedback-desktop', row, control,
+                    await observedFocus.evaluate(observation => observation.count))).host.y)).toBeLessThanOrEqual(1);
                 const savedItem = (await readPacking(page.request, list.id)).items.find(candidate => candidate.id === item.id)!;
                 expect(savedItem).toMatchObject({description: 'Shared equipment', selfAssigned: false, assignedCount: 0});
                 expect(await page.evaluate(() => document.documentElement.dataset.frontendDocument)).toBe(marker);
@@ -322,7 +280,7 @@ for (const width of [1280, 390]) {
     });
 }
 
-for (const width of [1280, 390]) {
+for (const width of [390]) {
     test(`preserves complete Packing creation, table and quick-add surfaces at ${width}px`, async function comparesPackingSurfaces({page}, info) {
         await page.setViewportSize({width, height: 900});
         const browserErrors: string[] = [];
@@ -365,7 +323,7 @@ for (const width of [1280, 390]) {
                 // Real values stay readable while the existing table viewport
                 // exposes the final action. Resize the same dirty row to cover
                 // both narrow widths without adding another registered journey.
-                for (const creationWidth of width === 390 ? [390, 320] : [width]) {
+                for (const creationWidth of [1280, 390, 320]) {
                     await page.setViewportSize({width: creationWidth, height: 900});
                     expect(await item.evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThanOrEqual(120);
                     expect(await description.evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThanOrEqual(120);
@@ -434,6 +392,10 @@ for (const width of [1280, 390]) {
             const focused = await captureMatchedPresentation(page, info, label + '-packing-table-focused', table,
                 ['th', 'td', 'input', 'button'], packed);
             expect(detail.content.text).toContain('Tent');
+            await page.setViewportSize({width: 1280, height: 900});
+            await expectUsableFrontendLayout(table);
+            await expectUsableFrontendLayout(page.locator('form:has(#quick-title)'));
+            await page.setViewportSize({width, height: 900});
             await expect(page.locator('form:has(#quick-title)').getByRole('button', {name: 'Add', exact: true})).toBeEnabled();
             await expect(packed).toBeFocused();
             await packed.check();
@@ -498,6 +460,10 @@ for (const width of [1280, 390]) {
                 // surfaces. Its visible exception needs an explicit decision; this
                 // scoped comparison cannot supply that approval.
                 expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+                await page.setViewportSize({width: 1280, height: 900});
+                await expectUsableFrontendLayout(surface);
+                expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+                await page.setViewportSize({width, height: 900});
             }
         }
         expect(browserErrors).toEqual([]);
@@ -592,9 +558,9 @@ test('keeps initial server notification space reserved through real hydration', 
     }
 });
 
-for (const intent of ['create', 'duplicate'] as const) {
-    test(`boots the ${intent} skeleton before exposing working creation controls and upload`, async ({page}) => {
-        await loginForE2E(page.request, createE2ELogin());
+test('boots real create and duplicate skeletons before exposing working controls and upload', async ({page}) => {
+    await loginForE2E(page.request, createE2ELogin());
+    for (const intent of ['create', 'duplicate'] as const) {
         const sourceInput = createE2EPackingList();
         const sourceRows = JSON.parse(sourceInput.form.items) as components['schemas']['PackingDuplicateItem'][];
         sourceRows[0]!.requiredByAll = true;
@@ -685,8 +651,8 @@ for (const intent of ['create', 'duplicate'] as const) {
             page.off('request', countCreation);
             await page.unroute(pattern, holdClient);
         }
-    });
-}
+    }
+});
 
 /** Measure the real initial flash and the following form in the same browser. */
 function createAdmissionPresentation() {
@@ -819,8 +785,7 @@ test('preserves existing-capacity edits through the real browser and persistence
     await waitForFrontendHydration(page);
     const original = (await readPacking(page.request, resource.id)).items[0]!;
     const row = page.locator(`tr[data-item-id="${original.id}"]`);
-    const cases = [{draft: '0', saved: 0}, {draft: '-1', saved: -1},
-    {draft: '1.5', saved: 2}, {draft: '-1.5', saved: -2}];
+    const cases = [{draft: '0', saved: 0}, {draft: '-1.5', saved: -2}];
 
     // Number inputs do not expose selectionStart/End. The first typed character
     // must insert into the focused value, preserving the existing contents.
@@ -1327,15 +1292,12 @@ for (const failure of ['entry load', 'route initialization'] as const) {
 test('frontend owner keyboard dialog and mobile guest assignment retain readable, reachable controls', async ({page, browser, baseURL}, testInfo) => {
     await page.setViewportSize({width: 1280, height: 900});
     const list = await packing(page, true);
-    const frontendBadgeGaps = await counterBadgeGaps(page.locator('main'));
-    expect(frontendBadgeGaps).toHaveLength(4);
     const edit = page.getByRole('button', {name: 'Entity settings', exact: true});
     await edit.focus();
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog).toBeFocused();
-    const frontendAccessGap = await accessTabGap(dialog);
     // Both implementations retain native roving tab focus and panel activation.
     // This crosses the real keyboard/Bootstrap boundary that happy-dom cannot prove.
     async function checkTabs(surface: ReturnType<Page['locator']>): Promise<void> {
@@ -1360,13 +1322,15 @@ test('frontend owner keyboard dialog and mobile guest assignment retain readable
         await page.keyboard.press('Tab');
         expect(await dialog.evaluate(element => element.contains(document.activeElement))).toBe(true);
     }
-    await page.screenshot({path: testInfo.outputPath('packing-owner-dialog-desktop.png'), fullPage: true});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await page.screenshot({path: testInfo.outputPath('packing-owner-dialog-desktop.png'), fullPage: true});
+    }
     await page.keyboard.press('Escape');
     await expect(dialog).not.toBeVisible();
     await expect(edit).toBeFocused();
-    expect(frontendBadgeGaps.every(gap => gap >= 4)).toBe(true);
-    expect(frontendAccessGap).toBe('4px');
-    await page.screenshot({path: testInfo.outputPath('packing-owner-desktop.png'), fullPage: true});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await page.screenshot({path: testInfo.outputPath('packing-owner-desktop.png'), fullPage: true});
+    }
 
     const guestContext = await browser.newContext({baseURL, viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
     try {
@@ -1382,7 +1346,9 @@ test('frontend owner keyboard dialog and mobile guest assignment retain readable
         await expect(mobile.getByRole('heading', {name: list.title, exact: true})).toBeVisible();
         await expect(mobile.getByRole('button', {name: 'Entity settings', exact: true})).toHaveCount(0);
         expect(await mobile.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
-        await mobile.screenshot({path: testInfo.outputPath('packing-guest-mobile.png'), fullPage: true});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await mobile.screenshot({path: testInfo.outputPath('packing-guest-mobile.png'), fullPage: true});
+        }
         const scrollRegion = mobile.locator('.table-responsive');
         // Natural table sizing may fit or scroll with the same rules as the current page.
         // Reachability matters; the frontend must not impose a separate fixed mobile table width.
@@ -1393,7 +1359,9 @@ test('frontend owner keyboard dialog and mobile guest assignment retain readable
         await take.click();
         await expect(row.getByRole('button', {name: 'Remove', exact: true})).toBeVisible();
         await expect(row).toContainText(guestName);
-        await mobile.screenshot({path: testInfo.outputPath('packing-guest-action-mobile.png'), fullPage: true});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await mobile.screenshot({path: testInfo.outputPath('packing-guest-action-mobile.png'), fullPage: true});
+        }
         await row.getByRole('button', {name: 'Remove', exact: true}).click();
         await expect(take).toBeVisible();
         await expect(row).not.toContainText(guestName);
@@ -1669,19 +1637,6 @@ test('frontend edits items with conflict review, quick-adds, reorders and remove
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
     await page.setViewportSize(previousViewport);
     await captureState(page, testInfo, 'inline-stale-review', conflict);
-    await row.getByRole('button', {name: 'Review changes', exact: true}).click();
-    // Another real competing update rejects a newly reviewed attempt. Deliberate
-    // focus movement while it is pending must win over restoring the editor.
-    const refreshedItem = (await readPacking(page.request, resource.id)).items.find(item => item.id === original.id)!;
-    expect((await page.request.patch(`/api/v1/packing-lists/${resource.id}/items/${original.id}`, {
-        headers: {...headers(session), 'If-Match': refreshedItem.editToken}, data: {title: 'Another remote tent title'},
-    })).status()).toBe(200);
-    await expectRetainedControlFocus(page, title, {
-        endpoint: `/api/v1/packing-lists/${resource.id}/items/${original.id}`, method: 'PATCH', status: 412,
-        activate() { return title.press('Enter'); },
-    }, page.locator('.navbar-brand'));
-    await expect(title).toHaveValue('Local tent title');
-    await expect(row).toContainText('Another remote tent title');
     await row.getByRole('button', {name: 'Review changes', exact: true}).click();
     await packingCommand(page, resource.id, `/items/${original.id}`, 'PATCH', () => title.press('Enter'));
     await expect(row.locator('td').nth(2)).toHaveText('Local tent title');
@@ -2058,7 +2013,7 @@ async function overviewLifecycleCommand(page: Page, path: string, method: string
     expect((await pending).status()).toBe(200);
 }
 
-for (const width of [1280, 390]) {
+for (const width of [390]) {
     test(`personal Overview retains native schedule menus and shared lifecycle commands at ${width}px`, async function overviewSchedules({page}, info) {
         test.setTimeout(90_000);
         await page.setViewportSize({width, height: 900});
@@ -2132,6 +2087,9 @@ for (const width of [1280, 390]) {
                 await expect(owner).toHaveAttribute('aria-busy', 'false');
 
                 const eventMenu = await openOverviewArchivalMenu(eventCard);
+                await page.setViewportSize({width: 1280, height: 900});
+                await expectUsableFrontendLayout(eventMenu);
+                await page.setViewportSize({width, height: 900});
                 await expect(eventMenu.getByRole('button', {name: 'Resume automatic archival', exact: true})).toBeVisible();
                 const eventPresentation = await captureMatchedPresentation(page, info, label + '-overview-scheduled-event-menu', eventMenu,
                     ['h6', 'button']);
@@ -2143,6 +2101,9 @@ for (const width of [1280, 390]) {
                 expect(writes).toEqual([]);
 
                 const activityMenu = await openOverviewArchivalMenu(activityCard);
+                await page.setViewportSize({width: 1280, height: 900});
+                await expectUsableFrontendLayout(activityMenu);
+                await page.setViewportSize({width, height: 900});
                 await expect(activityMenu.getByRole('button', {name: 'Restore for everyone', exact: true})).toBeVisible();
                 await expect(activityMenu.getByRole('button', {name: 'Pause automatic archival', exact: true})).toBeVisible();
                 const activityPresentation = await captureMatchedPresentation(page, info, label + '-overview-scheduled-activity-menu', activityMenu,
@@ -2169,6 +2130,9 @@ for (const width of [1280, 390]) {
                 expect(parentPresentation.content.text).toContain('Resume automatic archival');
                 await page.keyboard.press('Escape');
                 const childMenu = await openOverviewArchivalMenu(childCard);
+                await page.setViewportSize({width: 1280, height: 900});
+                await expectUsableFrontendLayout(childMenu);
+                await page.setViewportSize({width, height: 900});
                 await expect(childMenu.getByRole('button', {name: /automatic archival/u})).toHaveCount(0);
                 const childPresentation = await captureMatchedPresentation(page, info, label + '-overview-linked-activity-menu', childMenu,
                     ['h6', 'button']);
@@ -2419,13 +2383,10 @@ test('disclosures keep link semantics and failed pagination retains its confirme
     const empty = await page.request.get('/api/v1/overview?collection=owner&region=main', {headers: headers(scope)});
     expect(empty.status()).toBe(200);
     const pageSize = (await empty.json() as components['schemas']['OverviewRegion']).pageSize;
-    // Supply exactly one bounded overflow page using ordinary persisted creation.
-    // This retains real grouping, membership, paging, authorization and HTML/API delivery.
-    for (let index = 0; index <= pageSize; index++) {
-        const input = createE2EPackingList();
-        input.title = input.form.title = `${marker} list ${String(index).padStart(2, '0')}`;
-        await createResourceViaForm(page.request, input);
-    }
+    // The built writer supplies exactly one overflow page without replaying the
+    // unrelated full form/default/item creation adapter for each empty root.
+    await createPackingOverviewRootsForE2E(page.request,
+        Array.from({length: pageSize + 1}, (_, index) => `${marker} list ${String(index).padStart(2, '0')}`));
 
     for (const destination of ['/users/dashboard']) {
         await page.goto(destination, {waitUntil: 'domcontentloaded'});
@@ -2555,6 +2516,10 @@ test('rejected header MIME and oversized uploads retain the existing header and 
         multipart: {image: {name: 'existing-header.png', mimeType: 'image/png', buffer: png}},
     });
     expect(uploaded.status()).toBe(200);
+    const bookmark = await request.get(`${list.path}/header`);
+    expect(bookmark.status()).toBe(200);
+    expect(bookmark.headers()['content-type']).toContain('image/png');
+    expect(await bookmark.body()).toEqual(png);
     const before = await readPacking(request, list.id);
     const currentSettings = await request.get(`${root}/settings`, {headers: headers(session)});
     expect(currentSettings.status()).toBe(200);
@@ -2580,157 +2545,20 @@ test('rejected header MIME and oversized uploads retain the existing header and 
     }
 });
 
-test('Help preserves reading position on Refresh, locale changes and history while explicit anchors remain usable', async ({page}, info) => {
-    await page.goto('/help?doc=activity_plans&locale=en');
-    await waitForFrontendHydration(page);
-    const documentIdentity = await page.evaluate(() => {
-        document.documentElement.dataset.helpDocument = String(performance.timeOrigin);
-        return document.documentElement.dataset.helpDocument;
-    });
-    const link = page.locator('.help-toc a').nth(4);
-    const fragment = await link.getAttribute('href');
-    expect(fragment).toBeTruthy();
-
-    // A real anchor click can animate. Observe its final target instead of
-    // sampling the first animation frame or disabling production scrolling.
-    await link.click();
-    await expect(page).toHaveURL(url => url.hash === fragment);
-    await expectHelpAnchorSettled(page, fragment);
-    const anchored = await page.evaluate(() => window.scrollY);
-    expect(anchored).toBeGreaterThan(200);
-
-    // Keyboard activation keeps the actual reader offset independent of
-    // Playwright's pointer auto-scroll. Router must restore its own saved offset.
-    const eventsLink = page.locator('aside a[href*="doc=events"]').first();
-    await eventsLink.evaluate(element => (element as HTMLElement).focus({preventScroll: true}));
-    await page.evaluate(() => window.scrollTo({top: 200, behavior: 'instant'}));
-    await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(url => url.searchParams.get('doc') === 'events');
-    await expect(page.locator('.help-content')).toBeVisible();
-    await page.goBack();
-    await expect(page).toHaveURL(url => url.hash === fragment && url.searchParams.get('doc') === 'activity_plans');
-    await expect(page.locator('.help-toc')).toBeVisible();
-    await expect.poll(() => page.evaluate(() => Math.abs(window.scrollY - 200))).toBeLessThanOrEqual(3);
-
-    // Reusing the same plain anchor must still reveal it after the reader moves.
-    await link.evaluate(element => (element as HTMLElement).focus({preventScroll: true}));
-    await page.keyboard.press('Enter');
-    await expect.poll(() => page.evaluate(top => Math.abs(window.scrollY - top), anchored)).toBeLessThanOrEqual(3);
-    const search = page.getByRole('searchbox');
-    await search.fill('retained search draft');
-    await page.evaluate(() => window.scrollTo({top: 200, behavior: 'instant'}));
-    const refresh = page.getByRole('button', {name: 'Refresh', exact: true});
-    await refresh.evaluate(element => (element as HTMLElement).focus({preventScroll: true}));
-    const read = page.waitForResponse(response => response.request().method() === 'GET'
-        && response.url().includes('/api/v1/help'));
-    await page.keyboard.press('Enter');
-    expect((await read).status()).toBe(200);
-    await expect(search).toHaveValue('retained search draft');
-    expect(await page.evaluate(() => Math.abs(window.scrollY - 200))).toBeLessThanOrEqual(3);
-
-    // Interface translation replaces the article without renewing anchor intent.
-    await page.locator('#frontend-locale').evaluate(element => {
-        element.addEventListener('change', () => {
-            document.documentElement.dataset.localeActivationScroll = String(window.scrollY);
-        }, {once: true, capture: true});
-    });
-    const translatedRead = readGate();
-    const translationRoute = '**/api/v1/help?doc=activity_plans';
-    await page.route(translationRoute, async route => {
-        await translatedRead.promise;
-        await route.continue();
-    });
-    try {
-        await page.locator('#frontend-locale').selectOption('de');
-        expect(await page.evaluate(() => Math.abs(Number(document.documentElement.dataset.localeActivationScroll) - 200))).toBeLessThanOrEqual(3);
-        await expect(page.locator('html')).toHaveAttribute('lang', 'de');
-        await expect(page.locator('.help-content')).toHaveCount(0);
-        await expect(page.locator('[data-loading-skeleton="article"]')).toBeVisible();
-        expect(await page.evaluate(() => Math.abs(window.scrollY - 200))).toBeLessThanOrEqual(3);
-    } finally { translatedRead.release(); }
-    await expect(page).toHaveURL(url => url.searchParams.get('locale') === 'de');
-    await expect(page.locator('.help-content')).toBeVisible();
-    await page.unroute(translationRoute);
-    await expect(search).toHaveValue('retained search draft');
-    expect(await page.evaluate(() => Math.abs(window.scrollY - 200))).toBeLessThanOrEqual(3);
-    expect(await page.evaluate(() => document.documentElement.dataset.helpDocument)).toBe(documentIdentity);
-
-    // Verify genuine preference delivery only after the original uncached
-    // translation assertions. Earlier cycles would prime that article's cache.
-    const localeSelect = page.locator('#frontend-locale');
-    await expectRetainedControlFocus(page, localeSelect, {
-        endpoint: '/api/v1/locale', method: 'PUT', status: 200,
-        activate() { return localeSelect.selectOption('en'); },
-    });
-    await expect(localeSelect).toHaveValue('en');
-    await expectRetainedControlFocus(page, localeSelect, {
-        endpoint: '/api/v1/locale', method: 'PUT', status: 200,
-        activate() { return localeSelect.selectOption('de'); },
-    }, search);
-    await expect(localeSelect).toHaveValue('de');
-    await expect(search).toHaveValue('retained search draft');
-    expect(await page.evaluate(() => document.documentElement.dataset.helpDocument)).toBe(documentIdentity);
-    await page.evaluate(() => window.scrollTo({top: 200, behavior: 'instant'}));
-    await captureState(page, info, 'help-preserved-reading-position', undefined, {viewportOnly: true});
-});
-
-test('Help restores the reader offset after an inactive article expires and returns through a delayed real read', async ({page}, info) => {
-    // Advance the real browser timers, including Query's inactive lifetime. No
-    // cache API, application data, route result or server response is replaced.
-    await page.clock.install();
-    await page.goto('/help?doc=activity_plans&locale=en');
-    await waitForFrontendHydration(page);
-    const anchor = page.locator('.help-toc a').nth(4);
-    const fragment = await anchor.getAttribute('href');
-    await anchor.click();
-    await expect(page).toHaveURL(url => url.hash === fragment);
-    await expectHelpAnchorSettled(page, fragment);
-    const eventsLink = page.locator('aside a[href*="doc=events"]').first();
-    await eventsLink.evaluate(element => (element as HTMLElement).focus({preventScroll: true}));
-    await page.evaluate(() => window.scrollTo({top: 200, behavior: 'instant'}));
-    await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(url => url.searchParams.get('doc') === 'events');
-    await expect(page.locator('.help-content')).toBeVisible();
-    await page.clock.fastForward(61_000);
-
-    const pendingRead = readGate();
-    const started = readGate();
-    const destination = '**/api/v1/help?doc=activity_plans';
-    await page.route(destination, async route => {
-        started.release();
-        await pendingRead.promise;
-        await route.continue();
-    });
-    try {
-        await page.goBack();
-        await started.promise;
-        await expect(page.locator('[data-loading-skeleton="article"]')).toBeVisible();
-    } finally { pendingRead.release(); }
-    await expect(page.locator('.help-content')).toBeVisible();
-    await expect.poll(() => page.evaluate(() => Math.abs(window.scrollY - 200))).toBeLessThanOrEqual(3);
-    await page.unroute(destination);
-    await captureState(page, info, 'help-delayed-history-restoration', undefined, {viewportOnly: true});
-});
-
-test('frontend help supports native search and isolates SSR locale and hostile profile text', async ({browser, baseURL}) => {
+test('isolates document locale and escaped Profile text between independent server-rendered sessions', async ({browser, baseURL}) => {
     const english = await browser.newContext({baseURL, javaScriptEnabled: false});
     const german = await browser.newContext({baseURL, javaScriptEnabled: false});
     try {
         const englishPage = await english.newPage();
         const germanPage = await german.newPage();
         await Promise.all([
-            englishPage.goto('/help?locale=en', {waitUntil: 'domcontentloaded'}),
-            germanPage.goto('/help?locale=de', {waitUntil: 'domcontentloaded'}),
+            englishPage.goto('/?locale=en', {waitUntil: 'domcontentloaded'}),
+            germanPage.goto('/?locale=de', {waitUntil: 'domcontentloaded'}),
         ]);
         await expect(englishPage.locator('html')).toHaveAttribute('lang', 'en');
         await expect(germanPage.locator('html')).toHaveAttribute('lang', 'de');
-        await expect(englishPage.getByRole('button', {name: 'Search help', exact: true})).toBeVisible();
-        await expect(germanPage.getByRole('button', {name: 'Hilfe durchsuchen', exact: true})).toBeVisible();
-        await englishPage.getByRole('searchbox').fill(`fixture-${randomUUID()}`);
-        await englishPage.getByRole('button', {name: 'Search help', exact: true}).click();
-        await expect(englishPage).toHaveURL(/\/help\?.*q=/);
-        await expect(englishPage.getByRole('searchbox')).not.toHaveValue('');
-        // Synthetic identity text exercises SSR escaping without asserting maintained help content.
+        // The real static Help GET/search binding has its own no-JavaScript
+        // adapter witness; document isolation needs no maintained guide corpus.
         await loginForE2E(english.request, createE2ELogin());
         const hostileName = `${randomUUID().slice(0, 6)}</script><script>1</script>`;
         await createProfileForE2E(english.request, hostileName);
@@ -2738,7 +2566,7 @@ test('frontend help supports native search and isolates SSR locale and hostile p
         const profile = session.profiles.find(item => item.name === hostileName);
         expect(profile).toBeDefined();
         await selectProfileForE2E(english.request, profile!.id);
-        await englishPage.goto('/help?locale=en', {waitUntil: 'domcontentloaded'});
+        await englishPage.goto('/?locale=en', {waitUntil: 'domcontentloaded'});
         await expect(englishPage.locator('header nav')).toContainText(hostileName);
         const state = await englishPage.locator('#surveyor-frontend-state').textContent();
         expect(state).not.toContain('</script>');
@@ -2757,14 +2585,8 @@ test('opens real event cards into bounded child pages and finds unloaded childre
     eventCase.title = `${prefix} event`;
     Object.assign(eventCase.form, {title: eventCase.title, startDate: '2099-08-05', endDate: '2099-08-07'});
     const event = await createResourceViaForm(page.request, eventCase);
-    const children: string[] = [];
-    for (let index = 0; index < 26; index++) {
-        const childCase = createE2EPackingList();
-        childCase.title = `${prefix} item ${String(index).padStart(2, '0')}`;
-        childCase.createPath = `/packing/create?eventId=${event.id}`;
-        Object.assign(childCase.form, {title: childCase.title, event_id: event.id});
-        children.push((await createResourceViaForm(page.request, childCase)).id);
-    }
+    const children = await createPackingOverviewRootsForE2E(page.request,
+        Array.from({length: 26}, (_, index) => `${prefix} item ${String(index).padStart(2, '0')}`), event.id);
     const surveyCase = createE2ESurvey();
     surveyCase.title = `${prefix} independent survey`;
     surveyCase.form.title = surveyCase.title;

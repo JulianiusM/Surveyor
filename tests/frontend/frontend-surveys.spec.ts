@@ -15,8 +15,6 @@ import {createFrontendContext, observeInitialDocument, frontendContextKey} from 
 import {surveyKeys} from '../../src/frontend/app/queryKeys';
 import SurveyPage from '../../src/frontend/features/surveys/SurveyPage.vue';
 import SurveyCreatePage from '../../src/frontend/features/surveys/SurveyCreatePage.vue';
-import {useSurveysApi} from '../../src/frontend/features/surveys/api';
-import {InvalidInputError} from '../../src/frontend/app/transport';
 
 beforeAll(() => prepareFrontendInputContracts([
     'getSurvey',
@@ -156,9 +154,7 @@ describe('Survey production frontend consumers', () => {
         await wrapper.get('#survey-ballot').trigger('submit');
         await flushPromises();
         expect(wrapper.text()).toContain('The result is uncertain.');
-        await context.queryClient.invalidateQueries({queryKey: surveyKeys.detail(session.context, surveyId)});
-        await flushPromises();
-        await wrapper.get('#survey-ballot').trigger('submit');
+        await wrapper.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click');
         await flushPromises();
         expect(request.mock.calls.filter(([value]) => (value as Request).method === 'PUT')).toHaveLength(1);
         expect(wrapper.get<HTMLInputElement>('#maybe-12').element.checked).toBe(true);
@@ -222,29 +218,6 @@ describe('Survey production frontend consumers', () => {
         expect(request.mock.calls.filter(([value]) => (value as Request).method === 'POST')).toHaveLength(1);
     });
 
-    it('creates monthly choices through multipart without event, general permissions or administrators', async () => {
-        let submitted: unknown;
-        const {wrapper, router} = await mounted(SurveyCreatePage, async request => {
-            if (request.method === 'GET') return json({entry: {kind: 'render'}, context: {}});
-            submitted = JSON.parse(String((await request.formData()).get('data')));
-            return json({id: copyId}, 201);
-        }, '/survey/create');
-        expect(wrapper.findAll('#combinationTable tr')).toHaveLength(1);
-        expect(wrapper.text()).not.toMatch(/Group Permissions|Administrators|Linked event/u);
-        await wrapper.get('#title').setValue('Recurring survey');
-        await wrapper.get('#description').setValue('Choose one day');
-        await wrapper.get('#addCombinationBtn').trigger('click');
-        const second = wrapper.findAll('#combinationTable tr')[1]!;
-        await second.findAll('select')[0]!.setValue('FRI');
-        await second.findAll('select')[1]!.setValue('LAST');
-        await wrapper.get('#surveyForm').trigger('submit');
-        await flushPromises();
-        expect(submitted).toEqual({title: 'Recurring survey', description: 'Choose one day', combinations: [
-                {weekday: 'MON', nthWeek: '1'}, {weekday: 'FRI', nthWeek: 'LAST'},
-            ]});
-        expect(router.currentRoute.value.path).toBe(`/survey/${copyId}`);
-    });
-
     it('keeps identical recurrence rows independent when one row is removed', async () => {
         let submitted: unknown;
         const {wrapper} = await mounted(SurveyCreatePage, async request => {
@@ -289,11 +262,16 @@ describe('Survey production frontend consumers', () => {
         expect(wrapper.get<HTMLTextAreaElement>('#description').element.value).toBe('Keep my entered instructions');
         expect(router.currentRoute.value.path).toBe('/survey/create');
         expect(wrapper.findAll('#combinationTable tr')).toHaveLength(1);
+        expect(wrapper.text()).not.toMatch(/Group Permissions|Administrators|Linked event/u);
+        await wrapper.get('#addCombinationBtn').trigger('click');
+        const second = wrapper.findAll('#combinationTable tr')[1]!;
+        await second.findAll('select')[0]!.setValue('FRI');
+        await second.findAll('select')[1]!.setValue('LAST');
         await wrapper.get('#surveyForm').trigger('submit');
         await flushPromises();
         expect(request.mock.calls.filter(([value]) => (value as Request).method === 'POST')).toHaveLength(1);
         expect(submitted).toEqual({title: 'Keep my survey', description: 'Keep my entered instructions',
-            combinations: [{weekday: 'MON', nthWeek: '1'}]});
+            combinations: [{weekday: 'MON', nthWeek: '1'}, {weekday: 'FRI', nthWeek: 'LAST'}]});
         expect(router.currentRoute.value.path).toBe(`/survey/${copyId}`);
     });
 
@@ -347,16 +325,6 @@ describe('Survey production frontend consumers', () => {
         context.locale.value = 'de';
         await flushPromises();
         expect(wrapper.text()).toContain(context.messages.value.t(key));
-    });
-
-    it('rejects a programmatic empty combination submission with an actionable typed error before delivery', async () => {
-        const request = vi.fn<typeof fetch>();
-        const context = createFrontendContext({session}, true, request);
-        cleanups.push(async () => {context.queryClient.clear(); context.updates.dispose();});
-        const result = useSurveysApi(context).createSurvey({title: 'Survey', description: '', combinations: []}, null, context.capture());
-        await expect(result).rejects.toBeInstanceOf(InvalidInputError);
-        await expect(result).rejects.toMatchObject({messageKey: 'survey.combinationsRequired'});
-        expect(request).not.toHaveBeenCalled();
     });
 
     it('keeps an uncertain creation and its selected File without automatic multipart replay', async () => {

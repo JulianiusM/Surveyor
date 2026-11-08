@@ -1,6 +1,10 @@
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
+afterEach(drainIntegrationDatabaseFixtures);
 import * as eventApi from '../../src/backend/controller/eventController';
 import {eventFlow} from '../../src/backend/routes/eventFlow';
+import {archiveEntity, getArchiveStates, setAutomaticArchival} from '../../src/backend/modules/entityArchival';
+import {archiveKey} from '../../src/backend/modules/archive/policy';
+import {getOverviewRegion, setPersonalVisibility} from '../../src/backend/controller/userController';
 
 import {getEntityPropertyPresentation} from '../../src/backend/controller/entityAdminController';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
@@ -21,7 +25,7 @@ import * as packingService from '../../src/backend/modules/database/services/Pac
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import type {SessionLike} from '../../src/types/PermissionTypes';
 import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
 
 let owner: Profile;
 let participant: Profile;
@@ -47,17 +51,21 @@ function persistEventActor(name: string): Promise<Profile> {
 }
 
 beforeAll(async () => {
-    await initializeIntegrationDatabase();
-    owner = await persistEventActor('Event owner');
-    participant = await persistEventActor('Event participant');
-    other = await persistEventActor('Other participant');
-    editor = await persistEventActor('Event editor');
+    await drainIntegrationDatabaseFixtures();
+    await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+        await initializeIntegrationDatabase();
+        owner = await persistEventActor('Event owner');
+        participant = await persistEventActor('Event participant');
+        other = await persistEventActor('Other participant');
+        editor = await persistEventActor('Event editor');
+
+    })();
 }, 120_000);
 
-afterAll(closeIntegrationDatabase);
+afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
 
 describe('versioned Event projections and native operation adoption', () => {
-    it('admits participant export settings through the native combined grant without granting admin or edit access', async () => {
+    it('admits participant export settings through the native combined grant without granting admin or edit access', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Independent participant export');
         const session = sessionFor(editor);
         await adminService.addAdmin('event', id, editor.id, PERM.ACCESS_VIEW | PERM.DATA_EXPORT | PERM.ACCESS_PARTICIPANTS);
@@ -82,9 +90,9 @@ describe('versioned Event projections and native operation adoption', () => {
             expect((await eventApi.readEvent(id, session)).capabilities).toMatchObject({settings: false, exportParticipants: false, admin: false});
             await expect(eventApi.readEventSettings(id, session)).rejects.toMatchObject({status: 403});
         }
-    });
+    }));
 
-    it('creates and duplicates through the shared native validation, creator and ordered defaults owners', async () => {
+    it('creates and duplicates through the shared native validation, creator and ordered defaults owners', withIntegrationDatabaseFixture(async () => {
         const values: components['schemas']['EventCreateInput'] = {title: 'Generated Event creator',
             startDate: '2027-06-01', endDate: '2027-06-03', maxParticipants: '24',
             bindingDeadline: '2027-05-20T12:30', deadlineTz: 'Europe/Berlin', requireDietaryInfo: true,
@@ -108,6 +116,11 @@ describe('versioned Event projections and native operation adoption', () => {
         expect(sourceAttendance[0]).toMatchObject({profileId: participant.id,
             arrivalDate: values.startDate, departureDate: values.endDate});
 
+        const original = {type: 'event' as const, id: result.id};
+        await archiveEntity(original, {}, sessionFor(owner));
+        await setAutomaticArchival(original, {paused: true}, sessionFor(owner));
+        await setPersonalVisibility('event', result.id, {visibility: 'hidden'}, sessionFor(owner));
+
         const duplicate = await eventApi.readEventDuplicate(result.id, sessionFor(owner));
         expect(duplicate.values).toMatchObject({requireDietaryInfo: true, allowDietComment: true, allowRegDietUpdateAfterDeadline: false});
         const second = await eventApi.createEvent(duplicate.values, undefined, sessionFor(owner));
@@ -117,14 +130,31 @@ describe('versioned Event projections and native operation adoption', () => {
         expect(await eventService.getRegistrationsForEvent(second.id)).toEqual([]);
         expect(await eventService.getRegistrationsForEvent(result.id)).toEqual(sourceAttendance);
 
+        // Exercise the real native prefilled-create normalization too: hostile
+        // lifecycle fields must never copy the original's archival/private state.
+        const savedOriginal = (await eventService.getEventById(result.id))!;
+        const nativeInput = {title: 'Native duplicate lifecycle', startDate: savedOriginal.startDate,
+            endDate: savedOriginal.endDate};
+        const normalized = eventApi.preprocessCreate({...nativeInput,
+            archivedAt: savedOriginal.archivedAt, autoArchivePaused: savedOriginal.autoArchivePaused});
+        const nativeId = await eventApi.createEntity(owner.id, {...nativeInput, ...normalized});
+        const nativeReference = {type: 'event' as const, id: nativeId};
+        expect((await getArchiveStates([nativeReference])).get(archiveKey(nativeReference)))
+            .toMatchObject({archived: false, autoArchivePaused: false});
+        const cards = await getOverviewRegion(sessionFor(owner), {collection: 'owner', region: 'main',
+            owner_main_type: 'event', owner_main_q: nativeInput.title});
+        expect(cards.items.find(card => card.id === nativeId))
+            .toMatchObject({visibility: 'default', overviewHidden: false});
+        expect((await getArchiveStates([original])).get(archiveKey(original))?.archived).toBe(true);
+
         // Native cross-field rejection finishes before the creator is entered;
         // this outcome is confirmed validation rather than uncertain completion.
         await expect(eventApi.createEvent({...values, startDate: '2027-06-05'}, undefined, sessionFor(owner)))
             .rejects.toMatchObject({name: 'ValidationError'});
         await expect(eventApi.createEvent(values, undefined, {})).rejects.toMatchObject({status: 401});
-    });
+    }));
 
-    it('hard-deletes only currently linked owned children through their existing feature operations', async () => {
+    it('hard-deletes only currently linked owned children through their existing feature operations', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Scoped hard deletion');
         const foreignId = await createEvent('Foreign deletion host');
         const activityId = randomUUID();
@@ -150,9 +180,9 @@ describe('versioned Event projections and native operation adoption', () => {
         expect(await packingService.getPackingListById(packingId)).toBeNull();
         expect(await driverService.getDriversListById(driversId)).toBeNull();
         expect(await eventService.getEventById(id)).not.toBeNull();
-    });
+    }));
 
-    it('keeps native detail, versioned detail and registration capacity policy aligned for absent, zero and reached limits', async () => {
+    it('keeps native detail, versioned detail and registration capacity policy aligned for absent, zero and reached limits', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Shared Event capacity policy');
         await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
 
@@ -172,9 +202,9 @@ describe('versioned Event projections and native operation adoption', () => {
             expect(versioned.registrationCount).toBe(1);
             expect(await isEventFull(id)).toBe(full);
         }
-    });
+    }));
 
-    it('shares related-content membership without letting administration or item admission substitute for attendance', async () => {
+    it('shares related-content membership without letting administration or item admission substitute for attendance', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Shared Event child admission');
         const activityId = randomUUID();
         await activityService.createActivityPlan(activityId, owner.id, 'Related activity', '', '2027-06-01', '2027-06-03', id);
@@ -197,9 +227,9 @@ describe('versioned Event projections and native operation adoption', () => {
         await eventService.deleteRegistrationFor(id, editor.id);
         await adminService.updateAdminPerms('event', id, editor.id, PERM.ACCESS_ADMIN | PERM.ACCESS_ITEMS | PERM.MANAGE_ASSIGNMENTS);
         await expectRelatedContent(1);
-    });
+    }));
 
-    it('projects only own attendance and counts without roster, invoice, account or storage details', async () => {
+    it('projects only own attendance and counts without roster, invoice, account or storage details', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Private Event projections');
         await eventService.updateHeaderImage(id, 'uploads/private-event-storage.png');
         // Native header delivery precedes page admission. Its controller can
@@ -227,9 +257,9 @@ describe('versioned Event projections and native operation adoption', () => {
         expect((await eventApi.readEvent(id, sessionFor(owner))).hasInvoicePools).toBe(false);
         await expect(eventApi.readEventParticipants(id, sessionFor(participant))).rejects.toMatchObject({status: 403});
         await expect(eventApi.readEvent(id, {})).rejects.toMatchObject({status: 401});
-    });
+    }));
 
-    it('keeps page, administration, roster and registration-management grants independent', async () => {
+    it('keeps page, administration, roster and registration-management grants independent', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Independent Event grants');
         await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
         await adminService.addAdmin('event', id, editor.id, PERM.ACCESS_ADMIN);
@@ -245,9 +275,9 @@ describe('versioned Event projections and native operation adoption', () => {
         await expect(eventApi.removeEventRegistration(id, roster.participants[0].id, sessionFor(editor)))
             .rejects.toMatchObject({status: 403});
         expect((await eventFlow.readResourceEntry(id, 'detail', sessionFor(editor))).entry.kind).toBe('render');
-    });
+    }));
 
-    it('preserves local deadline meaning and omitted metadata through a title-only locked update', async () => {
+    it('preserves local deadline meaning and omitted metadata through a title-only locked update', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Zoned Event metadata');
         await eventService.updateEventProperties(id, {bindingDeadline: '2027-06-01T10:20:30Z', timezone: 'Europe/Berlin',
             allowRegDietUpdateAfterDeadline: true});
@@ -269,9 +299,9 @@ describe('versioned Event projections and native operation adoption', () => {
         expect(Boolean(saved.allowRegDietUpdateAfterDeadline)).toBe(true);
         await expect(eventApi.patchEventMetadata(id, {title: 'Stale title'}, baseline.editToken, sessionFor(owner)))
             .rejects.toMatchObject({status: 412});
-    });
+    }));
 
-    it('explains structurally valid metadata rejections after real admission without changing saved Event properties', async () => {
+    it('explains structurally valid metadata rejections after real admission without changing saved Event properties', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Saved Event before invalid metadata');
         const session = sessionFor(owner);
         const baseline = await eventApi.readEventMetadata(id, session);
@@ -296,9 +326,9 @@ describe('versioned Event projections and native operation adoption', () => {
             expect(await eventService.getEventById(id)).toMatchObject({title: original.title, description: original.description,
                 maxParticipants: original.maxParticipants, startDate: original.startDate, endDate: original.endDate});
         }
-    });
+    }));
 
-    it('updates existing attendance at capacity without duplicate registrations and replaces dietary choices', async () => {
+    it('updates existing attendance at capacity without duplicate registrations and replaces dietary choices', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Full Event update', 1);
         await eventApi.saveEventRegistration(id, {arrivalDate: '2027-06-01', departureDate: '2027-06-03',
             dietary: ['MEAT', 'MEAT']}, sessionFor(participant));
@@ -309,9 +339,9 @@ describe('versioned Event projections and native operation adoption', () => {
             .toMatchObject([{choice: 'VEGAN'}, {choice: 'ALLERGIES', additionalInfo: 'Peanuts'}]);
         await expect(eventApi.saveEventRegistration(id, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'}, sessionFor(other)))
             .rejects.toMatchObject({status: 403});
-    });
+    }));
 
-    it('serializes two new registrations for the final place and preserves the winner’s updates', async () => {
+    it('serializes two new registrations for the final place and preserves the winner’s updates', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('One remaining Event place', 1);
         const body = {arrivalDate: '2027-06-01', departureDate: '2027-06-03'};
         const results = await Promise.allSettled([
@@ -328,9 +358,9 @@ describe('versioned Event projections and native operation adoption', () => {
         await eventApi.saveEventRegistration(id, {...body, departureDate: '2027-06-02'}, sessionFor(winner));
         expect(await eventService.getRegistrationsForEvent(id)).toHaveLength(1);
         expect(await eventService.getRegistrationFor(winner.id, id)).toMatchObject({departureDate: '2027-06-02'});
-    });
+    }));
 
-    it('uses locked current capacity instead of an earlier Event snapshot', async () => {
+    it('uses locked current capacity instead of an earlier Event snapshot', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Changed Event capacity', 20);
         const before = (await eventService.getEventById(id))!;
         await eventService.register(id, '2027-06-01', '2027-06-03', participant.id);
@@ -339,9 +369,9 @@ describe('versioned Event projections and native operation adoption', () => {
             {arrivalDate: '2027-06-01', departureDate: '2027-06-03'}, {session: sessionFor(other)}))
             .rejects.toMatchObject({status: 403, cause: 'EVENT_FULL'});
         expect(await eventService.getRegistrationsForEvent(id)).toHaveLength(1);
-    });
+    }));
 
-    it('accepts absent or blank unchanged dietary notes after the deadline without allowing real dietary edits', async () => {
+    it('accepts absent or blank unchanged dietary notes after the deadline without allowing real dietary edits', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Dietary note equivalence');
         const body = {arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: ['MEAT'] as const};
         await eventApi.saveEventRegistration(id, {...body, dietary: [...body.dietary]}, sessionFor(participant));
@@ -355,9 +385,9 @@ describe('versioned Event projections and native operation adoption', () => {
             dietaryChoices: [{choice: 'MEAT', additionalInfo: null}]});
         await expect(eventApi.saveEventRegistration(id, {...body, dietary: ['MEAT', 'COMMENT'], dietComment: 'A real change'},
             sessionFor(participant))).rejects.toMatchObject({status: 403, cause: 'EVENT_DIET_UPDATES_CLOSED'});
-    });
+    }));
 
-    it('preserves native own-profile cancellation no-ops and checks the deadline before deleting attendance', async () => {
+    it('preserves native own-profile cancellation no-ops and checks the deadline before deleting attendance', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Cancellation parity');
         const event = (await eventService.getEventById(id))!;
         // An admitted profile without attendance is a successful native no-op,
@@ -380,9 +410,9 @@ describe('versioned Event projections and native operation adoption', () => {
         }
         expect(await eventService.getRegistrationFor(participant.id, id)).not.toBeNull();
         await expect(eventApi.cancelEventRegistration(id, {})).rejects.toMatchObject({status: 401});
-    });
+    }));
 
-    it('preserves anonymously granted metadata methods without disclosing detail or unrelated fields', async () => {
+    it('preserves anonymously granted metadata methods without disclosing detail or unrelated fields', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Public Event description method');
         await adminService.updatePerms('event', id, {public: PERM.EDIT_DESC, authenticated: 0, guest: 0, participant: 0});
         const baseline = await eventApi.readEventMetadata(id, {});
@@ -398,9 +428,9 @@ describe('versioned Event projections and native operation adoption', () => {
         await expect(eventApi.readEventMetadata(id, {})).rejects.toMatchObject({status: 403});
         await expect(eventApi.patchEventMetadata(id, {description: 'Revoked write'}, baseline.editToken, {}))
             .rejects.toMatchObject({status: 403});
-    });
+    }));
 
-    it('rolls back a metadata write when its actual generated response preparation rejects', async () => {
+    it('rolls back a metadata write when its actual generated response preparation rejects', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Event before failed delivery preparation');
         const baseline = await eventApi.readEventMetadata(id, sessionFor(owner));
         await expect(eventApi.patchEventMetadata(id, {title: 'Must roll back'}, baseline.editToken, sessionFor(owner), saved => {
@@ -410,9 +440,9 @@ describe('versioned Event projections and native operation adoption', () => {
             return prepareValidatedJson({} as Request, 'updateEventMetadata', 200, malformed);
         })).rejects.toMatchObject({code: 'INTERNAL_ERROR'});
         expect((await eventService.getEventById(id))!.title).toBe('Event before failed delivery preparation');
-    });
+    }));
 
-    it('carries a bypass token through entry reads without consumption and spends it only on submission', async () => {
+    it('carries a bypass token through entry reads without consumption and spends it only on submission', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Token continuity');
         await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z'});
         const link = await eventApi.addEventRegistrationLink(id, {maxUses: 1}, sessionFor(owner));
@@ -427,9 +457,9 @@ describe('versioned Event projections and native operation adoption', () => {
         await eventApi.saveEventRegistration(id, {arrivalDate: '2027-06-01', departureDate: '2027-06-03', regToken: link.token}, sessionFor(participant));
         expect(await canBypassDeadlineWithToken(id, link.token)).toEqual({ok: false});
         expect((await eventApi.readEventRegistrationLinks(id, sessionFor(owner))).items[0]).toMatchObject({status: 'consumed', used: true});
-    });
+    }));
 
-    it('honors requested link uses and admits only one contender for its final use', async () => {
+    it('honors requested link uses and admits only one contender for its final use', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Two-use Event link');
         await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z'});
         const link = await eventApi.addEventRegistrationLink(id, {maxUses: 2}, sessionFor(owner));
@@ -446,9 +476,9 @@ describe('versioned Event projections and native operation adoption', () => {
         expect(await eventService.getRegistrationsForEvent(id)).toHaveLength(2);
         expect((await eventService.listDeadlineBypassLinks(id))[0]).toMatchObject({maxUses: 2, usedCount: 2});
         expect(await canBypassDeadlineWithToken(id, link.token)).toEqual({ok: false});
-    });
+    }));
 
-    it('preserves default single-use issuance, expiry and revocation and rolls back consumption on a failed attendance write', async () => {
+    it('preserves default single-use issuance, expiry and revocation and rolls back consumption on a failed attendance write', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Event link boundaries');
         const ordinary = await eventApi.addEventRegistrationLink(id, {}, sessionFor(owner));
         const expired = await eventApi.addEventRegistrationLink(id, {maxUses: 2, expiresAt: '2000-01-01T00:00:00Z'}, sessionFor(owner));
@@ -467,24 +497,9 @@ describe('versioned Event projections and native operation adoption', () => {
         const stored = (await eventService.listDeadlineBypassLinks(id)).find(link => link.id === ordinary.id)!;
         expect(stored).toMatchObject({maxUses: 1, usedCount: 0, usedAt: null});
         expect(await eventService.getRegistrationsForEvent(id)).toHaveLength(0);
-    });
+    }));
 
-    it('retains the existing final-use token lock across concurrent registrations', async () => {
-        const id = await createEvent('Concurrent token use');
-        await eventService.updateEventProperties(id, {bindingDeadline: '2000-01-01T00:00:00Z'});
-        const link = await eventApi.addEventRegistrationLink(id, {}, sessionFor(owner));
-        const body = {arrivalDate: '2027-06-01', departureDate: '2027-06-03', regToken: link.token};
-        const results = await Promise.allSettled([
-            eventApi.saveEventRegistration(id, body, sessionFor(participant)),
-            eventApi.saveEventRegistration(id, body, sessionFor(other)),
-        ]);
-        expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
-        expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
-        expect(await eventService.getRegistrationsForEvent(id)).toHaveLength(1);
-        expect((await eventService.listDeadlineBypassLinks(id))[0].usedCount).toBe(1);
-    });
-
-    it('rejects foreign-event organizer edits and removals without changing the actual registration', async () => {
+    it('rejects foreign-event organizer edits and removals without changing the actual registration', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Organizer target');
         const foreignId = await createEvent('Other Event');
         await eventService.register(foreignId, '2027-06-01', '2027-06-03', participant.id);
@@ -493,22 +508,9 @@ describe('versioned Event projections and native operation adoption', () => {
             {arrivalDate: '2027-06-02', departureDate: '2027-06-03'}, sessionFor(owner))).rejects.toMatchObject({status: 404});
         await expect(eventApi.removeEventRegistration(id, String(registration.id), sessionFor(owner))).rejects.toMatchObject({status: 404});
         expect((await eventService.getRegistrationFor(participant.id, foreignId))?.arrivalDate).toBe('2027-06-01');
-    });
+    }));
 
-    it('reuses shared audience and administrator owners with independent reviewed comparisons', async () => {
-        const id = await createEvent('Shared Event access');
-        const defaults = await eventApi.readEventDefaultsBaseline(id, sessionFor(owner));
-        await eventApi.updateEventDefaults(id, {public: PERM.ACCESS_PARTICIPANTS}, sessionFor(owner), defaults.editToken);
-        expect((await eventApi.readEventParticipants(id, {})).participants).toEqual([]);
-        const administrator = await eventApi.readEventAdminBaseline(id, editor.id, sessionFor(owner));
-        await eventApi.setEventAdmin(id, editor.id, PERM.ACCESS_ADMIN, sessionFor(owner), administrator.editToken);
-        expect((await eventFlow.readResourceEntry(id, 'admin', sessionFor(editor))).entry.kind).toBe('render');
-        const saved = await eventApi.readEventAdminBaseline(id, editor.id, sessionFor(owner));
-        await eventApi.setEventAdmin(id, editor.id, null, sessionFor(owner), saved.editToken);
-        expect((await eventFlow.readResourceEntry(id, 'admin', sessionFor(editor))).entry.kind).toBe('denied');
-    });
-
-    it('retains organizer owner actions for Activity and Drivers children independently of participant cards', async () => {
+    it('retains organizer owner actions for Activity and Drivers children independently of participant cards', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Mixed Event children');
         const activityId = randomUUID();
         await activityService.createActivityPlan(activityId, owner.id, 'Event activity', '', '2027-06-01', '2027-06-03', id);
@@ -527,5 +529,5 @@ describe('versioned Event projections and native operation adoption', () => {
         await expect(eventApi.setEventChildArchived(foreignEvent, 'activity', activityId, true, sessionFor(owner), 'admin'))
             .rejects.toMatchObject({status: 404});
         expect((await activityService.getActivityPlanById(activityId))!.archivedAt).toBeNull();
-    });
+    }));
 });

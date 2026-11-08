@@ -1,4 +1,5 @@
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
+afterEach(drainIntegrationDatabaseFixtures);
 import * as activityController from '../../src/backend/controller/activityController';
 import {calculateBaselineRequirement} from '../../src/backend/modules/activity/autoAssignment';
 
@@ -7,18 +8,19 @@ import * as activityService from '../../src/backend/modules/database/services/Ac
 import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {ActivityPlanStayRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement';
+import {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
 import {ActivityAssignmentRecommendation} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
 import {AddActivityRecommendationPairing1793232000000} from '../../src/backend/migrations/1793232000000-AddActivityRecommendationPairing';
 import settings from '../../src/backend/modules/settings';
 import {assignActivitySlot, createEventActivityPlan, createIntegrationEvent, persistIntegrationProfile,
     registerEventAttendance} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
 
-beforeAll(initializeIntegrationDatabase);
-afterAll(closeIntegrationDatabase);
+beforeAll(async () => { await withIntegrationDatabaseFixture(initializeIntegrationDatabase)(); });
+afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
 
 describe('Activity production boundaries', () => {
-    it('migrates saved legacy operations without guessing pairing and remains repeatable', async () => {
+    it('migrates saved legacy operations without guessing pairing and remains repeatable', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const eventId = await createIntegrationEvent(owner.id, 'Legacy pairing schema');
         const planId = await createEventActivityPlan(owner.id, eventId);
@@ -37,13 +39,21 @@ describe('Activity production boundaries', () => {
             expect(await repository.findOneByOrFail({id: legacy.id})).toMatchObject({
                 id: legacy.id, pairingKnown: false, swapGroup: null, operation: 'REASSIGN', status: 'PENDING', manual: true,
             });
+            // The same upgraded predecessor now contains reviewed intent. Down
+            // must refuse before dropping either column or changing that row.
+            await recommendationService.saveRecommendations(planId, [{itemId: second.id, profileId: owner.id,
+                operation: 'ASSIGN', status: 'PENDING', swapGroup: null}]);
+            await expect(migration.down(runner)).rejects.toThrow('restore the paired database backup');
+            expect(await runner.hasColumn('activity_assignment_recommendations', 'pairing_known')).toBe(true);
+            expect(await runner.hasColumn('activity_assignment_recommendations', 'swap_group')).toBe(true);
+            expect((await recommendationService.getRecommendations(planId)).find(row => row.pairingKnown))
+                .toMatchObject({pairingKnown: true, swapGroup: null});
         } finally {
-            await migration.up(runner);
-            await runner.release();
+            try { await migration.up(runner); } finally { await runner.release(); }
         }
-    });
+    }));
 
-    it('enforces the configured new-plan limit before writes while retaining oversized saved data in bounded windows/pages', async () => {
+    it('enforces the configured new-plan limit before writes while retaining oversized saved data in bounded windows/pages', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const eventId = await createIntegrationEvent(owner.id, 'Oversized saved plan');
         const planId = await createEventActivityPlan(owner.id, eventId);
@@ -94,9 +104,9 @@ describe('Activity production boundaries', () => {
         } finally {
             settings.value.activityMaxDurationDays = originalMaximum;
         }
-    });
+    }));
 
-    it('requires explicit legacy move intent and preserves stored pairing through review and application', async () => {
+    it('requires explicit legacy move intent and preserves stored pairing through review and application', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const person = await persistIntegrationProfile();
         const eventId = await createIntegrationEvent(owner.id, 'Legacy pairing intent');
@@ -117,9 +127,9 @@ describe('Activity production boundaries', () => {
         expect(saved[0]).toMatchObject({pairingKnown: true, swapGroup: null});
         expect((await applyRecommendations(planId)).applied).toBe(1);
         expect(await activityService.getActivitySlotAssignments(planId, person.id)).toEqual([second.id]);
-    });
+    }));
 
-    it('does not block independent reciprocal moves when one participant cannot attend its target', async () => {
+    it('does not block independent reciprocal moves when one participant cannot attend its target', withIntegrationDatabaseFixture(async () => {
         // Reproduce against public backend operations and real persisted assignments.
         // These are four explicitly independent moves, not two inferred swaps.
         const owner = await persistIntegrationProfile();
@@ -153,9 +163,9 @@ describe('Activity production boundaries', () => {
         expect(result.skipped).toBe(1);
         expect(await activityService.getActivitySlotAssignments(planId, people[0]!.id)).toEqual([first.id]);
         expect(await activityService.getActivitySlotAssignments(planId, people[2]!.id)).toEqual([second.id]);
-    });
+    }));
 
-    it.each([false, true])('blocks only the explicitly paired swap regardless of payload order (%s)', async reverse => {
+    it('blocks only the explicitly paired swap in both payload orders on the same actual predecessor', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const people = await Promise.all(Array.from({length: 4}, () => persistIntegrationProfile()));
         const eventId = await createIntegrationEvent(owner.id, 'Distinct persisted swap pairs');
@@ -168,38 +178,23 @@ describe('Activity production boundaries', () => {
         const [first, second] = await activityService.getActivitySlotsFlat(planId);
         await activityService.updateActivitySlot(first.id, {maxAssignees: 2, startTime: '18:00', endTime: '19:00'});
         await activityService.updateActivitySlot(second.id, {maxAssignees: 2});
-        for (const [index, person] of people.entries()) await assignActivitySlot(index % 2 ? second.id : first.id, person.id);
-        const recommendations = people.map((person, index) => ({
-            itemId: index % 2 === 0 ? second.id : first.id, sourceItemId: index % 2 === 0 ? first.id : second.id,
-            profileId: person.id, status: 'APPROVED', operation: 'REASSIGN', manual: true,
-            swapGroup: index < 2 ? 'first-pair' : 'second-pair',
-        }));
-        const result = await applyRecommendations(planId, {recommendations: reverse ? recommendations.reverse() : recommendations});
-        expect(result).toMatchObject({applied: 2, skipped: 2});
-        expect(await activityService.getActivitySlotAssignments(planId, people[0]!.id)).toEqual([first.id]);
-        expect(await activityService.getActivitySlotAssignments(planId, people[1]!.id)).toEqual([second.id]);
-        expect(await activityService.getActivitySlotAssignments(planId, people[2]!.id)).toEqual([second.id]);
-        expect(await activityService.getActivitySlotAssignments(planId, people[3]!.id)).toEqual([first.id]);
-        expect((await recommendationService.getRecommendations(planId)).filter(row => row.swapGroup === 'second-pair'))
-            .toEqual(expect.arrayContaining([expect.objectContaining({pairingKnown: true, status: 'APPLIED'})]));
-    });
-
-    it('refuses pairing rollback before dropping either column when reviewed intent exists', async () => {
-        const owner = await persistIntegrationProfile();
-        const eventId = await createIntegrationEvent(owner.id, 'Reviewed pairing rollback safety');
-        const planId = await createEventActivityPlan(owner.id, eventId);
-        const [slot] = await activityService.getActivitySlotsFlat(planId);
-        await recommendationService.saveRecommendations(planId, [{itemId: slot.id, profileId: owner.id,
-            operation: 'ASSIGN', status: 'PENDING', swapGroup: null}]);
-        const runner = AppDataSource.createQueryRunner();
-        try {
-            await expect(new AddActivityRecommendationPairing1793232000000().down(runner))
-                .rejects.toThrow('restore the paired database backup');
-            expect(await runner.hasColumn('activity_assignment_recommendations', 'pairing_known')).toBe(true);
-            expect(await runner.hasColumn('activity_assignment_recommendations', 'swap_group')).toBe(true);
-            expect((await recommendationService.getRecommendations(planId))[0]).toMatchObject({pairingKnown: true, swapGroup: null});
-        } finally {
-            await runner.release();
+        for (const reverse of [false, true]) {
+            await recommendationService.replaceRecommendations(planId, []);
+            await AppDataSource.getRepository(ActivityAssignment).delete({entity: {id: planId}});
+            for (const [index, person] of people.entries()) await assignActivitySlot(index % 2 ? second.id : first.id, person.id);
+            const recommendations = people.map((person, index) => ({
+                itemId: index % 2 === 0 ? second.id : first.id, sourceItemId: index % 2 === 0 ? first.id : second.id,
+                profileId: person.id, status: 'APPROVED', operation: 'REASSIGN', manual: true,
+                swapGroup: index < 2 ? 'first-pair' : 'second-pair',
+            }));
+            const result = await applyRecommendations(planId, {recommendations: reverse ? recommendations.reverse() : recommendations});
+            expect(result).toMatchObject({applied: 2, skipped: 2});
+            expect(await activityService.getActivitySlotAssignments(planId, people[0]!.id)).toEqual([first.id]);
+            expect(await activityService.getActivitySlotAssignments(planId, people[1]!.id)).toEqual([second.id]);
+            expect(await activityService.getActivitySlotAssignments(planId, people[2]!.id)).toEqual([second.id]);
+            expect(await activityService.getActivitySlotAssignments(planId, people[3]!.id)).toEqual([first.id]);
+            expect((await recommendationService.getRecommendations(planId)).filter(row => row.swapGroup === 'second-pair'))
+                .toEqual(expect.arrayContaining([expect.objectContaining({pairingKnown: true, status: 'APPLIED'})]));
         }
-    });
+    }));
 });

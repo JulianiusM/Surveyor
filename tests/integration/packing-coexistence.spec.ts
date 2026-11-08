@@ -3,7 +3,7 @@ import type {TestPackingCoexistenceOnQuery, TestPackingCoexistenceMode} from '..
 import type {EntityManager, Logger} from 'typeorm';
 import type {SessionLike} from '../../src/types/PermissionTypes';
 import {getLockedListAssignment} from '../../src/backend/modules/database/services/ListService';
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import * as packingController from '../../src/backend/controller/packingController';
 
@@ -14,7 +14,7 @@ import * as packingService from '../../src/backend/modules/database/services/Pac
 import * as lifecycleService from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {createPackingListWithItem, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
 import {isSharedLockQuery} from '../support/queryScheduling';
 
 let owner: Profile;
@@ -90,15 +90,21 @@ function holdParticipantLock(acquired: ReturnType<typeof milestone>, release: Re
     return AppDataSource.transaction('READ COMMITTED', holdProfile);
 }
 
-beforeAll(async function preparePackingCoexistence() {
+async function prepareNativeIntegrationFixture(): Promise<void> {
     await initializeIntegrationDatabase();
     owner = await persistIntegrationProfile({name: 'Packing coexistence owner'});
     participant = await persistIntegrationProfile({name: 'Packing coexistence participant'});
-}, 120_000);
-afterAll(closeIntegrationDatabase);
+}
+beforeAll(async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); }, 120_000);
+beforeEach(drainIntegrationDatabaseFixtures);
+afterEach(drainIntegrationDatabaseFixtures);
+afterAll(async () => {
+    await drainIntegrationDatabaseFixtures();
+    await closeIntegrationDatabase();
+});
 
 describe('native and versioned Packing lock coexistence', function packingCoexistence() {
-    it('commits a native assignment before an overlapping versioned root/item command without a deadlock', async function nativeFirst() {
+    it('commits a native assignment before an overlapping versioned root/item command without a deadlock', withIntegrationDatabaseFixture(async function nativeFirst() {
         const [id, item] = await createPackingListWithItem(owner.id);
         const baseline = await packingController.readPackingItemEditBaseline(id, item.id, sessionFor(owner));
         const profileLocked = milestone();
@@ -135,9 +141,9 @@ describe('native and versioned Packing lock coexistence', function packingCoexis
             await Promise.allSettled(pending);
             restoreLogger();
         }
-    });
+    }));
 
-    it('holds native assignment before its item lock until the versioned root/item command commits', async function versionedFirst() {
+    it('holds native assignment before its item lock until the versioned root/item command commits', withIntegrationDatabaseFixture(async function versionedFirst() {
         const [id, item] = await createPackingListWithItem(owner.id);
         const baseline = await packingController.readPackingItemEditBaseline(id, item.id, sessionFor(owner));
         const fixtureItemLocked = milestone();
@@ -180,9 +186,9 @@ describe('native and versioned Packing lock coexistence', function packingCoexis
             await Promise.allSettled(pending);
             restoreLogger();
         }
-    });
+    }));
 
-    it('retains concurrent native assignments on different items of the same list', async function concurrentNativeItems() {
+    it('retains concurrent native assignments on different items of the same list', withIntegrationDatabaseFixture(async function concurrentNativeItems() {
         const [id, first] = await createPackingListWithItem(owner.id);
         const secondId = randomUUID();
         await packingService.createPackingItem(id, {id: secondId, title: 'Second parallel item', maxAssignees: 1}, owner.id);
@@ -215,15 +221,12 @@ describe('native and versioned Packing lock coexistence', function packingCoexis
             await Promise.allSettled(pending);
             restoreLogger();
         }
-    });
-
-    it('keeps the controller-owned missing-item outcome for an absent assignment target', async function missingItem() {
-        await expect(packingController.getAssignmentAccessMapping().assign({itemId: randomUUID()}, participant.id))
-            .rejects.toMatchObject({message: 'Packing item not found', status: 404});
-    });
+    }));
 
     for (const target of ['item', 'list'] as const) {
-        it(`keeps the missing-item outcome when the ${target} is deleted after root discovery`, async function deletionDuringDiscovery() {
+        it(`keeps the missing-item outcome when the ${target} is deleted after root discovery`, withIntegrationDatabaseFixture(async function deletionDuringDiscovery() {
+            await expect(packingController.getAssignmentAccessMapping().assign({itemId: randomUUID()}, participant.id))
+                .rejects.toMatchObject({message: 'Packing item not found', status: 404});
             const [id, item] = await createPackingListWithItem(owner.id);
             const rootLocked = milestone();
             const nativeRootDispatched = milestone();
@@ -264,10 +267,10 @@ describe('native and versioned Packing lock coexistence', function packingCoexis
                 await Promise.allSettled(pending);
                 restoreLogger();
             }
-        });
+        }));
     }
 
-    it('retains native unlocked self-removal and administrator removal while a versioned item snapshot is held', async function retainRemovalSchedule() {
+    it('retains native unlocked self-removal and administrator removal while a versioned item snapshot is held', withIntegrationDatabaseFixture(async function retainRemovalSchedule() {
         const [id, item] = await createPackingListWithItem(owner.id);
         await AppDataSource.getRepository(PackingAssignment).save([
             {entity: {id}, item: {id: item.id}, profile: {id: participant.id}},
@@ -287,9 +290,9 @@ describe('native and versioned Packing lock coexistence', function packingCoexis
             expect(await manager.getRepository(PackingAssignment).countBy({item: {id: item.id}})).toBe(0);
         });
         expect(await packingService.getPackingAssignmentCounts(id)).toEqual({});
-    });
+    }));
 
-    it('keeps a native item overwrite after the versioned item transaction without deleting assignments', async function serializeNativeItemWrite() {
+    it('keeps a native item overwrite after the versioned item transaction without deleting assignments', withIntegrationDatabaseFixture(async function serializeNativeItemWrite() {
         const [id, item] = await createPackingListWithItem(owner.id);
         await packingController.getAssignmentAccessMapping().assign({itemId: item.id}, participant.id);
         const itemLocked = milestone();
@@ -300,11 +303,17 @@ describe('native and versioned Packing lock coexistence', function packingCoexis
             await releaseVersioned.promise;
             await packingService.updatePackingItem(item.id, {title: 'Versioned item'}, manager);
         });
-        await itemLocked.promise;
-        const native = packingController.updateItemAttr(item.id, {field: 'title', value: 'Native last writer'});
-        releaseVersioned.release();
-        await Promise.all([native, versioned]);
-        expect(await packingService.getPackingItemById(item.id)).toMatchObject({title: 'Native last writer'});
-        expect(await packingService.getPackingAssignmentCounts(id)).toEqual({[item.id]: 1});
-    });
+        let native: ReturnType<typeof packingController.updateItemAttr> | undefined;
+        try {
+            await Promise.race([itemLocked.promise, versioned.then(() => { throw new Error('Versioned writer bypassed the held item'); })]);
+            native = packingController.updateItemAttr(item.id, {field: 'title', value: 'Native last writer'});
+            releaseVersioned.release();
+            await Promise.all([native, versioned]);
+            expect(await packingService.getPackingItemById(item.id)).toMatchObject({title: 'Native last writer'});
+            expect(await packingService.getPackingAssignmentCounts(id)).toEqual({[item.id]: 1});
+        } finally {
+            releaseVersioned.release();
+            await Promise.allSettled([versioned, ...(native ? [native] : [])]);
+        }
+    }));
 });

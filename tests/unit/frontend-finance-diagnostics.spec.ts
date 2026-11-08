@@ -49,11 +49,7 @@ describe('Finance user-facing rejection identities', () => {
         expect(classifyApiError(error).code).toBe('FINANCE_THE_POOL_CHANGED_RELOAD_AND_REVIEW_THE_INVOICE_AGAIN_409');
     });
 
-    it('names the positive amount rule instead of a generic submitted-values error', () => {
-        const error = rejection(() => assertPositiveInvoiceAmount(0));
-        expect(error.status).toBe(400);
-        expect(classifyApiError(error).code).toBe('FINANCE_ENTER_APOSITIVE_AMOUNT_WITH_AT_MOST_TWO_DECIMAL_400');
-    });
+
 
     it('explains an unavailable payer from the existing pool membership check', () => {
         const pool = {assignAll: true, takeovers: []} as unknown as EventInvoicePool;
@@ -83,6 +79,9 @@ describe('Finance user-facing rejection identities', () => {
     });
 
     it('distinguishes an oversized organizer amount from a nonpositive participant amount', () => {
+        const zero = rejection(() => assertPositiveInvoiceAmount(0));
+        expect(zero.status).toBe(400);
+        expect(classifyApiError(zero).code).toBe('FINANCE_ENTER_APOSITIVE_AMOUNT_WITH_AT_MOST_TWO_DECIMAL_400');
         const oversized = rejection(() => prepareOrganizerInvoice({amount: 100_000_000, description: 'Organizer expense'}));
         expect(classifyApiError(oversized).code).toBe('FINANCE_INVOICE_AMOUNT_TOO_LARGE_400');
         const nonpositive = rejection(() => prepareSubmittedInvoice({amount: -1}));

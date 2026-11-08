@@ -2,7 +2,8 @@ import type {TestVoidCallback} from '../../src/types/TestTypes';
 import type {Request} from 'express';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as invoiceOperations from '../../src/backend/modules/invoice/invoiceOperations';
-import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterAll, beforeAll, beforeEach, describe, expect, it, vi, afterEach} from 'vitest';
+afterEach(drainIntegrationDatabaseFixtures);
 import * as eventPoolController from '../../src/backend/controller/eventPoolController';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
@@ -10,34 +11,46 @@ import * as userService from '../../src/backend/modules/database/services/UserSe
 import mailer from '../../src/backend/modules/email';
 import {projectEventParticipants} from '../../src/backend/modules/lib/util';
 import {createIntegrationEvent, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
 
 let participant: Profile;
+let sharedContext: Awaited<ReturnType<typeof createEventContext>>;
 const sendEmail = vi.spyOn(mailer, 'sendEmail').mockResolvedValue(undefined);
 
 beforeAll(async () => {
-    await initializeIntegrationDatabase();
-    participant = await persistIntegrationProfile({name: 'Invoice feedback participant'});
+    await drainIntegrationDatabaseFixtures();
+    await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+        await initializeIntegrationDatabase();
+        participant = await persistIntegrationProfile({name: 'Invoice feedback participant'});
+        sharedContext = await createEventContext();
+
+    })();
 }, 120_000);
 
 beforeEach(() => sendEmail.mockReset().mockResolvedValue(undefined));
 afterAll(async () => {
+    await drainIntegrationDatabaseFixtures();
     sendEmail.mockRestore();
     await closeIntegrationDatabase();
 });
 
-async function context() {
+async function createEventContext() {
     const eventId = await createIntegrationEvent(participant.id, 'Invoice feedback');
     await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
     const event = (await eventService.getEventById(eventId))!;
     const registration = (await eventService.getRegistrationFor(participant.id, eventId))!;
-    const poolId = await invoiceService.createPool(eventId, 'Feedback pool', '', 'EQUAL', false, true, false, [], false);
+    return {event, registration};
+}
+
+async function context() {
+    const {event, registration} = sharedContext;
+    const poolId = await invoiceService.createPool(event.id, 'Feedback pool', '', 'EQUAL', false, true, false, [], false);
     const invoiceId = await invoiceOperations.persistSubmittedInvoice(poolId, registration.id, 100, 'Shared travel');
     return {event, poolId, invoiceId, session: {profile: participant} as Request['session']};
 }
 
 describe('invoice administration feedback and committed decisions', () => {
-    it.each(['accept', 'reject', 'close'] as const)('acknowledges a committed %s without waiting for SMTP delivery', async (action) => {
+    it.each(['accept', 'reject', 'close'] as const)('acknowledges a committed %s without waiting for SMTP delivery', withIntegrationDatabaseFixture(async (action) => {
         const {event, poolId, invoiceId, session} = await context();
         if (action === 'close') await invoiceOperations.acceptSavedInvoice(poolId, invoiceId);
         let releaseDelivery!: TestVoidCallback;
@@ -65,9 +78,9 @@ describe('invoice administration feedback and committed decisions', () => {
             releaseDelivery();
             await observed;
         }
-    }, 15_000);
+    }), 15_000);
 
-    it('keeps a saved approval successful when email delivery fails', async () => {
+    it('keeps a saved approval successful when email delivery fails', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, invoiceId, session} = await context();
         const report = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         sendEmail.mockRejectedValueOnce(new Error('SMTP unavailable'));
@@ -78,16 +91,16 @@ describe('invoice administration feedback and committed decisions', () => {
             expect(Number(saved.correctedAmount)).toBe(65);
             expect(report).toHaveBeenCalled();
         } finally { report.mockRestore(); }
-    });
+    }));
 
-    it('rejects invalid financial changes before saving or requesting an email', async () => {
+    it('rejects invalid financial changes before saving or requesting an email', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, invoiceId, session} = await context();
         await expect(eventPoolController.approveInvoice(event, poolId, String(invoiceId), {correctedAmount: -1}, session)).rejects.toThrow();
         expect((await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!.status).toBe('NEW');
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 
-    it('sends only the committed correction when two organizers review the same invoice', async () => {
+    it('sends only the committed correction when two organizers review the same invoice', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, invoiceId, session} = await context();
         const results = await Promise.allSettled([80, 90].map(correctedAmount =>
             eventPoolController.approveInvoice(event, poolId, String(invoiceId), {correctedAmount}, session)));
@@ -98,17 +111,17 @@ describe('invoice administration feedback and committed decisions', () => {
         expect(sendEmail.mock.calls[0][2]).toMatchObject({details: expect.arrayContaining([
                 {label: 'Your accepted invoice amount', value: Number(saved.correctedAmount).toFixed(2)},
             ])});
-    });
+    }));
 
-    it('confirms repeated concurrent closure without duplicate notifications', async () => {
+    it('confirms repeated concurrent closure without duplicate notifications', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, invoiceId, session} = await context();
         await invoiceOperations.acceptSavedInvoice(poolId, invoiceId);
         await Promise.all([1, 2].map(() => eventPoolController.closeInvoice(event, poolId, String(invoiceId), session)));
         expect((await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))!.status).toBe('CLOSED');
         expect(sendEmail).toHaveBeenCalledOnce();
-    });
+    }));
 
-    it('uses the account name for invoice recipients and participant lists when a legacy profile name is blank', async () => {
+    it('uses the account name for invoice recipients and participant lists when a legacy profile name is blank', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, invoiceId, session} = await context();
         await userService.updateProfileName(participant.id, ' \n ');
         try {
@@ -118,5 +131,5 @@ describe('invoice administration feedback and committed decisions', () => {
         } finally {
             await userService.updateProfileName(participant.id, participant.name);
         }
-    });
+    }));
 });

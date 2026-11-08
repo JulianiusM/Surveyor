@@ -92,8 +92,12 @@ export async function selectDriversSettingsSurface(dialog: Locator, page: Page, 
  * failed comparisons or unapproved differences. */
 export async function captureDriversSettingsPresentation(page: Page, info: TestInfo, name: string, dialog: Locator): Promise<Presentation> {
     const screenshot = info.outputPath(name + '.png');
-    await page.screenshot({path: screenshot, animations: 'disabled'});
-    await info.attach(name, {path: screenshot, contentType: 'image/png'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await page.screenshot({path: screenshot, animations: 'disabled'});
+    }
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await info.attach(name, {path: screenshot, contentType: 'image/png'});
+    }
     const result = await readVisiblePresentation(dialog, ['h2', 'h3', 'h5', 'p', 'summary', 'label',
         'input:not([type="hidden"])', 'textarea', 'select', 'button', 'a', 'legend']);
     await writeFile(info.outputPath(name + '-presentation.json'), JSON.stringify(result, null, 2));

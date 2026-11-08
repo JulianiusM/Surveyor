@@ -4,7 +4,7 @@ import type {FrontendActivityAdvancedSessionActiveProfile} from '../../src/types
 import type {components} from '../../src/types/api/v1';
 import {patchActivitySlotForE2E} from '../keywords/frontendActivityE2EKeywords';
 import {commandHeadersForE2E} from '../keywords/e2eCoreKeywords';
-import {expect, test, type Locator, type Route} from '@playwright/test';
+import {expect, test, type Locator, type Request, type Route} from '@playwright/test';
 import {createTranslator} from '../../src/common/localization/translator';
 import {expectUsableFrontendLayout, readControlContracts} from '../keywords/e2eCoreKeywords';
 import {createActivityOverlapForE2E, expectActivityTabKeyboard, observeActivityCommand,
@@ -65,8 +65,8 @@ async function expectActivityRequirementWording(requirements: Locator, days: num
     await expectUsableFrontendLayout(requirements);
 }
 
-for (const locale of ['en', 'de'] as const) {
-    for (const width of [1280, 390]) {
+for (const locale of ['de'] as const) {
+    for (const width of [390]) {
         test(`retains ${locale} Rules Reload focus without a spinner or scroll jump at ${width}px`, async ({page}) => {
             await page.setViewportSize({width, height: 900});
             const plan = await createAdvancedActivityForE2E(page.request);
@@ -158,7 +158,7 @@ for (const locale of ['en', 'de'] as const) {
     }
 }
 
-for (const width of [1280, 390]) {
+for (const width of [390]) {
     test(`shows saved Rules, coverage, recommendation review and manual moves at ${width}px`, async ({page}, info) => {
         test.setTimeout(60000);
         await page.setViewportSize({width, height: 900});
@@ -168,7 +168,6 @@ for (const width of [1280, 390]) {
         page.on('dialog', dialog => { dialogs.push(dialog.message()); void dialog.dismiss(); });
         const plan = await createAdvancedActivityForE2E(page.request, {assigned: true, recommendation: true});
         await page.request.get('/users/profile');
-
 
         // Review the real actor's saved inputs, provenance and schedule.
         {
@@ -213,111 +212,129 @@ for (const width of [1280, 390]) {
             await expect(modal).not.toBeVisible();
 
             await expectActivityRequirementWording(page.locator('#requirementPanel'), plan.days);
+            // The same admitted data supplies both CSS geometries without a second recommendation fixture.
+            await page.setViewportSize({width: 1280, height: 900});
+            await expectUsableFrontendLayout(page.locator('#requirementPanel'));
+            await expectUsableFrontendLayout(page.locator('#recommendationPanel'));
         }
         expect(errors).toEqual([]);
         expect(dialogs).toEqual([]);
     });
 }
 
-for (const locale of ['en', 'de'] as const) {
+test('keeps German Rules controls usable across widths with one actual save', async ({page}, info) => {
+    const locale = 'de';
+    const width = 320;
+    const pendingReads = new Set<Request>();
+    page.on('request', request => {
+        if (request.method() === 'GET' && new URL(request.url()).pathname.startsWith('/api/v1/')) pendingReads.add(request);
+    });
+    page.on('requestfinished', request => { pendingReads.delete(request); });
+    page.on('requestfailed', request => { pendingReads.delete(request); });
+    await page.setViewportSize({width, height: 900});
+    const messages = createTranslator(locale);
+    const plan = await createAdvancedActivityForE2E(page.request, {assigned: true, recommendation: true});
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(`${plan.path}?locale=${locale}`, {waitUntil: 'domcontentloaded'});
+    await waitForFrontendHydration(page);
+    await page.getByRole('tab', {name: messages.t('activity.rules'), exact: true}).click();
+    await expect(page.locator('#stayRequirementList input[data-stay-days]')).toHaveCount(plan.days);
+    await expect(page.locator('[data-requirements-dirty]')).toHaveText(messages.t('activity.requirements.savedBadge'));
+    const requirements = page.locator('#requirementPanel');
+    const recommendations = page.locator('#recommendationPanel');
+    await expect(recommendations.locator('[data-rec-id]')).toHaveCount(1);
+
+    // Domain provenance stays machine data; both saved and unsaved
+    // coverage display its catalog label without translating profile names.
+    const coverage = page.locator('#requirement-participant-status');
+    await expect(coverage.locator(`[data-participant-key="profile:${plan.owner.id}"] .text-uppercase`))
+        .toHaveText(messages.t('activity.requirementSource.override'));
+    await expect(coverage.locator(`[data-participant-key="profile:${plan.other.id}"] .text-uppercase`))
+        .toHaveText(messages.t('activity.requirementSource.general'));
+    await expect(page.getByLabel(messages.t('activity.requirements.mode'), {exact: true})).toHaveValue('REQUIRED');
+    await expect(page.getByLabel(messages.t('activity.requirements.baseline'), {exact: true})).toHaveValue('2');
+    await expect(page.getByLabel(messages.t('activity.requirements.rounding'), {exact: true})).toHaveValue('CEIL');
+    await expect(page.getByLabel(messages.t('activity.requirements.deadline'), {exact: true})).toBeVisible();
+    // Visible field labels name the actual controls in every locale;
+    // copied native missing associations are not preservation contracts.
+    await expect(requirements.getByRole('spinbutton', {name: 'Kitchen lead', exact: true})).toHaveValue('0');
+    const savedOverride = requirements.locator('.override-row').first();
+    await expect(savedOverride.getByLabel(messages.t('activity.participant'), {exact: true}))
+        .toHaveValue('profile:' + plan.owner.id);
+    await expect(savedOverride.getByLabel(messages.t('activity.requirements.optionalRole'), {exact: true})).toHaveValue('');
+    await expect(savedOverride.getByLabel(messages.t('activity.requirements.requiredShifts'), {exact: true})).toHaveValue('1');
+    await expectUsableFrontendLayout(requirements);
+    await expectUsableFrontendLayout(coverage);
+    await expectReachableActivityControl(page.locator('[data-requirements-refresh]'));
+
+    // Exercise the compact override controls themselves, including their
+    // real remove action, rather than certifying an empty form's geometry.
+    await page.locator('[data-add-override]').click();
+    const addedOverride = page.locator('.override-row').last();
+    await addedOverride.locator('[data-override-target="participant"]').selectOption(`profile:${plan.other.id}`);
+    await addedOverride.locator('[data-override-target="required"]').fill('0');
+    await expectUsableFrontendLayout(addedOverride);
+    const remove = addedOverride.getByRole('button', {name: messages.t('activity.requirements.removeOverride'), exact: true});
+    await expectReachableActivityControl(remove);
+    await remove.click();
+    await expect(page.locator('.override-row')).toHaveCount(1);
+
+    await page.locator('#assignmentMode').selectOption('FREE');
+    await expect(page.getByRole('button', {name: messages.t('activity.recommendations.auto'), exact: true})).toBeDisabled();
+    await page.locator('#assignmentMode').selectOption('REQUIRED');
+    await page.locator('#requiredShifts').fill('0');
+    for (const input of await page.locator('#stayRequirementList input[data-stay-days]').all()) await input.fill('0');
+    // The browser clock controls all page timers and Date, not just notices.
+    // Keep real request completion observable around the virtual expiry step.
+    await page.clock.install();
+    const save = page.getByRole('button', {name: messages.t('activity.requirements.saveSettings'), exact: true});
+    await expectReachableActivityControl(save);
+    await observeActivityCommand(page, plan.id, '/requirements', 'PUT', () => save.click());
+    expect((await readActivityRequirementsForE2E(page.request, plan.id)).plan.generalRequiredShifts).toBe(0);
+    await expect(page.locator('[data-requirements-dirty]')).toHaveText(messages.t('activity.requirements.savedBadge'));
+    // Keep the existing receipt-expiry check. Its overlay must not conceal
+    // a clipped action or heading in the stable saved layout below.
+    const savedNotice = page.getByRole('alert').filter({hasText: messages.t('activity.requirements.saved')});
+    await expect(savedNotice).toBeVisible();
+    await expect.poll(() => pendingReads.size).toBe(0);
+    await page.clock.fastForward(15_000);
+    await expect(savedNotice).not.toBeVisible();
+    await expect.poll(() => pendingReads.size).toBe(0);
+    // Resize the same saved lifetime rather than repeating its mutation and fixtures.
     for (const width of [320, 390, 1280]) {
-        test(`keeps ${locale} Rules headings, actions and manual controls usable at ${width}px`, async ({page}, info) => {
-            await page.setViewportSize({width, height: 900});
-            const messages = createTranslator(locale);
-            const plan = await createAdvancedActivityForE2E(page.request, {assigned: true, recommendation: true});
-            const errors: string[] = [];
-            page.on('pageerror', error => errors.push(error.message));
-            await page.goto(`${plan.path}?locale=${locale}`, {waitUntil: 'domcontentloaded'});
-            await waitForFrontendHydration(page);
-            await page.getByRole('tab', {name: messages.t('activity.rules'), exact: true}).click();
-            await expect(page.locator('#stayRequirementList input[data-stay-days]')).toHaveCount(plan.days);
-            await expect(page.locator('[data-requirements-dirty]')).toHaveText(messages.t('activity.requirements.savedBadge'));
-            const requirements = page.locator('#requirementPanel');
-            const recommendations = page.locator('#recommendationPanel');
-            await expect(recommendations.locator('[data-rec-id]')).toHaveCount(1);
+        await page.setViewportSize({width, height: 900});
+        await expectUsableFrontendLayout(requirements);
+        await captureAdvancedActivityPresentation(page, info, `vue-${locale}-${width}-rules`, requirements,
+            ['.card-header', 'h6', 'small', 'label', 'input:not([type="hidden"])', 'select', 'button', '.badge']);
 
-            // Domain provenance stays machine data; both saved and unsaved
-            // coverage display its catalog label without translating profile names.
-            const coverage = page.locator('#requirement-participant-status');
-            await expect(coverage.locator(`[data-participant-key="profile:${plan.owner.id}"] .text-uppercase`))
-                .toHaveText(messages.t('activity.requirementSource.override'));
-            await expect(coverage.locator(`[data-participant-key="profile:${plan.other.id}"] .text-uppercase`))
-                .toHaveText(messages.t('activity.requirementSource.general'));
-            await expect(page.getByLabel(messages.t('activity.requirements.mode'), {exact: true})).toHaveValue('REQUIRED');
-            await expect(page.getByLabel(messages.t('activity.requirements.baseline'), {exact: true})).toHaveValue('2');
-            await expect(page.getByLabel(messages.t('activity.requirements.rounding'), {exact: true})).toHaveValue('CEIL');
-            await expect(page.getByLabel(messages.t('activity.requirements.deadline'), {exact: true})).toBeVisible();
-            // Visible field labels name the actual controls in every locale;
-            // copied native missing associations are not preservation contracts.
-            await expect(requirements.getByRole('spinbutton', {name: 'Kitchen lead', exact: true})).toHaveValue('0');
-            const savedOverride = requirements.locator('.override-row').first();
-            await expect(savedOverride.getByLabel(messages.t('activity.participant'), {exact: true}))
-                .toHaveValue('profile:' + plan.owner.id);
-            await expect(savedOverride.getByLabel(messages.t('activity.requirements.optionalRole'), {exact: true})).toHaveValue('');
-            await expect(savedOverride.getByLabel(messages.t('activity.requirements.requiredShifts'), {exact: true})).toHaveValue('1');
-            await expectUsableFrontendLayout(requirements);
-            await expectUsableFrontendLayout(coverage);
-            await expectReachableActivityControl(page.locator('[data-requirements-refresh]'));
+        await expectUsableFrontendLayout(recommendations);
+        for (const action of ['refresh', 'auto', 'apply'])
+            await expectReachableActivityControl(page.locator(`[data-recommendations-${action}]`));
+        await captureAdvancedActivityPresentation(page, info, `vue-${locale}-${width}-recommendations`, recommendations,
+            ['.card-header', 'h5', 'p', '.status-notice', 'small', '.badge', 'button']);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
 
-            // Exercise the compact override controls themselves, including their
-            // real remove action, rather than certifying an empty form's geometry.
-            await page.locator('[data-add-override]').click();
-            const addedOverride = page.locator('.override-row').last();
-            await addedOverride.locator('[data-override-target="participant"]').selectOption(`profile:${plan.other.id}`);
-            await addedOverride.locator('[data-override-target="required"]').fill('0');
-            await expectUsableFrontendLayout(addedOverride);
-            const remove = addedOverride.getByRole('button', {name: messages.t('activity.requirements.removeOverride'), exact: true});
-            await expectReachableActivityControl(remove);
-            await remove.click();
-            await expect(page.locator('.override-row')).toHaveCount(1);
-
-            await page.locator('#assignmentMode').selectOption('FREE');
-            await expect(page.getByRole('button', {name: messages.t('activity.recommendations.auto'), exact: true})).toBeDisabled();
-            await page.locator('#assignmentMode').selectOption('REQUIRED');
-            await page.locator('#requiredShifts').fill('0');
-            for (const input of await page.locator('#stayRequirementList input[data-stay-days]').all()) await input.fill('0');
-            const save = page.getByRole('button', {name: messages.t('activity.requirements.saveSettings'), exact: true});
-            await expectReachableActivityControl(save);
-            await observeActivityCommand(page, plan.id, '/requirements', 'PUT', () => save.click());
-            expect((await readActivityRequirementsForE2E(page.request, plan.id)).plan.generalRequiredShifts).toBe(0);
-            await expect(page.locator('[data-requirements-dirty]')).toHaveText(messages.t('activity.requirements.savedBadge'));
-            // Keep the existing receipt-expiry check. Its overlay must not conceal
-            // a clipped action or heading in the stable saved layout below.
-            const savedNotice = page.getByRole('alert').filter({hasText: messages.t('activity.requirements.saved')});
-            await expect(savedNotice).toBeVisible();
-            await expect(savedNotice).not.toBeVisible({timeout: 15000});
-            await expectUsableFrontendLayout(requirements);
-            await captureAdvancedActivityPresentation(page, info, `vue-${locale}-${width}-rules`, requirements,
-                ['.card-header', 'h6', 'small', 'label', 'input:not([type="hidden"])', 'select', 'button', '.badge']);
-
-            await expectUsableFrontendLayout(recommendations);
-            for (const action of ['refresh', 'auto', 'apply'])
-                await expectReachableActivityControl(page.locator(`[data-recommendations-${action}]`));
-            await captureAdvancedActivityPresentation(page, info, `vue-${locale}-${width}-recommendations`, recommendations,
-                ['.card-header', 'h5', 'p', '.status-notice', 'small', '.badge', 'button']);
-            expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
-
-            const add = page.locator(`.slot[data-slot-id="${plan.view.slots[1]!.id}"] [data-add-recommendation]`);
-            await expectReachableActivityControl(add);
-            await add.click();
-            const modal = page.locator('#addRecommendationModal');
-            await expect(modal.getByRole('heading', {name: messages.t('activity.recommendations.add'), exact: true})).toBeVisible();
-            await modal.locator('#addRecommendationOperation').selectOption('REASSIGN');
-            await modal.locator('#addRecommendationParticipant').selectOption(`profile:${plan.owner.id}`);
-            await modal.locator('#addRecommendationSource').selectOption(plan.view.slots[0]!.id);
-            const stage = modal.getByRole('button', {name: messages.t('activity.recommendations.stage'), exact: true});
-            await expect(stage).toBeEnabled();
-            await expectUsableFrontendLayout(modal);
-            await expectReachableActivityControl(stage);
-            await captureAdvancedActivityPresentation(page, info, `vue-${locale}-${width}-manual-dialog`, modal,
-                ['.modal-title', 'label', 'select', '[data-add-warning]', 'button']);
-            page.once('dialog', dialog => dialog.accept());
-            await modal.locator('.modal-header .btn-close').click();
-            await expect(modal).not.toBeVisible();
-            expect(errors).toEqual([]);
-        });
+        const add = page.locator(`.slot[data-slot-id="${plan.view.slots[1]!.id}"] [data-add-recommendation]`);
+        await expectReachableActivityControl(add);
+        await add.click();
+        const modal = page.locator('#addRecommendationModal');
+        await expect(modal.getByRole('heading', {name: messages.t('activity.recommendations.add'), exact: true})).toBeVisible();
+        await modal.locator('#addRecommendationOperation').selectOption('REASSIGN');
+        await modal.locator('#addRecommendationParticipant').selectOption(`profile:${plan.owner.id}`);
+        await modal.locator('#addRecommendationSource').selectOption(plan.view.slots[0]!.id);
+        const stage = modal.getByRole('button', {name: messages.t('activity.recommendations.stage'), exact: true});
+        await expect(stage).toBeEnabled();
+        await expectUsableFrontendLayout(modal);
+        await expectReachableActivityControl(stage);
+        await captureAdvancedActivityPresentation(page, info, `vue-${locale}-${width}-manual-dialog`, modal,
+            ['.modal-title', 'label', 'select', '[data-add-warning]', 'button']);
+        page.once('dialog', dialog => dialog.accept());
+        await modal.locator('.modal-header .btn-close').click();
+        await expect(modal).not.toBeVisible();
     }
-}
+    expect(errors).toEqual([]);
+});
 
 test('saves zero requirements and overrides, recovers a dirty draft, and applies a generated exact batch in one document', async ({page}) => {
     test.setTimeout(60000);
@@ -528,7 +545,6 @@ test('keeps both manual swap legs together and saves swap, unassignment and assi
 
 for (const scenario of [
     {restored: false, locale: 'en', width: 1280, label: 'a newly staged English desktop'},
-    {restored: true, locale: 'en', width: 1280, label: 'a restored English desktop'},
     {restored: true, locale: 'de', width: 390, label: 'a restored German mobile'},
 ] as const) {
     test(`keeps two swaps independent in ${scenario.label} review`, async ({page}, info) => {

@@ -68,18 +68,29 @@ describe('activity recommendation job coordination', () => {
         let maximumActiveExecutions = 0;
         let executionCount = 0;
         const persistedPlans: string[] = [];
+        let markStarted!: TestVoidCallback;
+        const started = new Promise<void>(resolve => { markStarted = resolve; });
+        let releaseExecution!: TestVoidCallback;
+        const execution = new Promise<void>(resolve => { releaseExecution = resolve; });
+        let markFirstBatch!: TestVoidCallback;
+        const firstBatch = new Promise<void>(resolve => { markFirstBatch = resolve; });
+        let markCached!: TestVoidCallback;
+        const cachedWrite = new Promise<void>(resolve => { markCached = resolve; });
         const coordinator = new RecommendationJobCoordinator({
             loadContext: async () => createJobContext(),
             execute: async () => {
                 executionCount += 1;
                 activeExecutions += 1;
                 maximumActiveExecutions = Math.max(maximumActiveExecutions, activeExecutions);
-                await new Promise<void>((resolve) => setTimeout(resolve, 2));
+                markStarted();
+                await execution;
                 activeExecutions -= 1;
                 return [{itemId: 'slot-a', profileId: '00000000-0000-4000-8000-000000000001'}];
             },
             persist: async (planId) => {
                 persistedPlans.push(planId);
+                if (persistedPlans.length === 2) markFirstBatch();
+                if (persistedPlans.length === 3) markCached();
             },
         });
 
@@ -88,12 +99,23 @@ describe('activity recommendation job coordination', () => {
         const other = coordinator.enqueue('plan-b');
         expect(duplicate).toMatchObject({coalesced: true, job: {id: first.job.id}});
 
-        await Promise.all([
-            waitForTerminalJob(coordinator, first.job.id),
-            waitForTerminalJob(coordinator, other.job.id),
-        ]);
+        await started;
+        try {
+            expect(activeExecutions).toBe(1);
+            expect(coordinator.get(other.job.id)?.status).toBe('QUEUED');
+        } finally {
+            releaseExecution();
+            await firstBatch;
+            // Actual scheduled draining finishes its continuation after the
+            // supplied persist callback resolves, before the next immediate.
+            await new Promise<void>(resolve => setImmediate(resolve));
+        }
+        expect(coordinator.get(first.job.id)?.status).toBe('COMPLETE');
+        expect(coordinator.get(other.job.id)?.status).toBe('COMPLETE');
         const cached = coordinator.enqueue('plan-a');
-        await waitForTerminalJob(coordinator, cached.job.id);
+        await cachedWrite;
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(coordinator.get(cached.job.id)?.status).toBe('COMPLETE');
 
         expect(maximumActiveExecutions).toBe(1);
         expect(executionCount).toBe(1);

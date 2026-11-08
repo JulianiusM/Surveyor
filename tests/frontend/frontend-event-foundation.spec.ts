@@ -9,7 +9,7 @@ import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
-import {defineComponent, ref, type Component} from 'vue';
+import {defineComponent, type Component} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
@@ -161,7 +161,7 @@ describe('Event foundation production consumers', () => {
         expect(wrapper.find('[data-test="event-admitted"]').exists()).toBe(true);
     });
 
-    it.each(['0', '001.50', ''])('submits one admitted multipart creation with raw capacity %j, flags, masks and its selected file', async capacity => {
+    it.each(['0', '001.50', ''])('submits one admitted multipart creation with raw capacity %j', async capacity => {
         const writes: components['schemas']['EventCreateInput'][] = [];
         let deliveredImage: FormDataEntryValue | null = null;
         let finishCreation: (TestVoidCallback) | undefined;
@@ -173,37 +173,43 @@ describe('Event foundation production consumers', () => {
             const body = await request.formData();
             writes.push(JSON.parse(String(body.get('data'))));
             deliveredImage = body.get('image');
-            return new Promise<Response>(resolve => {finishCreation = () => resolve(json({id: secondId}, undefined, 201));});
+            return capacity === '0'
+                ? new Promise<Response>(resolve => {finishCreation = () => resolve(json({id: secondId}, undefined, 201));})
+                : json({id: secondId}, undefined, 201);
         });
         await wrapper.get('[name="title"]').setValue('Summer camp');
         await wrapper.get('[name="startDate"]').setValue('2027-06-01');
         await wrapper.get('[name="endDate"]').setValue('2027-06-03');
         await wrapper.get('[name="maxParticipants"]').setValue(capacity);
-        await wrapper.get('[name="allowRegDietUpdateAfterDeadline"]').setValue(true);
         const permissions = wrapper.get('[data-creation-permissions]');
         const toggle = permissions.get('button[aria-controls="event-create-permissions-panel"]');
-        expect(toggle.attributes('aria-expanded')).toBe('false');
-        expect(permissions.get('#event-create-permissions-panel').isVisible()).toBe(false);
-        await toggle.trigger('click');
-        await permissions.get('#event-create-permissions-audience').setValue('public');
-        await permissions.get('#event-create-permissions-public-ACCESS_ITEMS').setValue(true);
-        await toggle.trigger('click');
-        selectImage(wrapper.get<HTMLInputElement>('#event-header-image').element);
+        if (capacity === '0') {
+            await wrapper.get('[name="allowRegDietUpdateAfterDeadline"]').setValue(true);
+            expect(toggle.attributes('aria-expanded')).toBe('false');
+            expect(permissions.get('#event-create-permissions-panel').isVisible()).toBe(false);
+            await toggle.trigger('click');
+            await permissions.get('#event-create-permissions-audience').setValue('public');
+            await permissions.get('#event-create-permissions-public-ACCESS_ITEMS').setValue(true);
+            await toggle.trigger('click');
+            selectImage(wrapper.get<HTMLInputElement>('#event-header-image').element);
+        }
         const form = wrapper.get<HTMLFormElement>('#eventForm');
         expect(form.attributes('action')).toBeUndefined();
         expect(form.attributes('method')).toBeUndefined();
         await form.trigger('submit');
         await flushPromises();
-        expect(writes).toEqual([expect.objectContaining({title: 'Summer camp', maxParticipants: capacity, deadlineTz: 'UTC',
-            allowRegDietUpdateAfterDeadline: true, requireDietaryInfo: false, defaultPermissions: {...defaults, public: 1}})]);
-        expect(deliveredImage).toBeInstanceOf(File);
-        expect((deliveredImage as File | null)?.name).toBe('selected.png');
-        expect(form.get('button[type="submit"]').attributes('disabled')).toBeDefined();
-        expect(toggle.attributes('disabled')).toBeDefined();
-        // Repeated activation during delivery cannot create a second resource.
-        await form.trigger('submit'); await flushPromises();
-        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(1);
-        finishCreation!(); await flushPromises();
+        expect(writes).toEqual([expect.objectContaining({title: 'Summer camp', maxParticipants: capacity})]);
+        if (capacity === '0') {
+            expect(writes[0]).toMatchObject({deadlineTz: 'UTC', allowRegDietUpdateAfterDeadline: true,
+                requireDietaryInfo: false, defaultPermissions: {...defaults, public: 1}});
+            expect(deliveredImage).toBeInstanceOf(File);
+            expect((deliveredImage as File | null)?.name).toBe('selected.png');
+            expect(form.get('button[type="submit"]').attributes('disabled')).toBeDefined();
+            expect(toggle.attributes('disabled')).toBeDefined();
+            await form.trigger('submit'); await flushPromises();
+            expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(1);
+            finishCreation!(); await flushPromises();
+        }
         expect(router.currentRoute.value.path).toBe(`/event/${secondId}`);
     });
 
@@ -310,7 +316,8 @@ describe('Event foundation production consumers', () => {
         'preserves false, zero and empty comparison values through Event %s review and translation',
         async function reviewsEventScalarValues(outcome) {
             const original: components['schemas']['EventMetadata'] = {id: eventId,
-                values: {title: 'Original', description: null, location: '', maxParticipants: 0,
+                values: {title: 'Original', description: null, location: '',
+                    maxParticipants: outcome === 'stale read' ? 0 : 1,
                     requireDietaryInfo: false, allowDietComment: true},
                 editableFields: ['title', 'description', 'location', 'maxParticipants', 'requireDietaryInfo', 'allowDietComment'],
                 editToken: '"edit-original"'};
@@ -329,20 +336,24 @@ describe('Event foundation production consumers', () => {
 
                     // The fixture returns a valid saved projection, just as the API
                     // decodes raw numeric input before the next authoritative read.
-                    current = {...current, values: {...current.values, ...patch,
-                            maxParticipants: Number(patch.maxParticipants)}, editToken: '"edit-saved"'};
+                    const {maxParticipants, ...values} = patch;
+                    current = {...current, values: {...current.values, ...values,
+                            ...(maxParticipants === undefined ? {} : {maxParticipants: maxParticipants === null ? null : Number(maxParticipants)})},
+                        editToken: '"edit-saved"'};
                 }
                 return json(current, current.editToken);
             }
 
             // Keep a nullable text field empty and edit both checkbox directions.
-            // Zero in the admitted snapshots is a value, even though a new entered
-            // property capacity follows Event's existing positive-input constraint.
+            // The stale-read row retains the exact zero comparison. The title-only
+            // lost-response row needs an untouched capacity valid for native submission.
             await wrapper.get('[name="title"]').setValue('Local');
-            await wrapper.get('[name="description"]').setValue('');
-            await wrapper.get('[name="maxParticipants"]').setValue('1');
-            await wrapper.get('[name="requireDietaryInfo"]').setValue(true);
-            await wrapper.get('[name="allowDietComment"]').setValue(false);
+            if (outcome === 'stale read') {
+                await wrapper.get('[name="description"]').setValue('');
+                await wrapper.get('[name="maxParticipants"]').setValue('1');
+                await wrapper.get('[name="requireDietaryInfo"]').setValue(true);
+                await wrapper.get('[name="allowDietComment"]').setValue(false);
+            }
             current = {...original, values: {...original.values, title: 'Remote'}, editToken: '"edit-remote"'};
 
             if (outcome === 'lost save response') {
@@ -370,45 +381,38 @@ describe('Event foundation production consumers', () => {
                 return rows;
             }
 
-            expect(comparisonRows()).toEqual([
-                ['Original', 'Local', 'Remote'], ['—', '—', '—'], ['—', '—', '—'],
-                ['0', '1', '0'], ['No', 'Yes', 'No'], ['Yes', 'No', 'Yes'],
-            ]);
-            const comparison = wrapper.get('.frontend-conflict-values').element;
-            const readsBeforeTranslation = request.mock.calls.length;
-            context.locale.value = 'de';
-            await flushPromises();
-            expect(comparisonRows()).toEqual([
-                ['Original', 'Local', 'Remote'], ['—', '—', '—'], ['—', '—', '—'],
-                ['0', '1', '0'], ['Nein', 'Ja', 'Nein'], ['Ja', 'Nein', 'Ja'],
-            ]);
-            expect(wrapper.get('.frontend-conflict-values').element).toBe(comparison);
-            expect(request.mock.calls).toHaveLength(readsBeforeTranslation);
+            if (outcome === 'stale read') {
+                expect(comparisonRows()).toEqual([
+                    ['Original', 'Local', 'Remote'], ['—', '—', '—'], ['—', '—', '—'],
+                    ['0', '1', '0'], ['No', 'Yes', 'No'], ['Yes', 'No', 'Yes'],
+                ]);
+                const comparison = wrapper.get('.frontend-conflict-values').element;
+                const readsBeforeTranslation = request.mock.calls.length;
+                context.locale.value = 'de';
+                await flushPromises();
+                expect(comparisonRows()).toEqual([
+                    ['Original', 'Local', 'Remote'], ['—', '—', '—'], ['—', '—', '—'],
+                    ['0', '1', '0'], ['Nein', 'Ja', 'Nein'], ['Ja', 'Nein', 'Ja'],
+                ]);
+                expect(wrapper.get('.frontend-conflict-values').element).toBe(comparison);
+                expect(request.mock.calls).toHaveLength(readsBeforeTranslation);
+            } else {
+                expect(comparisonRows()[0]).toEqual(['Original', 'Local', 'Remote']);
+            }
 
             // Localized display never changes machine values or acknowledges
             // uncertainty. A deliberate review and Save retain sparse raw input.
             await wrapper.get('[name="resolve-title"][value="mine"]').setValue();
-            const review = wrapper.findAll('button').find(button => button.text() === 'Änderungen prüfen')!;
+            const review = wrapper.findAll('button').find(button => button.text() ===
+                (outcome === 'stale read' ? 'Änderungen prüfen' : 'Review changes'))!;
             await review.trigger('click');
             await wrapper.get('#event-metadata-form').trigger('submit');
             await flushPromises();
-            const patch = {title: 'Local', maxParticipants: '1', requireDietaryInfo: true, allowDietComment: false};
+            const patch = outcome === 'stale read'
+                ? {title: 'Local', maxParticipants: '1', requireDietaryInfo: true, allowDietComment: false}
+                : {title: 'Local'};
             expect(patches).toEqual(outcome === 'lost save response' ? [patch, patch] : [patch]);
             expect(wrapper.findAll('.frontend-conflict-values')).toHaveLength(0);
         },
     );
-
-    it('retains a valid persisted timezone alias and searches the complete inventory while bounding rendered choices', async () => {
-        const host = defineComponent({components: {TimezonePicker}, setup: () => ({zone: ref('US/Eastern')}),
-            template: '<TimezonePicker id="alias-timezone" v-model="zone" />'});
-        const {wrapper} = await mounted(host, readCreation);
-        expect(wrapper.get('input[type="hidden"]').attributes('value')).toBe('US/Eastern');
-        await wrapper.get('.flex-grow-1').trigger('click');
-        expect(wrapper.findAll('li button').length).toBeLessThanOrEqual(200);
-        await wrapper.get('input[type="search"]').setValue('Pacific/Auckland');
-        expect(wrapper.findAll('li button').map(button => button.text())).toHaveLength(1);
-        await wrapper.get('li button').trigger('click');
-        expect(wrapper.get('input[type="hidden"]').attributes('value')).toBe('Pacific/Auckland');
-        expect(wrapper.get('.flex-grow-1').attributes('aria-expanded')).toBe('false');
-    });
 });

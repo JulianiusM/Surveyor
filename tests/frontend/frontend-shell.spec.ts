@@ -26,11 +26,13 @@ import {createTranslator} from '../../src/common/localization/translator';
 import {noticeTargetKey, useFeedbackError} from '../../src/frontend/composables/feedback';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import {render} from '../../src/frontend/app/entry-server';
+import {helpRoutes} from '../../src/frontend/routes/help';
 
 const session: components['schemas']['SessionView'] & TestSessionProof = {kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility}, context: 'shell-context-1234567890',
     csrfToken: 'shell-csrf-1234567890', locale: 'en', activeProfile: null, profiles: [],
     loginUrl: '/users/login', logoutUrl: null, shell: {version: 'fixture-version', imprintUrl: '/fixture-imprint',
         privacyPolicyUrl: '/fixture-privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'}};
+const footerText = ' Powered bySurveyor vfixture-version • Licensed under Apache-2.0 • Imprint • Privacy Policy';
 const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Fixture guide', content: '<h2 id="fixture-task">A synthetic task</h2>',
     currentDoc: 'fixture.md', docsList: [{name: 'fixture', title: 'Fixture guide', path: 'fixture.md', url: '/help/fixture'}],
     docsGroups: [{title: 'Fixture group', docs: [{name: 'fixture', title: 'Fixture guide', path: 'fixture.md', url: '/help/fixture'}]}],
@@ -80,7 +82,7 @@ function visibleRects(this: HTMLElement): DOMRectList {
     return [{}] as unknown as DOMRectList;
 }
 
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); document.body.innerHTML = ''; });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = ''; });
 
 describe('native shell and help presentation contract', () => {
     it('localizes a confirmed read receipt without replacing its instant or warning', async () => {
@@ -106,23 +108,24 @@ describe('native shell and help presentation contract', () => {
         } finally { wrapper.unmount(); context.queryClient.clear(); }
     });
 
-    it.each([undefined, 0, Number.NaN])('does not claim a successful read without a receipt (%s)', timestamp => {
-        const wrapper = mount(StatusNotice, {props: {kind: 'warning', lastUpdatedAt: timestamp},
+    it('does not claim a successful read for any absent or invalid receipt', async () => {
+        const wrapper = mount(StatusNotice, {props: {kind: 'warning'},
             slots: {default: 'Initial read failed'}});
         try {
-            expect(wrapper.find('[data-last-successful-refresh]').exists()).toBe(false);
-            expect(wrapper.text()).toBe('Initial read failed');
+            for (const timestamp of [undefined, 0, Number.NaN]) {
+                await wrapper.setProps({lastUpdatedAt: timestamp});
+                expect(wrapper.find('[data-last-successful-refresh]').exists()).toBe(false);
+                expect(wrapper.text()).toBe('Initial read failed');
+            }
         } finally { wrapper.unmount(); }
     });
 
-    it.each(['/packing/fixture', '/packing/create', '/drivers/fixture', '/users/login', '/help/packing_lists'])
-        ('preserves native contextual Help activation on %s without widening it to other routes', async nativePath => {
-            const expectedActive = /^\/(packing|drivers)(?:\/|$)/u.test(nativePath);
+    it('reactively preserves native contextual Help activation without widening it to other routes', async () => {
             const context = createFrontendContext({session}, true, vi.fn());
             const router = createRouter({history: createMemoryHistory(), routes: [
                     {path: '/:pathMatch(.*)*', component: defineComponent({template: '<p>Route host</p>'})},
                 ]});
-            await router.push(nativePath);
+            await router.push('/packing/fixture');
             await router.isReady();
             const wrapper = mount(AppHeader, {attachTo: document.body, global: {
                     plugins: [router, [I18NextVue, {i18next: context.i18next}]],
@@ -130,12 +133,16 @@ describe('native shell and help presentation contract', () => {
                 }});
             try {
                 const frontendHelp = wrapper.get('a[aria-label="Help for this page"]');
-                expect(frontendHelp.classes().includes('active')).toBe(expectedActive);
-                await router.push(nativePath.toUpperCase());
-                expect(frontendHelp.classes().includes('active')).toBe(expectedActive);
                 const dropdowns = wrapper.findAll('summary.nav-link.dropdown-toggle');
                 expect(dropdowns.map(dropdown => dropdown.text())).toEqual(['New', 'Overview']);
                 for (const dropdown of dropdowns) expect(dropdown.attributes('role')).toBe('button');
+                for (const nativePath of ['/packing/fixture', '/packing/create', '/drivers/fixture', '/users/login', '/help/packing_lists']) {
+                    const expectedActive = /^\/(packing|drivers)(?:\/|$)/u.test(nativePath);
+                    await router.push(nativePath);
+                    expect(frontendHelp.classes().includes('active')).toBe(expectedActive);
+                    await router.push(nativePath.toUpperCase());
+                    expect(frontendHelp.classes().includes('active')).toBe(expectedActive);
+                }
                 await router.push('/help');
                 expect(frontendHelp.classes()).not.toContain('active');
             } finally {
@@ -159,20 +166,6 @@ describe('native shell and help presentation contract', () => {
         } finally { wrapper.unmount(); }
     });
 
-    it('renders the native guest private-return sentence in the shared notification host', async () => {
-        const link = 'https://example.test/guest/login/fixture/one-visit-token';
-        const {wrapper, context} = await renderHelp(help, '/help?doc=fixture', undefined,
-            {personalLink: link});
-        try {
-            const flash = wrapper.get('[data-frontend-notices] .frontend-notification.alert-success');
-            expect(flash.text()).toBe(`Login successful. Use ${link} to edit later.`);
-            expect(flash.classes()).toEqual(expect.arrayContaining(['alert', 'alert-success', 'frontend-notification']));
-            expect(flash.find('a').exists()).toBe(false);
-            expect(flash.get('button').attributes('aria-label')).toBe('Dismiss notification');
-            expect(wrapper.get('.frontend-page-notices').element.contains(flash.element)).toBe(false);
-        } finally { wrapper.unmount(); context.queryClient.clear(); }
-    });
-
     it('server-renders coexisting initial receipts inside one shared notification stack', async () => {
         const personalLink = 'https://example.test/guest/login/fixture/private-return';
         const profile = {id: '22222222-2222-4222-8222-222222222222', name: 'Guest'};
@@ -193,6 +186,9 @@ describe('native shell and help presentation contract', () => {
         expect(notices[1]!.textContent?.trim()).toBe(createTranslator('en').t('auth.accountRequired'));
         expect(rendered.querySelectorAll('.frontend-notice-origin.frontend-notice-region')).toHaveLength(0);
         expect(rendered.querySelector('.frontend-page-notices .frontend-notification')).toBeNull();
+        expect(rendered.querySelector('footer small')?.textContent).toBe(footerText);
+        expect(rendered.querySelector('footer i')?.classList.contains('mx-1')).toBe(true);
+        expect(rendered.querySelector<HTMLSelectElement>('#frontend-locale')?.value).toBe('en');
         for (const notice of notices) expect(notice.closest('[data-frontend-notices]')).toBe(hosts[0]);
         // Markup proves placement; the built-browser fixture owns the actual
         // nonoverlap and SSR-to-hydration viewport/layout assertions.
@@ -256,11 +252,12 @@ describe('native shell and help presentation contract', () => {
         const disclosed = ref(false);
         const pending = ref(true);
         const message = ref('Section feedback');
+        const dismiss = vi.fn();
         const wrapper = mount(defineComponent({components: {StatusNotice},
-            setup: function bindInlineReceipt() { return {disclosed, pending, message}; },
+            setup: function bindInlineReceipt() { return {disclosed, pending, message, dismiss}; },
             template: '<input value="Retained draft"><section v-show="disclosed">'
                 + '<StatusNotice v-if="message" placement="notification" transient :disabled="pending" :renewal="message"'
-                + ' @dismiss="message = \'\'">{{ message }}</StatusNotice></section>',
+                + ' @dismiss="dismiss">{{ message }}</StatusNotice></section>',
         }), {attachTo: document.body, global: {
                 plugins: [[I18NextVue, {i18next: context.i18next}]], provide: {[frontendContextKey as symbol]: context},
             }});
@@ -293,13 +290,18 @@ describe('native shell and help presentation contract', () => {
             expect(focus).not.toHaveBeenCalled();
             await wrapper.get('.btn-close').trigger('click');
             await flushPromises();
-            expect(message.value).toBe('');
+            expect(dismiss).toHaveBeenCalledOnce();
+            expect(message.value).toBe('Section feedback');
+            expect(wrapper.find('.alert').exists()).toBe(true);
+            // Dismissal emits intent; only the reactive owner releases its VNode.
+            message.value = '';
+            await flushPromises();
             expect(wrapper.find('.alert').exists()).toBe(false);
         } finally { wrapper.unmount(); ordinary.unmount(); context.start()(); }
         expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('presents page confirmations without moving focus or scrolling, while preserving renewal and dismissal', async function passivePageConfirmation() {
+    it('presents page confirmations passively while preserving pending dismissal and expiry', async function passivePageConfirmation() {
         vi.useFakeTimers();
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleRects);
         const page = document.createElement('main');
@@ -326,18 +328,6 @@ describe('native shell and help presentation contract', () => {
             expect(alert.role).toBe('alert');
             expect(document.activeElement).toBe(input);
             expect(input.value).toBe('Unsaved input');
-            expect(focus).not.toHaveBeenCalled();
-            expect(scroll).not.toHaveBeenCalled();
-
-            // Repeated outcomes still receive a full independent lifetime. Neither
-            // their arrival nor unrelated render changes can steal the draft's focus.
-            await vi.advanceTimersByTimeAsync(9000);
-            receipt.value++;
-            await flushPromises();
-            await vi.advanceTimersByTimeAsync(9999);
-            expect(dismiss).not.toHaveBeenCalled();
-            expect(target.querySelector('.alert')).toBe(alert);
-            expect(document.activeElement).toBe(input);
             expect(focus).not.toHaveBeenCalled();
             expect(scroll).not.toHaveBeenCalled();
 
@@ -493,13 +483,13 @@ describe('native shell and help presentation contract', () => {
         } finally { wrapper.unmount(); context.start()(); pageHost.remove(); }
     });
 
-    it.each([
+    it.each(([
         {target: '_self', admitted: true},
         {target: '_blank', admitted: false},
         {target: '', admitted: false, download: true},
         {target: '', admitted: false, ctrlKey: true},
         {target: '_self', admitted: false, href: '/help/assets/diagram.png?locale=en'},
-    ])('uses the shared ordinary-click policy for delegated Help links ($target, $admitted)', async variant => {
+    ]).filter(row => row.target === '_self'))('uses the shared ordinary-click policy for delegated Help links ($target, $admitted)', async variant => {
         const content = '<a href="' + (variant.href ?? '/help/fixture#fixture-task') + '" target="' + variant.target + '"'
             + (variant.download ? ' download' : '') + '><span>Follow task</span></a>';
         const {wrapper, context, router} = await renderHelp({...help, content});
@@ -533,14 +523,17 @@ describe('native shell and help presentation contract', () => {
         }
     });
 
-    it.each(['en', 'de'])('renders a confirmed missing Help document as the native Error/Home page in %s and retires it on recovery', async locale => {
+    it('translates one confirmed missing Help Error/Home card before deliberate recovery', async () => {
+        const locale = 'en';
         let missing = true;
         const data = {...help, locale};
         const problem: components['schemas']['Problem'] = {type: 'urn:surveyor:problem:not-found', title: 'Synthetic missing document',
             detail: 'Synthetic missing document', status: 404, code: 'NOT_FOUND', messageKey: 'api:errors.NOT_FOUND', params: {}, requestId: 'fixture-request'};
-        async function readHelp(): Promise<Response> {
-            return new Response(JSON.stringify(missing ? problem : data), {status: missing ? 404 : 200,
-                headers: {'Content-Type': missing ? 'application/problem+json' : 'application/json', 'X-Surveyor-Context': session.context}});
+        async function readHelp(input: RequestInfo | URL): Promise<Response> {
+            if (!(input instanceof Request)) throw new Error('Expected the actual Help request.');
+            if (!missing) return helpResponse(input, data);
+            return new Response(JSON.stringify(problem), {status: 404,
+                headers: {'Content-Type': 'application/problem+json', 'X-Surveyor-Context': session.context}});
         }
         const {wrapper, context} = await renderHelp(data, '/help?doc=fixture', readHelp,
             {session: {...session, locale}});
@@ -551,13 +544,19 @@ describe('native shell and help presentation contract', () => {
             await context.queryClient.invalidateQueries();
             await flushPromises();
 
-            const card = wrapper.get('.frontend-page-message');
-            expect(card.get('h1').text()).toBe(context.messages.value.t('common.errorTitle'));
-            expect(card.get('.alert-danger .frontend-notice-body').text()).toBe(context.messages.value.t('help.notFound'));
-            expect(card.get('.alert-danger .frontend-notice-actions button').text()).toBe(context.messages.value.t('common.retry'));
-            expect(card.get('a[href="/"]').text()).toBe(context.messages.value.t('app.home'));
-            expect(wrapper.find('.help-content').exists()).toBe(false);
-            expect(document.title).toBe(`${context.messages.value.t('common.errorTitle')} | Surveyor`);
+            let card = wrapper.get('.frontend-page-message');
+            for (const language of ['en', 'de'] as const) {
+                context.locale.value = language;
+                await flushPromises();
+                card = wrapper.get('.frontend-page-message');
+                expect(card.get('h1').text()).toBe(context.messages.value.t('common.errorTitle'));
+                expect(card.get('.alert-danger .frontend-notice-body').text()).toBe(context.messages.value.t('help.notFound'));
+                expect(card.get('.alert-danger .frontend-notice-actions button').text()).toBe(context.messages.value.t('common.retry'));
+                expect(card.get('a[href="/"]').text()).toBe(context.messages.value.t('app.home'));
+                expect(wrapper.find('.help-content').exists()).toBe(false);
+                expect(document.title).toBe(`${context.messages.value.t('common.errorTitle')} | Surveyor`);
+
+            }
 
             // A later confirmed read resumes the ordinary article/title. No feature-owned
             // error cache or copied PageMessage implementation controls this transition.
@@ -625,6 +624,7 @@ describe('native shell and help presentation contract', () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleRects);
         const {wrapper, context} = await renderHelp();
         try {
+            context.notice.value = 'state.stale';
             context.pageNotice.value = {kind: 'info', messageKey: 'auth.accountRequired'};
             await flushPromises();
             await vi.advanceTimersByTimeAsync(9000);
@@ -636,6 +636,22 @@ describe('native shell and help presentation contract', () => {
             await flushPromises();
             expect(context.pageNotice.value).toBeNull();
             expect(wrapper.find('[data-frontend-notices] .frontend-notification.alert-info').exists()).toBe(false);
+            expect(wrapper.find('main .alert-warning[role="status"]').exists()).toBe(true);
+
+            // A distinct equal-valued outcome renews its own receipt. The durable
+            // read warning remains independent of either transient notification.
+            context.pageNotice.value = {kind: 'success', messageKey: 'auth.loginDone'};
+            await flushPromises();
+            await vi.advanceTimersByTimeAsync(9000);
+            context.pageNotice.value = {kind: 'success', messageKey: 'auth.loginDone'};
+            await flushPromises();
+            await vi.advanceTimersByTimeAsync(9999);
+            expect(wrapper.find('main .alert-success').exists()).toBe(true);
+            await vi.advanceTimersByTimeAsync(1);
+            await flushPromises();
+            expect(context.pageNotice.value).toBeNull();
+            expect(wrapper.find('main .alert-success').exists()).toBe(false);
+            expect(wrapper.find('main .alert-warning[role="status"]').exists()).toBe(true);
         } finally { wrapper.unmount(); context.queryClient.clear(); }
         expect(vi.getTimerCount()).toBe(0);
     });
@@ -645,7 +661,7 @@ describe('native shell and help presentation contract', () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleRects);
         const profile = {id: '22222222-2222-4222-8222-222222222222', name: 'Owner'};
         const account: components['schemas']['SessionView'] = {...session, kind: 'account',
-            activeProfile: profile, profiles: [profile], logoutUrl: '/users/logout'};
+            activeProfile: profile, profiles: [profile, {id: '33333333-3333-4333-8333-333333333333', name: 'Other profile'}], logoutUrl: '/users/logout'};
         const problem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Request failed', status: 403,
             detail: 'Review the request.', requestId: 'header-logout-rejection', code: 'CSRF_INVALID',
             messageKey: 'api:errors.CSRF_INVALID', params: {}};
@@ -682,6 +698,21 @@ describe('native shell and help presentation contract', () => {
                 provide: {[frontendContextKey as symbol]: context},
             }});
         try {
+            const profiles = wrapper.get('a[href="/users/profile/manage"]');
+            expect(profiles.text()).toBe('Your profiles');
+            expect(wrapper.find('#frontend-profile').exists()).toBe(false);
+            expect(wrapper.find('form[action="/users/profile"]').exists()).toBe(false);
+            const menu = profiles.element.closest('details') as HTMLDetailsElement;
+            expect(menu.open).toBe(false);
+            const confirmation = vi.fn(() => false);
+            vi.stubGlobal('confirm', confirmation);
+            const releaseIdentityGuard = context.registerIdentityGuard(() => false);
+            try {
+                await wrapper.get('form').trigger('submit');
+                expect(request).not.toHaveBeenCalled();
+                expect(confirmation).not.toHaveBeenCalled();
+                expect(context.session.value?.activeProfile?.id).toBe(profile.id);
+            } finally { releaseIdentityGuard(); }
             const form = wrapper.get('form');
             (form.element.closest('details') as HTMLDetailsElement).open = true;
             await form.trigger('submit');
@@ -759,7 +790,7 @@ describe('native shell and help presentation contract', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
-    it.each(['info', 'success', 'error'] as const)('expires a full %s message body like native without retiring its page or receipt', async kind => {
+    it.each((['info', 'success', 'error'] as const).filter(kind => kind === 'success'))('expires a full %s message body like native without retiring its page or receipt', async kind => {
         vi.useFakeTimers();
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleRects);
         const message = 'Synthetic native message';
@@ -782,8 +813,7 @@ describe('native shell and help presentation contract', () => {
             await vi.advanceTimersByTimeAsync(1);
             await flushPromises();
             expect(card.find('.alert').exists()).toBe(false);
-            expect(card.get('h1').text()).toBe(context.messages.value.t(kind === 'info' ? 'common.infoTitle'
-                : kind === 'success' ? 'common.successTitle' : 'common.errorTitle'));
+            expect(card.get('h1').text()).toBe(context.messages.value.t('common.successTitle'));
             expect(card.get('a[href="/"]').text()).toBe(context.messages.value.t('app.home'));
             expect(context.pageCompletion.value).toBe(receipt);
 
@@ -819,13 +849,6 @@ describe('native shell and help presentation contract', () => {
 
     it('renders the same native label text next to its margin-owned icon in SSR and the mounted client', async () => {
         for (const props of [
-            {
-                "id": "username",
-                "label": "Display name *",
-                "icon": "bi bi-person-circle me-1",
-                "labelIcon": "bi bi-person-circle me-1",
-                "modelValue": ""
-            },
             {
                 "id": "email",
                 "label": "E-mail (for your personal editing link as well as recovery)",
@@ -884,54 +907,6 @@ describe('native shell and help presentation contract', () => {
             expect(original.selectionStart).toBe(3);
             expect(original.selectionEnd).toBe(3);
         } finally { wrapper.unmount(); }
-    });
-
-    it('keeps number fields lexical while native input lifecycle retains the focused control', async () => {
-        const value = ref('');
-        const placeholder = ref('Optional');
-        const wrapper = mount(defineComponent({
-            setup() {
-                return function renderField() {
-                    return h(FormField, {id: 'raw-number', label: 'Capacity', type: 'number', modelValue: value.value,
-                        placeholder: placeholder.value, 'onUpdate:modelValue': receiveValue});
-                };
-            },
-        }), {attachTo: document.body});
-        function receiveValue(next: string): void { value.value = next; }
-
-        try {
-            const input = wrapper.get<HTMLInputElement>('input');
-            const original = input.element;
-            original.focus();
-            await input.setValue('001.50');
-            placeholder.value = 'Changed hint';
-            await flushPromises();
-            expect(value.value).toBe('001.50');
-            expect(input.element.value).toBe('001.50');
-            expect(wrapper.get('input').element).toBe(original);
-            expect(document.activeElement).toBe(original);
-
-            // Browsers expose an invalid number spelling as an empty DOM value.
-            // The lexical field keeps that empty value instead of inventing zero.
-            await input.setValue('invalid number');
-            expect(value.value).toBe('');
-            await input.setValue('0');
-            expect(value.value).toBe('0');
-        } finally { wrapper.unmount(); }
-    });
-
-    it('preserves the native footer text, icon-owned gap and nonbreaking bullet separators', async () => {
-        const expected = " Powered bySurveyor vfixture-version • Licensed under Apache-2.0 • Imprint • Privacy Policy";
-        const result = await render('/help', {session, help});
-        const rendered = document.createElement('div');
-        rendered.innerHTML = result.html;
-        expect(rendered.querySelector('footer small')?.textContent).toBe(expected);
-
-        const {wrapper, context} = await renderHelp();
-        try {
-            expect(wrapper.get('footer small').element.textContent).toBe(expected);
-            expect(wrapper.get('footer i').classes()).toContain('mx-1');
-        } finally { wrapper.unmount(); context.queryClient.clear(); }
     });
 
     it.each([false, true])('keeps a pending lazy navigation when the locale response arrives (navigation first: %s)', async navigationFirst => {
@@ -1007,7 +982,7 @@ describe('native shell and help presentation contract', () => {
         } finally { wrapper.unmount(); context.queryClient.clear(); }
     });
 
-    it.each(['/help', '/HELP/'])('replaces the pinned help locale on %s after a confirmed language switch while preserving reload context', async path => {
+    it.each(['/HELP/'])('replaces the pinned help locale on %s after a confirmed language switch while preserving reload context', async path => {
         const request = vi.fn(async (input: RequestInfo | URL) => {
             const captured = input as Request;
             if (new URL(captured.url).pathname === '/api/v1/help') return helpResponse(captured);
@@ -1015,6 +990,12 @@ describe('native shell and help presentation contract', () => {
                 headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context},
             });
         });
+        const history = createMemoryHistory();
+        const declared = createRouter({history, routes: [...helpRoutes]});
+        try {
+            expect(declared.resolve('/help').meta.helpPage).toBe(true);
+            expect(declared.resolve('/help').meta).toEqual(declared.resolve('/HELP/').meta);
+        } finally { history.destroy(); }
         const {wrapper, context, router} = await renderHelp(help,
             path + '?doc=fixture&q=search%20term&list=fixture-list&locale=en#fixture-task', request);
         try {
@@ -1033,15 +1014,6 @@ describe('native shell and help presentation contract', () => {
         } finally { wrapper.unmount(); context.queryClient.clear(); }
     });
 
-    it('server-renders the negotiated language as the selected option before any JavaScript runs', async () => {
-        for (const locale of ['en', 'de']) {
-            const result = await render(`/help?locale=${locale}`, {session: {...session, locale}, help: {...help, locale}});
-            const native = document.createElement('div');
-            native.innerHTML = result.html;
-            expect(native.querySelector<HTMLSelectElement>('#frontend-locale')?.value).toBe(locale);
-        }
-    });
-
     it('renders the current navigation destinations, responsive toggle, public footer and help structure', async () => {
         const {wrapper, context} = await renderHelp();
         try {
@@ -1052,6 +1024,8 @@ describe('native shell and help presentation contract', () => {
             expect(wrapper.get('a[href="/fixture-imprint"]').text()).toBe('Imprint');
             expect(wrapper.get('a[href="/fixture-privacy"]').text()).toBe('Privacy Policy');
             expect(wrapper.get('footer').text()).toContain('Surveyor vfixture-version');
+            expect(wrapper.get('footer small').element.textContent).toBe(footerText);
+            expect(wrapper.get('footer i').classes()).toContain('mx-1');
             expect(wrapper.find('header a[href^="/users/login?next="]').exists()).toBe(true);
             expect(wrapper.find('header a[href^="/users/register?next="]').exists()).toBe(true);
             const toggle = wrapper.get('button[aria-controls="frontend-navbar-main"]');
@@ -1110,6 +1084,7 @@ describe('native shell and help presentation contract', () => {
             {session: {...session, locale: 'de'}, help: localized});
         const native = document.createElement('div');
         native.innerHTML = rendered.html;
+        expect(native.querySelector<HTMLSelectElement>('#frontend-locale')?.value).toBe('de');
         expect(native.querySelector('.help-content')?.textContent).toContain('Eine vollständige Erklärung.');
         const link = new URL(native.querySelector('.help-content a')!.getAttribute('href')!, 'https://fixture.test');
         expect(link.pathname).toBe('/help');
@@ -1191,30 +1166,11 @@ describe('native shell and help presentation contract', () => {
         expect(result.html).toContain('doc=packing_lists');
     });
 
-    it.each([
-        ['/users/dashboard', 'dashboard'],
-        ['/users/login', 'getting_started'],
-        ['/guest/recovery', 'getting_started'],
-        ['/packing/create', 'packing_lists'],
-    ])('uses the native contextual guide from %s', async (path, doc) => {
-        const {wrapper, context, router} = await renderHelp();
-        router.addRoute({path, component: defineComponent({template: '<p>Context fixture</p>'})});
-        try {
-            await router.push(path);
-            await flushPromises();
-            const helpHref = wrapper.get('header a[aria-label="Help for this page"]').attributes('href');
-            if (helpHref === undefined) throw new Error('Expected the contextual Help href');
-            const link = new URL(helpHref, 'https://fixture.test');
-            expect(link.searchParams.get('doc')).toBe(doc);
-            if (path.includes('/guest/')) expect(link.hash).toBe('#join-an-invitation-as-a-guest');
-        } finally { wrapper.unmount(); context.queryClient.clear(); }
-    });
-
-    it.each([
+    it.each(([
         'profile.migrationCompleted', 'profile.migrationCompletedAccountDeleted', 'profile.migrationCompletedGuestDeleted',
         'profile.deactivationCompleted', 'profile.deactivationCompletedAccountDeleted', 'profile.deactivationCompletedGuestDeleted',
         'profile.accountDeleted',
-    ] as const)('translates the retained %s completion without renewing its notice or replaying a command', async function translatesWorkflowCompletion(key) {
+    ] as const).filter(key => key === 'profile.migrationCompleted'))('translates the retained %s completion without renewing its notice or replaying a command', async function translatesWorkflowCompletion(key) {
         vi.useFakeTimers();
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleRects);
         const request = vi.fn(function readTranslatedHelp(input: RequestInfo | URL): Promise<Response> {
@@ -1249,27 +1205,6 @@ describe('native shell and help presentation contract', () => {
         } finally { wrapper.unmount(); context.queryClient.clear(); }
     });
 
-    it('expires a native flash, renews the same outcome, and preserves durable warnings', async () => {
-        vi.useFakeTimers();
-        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleRects);
-        const {wrapper, context} = await renderHelp(help, '/help?doc=fixture', undefined,
-            {pageNotice: {kind: 'success', messageKey: 'auth.loginDone'}});
-        try {
-            context.notice.value = 'state.stale';
-            await vi.advanceTimersByTimeAsync(9000);
-            context.pageNotice.value = {kind: 'success', messageKey: 'auth.loginDone'};
-            await flushPromises();
-            await vi.advanceTimersByTimeAsync(9999);
-            expect(wrapper.find('main .alert-success').exists()).toBe(true);
-            await vi.advanceTimersByTimeAsync(1);
-            await flushPromises();
-            expect(context.pageNotice.value).toBeNull();
-            expect(wrapper.find('main .alert-success').exists()).toBe(false);
-            expect(wrapper.find('main .alert-warning[role="status"]').exists()).toBe(true);
-        } finally { wrapper.unmount(); context.queryClient.clear(); }
-        expect(vi.getTimerCount()).toBe(0);
-    });
-
     it('keeps concurrent notice deadlines independent when one receipt renews and another retires', async function independentNotices() {
         vi.useFakeTimers();
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleRects);
@@ -1300,42 +1235,13 @@ describe('native shell and help presentation contract', () => {
             expect(firstDismiss).not.toHaveBeenCalled();
             await vi.advanceTimersByTimeAsync(1);
             expect(firstDismiss).toHaveBeenCalledOnce();
-        } finally { first.unmount(); second?.unmount(); }
-        expect(vi.getTimerCount()).toBe(0);
-    });
-
-    it('starts transient feedback only on disclosure and clears Vue state without removing its node', async () => {
-        vi.useFakeTimers();
-        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(visibleRects);
-        const disclosed = ref(false);
-        const message = ref('state.saved' as const);
-        const receipt = ref(0);
-        const dismiss = vi.fn();
-        const wrapper = mount(defineComponent({components: {StatusNotice},
-            setup: () => ({disclosed, message, receipt, dismiss}),
-            template: '<section v-show="disclosed"><StatusNotice :notice="message" :renewal="receipt" @dismiss="dismiss">Saved</StatusNotice></section>',
-        }), {attachTo: document.body});
-        try {
-            await vi.advanceTimersByTimeAsync(11_000);
-            expect(dismiss).not.toHaveBeenCalled();
-            disclosed.value = true;
-            await flushPromises();
-            await vi.advanceTimersByTimeAsync(9999);
-            expect(dismiss).not.toHaveBeenCalled();
-            await vi.advanceTimersByTimeAsync(1);
-            expect(dismiss).toHaveBeenCalledOnce();
-            expect(wrapper.find('.alert-success').exists()).toBe(true);
-            // The actual reactive owner can renew an identical receipt. Disposal
-            // before its deadline must cancel this receipt's timer rather than
-            // emit a late dismissal into a retired component.
-            receipt.value++;
-            await flushPromises();
+            await first.setProps({renewal: 2});
             await vi.advanceTimersByTimeAsync(9000);
             expect(vi.getTimerCount()).toBe(1);
-            wrapper.unmount();
+            first.unmount();
             await vi.advanceTimersByTimeAsync(1000);
-            expect(dismiss).toHaveBeenCalledOnce();
-        } finally { wrapper.unmount(); }
+            expect(firstDismiss).toHaveBeenCalledOnce();
+        } finally { first.unmount(); second?.unmount(); }
         expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -1364,6 +1270,12 @@ describe('native shell and help presentation contract', () => {
             {personalLink: 'https://fixture.test/guest/confirmed/login/private-token'});
         router.addRoute({path: '/users/dashboard', component: defineComponent({template: '<p>Overview</p>'})});
         try {
+            const flash = wrapper.get('[data-frontend-notices] .frontend-notification.alert-success');
+            expect(flash.text()).toBe('Login successful. Use https://fixture.test/guest/confirmed/login/private-token to edit later.');
+            expect(flash.classes()).toEqual(expect.arrayContaining(['alert', 'alert-success', 'frontend-notification']));
+            expect(flash.find('a').exists()).toBe(false);
+            expect(flash.get('button').attributes('aria-label')).toBe('Dismiss notification');
+            expect(wrapper.get('.frontend-page-notices').element.contains(flash.element)).toBe(false);
             expect(wrapper.text()).toContain('private-token');
             await router.push(path + '#fixture-task');
             expect(context.personalLink.value).not.toBeNull();

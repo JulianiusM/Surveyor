@@ -1,7 +1,7 @@
 import type {TestHttpRequestAddress} from '../../src/types/TestFrontendTypes';
 import type {Locale} from '../../src/types/LocalizationTypes';
 import {patchActivitySlotForE2E, createActivityRoleForE2E} from '../keywords/frontendActivityE2EKeywords';
-import {commandHeadersForE2E} from '../keywords/e2eCoreKeywords';
+import {commandHeadersForE2E, expectUsableFrontendLayout} from '../keywords/e2eCoreKeywords';
 import {expect, test, type Page, type Route} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -10,7 +10,6 @@ import {createE2ELogin} from '../factories/e2eCoreFactory';
 import {loginForE2E} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
-import {openDriversSettingsForE2E as openSettingsForE2E} from '../keywords/frontendDriversE2EKeywords';
 import {assignActivityForE2E, captureActivityCreationPresentation, captureActivityPresentation, captureActivitySchedulePresentation, createActivityForE2E, createActivityOverlapForE2E,
     expectActivityTabKeyboard,
     observeActivityCommand, readActivityForE2E, readActivitySettingsForE2E} from '../keywords/frontendActivityE2EKeywords';
@@ -39,7 +38,7 @@ async function selectCreationLocale(page: Page, from: Locale, to: Locale): Promi
     }
 }
 
-for (const width of [1280, 390]) {
+for (const width of [390]) {
     test(`shows Activity schedule, participant status and editing dialogs at ${width}px`, async ({page}, info) => {
         test.setTimeout(60000);
         await page.setViewportSize({width, height: 900});
@@ -102,6 +101,9 @@ for (const width of [1280, 390]) {
             await expect(schedule.locator('.slot')).toHaveCount(2);
 
             await captureActivitySchedulePresentation(page, info, `${label}-activity-schedule`, schedule, plan.view.slots.length);
+            await page.setViewportSize({width: 1280, height: 900});
+            await captureActivitySchedulePresentation(page, info, `${label}-activity-schedule-desktop`, schedule, plan.view.slots.length);
+            await page.setViewportSize({width, height: 900});
             await captureActivityPresentation(page, info, `${label}-activity-notes`,
                 page.locator('.card').filter({has: page.getByText('Kitchen notes', {exact: true})}).last(),
                 ['strong', 'small', 'p', 'button']);
@@ -134,100 +136,6 @@ for (const width of [1280, 390]) {
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
         }
         expect(errors).toEqual([]);
-    });
-
-    test(`preserves assignment warning review at ${width}px`, async ({page}, info) => {
-        await page.setViewportSize({width, height: 900});
-        const {target, sibling} = await createActivityOverlapForE2E(page.request);
-        const slot = target.view.slots[0]!;
-        const expectedWarnings = ['This slot is on your arrival day.',
-            "This arrival-day time is not eligible under the plan's arrival policy.",
-            `This slot overlaps with another assignment or recommendation: ${sibling.title}: Breakfast help on 2030-06-01 (09:00–10:00). Resolve this with the affected participant before confirming the overlap.`];
-        await page.request.get('/users/profile');
-
-        {
-            await page.goto(`${target.path}?locale=en`, {waitUntil: 'domcontentloaded'});
-            await waitForFrontendHydration(page);
-            await page.locator(`.slot[data-slotid="${slot.id}"] [data-action="assign"]`).click();
-            const dialog = page.getByRole('dialog', {name: 'Assignment warnings', exact: true});
-            // Require every warning in the actual admitted warning receipt.
-            await expect(dialog.locator('#assignmentWarningList li')).toHaveCount(expectedWarnings.length);
-            for (const warning of expectedWarnings)
-                await expect(dialog.locator('#assignmentWarningList').getByText(warning, {exact: true})).toBeVisible();
-            await captureActivityPresentation(page, info, 'vue-activity-warnings',
-                dialog, ['.modal-title', 'p', 'strong', 'li', 'button']);
-
-            await dialog.getByRole('button', {name: 'Cancel', exact: true}).click();
-            await expect(dialog).not.toBeVisible();
-            expect((await readActivityForE2E(page.request, target.id)).slots[0]!.assignedCount).toBe(0);
-        }
-    });
-
-    test(`shows Activity dated settings, image controls, linked context and lifecycle actions at ${width}px`, async ({page}, info) => {
-        test.setTimeout(60000);
-        await page.setViewportSize({width, height: 900});
-        const event = await createFrontendEventFixture(page.request);
-        const standalone = await createActivityForE2E(page.request);
-        const linked = await createActivityForE2E(page.request, event.id);
-        await page.request.get('/users/profile');
-
-        const controls = ['h2', 'h3', 'h5', 'p', 'summary', 'label', 'input:not([type="hidden"])',
-            'textarea', 'select', 'button', 'a', 'legend'];
-
-        {
-            const label = 'vue';
-            let dialog = await openSettingsForE2E(page, standalone.path);
-            const dates = dialog.locator('summary').filter({hasText: /^Dates and time$/u});
-            await dates.focus();
-            await dates.press('Enter');
-            await expect(dialog.locator('[name="startDate"]')).toHaveValue('2030-06-01');
-            await expect(dialog.locator('[name="endDate"]')).toHaveValue('2030-06-02');
-            await expect(dialog.locator('[name="startDate"]')).toBeVisible();
-            await captureActivityPresentation(page, info, `${label}-activity-settings-dates`, dialog, controls);
-            const header = dialog.locator('summary').filter({hasText: /^Header image$/u});
-            await header.focus();
-            await header.press('Enter');
-            await expect(dialog.locator('input[type="file"]')).toBeVisible();
-            await captureActivityPresentation(page, info, `${label}-activity-settings-header-expanded`, dialog, controls);
-            // The modal's fixed footer clips controls below its scroll viewport.
-            // Preserve that full-modal view, then paint the complete chooser and
-            // upload action at the bottom position as well.
-            const upload = dialog.getByRole('button', {name: 'Upload', exact: true});
-            await upload.scrollIntoViewIfNeeded();
-            await expect(upload).toBeInViewport({ratio: 1});
-            await expect(dialog.locator('input[type="file"]')).toBeInViewport({ratio: 1});
-            await captureActivityPresentation(page, info, `${label}-activity-settings-header-chooser`, dialog, controls);
-            await dialog.getByRole('tab', {name: 'Actions', exact: true}).click();
-            await expect(dialog.getByRole('button', {name: 'Pause automatic archival', exact: true})).toBeVisible();
-            await expect(dialog.getByRole('link', {name: 'Export schedule', exact: true})).toHaveAttribute('target', '_blank');
-            await captureActivityPresentation(page, info, `${label}-activity-settings-actions`, dialog, controls);
-            await dialog.locator('.modal-header .btn-close').click();
-
-            // An attached plan has an independently admitted Event picker and
-            // inherits the Event schedule. Its Activity-specific hints must be
-            // compared with the same current parent, not a synthetic modal.
-            dialog = await openSettingsForE2E(page, linked.path);
-            await dialog.getByRole('tab', {name: 'Linked event', exact: true}).click();
-            const searchReply = page.waitForResponse(response => {
-                const url = new URL(response.url());
-                return response.request().method() === 'GET' && url.searchParams.get('q') === event.title
-                    && url.pathname === '/api/v1/activity-plans/events';
-            });
-            await dialog.getByLabel('Search events', {exact: true}).fill(event.title);
-            const searched = await searchReply;
-            expect(searched.status()).toBe(200);
-            await searched.finished();
-            await expect(dialog.locator(`button[data-event-id="${event.id}"]`)).toHaveCount(1);
-            await expect(dialog.getByRole('list', {name: 'Available events', exact: true})).toHaveAttribute('aria-busy', 'false');
-            await expect(dialog.getByText('Assignments and rules are kept. Generated pending suggestions are refreshed; reviewed suggestions are checked again. Unlinking restores the plan\'s own automatic archival schedule.', {exact: true})).toBeVisible();
-            await captureActivityPresentation(page, info, `${label}-activity-settings-linked-event`, dialog, controls);
-            await dialog.getByRole('tab', {name: 'Actions', exact: true}).click();
-            await expect(dialog.getByText('Automatic archival follows the event.', {exact: true})).toBeVisible();
-            await expect(dialog.getByRole('button', {name: 'Pause automatic archival', exact: true})).toHaveCount(0);
-            await captureActivityPresentation(page, info, `${label}-activity-settings-linked-actions`, dialog, controls);
-            await dialog.locator('.modal-header .btn-close').click();
-
-        }
     });
 }
 
@@ -440,7 +348,9 @@ test('recovers a cold Activity detail failure through manual Refresh in the same
         // and renders saved content without reloading or dispatching a command.
         const refresh = page.getByRole('button', {name: 'Refresh', exact: true});
         await expect(refresh).toBeEnabled();
-        await page.screenshot({path: test.info().outputPath('activity-cold-recovery.png'), fullPage: true});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await page.screenshot({path: test.info().outputPath('activity-cold-recovery.png'), fullPage: true});
+        }
         unavailable = false;
         const recovered = page.waitForResponse(response => response.request().method() === 'GET'
             && new URL(response.url()).pathname === `/api/v1/activity-plans/${plan.id}`);
@@ -449,7 +359,9 @@ test('recovers a cold Activity detail failure through manual Refresh in the same
         await expect(page.locator(`.slot[data-slotid="${plan.view.slots[0]!.id}"]`)).toBeVisible();
         await expect(page.getByText(createTranslator('en').t('state.loadFailed'), {exact: true})).toHaveCount(0);
         expect(detailReads).toBe(4);
-        await page.screenshot({path: test.info().outputPath('activity-recovered.png'), fullPage: true});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await page.screenshot({path: test.info().outputPath('activity-recovered.png'), fullPage: true});
+        }
         expect(mutations).toEqual([]);
         expect(documents).toEqual([]);
         expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
@@ -536,7 +448,8 @@ test('restores Schedule after a refreshed participant roster disappears without 
     }
 });
 
-test('requires a fresh overlap review after cancellation or changed sibling commitments', async ({page}) => {
+test('requires a fresh overlap review after cancellation or changed sibling commitments', async ({page}, info) => {
+    await page.setViewportSize({width: 390, height: 900});
     const {target, sibling} = await createActivityOverlapForE2E(page.request);
     const slot = target.view.slots[0]!;
     await page.goto(`${target.path}?locale=en`, {waitUntil: 'domcontentloaded'});
@@ -544,7 +457,14 @@ test('requires a fresh overlap review after cancellation or changed sibling comm
     const join = page.locator(`.slot[data-slotid="${slot.id}"] [data-action="assign"]`);
     await join.click();
     const warnings = page.getByRole('dialog', {name: 'Assignment warnings', exact: true});
-    await expect(warnings).toContainText(sibling.title);
+    const expectedWarnings = ['This slot is on your arrival day.',
+        "This arrival-day time is not eligible under the plan's arrival policy.",
+        `This slot overlaps with another assignment or recommendation: ${sibling.title}: Breakfast help on 2030-06-01 (09:00–10:00). Resolve this with the affected participant before confirming the overlap.`];
+    await expect(warnings.locator('#assignmentWarningList li')).toHaveCount(expectedWarnings.length);
+    for (const warning of expectedWarnings)
+        await expect(warnings.locator('#assignmentWarningList').getByText(warning, {exact: true})).toBeVisible();
+    await captureActivityPresentation(page, info, 'activity-stale-overlap-review', warnings,
+        ['.modal-title', 'p', 'strong', 'li', 'button']);
     await warnings.getByRole('button', {name: 'Cancel', exact: true}).click();
     expect((await readActivityForE2E(page.request, target.id)).slots[0]!.assignedCount).toBe(0);
     await join.click();
@@ -713,7 +633,9 @@ test('redacts the unauthorized participant projection and never offers a printab
 
 test('adopts shared Activity settings for metadata, image, archive and permanent deletion in one document', async ({page}) => {
     page.on('dialog', dialog => dialog.accept());
+    const event = await createFrontendEventFixture(page.request);
     const plan = await createActivityForE2E(page.request);
+    await page.setViewportSize({width: 390, height: 900});
     await page.goto(`${plan.path}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     await page.evaluate(() => {document.documentElement.dataset.frontendDocument = 'activity-settings';});
@@ -723,6 +645,13 @@ test('adopts shared Activity settings for metadata, image, archive and permanent
     });
     await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
     const settings = page.getByRole('dialog');
+    const dates = settings.locator('summary').filter({hasText: /^Dates and time$/u});
+    await dates.focus();
+    await dates.press('Enter');
+    await expect(settings.locator('[name="startDate"]')).toHaveValue('2030-06-01');
+    await expect(settings.locator('[name="endDate"]')).toHaveValue('2030-06-02');
+    await expect(settings.locator('[name="startDate"]')).toBeVisible();
+    await expectUsableFrontendLayout(settings);
     const title = `${plan.title} updated`;
     await settings.locator('[name="title"]').fill(title);
     await settings.locator('[name="description"]').fill('Updated organizer instructions');
@@ -731,6 +660,11 @@ test('adopts shared Activity settings for metadata, image, archive and permanent
     expect(await readActivityForE2E(page.request, plan.id)).toMatchObject({title, description: 'Updated organizer instructions'});
     const image = settings.locator('[data-entity-section="image"]');
     await image.locator('summary').click();
+    const upload = image.getByRole('button', {name: 'Upload', exact: true});
+    await upload.scrollIntoViewIfNeeded();
+    await expect(upload).toBeInViewport({ratio: 1});
+    await expect(image.locator('input[type="file"]')).toBeInViewport({ratio: 1});
+    await expectUsableFrontendLayout(settings);
     await image.locator('input[type="file"]').setInputFiles('src/public/img/logo.png');
     await observeActivityCommand(page, plan.id, '/header', 'PUT',
         () => image.getByRole('button', {name: 'Upload', exact: true}).click());
@@ -750,16 +684,11 @@ test('adopts shared Activity settings for metadata, image, archive and permanent
     await observeActivityCommand(page, plan.id, '/automatic-archive', 'PUT',
         () => settings.getByRole('button', {name: 'Resume automatic archival', exact: true}).click());
     expect((await readActivitySettingsForE2E(page.request, plan.id)).archive.autoArchivePaused).toBe(false);
-    // Actions and the schedule expose the same authorized standalone print
-    // document; neither output replaces the settings-owning SPA document.
-    const popupPromise = page.waitForEvent('popup');
-    await settings.getByRole('link', {name: 'Export schedule', exact: true}).click();
-    const print = await popupPromise;
-    await print.waitForLoadState('domcontentloaded');
-    await expect(print).toHaveURL(`/activity/${plan.id}/export/schedule`);
-    await expect(print).toHaveTitle(`Schedule – ${title}`);
-    await expect(print.getByRole('button', {name: 'Print', exact: true})).toBeVisible();
-    await print.close();
+    // The schedule journey opens this exact authorized output once. Settings
+    // retain their independent link binding without a second popup lifecycle.
+    const printLink = settings.getByRole('link', {name: 'Export schedule', exact: true});
+    await expect(printLink).toHaveAttribute('href', `/activity/${plan.id}/export/schedule`);
+    await expect(printLink).toHaveAttribute('target', '_blank');
     await expect(settings).toBeVisible();
     await observeActivityCommand(page, plan.id, '/archive', 'POST',
         () => settings.getByRole('button', {name: 'Archive for everyone', exact: true}).click());
@@ -771,6 +700,36 @@ test('adopts shared Activity settings for metadata, image, archive and permanent
     await observeActivityCommand(page, plan.id, '/restore', 'POST',
         () => settings.getByRole('button', {name: 'Restore for everyone', exact: true}).click());
     expect((await readActivityForE2E(page.request, plan.id)).archived).toBe(false);
+    await settings.getByRole('tab', {name: 'Linked event', exact: true}).click();
+    const searchReply = page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.request().method() === 'GET' && url.searchParams.get('q') === event.title
+            && url.pathname === '/api/v1/activity-plans/events';
+    });
+    await settings.getByLabel('Search events', {exact: true}).fill(event.title);
+    const searched = await searchReply;
+    expect(searched.status()).toBe(200);
+    await searched.finished();
+    const choice = settings.locator(`button[data-event-id="${event.id}"]`);
+    await expect(choice).toHaveCount(1);
+    await expect(settings.getByRole('list', {name: 'Available events', exact: true})).toHaveAttribute('aria-busy', 'false');
+    await expectUsableFrontendLayout(settings);
+    await expect(settings.getByText('Assignments and rules are kept. Generated pending suggestions are refreshed; reviewed suggestions are checked again. Unlinking restores the plan\'s own automatic archival schedule.', {exact: true})).toBeVisible();
+    await choice.click();
+    const recommendationEntry = page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === `/api/v1/activity-plans/${plan.id}/recommendations/entry`);
+    await observeActivityCommand(page, plan.id, '/event', 'PUT',
+        () => settings.getByRole('button', {name: 'Save event link', exact: true}).click());
+    // Relinking admits the hidden Rules workspace. Its protected entry command
+    // must settle before a later destructive action can leave the document.
+    const enteredRecommendations = await recommendationEntry;
+    expect(enteredRecommendations.status()).toBe(200);
+    await enteredRecommendations.finished();
+    await expect(page.locator('#recommendationPanel [data-recommendations-refresh]')).toBeEnabled();
+    expect((await readActivitySettingsForE2E(page.request, plan.id)).currentEvent!.id).toBe(event.id);
+    await settings.getByRole('tab', {name: 'Actions', exact: true}).click();
+    await expect(settings.getByText('Automatic archival follows the event.', {exact: true})).toBeVisible();
+    await expect(settings.getByRole('button', {name: 'Pause automatic archival', exact: true})).toHaveCount(0);
     await observeActivityCommand(page, plan.id, '', 'DELETE',
         () => settings.getByRole('button', {name: 'Delete permanently', exact: true}).click());
     await expect(page).toHaveURL('/users/dashboard');

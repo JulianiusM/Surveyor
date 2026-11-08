@@ -45,6 +45,7 @@
     "docs:test:tooling": "node scripts/report-documentation.mjs --tool-tests",
     "docs:test:content": "node scripts/report-documentation.mjs --content",
     "docs:test:browser": "node scripts/report-documentation.mjs --browser",
+    "docs:test:all": "node scripts/report-documentation.mjs --all-tests",
     "generate:api": "node scripts/generate-api.mjs",
     "generate:locales": "node scripts/generate-locales.mjs",
     "prepare:frontend": "npm run generate:api && npm run generate:locales",
@@ -54,7 +55,7 @@
     "pretest:frontend": "npm run generate",
     "pretypecheck:frontend": "npm run prepare:frontend",
     "pretypecheck:tests": "npm run generate",
-    "typecheck:tests": "vue-tsc --project tsconfig.test.json --noEmit",
+    "typecheck:tests": "vue-tsc --project tsconfig.test.json --noEmit && node scripts/check-development-policy.mjs --emitted-siblings",
     "typecheck:frontend": "vue-tsc --project tsconfig.frontend.json --noEmit && vue-tsc --project tsconfig.frontend-ssr.json --noEmit",
     "server:frontend": "node scripts/watch-frontend-inputs.mjs",
     "prepare:dev": "cross-env TS_NODE_TRANSPILE_ONLY=1 npm run generate && npm run build:print",
@@ -66,7 +67,8 @@
     "test:tooling:full": "node scripts/run-tests.mjs tooling --tier full",
     "test:source-browser": "node scripts/run-tests.mjs source-browser --tier full",
     "e2e:ci": "node scripts/run-tests.mjs e2e --tier ci",
-    "e2e:full": "node scripts/run-tests.mjs e2e --tier full"
+    "e2e:full": "node scripts/run-tests.mjs e2e --tier full",
+    "test:mysql": "node scripts/run-tests.mjs mysql --tier full"
   },
   "overrides": {
     "openapi-typescript": {

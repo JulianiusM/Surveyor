@@ -3,8 +3,15 @@ import {ForksPoolWorker} from 'vitest/node';
 import type {PoolOptions, PoolRunnerInitializer} from 'vitest/node';
 import vue from '@vitejs/plugin-vue';
 import suitePolicy from './tests/suites.json';
+import {fileURLToPath} from 'node:url';
 
 const ipcForksName = 'forks-ipc';
+// Only this checkout's already compiled browser validators bypass another Vite
+// transform. Policy/index loaders, authored sources and temporary generator
+// trees retain ordinary transformation, mocking and file isolation.
+const compiledBrowserDirectory = fileURLToPath(new URL('./.generated/api/v1/browser/', import.meta.url)).replace(/\\/gu, '/');
+const compiledBrowserModule = new RegExp('^(?:/@fs/)?' + compiledBrowserDirectory.split('/')
+    .map(part => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('[\\\\/]') + '[^\\\\/]+\\.mjs(?:\\?.*)?$');
 
 /** Reuse Vitest's fork execution and isolation, delivering transformed source
  * through its existing IPC instead of optional temporary module-file copies.
@@ -41,6 +48,8 @@ if (!['ci', 'full'].includes(tier)) throw new Error('SURVEYOR_TEST_TIER must be 
 const nightlyFiles = tier === 'ci' ? Object.keys(suitePolicy.nightlyVitest) : [];
 
 export default defineConfig({
+    // Concurrent complete-run parents own separate result and optimizer caches.
+    cacheDir: process.env.SURVEYOR_VITEST_CACHE_DIR,
     plugins: [vue()],
     test: {
         globals: false,
@@ -52,7 +61,7 @@ export default defineConfig({
         // Load them through Node as production does; re-transforming that graph
         // delays real integration setup and changes its module-loading boundary.
         // Authored application sources keep ordinary Vitest transformation/isolation.
-        server: {deps: {external: [/[\\/]dist[\\/]frontend-server[\\/]/]}},
+        server: {deps: {external: [/[\\/]dist[\\/]frontend-server[\\/]/, compiledBrowserModule]}},
         // Date fixtures and the database contract use UTC, as CI already does.
         // Apply that contract in each worker so a developer's local zone cannot
         // turn an unchanged serializer into a misleading regression failure.

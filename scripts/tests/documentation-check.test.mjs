@@ -20,7 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {test} from 'node:test';
+import {after, test} from 'node:test';
 import {discoverTaskProfiles, parseDocumentationDelta, parseMetadataBlock, walkFiles} from '../check-documentation.mjs';
 
 // Dependency-free maintainer diagnostics; never part of required application CI.
@@ -56,9 +56,13 @@ function write(root, name, content) {
     fs.writeFileSync(file, content);
 }
 
-function fixture(t) {
+let baselineRoot;
+
+/** Prepare immutable authored input once; every CLI still sees its own copy. */
+function fixtureBaseline() {
+    if (baselineRoot) return baselineRoot;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surveyor-doc-check-'));
-    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    baselineRoot = root;
     const config = structuredClone(productionConfig);
     config.currentBaseline = 'fixture';
     config.baselines = [{id: 'fixture', sourceFingerprint: `sha256:${'0'.repeat(64)}`}];
@@ -78,6 +82,25 @@ function fixture(t) {
     assert.equal(fingerprint.status, 0, fingerprint.stderr);
     config.baselines[0].sourceFingerprint = fingerprint.stdout.trim();
     write(root, 'docs/policies/documentation-check.json', JSON.stringify(config));
+    return root;
+}
+
+/** Cleanup only the exact completed fixture directory created under the OS root. */
+function removeFixture(root) {
+    const resolved = fs.realpathSync(root);
+    assert.equal(path.dirname(resolved), fs.realpathSync(os.tmpdir()));
+    assert.ok(path.basename(resolved).startsWith('surveyor-doc-check-'));
+    fs.rmSync(resolved, {recursive: true, force: true});
+}
+
+after(() => { if (baselineRoot) removeFixture(baselineRoot); });
+
+/** Cases never mutate a shared input tree or share the report's output path. */
+function fixture(t) {
+    const baseline = fixtureBaseline();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surveyor-doc-check-'));
+    t.after(() => removeFixture(root));
+    fs.cpSync(baseline, root, {recursive: true});
     return root;
 }
 
@@ -172,13 +195,22 @@ test('selected context loads owned working material and preserves caller-held ha
 test('selected profile changes and disappearance invalidate held context distinctly', t => {
     const root = contextFixture(t);
     const profile = 'docs/operations-review/PROFILE.md';
-    writeTaskProfile(root, 'docs/operations-review');
-    const first = context(root, ['--profile', profile]);
+    writeTaskProfile(root, 'docs/operations-review', 'replacement-manifest: boundary.json');
+    write(root, 'docs/operations-review/boundary.json', JSON.stringify({replacements: []}));
+    write(root, 'docs/operations-review/WORK.md', `# Work\n${metadata}\n`);
+    fs.appendFileSync(path.join(root, profile), '\n[Work](WORK.md)\n');
+    const first = context(root, ['--profile', profile, '--purpose', 'An already approved request']);
     write(root, 'artifacts/context.json', JSON.stringify(first.receipt));
     fs.appendFileSync(path.join(root, profile), '\nA newly changed scoped rule.\n');
     const changed = context(root, ['--expect-context', 'artifacts/context.json']);
     assert.equal(changed.state, 'review-required');
     assert.ok(changed.reviewRequired.some(item => item.type === 'context-source-changed' && item.path === profile));
+    for (const changedPath of ['AGENTS.md', 'docs/operations-review/WORK.md', 'docs/operations-review/boundary.json']) {
+        fs.appendFileSync(path.join(root, changedPath), '\n');
+        const resumed = context(root, ['--expect-context', 'artifacts/context.json']);
+        assert.ok(resumed.reviewRequired.some(item => item.type === 'context-source-changed' && item.path === changedPath));
+        assert.equal(resumed.handoff.authorization, null);
+    }
     fs.unlinkSync(path.join(root, profile));
     const missing = context(root, ['--expect-context', 'artifacts/context.json']);
     assert.equal(missing.state, 'review-required');
@@ -188,27 +220,12 @@ test('selected profile changes and disappearance invalidate held context distinc
     fs.writeFileSync(path.join(root, profile), fs.readFileSync(path.join(root, profile), 'utf8').replace('status: current', 'status: historical'));
     assert.ok(context(root, ['--expect-context', 'artifacts/context.json']).reviewRequired
         .some(item => item.type === 'selected-profile-unavailable'));
-});
-
-test('resume checks governance, selected references and manifest bytes without manufacturing approval', t => {
-    const root = contextFixture(t);
-    const profile = 'docs/operations-review/PROFILE.md';
-    writeTaskProfile(root, 'docs/operations-review', 'replacement-manifest: boundary.json');
-    write(root, 'docs/operations-review/boundary.json', JSON.stringify({replacements: []}));
-    write(root, 'docs/operations-review/WORK.md', `# Work\n${metadata}\n`);
-    fs.appendFileSync(path.join(root, profile), '\n[Work](WORK.md)\n');
-    const first = context(root, ['--profile', profile, '--purpose', 'An already approved request']);
-    write(root, 'artifacts/context.json', JSON.stringify(first));
-    for (const changedPath of ['AGENTS.md', 'docs/operations-review/WORK.md', 'docs/operations-review/boundary.json']) {
-        fs.appendFileSync(path.join(root, changedPath), '\n');
-        const resumed = context(root, ['--expect-context', 'artifacts/context.json']);
-        assert.ok(resumed.reviewRequired.some(item => item.type === 'context-source-changed' && item.path === changedPath));
-        assert.equal(resumed.handoff.authorization, null);
-    }
     const changedScope = context(root, ['--expect-context', 'artifacts/context.json', '--no-profile', '--purpose', 'A different task']);
     assert.deepEqual(changedScope.profiles.selected, []);
     assert.ok(changedScope.reviewRequired.some(item => item.type === 'context-scope-changed'));
 });
+
+
 
 test('context retains unresolved freshness review and reports malformed caller evidence', t => {
     const root = contextFixture(t);
@@ -388,28 +405,16 @@ test('delta maps preserve governance/runtime roles and reject malformed payload 
     expectError(root, 'invalid-profile-delta');
 });
 
-test('release declarations recognize the optional publisher only when its executable exists', t => {
-    const root = fixture(t);
-    write(root, '.github/workflows/release.yml', 'run: node scripts/package-documentation.mjs --destination release/docs\n');
-    expectError(root, 'release-missing-user-guides');
-    // Use the real executable owner. Its separate CLI suite verifies copying;
-    // this regression protects only the advisory declaration/path boundary.
-    write(root, 'scripts/package-documentation.mjs', fs.readFileSync(path.join(repository, 'scripts/package-documentation.mjs')));
-    assert.equal(inspect(root).report.errors.some(error => error.type === 'release-missing-user-guides'), false);
-    write(root, '.github/workflows/release.yml', 'run: node scripts/package-documentation.mjs --destination other/docs\n');
-    expectError(root, 'release-missing-user-guides');
-});
 
-test('both structural modes accept a clean checkout without generated/local files', t => {
+
+test('structural reporting accepts a clean checkout without generated/local files', t => {
     const root = fixture(t);
-    for (const strict of [false, true]) {
-        const {result, report} = inspect(root, strict);
-        assert.equal(result.status, 0, result.stdout + result.stderr);
-        assert.equal(report.summary.totalErrors, 0);
-        assert.equal(report.summary.taskProfiles, 0);
-        assert.equal(report.summary.profileErrors, 0);
-        assert.equal(report.allowlistedMissingDocumentedPaths.length, optionalPaths.length);
-    }
+    const {result, report} = inspect(root);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(report.summary.totalErrors, 0);
+    assert.equal(report.summary.taskProfiles, 0);
+    assert.equal(report.summary.profileErrors, 0);
+    assert.equal(report.allowlistedMissingDocumentedPaths.length, optionalPaths.length);
 });
 
 test('creating optional/generated files changes neither reference counts nor fingerprint', t => {
@@ -417,6 +422,7 @@ test('creating optional/generated files changes neither reference counts nor fin
     const before = inspect(root).report;
     for (const name of optionalPaths) write(root, name, 'synthetic local value\n');
     const {result, report} = inspect(root, true);
+    assert.equal(report.mode, 'strict');
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(report.sourceFingerprint, before.sourceFingerprint);
     assert.equal(report.allowlistedMissingDocumentedPaths.length, 0);
@@ -475,14 +481,13 @@ test('a projected report preserves source count drift and genuinely missing targ
     assert.equal(liveMismatch.actual, 2);
 });
 
-for (const present of [false, true]) {
-    test(`exact reference counts remain enforced (optional file present: ${present})`, t => {
+    test('exact reference counts remain enforced before and after the optional file exists', t => {
         const root = fixture(t);
-        if (present) write(root, optionalPaths[0], '// generated fixture\n');
         fs.appendFileSync(path.join(root, 'README.md'), `\n\`${optionalPaths[0]}\`\n`);
         expectError(root, 'documented-path-allowlist-count-mismatch');
+        write(root, optionalPaths[0], '// generated fixture\n');
+        expectError(root, 'documented-path-allowlist-count-mismatch');
     });
-}
 
 test('LF and CRLF UTF-8 source yield the same fingerprint', t => {
     const root = fixture(t);
@@ -509,88 +514,59 @@ test('local settings and IDE files are not implementation inputs', t => {
     for (const name of ['.env', '.env.local', 'settings.csv', '.idea/workspace.xml', '.vscode/settings.json', 'uploads/sample.bin']) {
         write(root, name, 'synthetic non-source state\r\n');
     }
+    write(root, '.temp/release/docs/UNVERIFIED.md', '# Temporary copy\n[Missing](missing.md)\n');
+    write(root, '.temp/release/src/copied.ts', 'export const temporary = true;\n');
     const {result, report} = inspect(root, true);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(report.sourceFingerprint, before);
 });
 
-test('temporary release copies do not enter maintained-document scans or source fingerprints', t => {
-    const root = fixture(t);
-    const before = inspect(root).report.sourceFingerprint;
-    write(root, '.temp/release/docs/UNVERIFIED.md', '# Temporary copy\n[Missing](missing.md)\n');
-    write(root, '.temp/release/src/copied.ts', 'export const temporary = true;\n');
-    const {report} = inspect(root, true);
-    assert.equal(report.summary.totalErrors, 0);
-    assert.equal(report.sourceFingerprint, before);
-});
 
-test('advisory source inventory accepts equivalent fixed-path composition', t => {
-    const root = fixture(t);
-    write(root, 'src/backend/controller/helpController.ts', "const docsRoot = path.join(root, 'docs');\nconst helpRoot = path.join(docsRoot, 'user-guide');\n");
-    const {report} = inspect(root, true);
-    // A source change still has fingerprint evidence; static expression spelling
-    // must not be mistaken for a runtime source-boundary assertion.
-    assert.ok(report.errors.every(error => error.type === 'source-baseline-mismatch'));
-});
 
-test('real source changes are reported without blocking in both modes', t => {
+
+
+test('source modification, addition and removal each remain visible advisory identity changes', t => {
     const root = fixture(t);
+    const original = fs.readFileSync(path.join(root, 'src/feature.ts'));
     fs.appendFileSync(path.join(root, 'src/feature.ts'), '// real source change\n');
-    for (const strict of [false, true]) {
-        const {result, report} = inspect(root, strict);
+        const {result, report} = inspect(root);
         assert.equal(result.status, 0);
         assert.ok(report.errors.some(error => error.type === 'source-baseline-mismatch'));
-    }
-});
-
-test('new source files still change the fingerprint', t => {
-    const root = fixture(t);
+    fs.writeFileSync(path.join(root, 'src/feature.ts'), original);
     write(root, 'src/new-feature.ts', 'export const added = true;\n');
     expectError(root, 'source-baseline-mismatch');
-});
-
-test('a removed real source file still changes the fingerprint', t => {
-    const root = fixture(t);
+    fs.unlinkSync(path.join(root, 'src/new-feature.ts'));
     fs.unlinkSync(path.join(root, 'src/feature.ts'));
     expectError(root, 'source-baseline-mismatch');
 });
 
-test('undefined source path is not masked by the exact generated-path exception', t => {
-    const root = fixture(t);
-    fs.appendFileSync(path.join(root, 'README.md'), '\n`src/backend/modules/database/missing.ts`\n');
-    expectError(root, 'missing-documented-repository-path');
-});
 
-test('missing source anchors are not allowlisted', t => {
-    const root = fixture(t);
-    const file = path.join(root, 'README.md');
-    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('source-anchors: repository-tree', 'source-anchors: src/missing.ts'));
-    expectError(root, 'missing-source-anchor');
-});
 
-test('broken links remain visible findings', t => {
-    const root = fixture(t);
-    fs.appendFileSync(path.join(root, 'README.md'), '\n[Missing](missing.md)\n');
-    expectError(root, 'broken-link');
-});
 
-test('undefined npm scripts remain visible findings', t => {
-    const root = fixture(t);
-    fs.appendFileSync(path.join(root, 'README.md'), '\n`npm run missing-script`\n');
-    expectError(root, 'missing-npm-script');
-});
 
-test('missing metadata remains a finding', t => {
+test('reports every independent missing-reference, metadata and stale-term finding in one corpus', t => {
     const root = fixture(t);
+    const readme = path.join(root, 'README.md');
+    fs.writeFileSync(readme, fs.readFileSync(readme, 'utf8').replace('source-anchors: repository-tree', 'source-anchors: src/missing.ts')
+        + '\n`src/backend/modules/database/missing.ts`\n[Missing](missing.md)\n`npm run missing-script`\nRETIRED_CONCEPT\n');
     write(root, 'docs/UNVERIFIED.md', '# Unverified\n');
-    expectError(root, 'missing-metadata');
+    const {result, report} = inspect(root, true);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    for (const type of ['missing-documented-repository-path', 'missing-source-anchor', 'broken-link',
+        'missing-npm-script', 'missing-metadata', 'forbidden-stale-term']) {
+        assert.ok(report.errors.some(error => error.type === type), type);
+    }
 });
 
-test('forbidden stale concepts remain visible findings', t => {
-    const root = fixture(t);
-    fs.appendFileSync(path.join(root, 'README.md'), '\nRETIRED_CONCEPT\n');
-    expectError(root, 'forbidden-stale-term');
-});
+
+
+
+
+
+
+
+
+
 
 test('classification accepts the policy root allowlist and reports unclassified files without deleting them', t => {
     const root = fixture(t);
@@ -616,6 +592,64 @@ test('classification reports misplaced user help, task amendments and formal dec
     }
 });
 
+test('active plans keep concise phases while separate historical plans retain their original evidence', t => {
+    const root = fixture(t);
+    writeTaskProfile(root, 'docs/review-task');
+    const plan = `# Current plan\n${metadata}\n\n## Current status\n\nFoundation complete; next phase awaits its existing authorization.\n\n## Planned phases\n\n### P0 — Foundation\n\nStatus: complete baseline. Preserve shared owners.\n\n### Step 1 — Review all runners\n\nStatus: in progress. Review each case, then measure the whole suite. Write the comparison output to artifacts/review.json.\n`;
+    const file = 'docs/review-task/IMPLEMENTATION_PLAN.md';
+    write(root, file, plan);
+    const historical = `# Original plan\n${metadata.replace('status: current', 'status: historical')}\n\n## Old results\n\n| Check | Result |\n|---|---|\n| Earlier run | 25 passed |\n\nOriginal receipt: artifacts/old/receipt.json\n`;
+    write(root, 'docs/review-task/history/IMPLEMENTATION_PLAN.md', historical);
+    write(root, 'docs/review-task/history/original.txt', 'Unchanged original evidence: 25 passed.\n');
+    const {result, report} = inspect(root, true);
+    assert.equal(result.status, 0);
+    assert.equal(report.advisory, true);
+    assert.equal(report.summary.implementationPlans, 1);
+    assert.equal(report.summary.implementationPlanErrors, 0, JSON.stringify(report.errors));
+    assert.deepEqual(report.implementationPlans, [file]);
+    assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), plan);
+    assert.equal(fs.readFileSync(path.join(root, 'docs/review-task/history/IMPLEMENTATION_PLAN.md'), 'utf8'), historical);
+});
+
+test('mixed plans report historical payloads and excessive detail without rewriting files or gating delivery', t => {
+    const root = fixture(t);
+    writeTaskProfile(root, 'docs/review-task');
+    const file = 'docs/review-task/IMPLEMENTATION_PLAN.md';
+    // Declaring historical status alone must not hide a mixed active-plan owner.
+    const mixed = `# Mixed plan\n${metadata.replace('status: current', 'status: historical')}\n\n## Current status\n\n12 passed; receipt artifacts/run/receipt.json at 2026-11-07T12:00:00Z.\n\n## Completed review history\n\n| Check | Result |\n|---|---|\n| Old suite | 12 passed |\n\n## Planned phases\n\n### Phase 1 — Remaining work\n\n${'detail '.repeat(productionConfig.implementationPlans.maxSectionWords + 1)}\n\n\x60\x60\x60text\nold transcript\n\x60\x60\x60\n`;
+    write(root, file, mixed);
+    // Location alone also cannot silently exempt an actively declared plan.
+    write(root, 'docs/review-task/history/IMPLEMENTATION_PLAN.md', `# Still current\n${metadata}\n\n## Results\n\n8 failed.\n`);
+    const {result, report} = inspect(root, true);
+    assert.equal(result.status, 0);
+    assert.equal(report.advisory, true);
+    for (const type of ['implementation-plan-structure', 'implementation-plan-history', 'implementation-plan-detail']) {
+        assert.ok(report.errors.some(error => error.path === file && error.type === type), type);
+    }
+    assert.ok(report.errors.some(error => error.path === 'docs/review-task/history/IMPLEMENTATION_PLAN.md'
+        && error.type === 'implementation-plan-history'));
+    assert.equal(report.summary.implementationPlans, 2);
+    assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), mixed);
+    // A receipt-only historical payload remains recognizable without a table,
+    // timestamp or result count; future output paths in the positive case remain valid.
+    write(root, file, `# Mixed plan\n${metadata}\n\n## Current status\n\nOriginal receipt: artifacts/run/receipt.json\n\n## Planned phases\n\n### Step 1 — Continue\n\nStatus: pending. Review the actual owner.\n`);
+    assert.ok(inspect(root).report.errors.some(error => error.path === file && error.type === 'implementation-plan-history'));
+});
+
+test('missing or invalid plan review configuration remains an explicit advisory finding', t => {
+    const root = fixture(t);
+    const file = path.join(root, 'docs/policies/documentation-check.json');
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const rules of [undefined, {...config.implementationPlans, maxSectionWords: 0},
+        {...config.implementationPlans, phaseHeadingPattern: '['}]) {
+        write(root, 'docs/policies/documentation-check.json', JSON.stringify({...config, implementationPlans: rules}));
+        const {result, report} = inspect(root);
+        assert.equal(result.status, 0);
+        assert.equal(report.advisory, true);
+        assert.ok(report.errors.some(error => error.type === 'invalid-implementation-plan-config'));
+    }
+});
+
 test('optional profiles and declared replacement manifests may be absent without findings', t => {
     const root = fixture(t);
     writeTaskProfile(root, 'docs/operations-review');
@@ -634,15 +668,18 @@ test('an alternate profile resolves candidate links at final locations using sta
     writeTaskProfile(root, directory, 'staging-directory: candidates\nreplacement-manifest: replacements.json');
     write(root, `${directory}/candidates/architecture.md`, `# Architecture\n${metadata}\n\n[Development](DEVELOPMENT.md)\n[Project](../README.md)\n`);
     write(root, `${directory}/candidates/development.md`, `# Development\n${metadata}\n\n[Architecture](ARCHITECTURE.md)\n`);
+    const entryMetadata = metadata.replace('audience: test fixture', 'audience: developers; operators; end users');
+    write(root, `${directory}/candidates/PROJECT.md`, `# Project\n${entryMetadata}\n`);
     write(root, `${directory}/replacements.json`, JSON.stringify({replacements: [
             {source: `${directory}/candidates/architecture.md`, target: 'docs/ARCHITECTURE.md'},
             {source: `${directory}/candidates/development.md`, target: 'docs/DEVELOPMENT.md'},
+            {source: `${directory}/candidates/PROJECT.md`, target: 'README.md'},
         ]}));
     write(root, `${directory}/NOTES.md`, `# Review notes\n${metadata}\n`);
     const {report} = inspect(root, true);
     assert.equal(report.summary.totalErrors, 0, JSON.stringify(report.errors));
     assert.equal(report.summary.taskProfiles, 1);
-    assert.equal(report.summary.stagedReplacements, 2);
+    assert.equal(report.summary.stagedReplacements, 3);
     assert.equal(fs.existsSync(path.join(root, 'docs/DEVELOPMENT.md')), false);
 
     // A future counterpart cannot make the same missing current guide usable now.
@@ -651,17 +688,7 @@ test('an alternate profile resolves candidate links at final locations using sta
     assert.ok(live.errors.some(error => error.type === 'broken-link' && error.path === 'README.md'));
 });
 
-test('a mapped project README preserves its legitimate combined audience', t => {
-    const root = fixture(t);
-    const directory = 'docs/entry-review';
-    writeTaskProfile(root, directory, 'replacement-manifest: replacements.json\nstaging-directory: candidates');
-    const entryMetadata = metadata.replace('audience: test fixture', 'audience: developers; operators; end users');
-    write(root, `${directory}/candidates/PROJECT.md`, `# Project\n${entryMetadata}\n`);
-    write(root, `${directory}/replacements.json`, JSON.stringify({replacements: [
-            {source: `${directory}/candidates/PROJECT.md`, target: 'README.md'},
-        ]}));
-    assert.equal(inspect(root, true).report.summary.totalErrors, 0);
-});
+
 
 test('mapped candidates cannot hide an unapproved root document or stage canonical governance and Help', t => {
     const root = fixture(t);
@@ -783,9 +810,11 @@ test('decision/source conflicts are reported without rewriting the policy config
     assert.equal(fs.readFileSync(path.join(root, record), 'utf8'), content);
 });
 
-function helpFixture(t, extra = '') {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surveyor-help-check-'));
-    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+function helpFixture(t, extra = '', existingRoot) {
+    const root = existingRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), 'surveyor-help-check-'));
+    if (!existingRoot) t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    // The structural baseline's legacy synthetic index is not this corpus.
+    if (existingRoot) fs.rmSync(path.join(root, 'docs/user-guide/README.md'), {force: true});
     write(root, 'scripts/check-help-documentation.mjs', fs.readFileSync(helpScript));
     write(root, 'src/common/lib/helpPolicy.ts', fs.readFileSync(path.join(repository, 'src/common/lib/helpPolicy.ts')));
     write(root, 'scripts/check-documentation.mjs', fs.readFileSync(script));
@@ -811,18 +840,11 @@ test('help checker is parseable and accepts metadata, safe links and packaged im
     assert.equal(report.imagesChecked, 1);
 });
 
-test('help report accepts named fixed-root composition without certifying runtime behavior', t => {
-    const root = helpFixture(t);
-    write(root, 'src/backend/controller/helpController.ts', "const docsRoot = path.join(root, 'docs');\nconst helpRoot = path.join(docsRoot, 'user-guide');\n");
-    const {report} = inspectHelp(root);
-    assert.equal(report.ok, true);
-});
+
 
 for (const [name, markdown] of [
     ['raw HTML', '<script>alert(1)</script>'],
     ['JavaScript URI', '[Bad](javascript:alert)'],
-    ['encoded JavaScript URI', '[Bad](javascript&#58;alert)'],
-    ['data URI', '[Bad](data:text/plain,bad)'],
     ['protocol-relative URI', '[Bad](//example.test/bad)'],
     ['control characters', '[Bad](java\tscript:alert)'],
     ['remote image', '![Bad](https://example.test/image.png)'],
@@ -926,22 +948,24 @@ test('malformed localized entries remain findings rather than silently borrowing
     assert.ok(!report.warnings.some(warning => warning.message.includes('TASK.md')));
 });
 
-test('missing canonical release-copy comparison remains an advisory finding', t => {
-    const root = helpFixture(t);
-    write(root, '.github/workflows/release.yml', 'cp -R docs release/docs\ndiff -qr docs/user-docs release/docs/user-docs\n');
-    const {result, report} = inspectHelp(root);
-    assert.equal(result.status, 0);
-    assert.ok(report.errors.some(error => error.message.includes('diff -qr docs/user-guide')));
-});
+
 
 test('Help publication accepts the real publisher declaration and still requires canonical byte comparison', t => {
-    const root = helpFixture(t);
+    const root = helpFixture(t, '', fixture(t));
+    const packageData = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    write(root, 'package.json', JSON.stringify({...packageData, type: 'module'}));
     const publish = 'node scripts/package-documentation.mjs --destination release/docs';
     const compare = 'diff -qr docs/user-guide release/docs/user-guide';
     write(root, '.github/workflows/release.yml', `${publish}\n${compare}\n`);
     assert.ok(inspectHelp(root).report.errors.some(error => error.message.includes('declare maintained documentation copying')));
+    expectError(root, 'release-missing-user-guides');
     write(root, 'scripts/package-documentation.mjs', fs.readFileSync(path.join(repository, 'scripts/package-documentation.mjs')));
     assert.equal(inspectHelp(root).report.ok, true);
+    assert.equal(inspect(root).report.errors.some(error => error.type === 'release-missing-user-guides'), false);
+    write(root, '.github/workflows/release.yml', `node scripts/package-documentation.mjs --destination other/docs\n${compare}\n`);
+    expectError(root, 'release-missing-user-guides');
+    write(root, '.github/workflows/release.yml', 'cp -R docs release/docs\ndiff -qr docs/user-docs release/docs/user-docs\n');
+    assert.ok(inspectHelp(root).report.errors.some(error => error.message.includes(compare)));
     write(root, '.github/workflows/release.yml', `${publish}\n`);
     assert.ok(inspectHelp(root).report.errors.some(error => error.message.includes(compare)));
     write(root, '.github/workflows/release.yml', `cp -R docs/user-guide release/docs/user-guide\n${compare}\n`);

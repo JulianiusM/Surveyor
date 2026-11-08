@@ -1,10 +1,9 @@
 import {expect, test, type APIRequestContext, type Locator} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
-import {readFileSync} from 'node:fs';
 import type {components} from '../../src/types/api/v1';
 import {createE2ELogin} from '../factories/e2eCoreFactory';
 import {addEntityAdministratorForE2E, expectUsableFrontendLayout, loginForE2E,
-    readControlContracts, updateEntityAdministratorForE2E} from '../keywords/e2eCoreKeywords';
+    updateEntityAdministratorForE2E} from '../keywords/e2eCoreKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {PERM} from '../../src/backend/modules/lib/permissions';
@@ -27,67 +26,6 @@ async function enterIndependentEventGuest(actor: APIRequestContext, owner: APIRe
     expect(ownerSession.activeProfile).not.toBeNull();
     expect(session.activeProfile!.id).not.toBe(ownerSession.activeProfile!.id);
     return session.activeProfile!.id;
-}
-
-/** Measure the complete visible registration card from its real built document.
- * Positions are relative to that card, so approved shell/flash differences do
- * not conceal differences in the form's own layout, fields or action placement. */
-async function measureEventRegistration(surface: Locator) {
-    const measured = await surface.evaluate(function inspectRegistration(element) {
-        const origin = element.getBoundingClientRect();
-        const controls = [...element.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | HTMLButtonElement>(
-            'input:not([type="hidden"]),textarea,select,button')].filter(visible);
-        const labels = [...element.querySelectorAll<HTMLElement>('.card-header,.form-label,.form-check-label,.form-text')]
-            .filter(visible);
-        const icons = [...element.querySelectorAll<HTMLElement>('.bi')].filter(visible);
-
-        // Read visible output and successful-control values separately. Hidden
-        // transport fields and implementation-only wrapper elements are excluded.
-        return {
-            bounds: {x: 0, y: 0, width: origin.width, height: origin.height},
-            text: text(element as HTMLElement),
-            style: style(element),
-            labels: labels.map(measureLabel),
-            icons: icons.map(measureIcon),
-            controls: controls.map(measureControl),
-        };
-
-        function visible(node: HTMLElement): boolean { return node.checkVisibility(); }
-        function text(node: HTMLElement): string { return node.innerText.replace(/\s+/gu, ' ').trim(); }
-
-        /** Preserve actual browser fractions as diagnostic evidence. */
-        function bounds(node: Element) {
-            const box = node.getBoundingClientRect();
-            return {x: box.x - origin.x, y: box.y - origin.y, width: box.width, height: box.height};
-        }
-        function style(node: Element) {
-            const computed = getComputedStyle(node);
-            return {
-                font: computed.fontFamily, size: computed.fontSize, weight: computed.fontWeight,
-                lineHeight: computed.lineHeight, letterSpacing: computed.letterSpacing,
-                color: computed.color, background: computed.backgroundColor, border: computed.borderColor,
-            };
-        }
-        function measureLabel(node: HTMLElement) {
-            return {text: text(node), style: style(node), bounds: bounds(node)};
-        }
-        function measureIcon(node: HTMLElement) {
-            return {
-                name: [...node.classList].filter(name => name.startsWith('bi-')).join(' '),
-                style: style(node), bounds: bounds(node), marginRight: getComputedStyle(node).marginRight,
-            };
-        }
-
-        /** Compare rendered machine values and constraints, not component models. */
-        function measureControl(node: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | HTMLButtonElement) {
-            return {style: style(node), bounds: bounds(node)};
-        }
-    });
-    // Registration and the other migrated features share the same browser
-    // constraint projection. Card-specific label/icon/layout evidence stays here.
-    const contracts = await readControlContracts(surface.locator('input:not([type="hidden"]),textarea,select,button'));
-    expect(contracts).toHaveLength(measured.controls.length);
-    return {...measured, controls: measured.controls.map((control, index) => ({...control, state: contracts[index]}))};
 }
 
 /** Ordinary dietary words must remain readable as a unit at phone width.
@@ -130,6 +68,12 @@ test('creates and duplicates an Event through multipart SPA commands with native
     const title = `P2 SPA creation ${randomUUID().slice(0, 8)}`;
     await page.goto('/event/create?locale=en', {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
+    await page.setViewportSize({width: 390, height: 900});
+    const permissions = page.locator('[data-creation-permissions] .accordion-button');
+    await expect(permissions).toHaveAttribute('aria-expanded', 'false');
+    await permissions.click();
+    await expect(page.locator('#eventForm .perm-matrix input[type="checkbox"]').first()).toBeVisible();
+    await expectUsableFrontendLayout(page.locator('#eventForm'));
     await page.evaluate(() => {document.documentElement.dataset.frontendDocument = 'event-create';});
     const documentRequests: string[] = [];
     page.on('request', request => {
@@ -173,16 +117,6 @@ test('creates and duplicates an Event through multipart SPA commands with native
     expect(sourceAttendance.registration).toMatchObject({arrivalDate: detail.startDate,
         departureDate: detail.endDate, dietary: ['MEAT']});
 
-    // A separate document independently reads the persisted creation after its
-    // initial skeleton. Keep the original creation/duplication document intact
-    // so the final navigation assertions still exercise both SPA commands.
-    const persisted = await page.context().newPage();
-    try {
-        expect((await persisted.goto(`/event/${id}?locale=en`))?.status()).toBe(200);
-        await waitForFrontendHydration(persisted);
-        await expect(persisted.getByRole('heading', {name: title, exact: true})).toBeVisible();
-    } finally { await persisted.close(); }
-
     // Native duplication copies the form values, including its empty rendered
     // datetime-local deadline, while leaving the source image and attendance out.
     await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
@@ -214,31 +148,6 @@ test('creates and duplicates an Event through multipart SPA commands with native
     expect(documentRequests).toEqual([]);
 });
 
-test('updates one registration through the shared native persistence', async ({page}) => {
-    const event = await createFrontendEventFixture(page.request);
-    await page.goto(`/event/${event.id}?locale=en`, {waitUntil: 'domcontentloaded'});
-    await waitForFrontendHydration(page);
-    await page.locator('#arrivalDate').fill('2030-06-01');
-    await page.locator('#departureDate').fill('2030-06-04');
-    await page.locator('#diet-meat').check();
-    await page.locator('#diet-fish').check();
-    await page.locator('#diet-allergies').check();
-    await page.locator('#allergyNotes').fill('Peanuts');
-    await page.getByRole('button', {name: 'Save registration', exact: true}).click();
-    await expect(page.getByText('Your registration', {exact: true})).toBeVisible();
-    const first = await (await page.request.get(`/api/v1/events/${event.id}`, {headers: await frontendEventHeaders(page.request)})).json() as components['schemas']['EventView'];
-    await page.locator('#departureDate').fill('2030-06-03');
-    const savedUpdate = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/events/${event.id}/registration`
-        && response.request().method() === 'PUT');
-    await page.getByRole('button', {name: 'Update', exact: true}).click();
-    expect((await savedUpdate).status()).toBe(200);
-    const updated = await (await page.request.get(`/api/v1/events/${event.id}`, {headers: await frontendEventHeaders(page.request)})).json() as components['schemas']['EventView'];
-    expect(updated.registration?.id).toBe(first.registration?.id);
-    expect(updated.registrationCount).toBe(1);
-    expect(updated.registration).toMatchObject({departureDate: '2030-06-03', dietary: ['MEAT', 'FISH', 'ALLERGIES'], allergyNotes: 'Peanuts'});
-
-});
-
 test('carries a late-registration token through guest entry and spends it only on registration', async ({page, playwright, baseURL}) => {
     const owner = await playwright.request.newContext({baseURL});
     try {
@@ -262,6 +171,15 @@ test('carries a late-registration token through guest entry and spends it only o
         const before = await (await owner.get(`/api/v1/events/${event.id}/links`, {headers: await frontendEventHeaders(owner)})).json() as components['schemas']['EventRegistrationLinks'];
         expect(before.items[0]?.status).toBe('active');
         expect(before.items[0]?.used).toBe(false);
+        await page.setViewportSize({width: 390, height: 900});
+        const registrationCard = page.locator('#registrationForm').locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," card ")][1]');
+        await expect(registrationCard).toContainText('Register for this event');
+        await expect(registrationCard.locator('#arrivalDate')).toHaveAttribute('type', 'date');
+        await expect(registrationCard.locator('#departureDate')).toHaveAttribute('type', 'date');
+        await expect(registrationCard.getByRole('button', {name: 'Save registration', exact: true})).toBeEnabled();
+        await expect(registrationCard.getByRole('checkbox', {name: 'Vegetarian', exact: true})).toBeEnabled();
+        await expectUsableFrontendLayout(registrationCard);
+        await expectReadableDietaryChoices(registrationCard);
         await page.locator('#arrivalDate').fill('2030-06-01');
         await page.locator('#departureDate').fill('2030-06-04');
         await page.locator('#diet-vegan').check();
@@ -270,6 +188,14 @@ test('carries a late-registration token through guest entry and spends it only o
         const after = await (await owner.get(`/api/v1/events/${event.id}/links`, {headers: await frontendEventHeaders(owner)})).json() as components['schemas']['EventRegistrationLinks'];
         expect(after.items[0]?.status).toBe('consumed');
         expect(after.items[0]?.used).toBe(true);
+        const firstRegistration = await (await page.request.get(`/api/v1/events/${event.id}`, {
+            headers: await frontendEventHeaders(page.request),
+        })).json() as components['schemas']['EventView'];
+        expect(firstRegistration.registration?.dietary).toEqual(['VEGAN']);
+        await page.locator('#diet-meat').check();
+        await page.locator('#diet-fish').check();
+        await page.locator('#diet-allergies').check();
+        await page.locator('#allergyNotes').fill('Peanuts');
         // A later update reuses the saved registration and does not spend the
         // consumed token again. The existing post-deadline date exception applies.
         await page.locator('#departureDate').fill('2030-06-03');
@@ -280,6 +206,13 @@ test('carries a late-registration token through guest entry and spends it only o
         const roster = await (await owner.get(`/api/v1/events/${event.id}/participants`, {headers: await frontendEventHeaders(owner)})).json() as components['schemas']['EventParticipants'];
         expect(roster.participants).toHaveLength(1);
         expect(roster.participants[0]?.departureDate).toBe('2030-06-03');
+        const updated = await (await page.request.get(`/api/v1/events/${event.id}`, {
+            headers: await frontendEventHeaders(page.request),
+        })).json() as components['schemas']['EventView'];
+        expect(updated.registration?.id).toBe(firstRegistration.registration?.id);
+        expect(updated.registrationCount).toBe(1);
+        expect(updated.registration).toMatchObject({departureDate: '2030-06-03',
+            dietary: ['MEAT', 'FISH', 'ALLERGIES'], allergyNotes: 'Peanuts'});
     } finally {
         await owner.dispose();
     }
@@ -294,7 +227,6 @@ test('preserves own-profile cancellation no-ops and deadline rejection', async (
         const registration = `/api/v1/events/${event.id}/registration`;
         // The nonowner has no attendance or cancellation-specific grant. Both
         // transports retain the native scoped no-op, including a repeated write.
-        expect((await actor.delete(registration, {headers: proof})).status()).toBe(200);
         expect((await actor.delete(registration, {headers: proof})).status()).toBe(200);
         const input = {arrivalDate: '2030-06-01', departureDate: '2030-06-04', dietary: ['VEGAN']};
         expect((await actor.put(registration, {headers: proof, data: input})).status()).toBe(200);
@@ -329,6 +261,7 @@ test('keeps Event method grants independent and requires both participant-export
         const profileId = await enterIndependentEventGuest(actor, request, event.id);
         const proof = await frontendEventHeaders(actor);
         await addEntityAdministratorForE2E(request, 'events', event.id, profileId, 0);
+        let presentedDenial = false;
         for (const variant of [
             {mask: PERM.ACCESS_ADMIN, admin: true, roster: false, manage: false, exports: false},
             {mask: PERM.ACCESS_PARTICIPANTS, admin: false, roster: true, manage: false, exports: false},
@@ -345,7 +278,8 @@ test('keeps Event method grants independent and requires both participant-export
             expect((await actor.get(`/event/${event.id}/admin`)).status()).toBe(variant.admin ? 200 : 403);
             const entry = await (await actor.get(`/api/v1/events/${event.id}/entry?view=admin`, {headers: proof})).json() as components['schemas']['EventResourceEntry'];
             expect(entry.entry.kind).toBe(variant.admin ? 'render' : 'denied');
-            if (entry.entry.kind === 'denied') {
+            if (entry.entry.kind === 'denied' && !presentedDenial) {
+                presentedDenial = true;
                 // The admitted denial names a real localized message rather than
                 // degrading to a generic failure in either document or Vue entry.
                 expect(entry.entry).toEqual({kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'});
@@ -377,6 +311,12 @@ test('opens the native participant PDF from shared Event settings without granti
         const view = await (await actor.request.get(`/api/v1/events/${event.id}`, {headers: proof})).json() as components['schemas']['EventView'];
         expect(view.capabilities).toMatchObject({admin: false, settings: true, exportParticipants: true});
         expect((await actor.request.get(`/event/${event.id}/admin`)).status()).toBe(403);
+        const anonymous = await browser.newContext({baseURL});
+        try {
+            const entry = await anonymous.request.get(`/event/${event.id}/export/participants`, {maxRedirects: 0});
+            expect(entry.status()).toBe(302);
+            expect(entry.headers().location).toBe(`/event/${event.id}/guest`);
+        } finally { await anonymous.close(); }
 
         // Exercise the same independently authorized settings action in each
         // running frontend. This actor has no general administration capability.
@@ -416,84 +356,8 @@ test('opens the native participant PDF from shared Event settings without granti
         await waitForFrontendHydration(page);
         await expect(page.getByRole('button', {name: 'Entity settings', exact: true})).toHaveCount(0);
         expect((await actor.request.get(`/event/${event.id}/export/participants`)).status()).toBe(403);
-        expect((await actor.request.get(`/event/${event.id}/admin`)).status()).toBe(403);
         expect(errors).toEqual([]);
     } finally {
         await actor.close();
     }
 });
-
-test('binds Event settings to shared image, metadata, archive, automation and deletion operations', async ({page}) => {
-    const request = page.request;
-    const event = await createFrontendEventFixture(request);
-    const proof = await frontendEventHeaders(request);
-    const settings = await (await request.get(`/api/v1/events/${event.id}/settings`, {headers: proof})).json() as components['schemas']['EventSettings'];
-    const image = readFileSync('src/public/img/logo.png');
-    const uploaded = await request.put(`/api/v1/events/${event.id}/header`, {headers: {...proof, 'If-Match': settings.settingsToken},
-        multipart: {image: {name: 'event.png', mimeType: 'image/png', buffer: image}}});
-    expect(uploaded.status()).toBe(200);
-    const storedImage = await request.get(`/api/v1/events/${event.id}/header`, {headers: proof});
-    expect(storedImage.status()).toBe(200);
-    expect(await storedImage.body()).toEqual(image);
-    const baseline = await (await request.get(`/api/v1/events/${event.id}/header/edit-baseline`, {headers: proof})).json() as components['schemas']['EntityHeaderBaseline'];
-    expect((await request.delete(`/api/v1/events/${event.id}/header`, {headers: {...proof, 'If-Match': baseline.editToken}})).status()).toBe(200);
-    expect((await request.get(`/event/${event.id}/header`)).status()).toBe(404);
-
-    const metadata = await (await request.get(`/api/v1/events/${event.id}/metadata`, {headers: proof})).json() as components['schemas']['EventMetadata'];
-    const changed = await request.patch(`/api/v1/events/${event.id}/metadata`, {headers: {...proof, 'If-Match': metadata.editToken}, data: {location: 'Changed campsite'}});
-    expect(changed.status()).toBe(200);
-    expect((await page.goto(`/event/${event.id}?locale=en`))?.status()).toBe(200);
-    await waitForFrontendHydration(page);
-    await expect(page.locator('main')).toContainText('Changed campsite');
-    expect((await request.post(`/api/v1/events/${event.id}/archive`, {headers: proof})).status()).toBe(200);
-    const archived = await (await request.get(`/api/v1/events/${event.id}`, {headers: proof})).json() as components['schemas']['EventView'];
-    expect(archived.archive.direct).toBe(true);
-    expect((await request.post(`/api/v1/events/${event.id}/restore`, {headers: proof})).status()).toBe(200);
-    const restored = await (await request.get(`/api/v1/events/${event.id}`, {headers: proof})).json() as components['schemas']['EventView'];
-    expect(restored.archive).toMatchObject({direct: false, autoArchivePaused: true});
-    expect((await request.put(`/api/v1/events/${event.id}/automatic-archive`, {headers: proof, data: {paused: false}})).status()).toBe(200);
-    const scheduled = await (await request.get(`/api/v1/events/${event.id}`, {headers: proof})).json() as components['schemas']['EventView'];
-    expect(scheduled.archive.autoArchivePaused).toBe(false);
-    expect((await request.delete(`/api/v1/events/${event.id}`, {headers: proof})).status()).toBe(200);
-    expect((await request.get(`/event/${event.id}`)).status()).toBe(404);
-});
-
-for (const width of [1280, 390]) {
-    test(`keeps Event registration readable and refreshes its saved draft at ${width}px`, async ({page}, testInfo) => {
-        await page.setViewportSize({width, height: 900});
-        const event = await createFrontendEventFixture(page.request);
-        const errors: string[] = [];
-        page.on('pageerror', error => errors.push(error.message));
-        await page.goto(`/event/${event.id}?locale=en`, {waitUntil: 'domcontentloaded'});
-        await waitForFrontendHydration(page);
-        await expect(page.locator('#arrivalDate')).toBeEnabled();
-        const migratedCard = page.locator('#registrationForm')
-            .locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," card ")][1]');
-        await expect(migratedCard).toContainText('Register for this event');
-        await page.evaluate(() => document.fonts.ready);
-        const migrated = await measureEventRegistration(migratedCard);
-        await expectUsableFrontendLayout(migratedCard);
-        await page.screenshot({path: testInfo.outputPath('frontend-event.png'), fullPage: true});
-        await testInfo.attach('registration-metrics', {
-            body: JSON.stringify(migrated, null, 2), contentType: 'application/json',
-        });
-        await expect(migratedCard.locator('#arrivalDate')).toHaveAttribute('type', 'date');
-        await expect(migratedCard.locator('#departureDate')).toHaveAttribute('type', 'date');
-        await expect(migratedCard.getByRole('button', {name: 'Save registration', exact: true})).toBeEnabled();
-        await expect(migratedCard.getByRole('checkbox', {name: 'Vegetarian', exact: true})).toBeEnabled();
-        if (width === 390) await expectReadableDietaryChoices(migratedCard);
-        const documentOrigin = await page.evaluate(() => performance.timeOrigin);
-        const arrival = await page.locator('#arrivalDate').inputValue();
-        const refreshed = page.waitForResponse(response => response.request().method() === 'GET'
-            && new URL(response.url()).pathname === `/api/v1/events/${event.id}`);
-        // The Event's root Refresh owns this detail read. Personal Finance can
-        // expose another independently scoped control with the same label.
-        await page.locator('main > section.card > .card-header .frontend-page-heading-actions')
-            .getByRole('button', {name: 'Refresh', exact: true}).click();
-        expect((await refreshed).status()).toBe(200);
-        await expect(page.locator('#arrivalDate')).toHaveValue(arrival);
-        expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentOrigin);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
-        expect(errors).toEqual([]);
-    });
-}

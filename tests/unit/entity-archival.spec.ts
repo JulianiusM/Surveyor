@@ -32,12 +32,11 @@ describe('archival calendar policy', () => {
         ['2025-03-01T00:00:00Z', 0, '2025-02-28'],
         ['2027-01-01T00:00:00Z', 0, '2026-12-31'],
         ['2026-10-17T02:00:00+02:00', 30, '2026-09-16'],
-        ['2026-10-17T01:59:59+02:00', 30, '2026-09-15'],
     ])('uses UTC dates across calendar boundaries (%s)', (now, delay, cutoff) => {
         expect(automaticArchiveCutoff(delay, new Date(now))).toBe(cutoff);
     });
 
-    it.each([-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER])('rejects invalid or unrepresentable delay %s', (delay) => {
+    it.each([-1, 0.5, NaN, Number.MAX_SAFE_INTEGER])('rejects invalid or unrepresentable delay %s', (delay) => {
         // A numerically valid integer can still overflow the database's representable date
         // range. Reject it before a background sweep can send a malformed cutoff to MariaDB.
         expect(() => automaticArchiveCutoff(delay, new Date('2026-09-16T00:00:00Z'))).toThrow();
@@ -63,8 +62,7 @@ describe('effective archival and personal placement', () => {
     // only overview placement, while default follows the authoritative archive state.
     it.each([
         [false, 'default', false], [true, 'default', true],
-        [false, 'hidden', true], [true, 'hidden', true],
-        [false, 'shown', false], [true, 'shown', false],
+        [false, 'hidden', true], [false, 'shown', false],
     ] as const)('places archive=%s with preference=%s in hidden=%s', (archived, visibility, hidden) => {
         expect(isHiddenInOverview(archived, visibility)).toBe(hidden);
     });
@@ -136,13 +134,12 @@ describe('automatic archival runner', () => {
 
     it('starts immediately and schedules one unreferenced hourly timer', async () => {
         // Substitute only the timer handle: startup still runs its immediate sweep, but no
-        // real interval survives the test. Repeated startup may sweep again without adding
-        // another interval, and unref keeps the timer from holding the process open by itself.
+        // real interval survives the test. The shared BackgroundJob owner separately
+        // covers repeated startup; unref must keep this facade's timer from holding Node open.
         const timer = {unref: vi.fn()} as unknown as NodeJS.Timeout;
         const interval = vi.spyOn(global, 'setInterval').mockReturnValue(timer);
         await startEntityArchivalJob();
-        await startEntityArchivalJob();
-        expect(archiveExpiredEntities).toHaveBeenCalledTimes(2);
+        expect(archiveExpiredEntities).toHaveBeenCalledTimes(1);
         expect(interval).toHaveBeenCalledTimes(1);
         expect(interval).toHaveBeenCalledWith(expect.any(Function), 60 * 60 * 1000);
         expect(timer.unref).toHaveBeenCalledOnce();

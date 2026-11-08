@@ -1,7 +1,16 @@
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import type {Request} from 'express';
+import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import * as userController from '../../src/backend/controller/userController';
+import * as activityController from '../../src/backend/controller/activityController';
+import * as driversController from '../../src/backend/controller/driversController';
+import * as entityAdminController from '../../src/backend/controller/entityAdminController';
+import * as eventController from '../../src/backend/controller/eventController';
+import * as eventPoolController from '../../src/backend/controller/eventPoolController';
+import * as packingController from '../../src/backend/controller/packingController';
+import * as surveyController from '../../src/backend/controller/surveyController';
 import {archiveKey, isEffectivelyArchived, isHiddenInOverview} from '../../src/backend/modules/archive/policy';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
+import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
 import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
@@ -10,6 +19,7 @@ import * as adminService from '../../src/backend/modules/database/services/Entit
 import {archiveEntity, getArchiveStates} from '../../src/backend/modules/entityArchival';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
+import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
@@ -21,10 +31,20 @@ import {
     assignActivitySlot,
     assignDriversItem,
     assignPackingItem,
+    createActivityPlanWithSlot,
+    createDriversListWithItem,
+    createIntegrationEvent,
+    createPackingListWithItem,
+    createSurveyWithCombinations,
     persistIntegrationProfile,
     registerEventAttendance,
+    submitSurveyResponses,
+    unassignPackingItem,
 } from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 /** Every test uses separate profiles, so exact counts cannot depend on another test's fixtures. */
 function overviewQuery(overrides: Partial<OverviewQuery> = {}): OverviewQuery {
@@ -52,15 +72,17 @@ async function registerParticipant(eventId: string, profile: Profile): Promise<v
 }
 
 beforeAll(async () => {
-    await initializeIntegrationDatabase();
+    await withIntegrationDatabaseFixture(initializeIntegrationDatabase)();
 }, 120_000);
 
+afterEach(drainIntegrationDatabaseFixtures);
 afterAll(async () => {
+    await drainIntegrationDatabaseFixtures();
     await closeIntegrationDatabase();
 });
 
 describe('bounded event-card overview', () => {
-    it('keeps participation and administration children distinct without importing every event attachment', async () => {
+    it('keeps participation and administration children distinct without importing every event attachment', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const participant = await persistIntegrationProfile();
         const otherOwner = await persistIntegrationProfile();
@@ -93,9 +115,9 @@ describe('bounded event-card overview', () => {
         const registered = await readOverview(registeredOnly, {collection: 'participant', eventId});
         expect(registered.items).toHaveLength(0);
         expect(registered.collectionTotal).toBe(1);
-    });
+    }));
 
-    it('retains the feature-specific assignment, response, and zero-mask administration predicates', async () => {
+    it('retains the feature-specific assignment, response, and zero-mask administration predicates', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const participant = await persistIntegrationProfile();
         const eventId = await createEvent(owner, 'Not registered');
@@ -126,9 +148,9 @@ describe('bounded event-card overview', () => {
         expect(delegated.items.map(item => item.id)).toEqual([packing]);
         const ownerChildren = await readOverview(owner, {eventId});
         expect(ownerChildren.items.filter(item => item.id === packing)).toHaveLength(1);
-    });
+    }));
 
-    it('discovers driver-only and passenger-only lists once and scopes personal visibility to the actual target', async () => {
+    it('discovers driver-only and passenger-only lists once and scopes personal visibility to the actual target', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const participant = await persistIntegrationProfile();
         const offered = await driverService.createDriversList(owner.id, 'Offered by participant', '');
@@ -158,9 +180,9 @@ describe('bounded event-card overview', () => {
         expect(await userService.isOverviewMember(participant.id, {type: 'drivers', id: unrelated}, AppDataSource.manager)).toBe(false);
         await expect(userController.setPersonalVisibility('drivers', unrelated, {visibility: 'hidden'}, session))
             .rejects.toMatchObject({status: 403});
-    });
+    }));
 
-    it('pages one mixed card set and independently bounds the selected event children', async () => {
+    it('pages one mixed card set and independently bounds the selected event children', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const eventId = await createEvent(owner, 'A event with later child pages');
         const children: string[] = [];
@@ -198,9 +220,9 @@ describe('bounded event-card overview', () => {
         const clamped = await readOverview(owner, {page: 2});
         expect(clamped.query.page).toBe(1);
         expect(clamped.cardTotal).toBe(24);
-    });
+    }));
 
-    it('finds unloaded children through event cards and treats SQL wildcard input literally', async () => {
+    it('finds unloaded children through event cards and treats SQL wildcard input literally', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const eventId = await createEvent(owner, 'Parent title does not match children');
         const matching = await createPacking(owner, '100%_complete\\receipt', eventId);
@@ -226,9 +248,9 @@ describe('bounded event-card overview', () => {
         const accentedType = await readOverview(owner, {q: 'évènt'});
         expect(accentedType.matchingTotal).toBe(0);
         expect(accentedType.items).toEqual([]);
-    });
+    }));
 
-    it('releases children into ordinary cards when their parent is hidden or its membership is revoked', async () => {
+    it('releases children into ordinary cards when their parent is hidden or its membership is revoked', withIntegrationDatabaseFixture(async () => {
         const parentOwner = await persistIntegrationProfile();
         const childOwner = await persistIntegrationProfile();
         const eventId = await createEvent(parentOwner, 'Delegated parent');
@@ -250,37 +272,41 @@ describe('bounded event-card overview', () => {
         await AppDataSource.getRepository(PackingList).update(child, {event: {id: replacement}});
         expect((await readOverview(childOwner)).items.map(item => item.id)).toEqual([replacement]);
         expect((await readOverview(childOwner, {eventId: replacement})).items.map(item => item.id)).toEqual([child]);
-    });
+    }));
 
-    it('keeps SQL placement equivalent to the lifecycle policy for every archive and visibility combination', async () => {
+    it('keeps SQL placement equivalent to the lifecycle policy for every archive and visibility combination', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const timestamp = new Date('2027-01-01T00:00:00Z');
         const choices: PersonalVisibility[] = ['default', 'hidden', 'shown'];
+        const title = 'Matrix reused placement';
+        const eventId = await createEvent(owner, `Parent ${title}`);
+        const child = await createPacking(owner, title, eventId);
+        // Keep every direct/inherited physical SQL witness on one real pair.
+        // Native lifecycle commands are covered separately; only fixture flags
+        // change here before observing the real paged placement query.
         for (const inherited of [false, true]) {
             for (const direct of [false, true]) {
                 for (const visibility of choices) {
-                    const title = `Matrix ${inherited}-${direct}-${visibility}`;
-                    const eventId = await createEvent(owner, `Parent ${title}`);
-                    const child = await createPacking(owner, title, eventId);
-                    if (direct) await archiveEntity({type: 'packing', id: child}, {}, {profile: owner, auth: {user: owner.user!}}, timestamp);
-                    if (inherited) await archiveEntity({type: 'event', id: eventId}, {}, {profile: owner, auth: {user: owner.user!}}, timestamp);
+                    const label = `${inherited}-${direct}-${visibility}`;
+                    await AppDataSource.getRepository(PackingList).update(child, {archivedAt: direct ? timestamp : null});
+                    await AppDataSource.getRepository(Event).update(eventId, {archivedAt: inherited ? timestamp : null});
                     await userService.setVisibility(owner.id, {type: 'packing', id: child}, visibility);
                     const expectedHidden = isHiddenInOverview(isEffectivelyArchived(direct ? timestamp : null, inherited ? timestamp : null), visibility);
                     const results = await userService.getOverviewPages(owner.id, [
                         overviewQuery({q: title, type: 'packing', eventId}),
                         overviewQuery({q: title, type: 'packing', eventId, region: 'hidden'}),
                     ]);
-                    expect(results[0].matchingTotal, title).toBe(expectedHidden ? 0 : 1);
-                    expect(results[1].matchingTotal, title).toBe(expectedHidden ? 1 : 0);
+                    expect(results[0].matchingTotal, label).toBe(expectedHidden ? 0 : 1);
+                    expect(results[1].matchingTotal, label).toBe(expectedHidden ? 1 : 0);
                     const placed = results[expectedHidden ? 1 : 0];
-                    expect(placed.items.map(item => item.id), title).toEqual([child]);
-                    expect((await getArchiveStates([], placed.archiveSnapshot)).get(archiveKey({type: 'packing', id: child}))?.archived, title).toBe(direct || inherited);
+                    expect(placed.items.map(item => item.id), label).toEqual([child]);
+                    expect((await getArchiveStates([], placed.archiveSnapshot)).get(archiveKey({type: 'packing', id: child}))?.archived, label).toBe(direct || inherited);
                 }
             }
         }
-    });
+    }));
 
-    it('isolates active profiles and guests and does not merge different entity types sharing a UUID', async () => {
+    it('isolates active profiles and guests and does not merge different entity types sharing a UUID', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const secondProfile = await AppDataSource.getRepository(Profile).save(createProfileEntity(owner.user!));
         const eventId = await createEvent(owner, 'Identity scope');
@@ -299,9 +325,9 @@ describe('bounded event-card overview', () => {
         expect(participating.items.map(card => card.id)).toEqual([child]);
         expect(participating.collectionTotal).toBe(2);
         expect((await readOverview(guest.profile)).collectionTotal).toBe(0);
-    });
+    }));
 
-    it('redacts fallback parent context until the existing permission evaluator permits access', async () => {
+    it('redacts fallback parent context until the existing permission evaluator permits access', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const participant = await persistIntegrationProfile();
         const eventId = await createEvent(owner, 'Private parent context');
@@ -318,9 +344,9 @@ describe('bounded event-card overview', () => {
         expect(JSON.stringify(permitted)).toContain(`/event/${eventId}`);
         // Event access still does not introduce event participation or unrelated child membership.
         expect(permitted.items.map(item => item.id)).toEqual([child]);
-    });
+    }));
 
-    it('validates authenticated navigation and preserves bounded, independent URL state', async () => {
+    it('validates authenticated navigation and preserves bounded, independent URL state', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const eventId = await createEvent(owner, 'Navigation event');
         const session = {profile: owner, auth: {user: owner.user!}};
@@ -349,5 +375,185 @@ describe('bounded event-card overview', () => {
         expect(canonical.searchParams.get('participant_main_q')).toBe('Keep this separate');
         expect(canonical.searchParams.get('owner_hidden_open')).toBe('1');
         expect(new URL(selected.backUrl, 'http://surveyor.test').searchParams.has('owner_main_event')).toBe(false);
+    }));
+});
+
+describe('remaining high-value controller workflows', () => {
+    let owner: Profile;
+    let participant: Profile;
+    let secondParticipant: Profile;
+
+    /** Reuse this file's admitted schema while isolating the controller cohort's actors. */
+    async function prepareControllerActors(): Promise<void> {
+        owner = await persistIntegrationProfile();
+        participant = await persistIntegrationProfile();
+        secondParticipant = await persistIntegrationProfile();
+    }
+    beforeAll(async () => {
+        await withIntegrationDatabaseFixture(prepareControllerActors)();
     });
+    it('builds an owner dashboard across all collaborative modules', withIntegrationDatabaseFixture(async () => {
+        const eventId = await createIntegrationEvent(owner.id, 'Dashboard event');
+        const planId = await createActivityPlanWithSlot(owner.id);
+        const [driversId] = await createDriversListWithItem(owner.id);
+        const [packingId] = await createPackingListWithItem(owner.id);
+        const [surveyId] = await createSurveyWithCombinations(owner.id);
+
+        const dashboard = await userController.getOverviewRegion(
+            {profile: owner, auth: {user: owner.user!}}, {collection: 'owner', region: 'main'},
+        );
+
+        expect(dashboard.items).toEqual(expect.arrayContaining([
+            expect.objectContaining({type: 'event', id: eventId}),
+            expect.objectContaining({type: 'activity', id: planId}),
+            expect.objectContaining({type: 'drivers', id: driversId}),
+            expect.objectContaining({type: 'packing', id: packingId}),
+            expect.objectContaining({type: 'survey', id: surveyId}),
+        ]));
+    }));
+
+    it('builds a participant dashboard from controller-driven assignments', withIntegrationDatabaseFixture(async () => {
+        const eventId = await createIntegrationEvent(owner.id, 'Participant dashboard event');
+        const planId = await createActivityPlanWithSlot(owner.id);
+        const [driversId] = await createDriversListWithItem(owner.id);
+        const [packingId, packingItem] = await createPackingListWithItem(owner.id);
+        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
+        await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        await assignActivitySlot((await activityService.getActivitySlotsFlat(planId))[0].id, participant.id);
+        const driversList = await driverService.getDriversListById(driversId);
+        await driversController.quickAddItem(driversList!, {title: 'Participant journey'}, {profile: participant} as never);
+        const participantJourney = (await driverService.getDriversItems(driversId)).find((item) => item.title === 'Participant journey')!;
+        await assignDriversItem(participantJourney.id, participant.id);
+        await assignPackingItem(packingItem.id, participant.id);
+        expect((await packingService.getPackingListByParticipant(participant.id)).map(list => list.id)).toContain(packingId);
+        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: 'yes'});
+
+        const dashboard = await userController.getOverviewRegion(
+            {profile: participant, auth: {user: participant.user!}}, {collection: 'participant', region: 'main'},
+        );
+
+        expect(dashboard.items).toEqual(expect.arrayContaining([
+            expect.objectContaining({type: 'event', id: eventId}),
+            expect.objectContaining({type: 'activity', id: planId}),
+            expect.objectContaining({type: 'drivers', id: driversId}),
+            expect.objectContaining({type: 'packing', id: packingId}),
+            expect.objectContaining({type: 'survey', id: surveyId}),
+        ]));
+    }));
+
+    it('returns an activity view model with assignments and capacity counters', withIntegrationDatabaseFixture(async () => {
+        const planId = await createActivityPlanWithSlot(owner.id);
+        const plan = await activityService.getActivityPlanById(planId);
+        const [slot] = await activityService.getActivitySlotsFlat(planId);
+        await assignActivitySlot(slot.id, participant.id);
+
+        const view = await activityController.fetchForView(plan!, {session: {profile: participant}} as Request);
+
+        expect(view.assignments).toContain(slot.id);
+        expect(view.counters).toMatchObject({participants: 1, empty: 0});
+    }));
+
+    it('exports a complete activity schedule through the controller', withIntegrationDatabaseFixture(async () => {
+        const planId = await createActivityPlanWithSlot(owner.id);
+        const plan = await activityService.getActivityPlanById(planId);
+
+        const schedule = await activityController.getScheduleExport(plan!);
+
+        expect(schedule.days).toHaveLength(3);
+        expect(schedule.counters.slots).toBe(1);
+        expect(schedule.weeks.length).toBeGreaterThan(0);
+    }));
+
+    it('returns driver coordination counters and the current volunteer assignment', withIntegrationDatabaseFixture(async () => {
+        const [listId, item] = await createDriversListWithItem(owner.id);
+        const list = await driverService.getDriversListById(listId);
+        await assignDriversItem(item.id, participant.id);
+
+        const view = await driversController.fetchForView(list!, {session: {profile: participant}} as Request);
+
+        expect(view.assignments).toContain(item.id);
+        expect(view.counters).toMatchObject({participants: 1, empty: 0});
+    }));
+
+    it('returns packing counters and the current participant assignment', withIntegrationDatabaseFixture(async () => {
+        const [listId, item] = await createPackingListWithItem(owner.id);
+        const list = await packingService.getPackingListById(listId);
+        await assignPackingItem(item.id, participant.id);
+        await assignPackingItem(item.id, participant.id);
+        expect(await packingService.getPackingAssignments(listId, participant.id)).toEqual([item.id]);
+        await expect(assignPackingItem(item.id, secondParticipant.id)).rejects.toMatchObject({status: 409});
+        expect(await packingService.getPackingItemAssignees(listId)).toEqual({[item.id]: [expect.objectContaining({name: participant.name})]});
+
+        const view = await packingController.fetchForView(list!, {session: {profile: participant}} as Request);
+
+        expect(view.assignments).toContain(item.id);
+        expect(view.counters).toMatchObject({participants: 1, empty: 0});
+
+        // Legacy membership removal must preserve a concurrently edited item as well as
+        // clearing the assignment. Reuse this persisted fixture rather than another smoke story.
+        await packingService.updatePackingItem(item.id, {title: 'Updated tent'});
+        await unassignPackingItem(item.id, participant.id);
+        expect(await packingService.getPackingAssignments(listId, participant.id)).toEqual([]);
+        expect(await packingService.getPackingItemById(item.id)).toMatchObject({title: 'Updated tent'});
+    }));
+
+    it('returns survey choices and grouped participant responses', withIntegrationDatabaseFixture(async () => {
+        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
+        const survey = await surveyService.getSurveyById(surveyId);
+        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: 'yes'});
+
+        const view = await surveyController.fetchForView(survey!);
+
+        expect(view.combinations).toHaveLength(2);
+        expect(view.responses[participant.id]).toMatchObject([{answer: 'yes'}]);
+    }));
+
+    it('returns event participants and dietary totals for organizer exports', withIntegrationDatabaseFixture(async () => {
+        const eventId = await createIntegrationEvent(owner.id, 'Participant export event');
+        await registerEventAttendance(eventId, participant, {
+            arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: 'VEGETARIAN',
+        });
+        const event = await eventService.getEventById(eventId);
+
+        const exportData = await eventController.getParticipantsExtended(event!);
+
+        expect(exportData.participants).toHaveLength(1);
+        expect(exportData.totals).toMatchObject({VEGETARIAN: 1});
+        expect(exportData.dateTotals).toMatchObject({'2027-06-01': 1, '2027-06-03': 1});
+    }));
+
+    it('creates and updates an invoice pool through controller validation', withIntegrationDatabaseFixture(async () => {
+        const eventId = await createIntegrationEvent(owner.id, 'Shared costs event');
+        await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        const event = await eventService.getEventById(eventId);
+        const registration = await eventService.getRegistrationFor(participant.id, eventId);
+
+        const poolId = await eventPoolController.createInvoicePool(event!, {
+            name: 'Food costs', description: 'Shared meals', distribution: 'EQUAL', registrations: [registration!.id],
+        });
+        await eventPoolController.updatePoolSettings(event!, poolId, {
+            description: 'All shared meals',
+            distribution: 'NIGHTS'
+        });
+
+        expect(await invoiceService.getPoolWithInvoices(poolId)).toMatchObject({
+            id: poolId, name: 'Food costs', description: 'All shared meals', distributionMethod: 'NIGHTS',
+        });
+    }));
+
+    it('finds users through the secure administrator search controller', withIntegrationDatabaseFixture(async () => {
+        const profile = await persistIntegrationProfile();
+        const account = (await userService.getUserById(profile.user!.id))!;
+        expect(account.profiles).toHaveLength(1);
+
+        const results = await entityAdminController.searchUsers(account.username, 5);
+
+        expect(results[0]).toMatchObject({
+            id: profile.id,
+            name: profile.name,
+            username: account.username
+        });
+        expect(results[0].email).not.toBe(account.email);
+    }));
+
 });

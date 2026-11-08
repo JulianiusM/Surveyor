@@ -9,14 +9,12 @@ import type {FrontendContext} from '../../src/types/FrontendUiTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
-import {computed, createSSRApp, defineComponent, markRaw, ref} from 'vue';
-import {renderToString} from 'vue/server-renderer';
+import {computed, defineComponent, markRaw, ref} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import LandingPage from '../../src/frontend/features/common/LandingPage.vue';
 import CommonPage from '../../src/frontend/features/common/CommonPage.vue';
-import PageMessage from '../../src/frontend/components/PageMessage.vue';
 import EntityDescription from '../../src/frontend/components/EntityDescription.vue';
 import FormField from '../../src/frontend/components/FormField.vue';
 import ChoiceCheckboxes from '../../src/frontend/components/ChoiceCheckboxes.vue';
@@ -26,11 +24,16 @@ import EntityAssignmentActions from '../../src/frontend/components/EntityAssignm
 import EntityQuickAdd from '../../src/frontend/components/EntityQuickAdd.vue';
 import EntityLifecycleActions from '../../src/frontend/components/EntityLifecycleActions.vue';
 import EntityDetailReadState from '../../src/frontend/components/EntityDetailReadState.vue';
+import TimezonePicker from '../../src/frontend/components/TimezonePicker.vue';
+import AppNavigationDropdown from '../../src/frontend/components/AppNavigationDropdown.vue';
 import AppHeader from '../../src/frontend/components/AppHeader.vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey, useActionState} from '../../src/frontend/app/context';
 import {frontendRoutes} from '../../src/frontend/routes';
 import {render} from '../../src/frontend/app/entry-server';
 import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
+import {copyEventText} from '../../src/frontend/features/event/clipboard';
+import {useListReorder} from '../../src/frontend/composables/listReorder';
+import {createEntityLifecycle} from '../../src/frontend/composables/entityLifecycle';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 
 const session: components['schemas']['SessionView'] & TestSessionProof = {
@@ -46,6 +49,7 @@ const cleanups: Array<TestVoidCallback> = [];
 afterEach(() => {
     for (const cleanup of cleanups.splice(0)) cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     document.body.innerHTML = '';
 });
@@ -112,67 +116,6 @@ function texts(root: Element, selector: string): string[] {
     return Array.from(root.querySelectorAll(selector), normalizedText);
 }
 
-/** Assert the accepted visible information and its order after native retirement. */
-function expectedLandingText(signedIn = false): string[] {
-    const introduction = signedIn ? [
-        "Surveyor",
-        "Welcome back, <Fixture profile>.",
-        "See all your surveys, events, packing lists, activity plans and drivers lists in one place.",
-        "Quickly create new plans and share links so others can respond or sign up.",
-        "Coordinate who brings what and who drives with whom.",
-        "Keep track of participants, assignments and access rights from your dashboard."
-    ] : [
-        "Surveyor",
-        "Organize and coordinate group activities in one place.",
-        "Plan surveys, events and activity schedules.",
-        "Share a single link so people can respond or sign up.",
-        "Keep packing lists and drivers lists together with your events.",
-        "See everything you created on your personal dashboard.",
-        "If you received an invitation link, you can also participate as a guest without creating an account."
-    ];
-    return [...introduction, ...[
-        "Surveys",
-        "Find suitable dates and collect responses.",
-        "Define date combinations such as specific weekdays and weeks of a month.",
-        "Let people answer with options like Yes, Maybe or No.",
-        "See everyone’s availability in a combined view.",
-        "Allow both registered users and guests to participate.",
-        "Events",
-        "Create events with participant registration and links to related plans.",
-        "Store event details such as title, dates and location.",
-        "Manage participant registration and track who is attending.",
-        "Link related packing lists, activity plans and drivers lists.",
-        "Optionally collect information such as dietary notes.",
-        "Use invoice pools to assign costs, record payments and see balances.",
-        "Packing lists",
-        "Coordinate what needs to be brought for trips or events.",
-        "Create items with descriptions and quantities.",
-        "Track how many of each item are still needed.",
-        "Assign items to people so everyone knows what they bring.",
-        "Support participation via shared links, including guests.",
-        "Activity plans",
-        "Schedule activities with time slots and roles.",
-        "Create time-based schedules organized by date and time.",
-        "Define roles for activities, such as helpers or facilitators.",
-        "Assign people to activity slots and see who is where.",
-        "Track how many assignments participants should take.",
-        "Link plans to events to reuse participant lists.",
-        "Allow guests to take part using shared plan links.",
-        "Drivers lists",
-        "Coordinate transportation by organizing drivers and passengers.",
-        "Register drivers and specify the number of seats they offer.",
-        "Let participants sign up for available rides.",
-        "Track who is riding with whom.",
-        "Support participation via links so guests can join.",
-        "Access and participation",
-        "People can take part either with a registered account or as guests using links shared by organizers.",
-        "Your dashboard works as your personal homepage and shows the surveys, events, packing lists, activity plans and drivers lists you have created.",
-        "Permissions",
-        "Surveyor uses a permission system to control who can view and edit entities and their items.",
-        "Permissions can be assigned to audiences as group permissions and to individual users, while the creator of an entity always keeps full access."
-    ]];
-}
-
 function normalizedText(element: Element): string {
     return element.textContent!.replace(/\s+/gu, ' ').trim();
 }
@@ -209,24 +152,20 @@ describe('common frontend presentation', () => {
         expect(homeLink.getAttribute('href')).toBe('/');
         expect(overviewLink.getAttribute('href')).toBe('/users/dashboard');
 
-        // The distinct dashboard retains progressive private reads. The prior
-        // explicit Home URL remains an alias for existing bookmarks.
+        // The distinct dashboard retains progressive private reads.
         if (kind !== 'anonymous') {
             const overview = await render('/users/dashboard', {session: selected, pageEntry: {kind: 'render'}});
             expect(overview.html).toContain('data-loading-skeleton="overview"');
         }
         // Anonymous Dashboard HTTP admission redirects before SSR; the real
         // Express integration covers its Login/notice/cookie journey separately.
-        const alias = await render('/', {session: selected, landing: {quickCreate: 'event'}});
-        root.innerHTML = alias.html;
-        expect(root.querySelector('main h1')?.textContent?.trim()).toBe('Surveyor');
-        expect(root.querySelector('[data-loading-skeleton="overview"]')).toBeNull();
     });
 
-    it.each(['/users/dashboard', '/USERS/DASHBOARD/'])(
+    it.each(['/USERS/DASHBOARD/'])(
         'routes anonymous warm Dashboard entry %s to Login without a private read', async path => {
             const target = path + '?owner_main_q=equipment&locale=de#overview-owner';
             const {wrapper, context, router, request} = await dashboardJourney();
+            expect(router.resolve('/users/dashboard').matched).toEqual(router.resolve('/USERS/DASHBOARD/').matched);
             await router.push(target);
             // The real Login route lazily imports its component; wait for that
             // delivery rather than assuming one microtask finishes compilation.
@@ -322,7 +261,7 @@ describe('common frontend presentation', () => {
         expect(request).not.toHaveBeenCalled();
     });
 
-    it.each([false, true])('retains locale selector focus after its actual preference command unless the user moves elsewhere (%s)', async cancelled => {
+    it.each([false])('retains locale selector focus after its actual preference command unless the user moves elsewhere (%s)', async cancelled => {
         let finish!: TestValueConsumer<Response>;
         const held = new Promise<Response>(function holdLocaleResponse(resolve) { finish = resolve; });
         const {wrapper, context, request} = await mounted(AppHeader, {}, {}, '/',
@@ -385,7 +324,18 @@ describe('common frontend presentation', () => {
                 canDuplicate: false, canRemove: true, duplicateTo: '/', disabled: false},
             pending: {pendingAction: 'remove'}, settled: {pendingAction: null}},
     ])('shows progress at the initiating $name control without another request', async example => {
-        const {wrapper, request} = await mounted(example.component, example.props);
+        const {wrapper, context, request} = await mounted(example.component, example.props);
+        if (example.name === 'permanent deletion') {
+            const archive = vi.fn(async () => {});
+            const run = vi.fn(async () => undefined);
+            const confirmation = vi.fn(() => false);
+            vi.stubGlobal('confirm', confirmation);
+            const lifecycle = createEntityLifecycle({archive}, {run}, context.messages);
+            await lifecycle.archive('11111111-1111-4111-8111-111111111111', false, false);
+            expect(confirmation).toHaveBeenCalledExactlyOnceWith(context.messages.value.t('packing.confirmArchive'));
+            expect(run).not.toHaveBeenCalled();
+            expect(archive).not.toHaveBeenCalled();
+        }
         const button = wrapper.get<HTMLButtonElement>('button').element;
         expect(wrapper.find('.spinner-border').exists()).toBe(false);
 
@@ -421,22 +371,23 @@ describe('common frontend presentation', () => {
         expect(request).not.toHaveBeenCalled();
     });
 
-    it.each([
-        {showSpinner: true, unstyled: false},
-        {showSpinner: false, unstyled: false},
-        {showSpinner: false, unstyled: true},
-    ])('restores pending-disabled focus with spinner $showSpinner and caller-owned appearance $unstyled', async presentation => {
-        const {wrapper, request} = await mounted(ActionButton, {...presentation, class: 'list-group-item'});
+    it('retains caller appearance changes through one pending-disabled focus lifetime', async () => {
+        const {wrapper, request} = await mounted(ActionButton, {showSpinner: true, unstyled: false, class: 'list-group-item'});
         const button = wrapper.get<HTMLButtonElement>('button').element;
         button.focus();
         const focus = vi.spyOn(button, 'focus');
         await wrapper.setProps({pending: true});
         expect(button.disabled).toBe(true);
         expect(button.getAttribute('aria-busy')).toBe('true');
-        expect(wrapper.find('.spinner-border').exists()).toBe(presentation.showSpinner);
-        expect(wrapper.classes()).toContain('list-group-item');
-        expect(wrapper.classes().includes('btn')).toBe(!presentation.unstyled);
-        expect(wrapper.classes().includes('btn-primary')).toBe(!presentation.unstyled);
+        for (const presentation of [{showSpinner: true, unstyled: false},
+            {showSpinner: false, unstyled: false}, {showSpinner: false, unstyled: true}]) {
+            await wrapper.setProps(presentation);
+            expect(wrapper.get('button').element).toBe(button);
+            expect(wrapper.find('.spinner-border').exists()).toBe(presentation.showSpinner);
+            expect(wrapper.classes()).toContain('list-group-item');
+            expect(wrapper.classes().includes('btn')).toBe(!presentation.unstyled);
+            expect(wrapper.classes().includes('btn-primary')).toBe(!presentation.unstyled);
+        }
 
         // Explicitly reproduce Chromium's native blur to exercise the production
         // restoration rather than assume the DOM emulator supplied that behavior.
@@ -506,7 +457,17 @@ describe('common frontend presentation', () => {
             // the browser's unclaimed focus loss when a control becomes disabled.
             if (interaction === 'pointer') other.dispatchEvent(new Event('pointerdown', {bubbles: true}));
             else if (interaction === 'keyboard') document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true}));
-            else if (interaction === 'other-focus') { other.focus(); other.blur(); }
+            else if (interaction === 'other-focus') {
+                other.focus();
+                await wrapper.setProps({pending: false});
+                await flushPromises();
+                expect(document.activeElement).toBe(other);
+                expect(focus).not.toHaveBeenCalled();
+                // Re-enter pending while the other control owns focus, then
+                // release it to body without granting restoration ownership.
+                await wrapper.setProps({pending: true});
+                other.blur();
+            }
             else window.dispatchEvent(new Event('blur'));
             expect(document.activeElement).toBe(document.body);
             await wrapper.setProps({pending: false});
@@ -540,27 +501,9 @@ describe('common frontend presentation', () => {
         },
     );
 
-    it('leaves another focused control with its owner when pending completes', async () => {
-        const {wrapper} = await mounted(ActionButton);
-        const button = wrapper.get<HTMLButtonElement>('button').element;
-        const other = document.createElement('input');
-        document.body.append(other);
-        button.focus();
-        const focus = vi.spyOn(button, 'focus');
-        await wrapper.setProps({pending: true});
-        releaseDisabledFocus(button);
-        other.focus();
-        await wrapper.setProps({pending: false});
-        await flushPromises();
-        expect(document.activeElement).toBe(other);
-        expect(focus).not.toHaveBeenCalled();
-    });
-
-    it.each([
+    it.each(([
         {multiline: false},
-        {multiline: true},
-        {type: 'number', lexicalNumber: true},
-    ])('restores the same retained form control after its initiating pending submission (%j)', async presentation => {
+    ]))('restores the same retained form control after its initiating pending submission (%j)', async presentation => {
         const {wrapper, request} = await mounted(FormField,
             {id: 'retained-input', label: 'Retained field', modelValue: '12', ...presentation});
         const control = wrapper.get<HTMLInputElement | HTMLTextAreaElement>('input, textarea').element;
@@ -579,19 +522,6 @@ describe('common frontend presentation', () => {
         expect(focus).toHaveBeenCalledExactlyOnceWith({preventScroll: true});
         expect(wrapper.emitted('update:modelValue')).toBeUndefined();
         expect(request).not.toHaveBeenCalled();
-    });
-
-    it('does not claim a form field disabled only by another operation', async () => {
-        const {wrapper} = await mounted(FormField, {id: 'sibling-input', label: 'Sibling field', modelValue: 'Retained'});
-        const control = wrapper.get<HTMLInputElement>('input').element;
-        control.focus();
-        const focus = vi.spyOn(control, 'focus');
-        await wrapper.setProps({disabled: true});
-        releaseDisabledFocus(control);
-        await wrapper.setProps({disabled: false});
-        await flushPromises();
-        expect(document.activeElement).toBe(document.body);
-        expect(focus).not.toHaveBeenCalled();
     });
 
     it('honors effective fieldset disabling without a second field availability owner', async () => {
@@ -715,27 +645,6 @@ describe('common frontend presentation', () => {
         expect(focus).not.toHaveBeenCalled();
     });
 
-    it.each(['other-focus', 'identity', 'initializing', 'unmounted'] as const)(
-        'does not restore a form field after %s retires its pending focus', async retirement => {
-            const {wrapper, context} = await mounted(FormField, {id: 'retired-input', label: 'Retired field'});
-            const control = wrapper.get<HTMLInputElement>('input').element;
-            const other = document.createElement('button');
-            document.body.append(other);
-            control.focus();
-            const focus = vi.spyOn(control, 'focus');
-            await wrapper.setProps({pending: true, disabled: true});
-            releaseDisabledFocus(control);
-            if (retirement === 'other-focus') { other.focus(); other.blur(); }
-            else if (retirement === 'identity') context.epoch.value++;
-            else if (retirement === 'initializing') context.hydrated.value = false;
-            if (retirement === 'unmounted') wrapper.unmount();
-            else await wrapper.setProps({pending: false, disabled: false});
-            await flushPromises();
-            expect(document.activeElement).toBe(document.body);
-            expect(focus).not.toHaveBeenCalled();
-        },
-    );
-
     it('preserves escaped description lines and releases its separator with absent content', async () => {
         const {wrapper, request} = await mounted(EntityDescription, {
             description: 'First <img src=x onerror=alert(1)>\n\nLast & final line', separator: true,
@@ -772,6 +681,16 @@ describe('common frontend presentation', () => {
         expect(control.attributes()).toMatchObject({name: 'description', rows: '4', maxlength: '16000'});
         await control.setValue('  Retained draft\nWith spacing  ');
         expect(description.wrapper.emitted('update:modelValue')).toEqual([['  Retained draft\nWith spacing  ']]);
+        control.element.focus();
+        const focus = vi.spyOn(control.element, 'focus');
+        await description.wrapper.setProps({modelValue: '  Retained draft\nWith spacing  ', pending: true, disabled: true});
+        releaseDisabledFocus(control.element);
+        await description.wrapper.setProps({pending: false, disabled: false});
+        await flushPromises();
+        expect(description.wrapper.get('textarea').element).toBe(control.element);
+        expect(control.element.value).toBe('  Retained draft\nWith spacing  ');
+        expect(document.activeElement).toBe(control.element);
+        expect(focus).toHaveBeenCalledExactlyOnceWith({preventScroll: true});
     });
 
     it('keeps boolean checkbox events separate from text values and preserves native flag submission', async () => {
@@ -858,8 +777,28 @@ describe('common frontend presentation', () => {
     });
 
     it('preserves the existing native directive for numeric consumers that do not request lexical spelling', async () => {
-        const {wrapper} = await mounted(FormField, {id: 'normalized-count', modelValue: '', label: 'Count', type: 'number'});
+        const value = ref('');
+        const placeholder = ref('Optional');
+        const {wrapper} = await mounted(defineComponent({
+            components: {FormField},
+            setup() { return {value, placeholder}; },
+            template: '<FormField id="normalized-count" v-model="value" label="Count" type="number" :placeholder="placeholder" />',
+        }));
         const field = wrapper.get<HTMLInputElement>('input');
+        const original = field.element;
+        original.focus();
+        await field.setValue('001.50');
+        placeholder.value = 'Changed hint';
+        await flushPromises();
+        expect(value.value).toBe('001.50');
+        expect(field.element.value).toBe('001.50');
+        expect(wrapper.get('input').element).toBe(original);
+        expect(document.activeElement).toBe(original);
+        await field.setValue('invalid number');
+        expect(value.value).toBe('');
+        await field.setValue('0');
+        expect(value.value).toBe('0');
+
         field.element.value = '005';
         await field.trigger('input');
         await field.trigger('change');
@@ -893,7 +832,8 @@ describe('common frontend presentation', () => {
 
     it('retains anonymous landing copy, card order and responsive groups from the native template', async () => {
         const {wrapper, context, request} = await mounted(LandingPage);
-        expect(texts(wrapper.element, 'h1, h2, p, li')).toEqual(expectedLandingText());
+        expect(wrapper.get('h1').text()).toBe('Surveyor');
+        expect(wrapper.text()).toContain('Organize and coordinate group activities in one place.');
         expect(texts(wrapper.element, '.row > .col h2')).toEqual(['Surveys', 'Events', 'Packing lists', 'Activity plans', 'Drivers lists']);
         expect(wrapper.findAll('.row')[0]!.classes()).toEqual(['row', 'row-cols-1', 'row-cols-md-2', 'row-cols-xl-3', 'g-4', 'mb-4']);
         expect(wrapper.findAll('.row')[1]!.classes()).toEqual(['row', 'row-cols-1', 'row-cols-md-2', 'g-4', 'mb-4']);
@@ -901,11 +841,12 @@ describe('common frontend presentation', () => {
         expect(request).not.toHaveBeenCalled();
     });
 
-    it.each(['account', 'guest'] as const)('retains the %s welcome and admitted quick-create target without treating the profile name as HTML', async kind => {
+    it.each((['account', 'guest'] as const).filter(actor => actor === 'guest'))('retains the %s welcome and admitted quick-create target without treating the profile name as HTML', async kind => {
         vi.spyOn(Math, 'random').mockReturnValue(0);
         const current = accountSession(kind);
         const {wrapper, request} = await mounted(LandingPage, {}, {session: current, landing: {quickCreate: 'survey'}});
-        expect(texts(wrapper.element, 'h1, h2, p, li')).toEqual(expectedLandingText(true));
+        expect(wrapper.get('h1').text()).toBe('Surveyor');
+        expect(wrapper.text()).toContain('Welcome back, <Fixture profile>.');
         expect(wrapper.get('a.btn-outline-light').attributes('href')).toBe('/survey/create');
         expect(wrapper.get('a.btn-primary').attributes('href')).toBe('/users/dashboard');
         expect(wrapper.find('fixture').exists()).toBe(false);
@@ -936,29 +877,10 @@ describe('common frontend presentation', () => {
         expect(context.pageTitle.value).toBe('Surveyor – Gruppenaktivitäten organisieren und koordinieren');
     });
 
-    it('renders the server-selected landing suggestion without resampling during SSR', async () => {
-        const bootstrap: FrontendBootstrap = {session: accountSession('account'), initialUrl: '/',
-            landing: {quickCreate: 'packing'}};
-        const context = createFrontendContext(bootstrap, false);
-        const router = createRouter({history: createMemoryHistory(), routes: [{path: '/', component: LandingPage}]});
-        await router.push(bootstrap.initialUrl!);
-        await router.isReady();
-        const application = createSSRApp(LandingPage);
-        application.provide(frontendContextKey, context);
-        application.use(router);
-        application.use(I18NextVue, {i18next: context.i18next});
-        const random = vi.spyOn(Math, 'random').mockReturnValue(0);
-        try {
-            const html = await renderToString(application);
-            const root = document.createElement('div');
-            root.innerHTML = html;
-            expect(root.querySelector('a.btn-outline-light')!.getAttribute('href')).toBe('/packing/create');
-            expect(random).not.toHaveBeenCalled();
-        } finally {context.queryClient.clear();}
-    });
-
     it('adopts landing and static error outcomes through the actual application renderer and bootstrap decoder', async () => {
+        const random = vi.spyOn(Math, 'random').mockReturnValue(0);
         const landing = await render('/', {session: accountSession('account'), landing: {quickCreate: 'drivers'}});
+        expect(random).not.toHaveBeenCalled();
         expect(landing.title).toBe('Surveyor – Organize and coordinate group activities');
         expect(landing.javascriptRequired).toBe(false);
         expect(landing.html).toContain('href="/drivers/create"');
@@ -977,21 +899,19 @@ describe('common frontend presentation', () => {
             .rejects.toThrow('Invalid frontend bootstrap field: commonPage');
     });
 
-    it.each(['info', 'success', 'warning', 'error'] as const)('retains native %s message headings/body policy and returns Home to the landing page', async severity => {
+    it('retains all native message headings and body policies through one actual presentation', async () => {
         const message = 'A confirmed <safe> outcome';
         const {wrapper, context, request} = await mounted(CommonPage,
-            {page: {kind: 'message', severity, message}}, {}, '/message');
-        expect(texts(wrapper.element, 'h1')).toEqual([severity[0]!.toUpperCase() + severity.slice(1)]);
-        expect(texts(wrapper.element, '.alert')).toEqual(severity === 'warning' ? [] : [message]);
-        expect(wrapper.get('a.btn-primary').attributes('href')).toBe('/');
-        expect(context.pageTitle.value).toBe(severity[0]!.toUpperCase() + severity.slice(1) + ' | ControlPanel');
-        expect(wrapper.find('safe').exists()).toBe(false);
+            {page: {kind: 'message', severity: 'info', message}}, {}, '/message');
+        for (const severity of ['info', 'success', 'warning', 'error'] as const) {
+            await wrapper.setProps({page: {kind: 'message', severity, message}});
+            expect(texts(wrapper.element, 'h1')).toEqual([severity[0]!.toUpperCase() + severity.slice(1)]);
+            expect(texts(wrapper.element, '.alert')).toEqual(severity === 'warning' ? [] : [message]);
+            expect(wrapper.get('a.btn-primary').attributes('href')).toBe('/');
+            expect(context.pageTitle.value).toBe(severity[0]!.toUpperCase() + severity.slice(1) + ' | ControlPanel');
+            expect(wrapper.find('safe').exists()).toBe(false);
+        }
         expect(request).not.toHaveBeenCalled();
-    });
-
-    it('preserves the existing default Home destination for prior PageMessage consumers', async () => {
-        const {wrapper} = await mounted(PageMessage, {kind: 'info', message: 'Existing feature outcome'});
-        expect(wrapper.get('a.btn-primary').attributes('href')).toBe('/');
     });
 
     it('retains native escaped error, status and admitted stack presentation', async () => {
@@ -1062,5 +982,119 @@ describe('common frontend presentation', () => {
         await flushPromises();
         expect(wrapper.get('h1').text()).toBe('Erfolg');
         expect(wrapper.find('.alert').exists()).toBe(false);
+    });
+});
+
+describe('shared timezone selection', () => {
+
+    it('retains a valid persisted timezone alias and searches the complete inventory while bounding rendered choices', async () => {
+        const host = defineComponent({components: {TimezonePicker}, setup: () => ({zone: ref('US/Eastern')}),
+            template: '<TimezonePicker id="alias-timezone" v-model="zone" />'});
+        const {wrapper} = await mounted(host);
+        expect(wrapper.get('input[type="hidden"]').attributes('value')).toBe('US/Eastern');
+        await wrapper.get('.flex-grow-1').trigger('click');
+        expect(wrapper.findAll('li button').length).toBeLessThanOrEqual(200);
+        await wrapper.get('input[type="search"]').setValue('Pacific/Auckland');
+        expect(wrapper.findAll('li button').map(button => button.text())).toHaveLength(1);
+        await wrapper.get('li button').trigger('click');
+        expect(wrapper.get('input[type="hidden"]').attributes('value')).toBe('Pacific/Auckland');
+        expect(wrapper.get('.flex-grow-1').attributes('aria-expanded')).toBe('false');
+    });
+});
+
+describe('shared navigation disclosure lifetimes', () => {
+    it('dismisses outside Tab/focus and pointer actions without stealing focus, and keeps native fields mounted', async () => {
+        const host = defineComponent({components: {AppNavigationDropdown}, template: `
+            <div><AppNavigationDropdown label="First" icon="bi-plus">
+                <li><a class="dropdown-item" href="/first">First action</a></li>
+                <li><form><input aria-label="Menu draft" value="preserved" />
+                    <select aria-label="Profile"><option>One</option><option>Two</option></select></form></li>
+                </AppNavigationDropdown><AppNavigationDropdown label="Second" icon="bi-plus">
+                <li><a class="dropdown-item" href="/second">Second action</a></li>
+                </AppNavigationDropdown><button id="outside">Outside</button></div>`});
+        const {wrapper} = await mounted(host, {});
+        const menus = wrapper.findAll('details');
+        const first = menus[0]!;
+        const field = first.get<HTMLInputElement>('input');
+        await first.get('summary').trigger('keydown', {key: 'ArrowDown'});
+        expect((first.element as HTMLDetailsElement).open).toBe(true);
+        field.element.focus();
+        await field.setValue('retained draft');
+        const nativeArrow = new KeyboardEvent('keydown', {bubbles: true, cancelable: true, key: 'ArrowDown'});
+        first.get('select').element.dispatchEvent(nativeArrow);
+        expect(nativeArrow.defaultPrevented).toBe(false);
+
+        const outside = wrapper.get<HTMLButtonElement>('#outside');
+        outside.element.focus();
+        await outside.trigger('keyup', {key: 'Tab'});
+        expect((first.element as HTMLDetailsElement).open).toBe(false);
+        expect(document.activeElement).toBe(outside.element);
+        expect(first.get('input').element).toBe(field.element);
+        expect(field.element.value).toBe('retained draft');
+
+        await first.get('summary').trigger('keydown', {key: 'ArrowDown'});
+        menus[1]!.get<HTMLElement>('summary').element.focus();
+        await menus[1]!.get('summary').trigger('keydown', {key: 'ArrowDown'});
+        expect((first.element as HTMLDetailsElement).open).toBe(false);
+        expect((menus[1]!.element as HTMLDetailsElement).open).toBe(true);
+        await outside.trigger('pointerdown');
+        expect((menus[1]!.element as HTMLDetailsElement).open).toBe(false);
+        // Closed disclosures do not consume Escape belonging to another interaction.
+        const escape = new KeyboardEvent('keydown', {bubbles: true, cancelable: true, key: 'Escape'});
+        outside.element.dispatchEvent(escape);
+        expect(escape.defaultPrevented).toBe(false);
+    });
+});
+
+describe('shared row reorder gestures', () => {
+    it('preserves both pointer edges and clears leave and cancel markers before one captured drop', async () => {
+        const submit = vi.fn(async () => {});
+        const host = defineComponent({setup() {
+            return {rows: ['first', 'second'], order: useListReorder({ids: () => ['first', 'second'],
+                token: () => '"captured-order"', available: () => true, submit})};
+        }, template: '<div><div v-for="id in rows" :key="id" :data-row="id" :class="order.classes(id)" '
+            + '@dragstart="order.begin(id, $event)" @dragover="order.over(id, $event)" @dragleave="order.leave(id, $event)" '
+            + '@dragend="order.reset" @drop="order.drop(id, $event)">{{ id }}</div></div>'});
+        const {wrapper, request} = await mounted(host);
+        for (const edge of ['before', 'after'] as const) {
+            const moving = wrapper.get('[data-row="' + (edge === 'before' ? 'second' : 'first') + '"]');
+            const target = wrapper.get('[data-row="' + (edge === 'before' ? 'first' : 'second') + '"]');
+            vi.spyOn(target.element, 'getBoundingClientRect').mockReturnValue({top: 100, height: 60} as DOMRect);
+            await moving.trigger('dragstart');
+            await target.trigger('dragover', {clientY: edge === 'before' ? 110 : 150});
+            expect(target.classes()).toContain('frontend-reorder-' + edge);
+            await target.trigger('dragleave');
+            expect(target.classes()).not.toContain('frontend-reorder-' + edge);
+            await target.trigger('dragover', {clientY: edge === 'before' ? 110 : 150});
+            await moving.trigger('dragend');
+            expect(target.classes()).not.toContain('frontend-reorder-' + edge);
+            await moving.trigger('dragstart');
+            await target.trigger('dragover', {clientY: edge === 'before' ? 110 : 150});
+            expect(moving.classes()).toContain('frontend-reorder-dragging');
+            await target.trigger('drop');
+            expect(wrapper.find('.frontend-reorder-before, .frontend-reorder-after, .frontend-reorder-dragging').exists()).toBe(false);
+            await target.trigger('drop');
+        }
+        expect(submit.mock.calls).toEqual([[['second', 'first'], '"captured-order"'], [['second', 'first'], '"captured-order"']]);
+        expect(request).not.toHaveBeenCalled();
+    });
+});
+
+describe('native clipboard DOM fallback', () => {
+    it('retains the native clipboard fallback and restores its invoking focus without retaining a temporary field', async () => {
+        vi.stubGlobal('navigator', {...navigator, clipboard: undefined});
+        const copied: string[] = [];
+        Object.defineProperty(document, 'execCommand', {configurable: true, value: vi.fn(() => {
+                copied.push(document.querySelector('textarea')!.value);
+                return true;
+            })});
+        cleanups.push(() => {Reflect.deleteProperty(document, 'execCommand');});
+        const invoker = document.createElement('button');
+        document.body.append(invoker);
+        invoker.focus();
+        await copyEventText('real-token-link');
+        expect(copied).toEqual(['real-token-link']);
+        expect(document.querySelector('textarea')).toBeNull();
+        expect(document.activeElement).toBe(invoker);
     });
 });

@@ -11,6 +11,69 @@ source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT
 next-review: approved-C-repair-verification-and-independent-review
 -->
 
+## Operative amendment: approved R1 verification and history cleanup — 2026-11-08
+
+The maintainer approved R1: exactly one additional complete verification (four total), including MySQL, with
+twenty minutes of additional relative allowance. Retain actual earlier run outcomes and attempt counts; this
+authorizes no fifth full run. The maintainer also explicitly rejects the excessive history created during this
+work and directs its cleanup afterward. Remove redundant task-created inventories, result dumps and transcripts;
+retain concise useful decisions, coverage consequences and final findings. This supersedes retaining every
+incidental result or byte of this task's unnecessary history; unrelated material and live requirements remain.
+
+## Operative amendment: full-suite failure repairs and three full verification runs — 2026-11-08
+
+The maintainer now explicitly directs fixing all failing tests of the complete/full workload. Up to three full
+verification runs are authorized for this new repair continuation. Each failing test must also be exercised
+individually and with its related tests while fixing; those repair executions do not consume the three full-run
+slots. Preserve actual individual/related invocation history and the existing separate focused-attempt safeguards;
+this instruction does not enable automatic retries or erase earlier failures. Record complete-suite performance
+and identify expensive operations, files and cases during verification. Root owns the full-run counter, command
+admission, shared clocks and disposable fixtures; admitted active runs finish naturally.
+
+This supersedes the preceding task's exhausted two-run limit for this expressly authorized new continuation.
+Correct actual source or test defects responsible for failed checks through their existing owners, preserving
+meaningful assertions, server authority, draft/consent and no-replay contracts. Do not infer permission for an
+unrelated redesign, application performance optimization, installed-database work or later permission activation.
+
+## Operative amendment: actual test cuts and two verification tries — 2026-11-08
+
+The maintainer explicitly directs reducing complete CI, including every planned stage, below twenty minutes,
+with MySQL compatibility below five minutes included in that total. Inventory every case and assertion and
+critically remove overlapping tests; not every combination needs an explicit case. Moving cases from CI to the
+full selection solely to reach the target, without investigation and a strong coverage reason, is prohibited.
+This authorizes test reductions and test-fixture/orchestration changes, not application behavior optimization,
+later permission activation or installed-database work. The maintainer allows two verification tries for this
+continuation. Root coordinates both, preserves earlier failed evidence and records actual elapsed execution;
+active admitted runs finish naturally under the relative policy. Hosted CI timing must not be claimed from estimates.
+
+## Operative amendment: implement current and outstanding review repairs — 2026-11-07
+
+The maintainer explicitly instructs implementing the latest plan as well as the previous unexecuted plan in the
+outstanding review answers, and expressly includes consolidation of all other tests rather than permission tests
+alone. Apply the reviewed coverage conditions across unit, frontend, integration, client/built/source browser,
+Node/tooling and advisory suites. Reconcile the earlier repair recommendations against current source and actual
+completion evidence; finish remaining work instead of silently dropping it or repeating completed changes.
+The whole-workload target, meaningful coverage and relative non-cancelling verification requirements remain.
+Keep planned steps and short status in the active plan, with implementation evidence separately in history.
+Existing database safety, phase dependencies and installation/cutover constraints remain applicable.
+
+## Operative amendment: exhaustive test-value review and plan/history separation — 2026-11-07
+
+The maintainer explicitly requires a full critical in-depth review of every single test and an overview of
+low-value cases that can be cut. No runner, layer, advisory suite or security/migration category is exempt. The
+performance objective applies to the whole suite below twenty minutes; merely selecting a smaller CI tier or
+moving slow cases to nightly does not fulfill it. Review actual assertions, unique failures, overlapping coverage,
+parameter rows, setup/import/teardown work and complete orchestration before proposing removal or consolidation.
+This immediate deliverable is the exhaustive review and concrete reduction overview; preserve the coverage
+consequences and existing implementation authority instead of silently deleting unreviewed cases.
+
+The maintainer also expressly requires implementation plans to contain only planned steps/phases and current
+status with a short implementation summary. History belongs in separate files under the existing history folder.
+Correct the current mixed plan, enforce that rule and retain every other planned activity and its dependencies.
+This supersedes using the active plan as a chronological evidence owner. It does not grant permission activation,
+installed-data operations or unrelated redesign. Prior results/approvals keep their original scope in history;
+relative non-cancelling verification and the separate per-test focused-attempt limit remain in force.
+
 ## Operative amendment: relative verification and continued repairs — 2026-11-07
 
 The maintainer explicitly rejects R1's fixed UTC planning bounds and directs continued work under the corrected

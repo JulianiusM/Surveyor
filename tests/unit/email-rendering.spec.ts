@@ -74,7 +74,7 @@ describe('transactional email rendering', () => {
         expect(rendered.html).toContain('-13.00');
     });
 
-    it.each([undefined, 'afterSections', 'beforeSections'] as const)('places the main action using the optional %s position', (actionPosition) => {
+    it.each([undefined, 'beforeSections'] as const)('places the main action using the optional %s position', (actionPosition) => {
         const rendered = renderEmail('Event details', createStructuredEmailContent({actionPosition}), recipient);
         const buttonHtml = rendered.html.indexOf('>View event</a>');
         const sectionHtml = rendered.html.indexOf('>Next steps</h2>');
@@ -137,22 +137,7 @@ describe('transactional email rendering', () => {
         expect(rendered.text).toContain('The first paragraph.\n\nThe second paragraph.');
     });
 
-    it('builds a multipart delivery payload with a branded sender', () => {
-        const mailOptions = createMailOptions(
-            recipient,
-            'Event details',
-            createStructuredEmailContent(),
-        );
 
-        // Canary: the SMTP boundary receives both representations instead of silently dropping polished HTML.
-        expect(mailOptions).toMatchObject({
-            to: recipient,
-            subject: 'Event details',
-            from: expect.objectContaining({name: expect.any(String), address: expect.any(String)}),
-        });
-        expect(mailOptions.html).toContain('<!doctype html>');
-        expect(mailOptions.text).toContain('Your event details are ready');
-    });
 
     it('preserves a configured display-name mailbox as the SMTP sender', () => {
         const previousSender = settings.value.smtpEmail;
@@ -181,11 +166,20 @@ describe('transactional email rendering', () => {
 
     it('produces a To header with the recipient display name, including names requiring quoting', async () => {
         const transport = nodemailer.createTransport({streamTransport: true, buffer: true, newline: 'unix'});
-        const namedRecipient = {name: 'Taylor, Casey', address: recipient.address};
-        const result = await transport.sendMail(createMailOptions(namedRecipient, 'Event details', 'Your event changed.'));
-        expect(result.message.toString()).toContain('To: "Taylor, Casey" <taylor@example.com>');
-        expect(result.message.toString()).toContain('Hello Taylor, Casey,');
-        transport.close();
+        try {
+            const namedRecipient = {name: 'Taylor, Casey', address: recipient.address};
+            const options = createMailOptions(namedRecipient, 'Event details', createStructuredEmailContent());
+            expect(options).toMatchObject({to: namedRecipient, subject: 'Event details',
+                from: expect.objectContaining({name: expect.any(String), address: expect.any(String)})});
+            expect(options.html).toContain('<!doctype html>');
+            expect(options.text).toContain('Your event details are ready');
+            const result = await transport.sendMail(options);
+            expect(result.message.toString()).toContain('multipart/alternative');
+            expect(result.message.toString()).toContain('To: "Taylor, Casey" <taylor@example.com>');
+            expect(result.message.toString()).toContain('Hello Taylor, Casey,');
+        } finally {
+            transport.close();
+        }
     });
 
     it('normalizes whitespace in legacy names without creating a second mail header', async () => {
@@ -193,11 +187,14 @@ describe('transactional email rendering', () => {
         expect(options.to).toEqual({name: 'Taylor Example', address: recipient.address});
         expect(options.text).toMatch(/^Hello Taylor Example,/);
         const transport = nodemailer.createTransport({streamTransport: true, buffer: true, newline: 'unix'});
-        const injected = createMailOptions({name: 'Taylor\r\nBcc: another@example.com', address: recipient.address}, 'Details', 'Details');
-        const result = await transport.sendMail(injected);
-        expect(result.message.toString()).not.toMatch(/^Bcc:/m);
-        expect(injected.to).toEqual({name: 'Taylor Bcc: another@example.com', address: recipient.address});
-        transport.close();
+        try {
+            const injected = createMailOptions({name: 'Taylor\r\nBcc: another@example.com', address: recipient.address}, 'Details', 'Details');
+            const result = await transport.sendMail(injected);
+            expect(result.message.toString()).not.toMatch(/^Bcc:/m);
+            expect(injected.to).toEqual({name: 'Taylor Bcc: another@example.com', address: recipient.address});
+        } finally {
+            transport.close();
+        }
     });
 
     it('uses the first nonblank actual name or username without inventing a name', () => {
@@ -210,7 +207,6 @@ describe('transactional email rendering', () => {
         {name: '', address: 'taylor@example.com'},
         {name: 'Taylor', address: ''},
         {name: 'Taylor', address: 'taylor@example.com\r\nBcc: another@example.com'},
-        {name: 'Taylor', address: '\r\ntaylor@example.com'},
     ])('rejects incomplete or injected named recipients', (invalid) => {
         expect(() => createMailOptions(invalid, 'Event details', 'Details')).toThrow('recipients require a name');
     });

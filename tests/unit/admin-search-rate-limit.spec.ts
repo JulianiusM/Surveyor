@@ -38,30 +38,7 @@ function response() {
 }
 
 describe('shared versioned administrator search rate limit', () => {
-    it('retains the 120-search budget and emits the admitted Problem response', async () => {
-        const ip = '198.51.100.30';
-        await searchLimiter.resetKey(ip);
-        const req = request(ip, '/api/v1/packing-lists/selected/profiles?q=Example');
-        const {result, res} = response();
-        let admitted = 0;
-        const next: NextFunction = function admitSearch(error) {
-            if (error) handleApiProblem(error, req, res, next);
-            else admitted += 1;
-        };
-        try {
-            for (let index = 0; index < 120; index += 1) await searchLimiter(req, res, next);
-            expect(admitted).toBe(120);
-            expect(result.body).toBeUndefined();
-            await searchLimiter(req, res, next);
-            expect(admitted).toBe(120);
-            expect(result.status).toBe(429);
-            expect(result.body).toMatchObject({code: 'RATE_LIMITED', status: 429});
-            expect(contractValidator('Problem')(result.body)).toBe(true);
-            expect(result.headers['ratelimit-remaining']).toBe('0');
-        } finally {
-            await searchLimiter.resetKey(ip);
-        }
-    });
+
 
     it('shares that budget across entity families and emits a localized validated Problem', async () => {
         const ip = '198.51.100.31';
@@ -78,6 +55,7 @@ describe('shared versioned administrator search rate limit', () => {
             for (let index = 0; index < 119; index += 1) await searchLimiter(anotherFamily, res, next);
             await searchLimiter(versioned, res, next);
             expect(admitted).toBe(120);
+            expect(result.body).toBeUndefined();
             await searchLimiter(versioned, res, next);
             expect(admitted).toBe(120);
             expect(result.status).toBe(429);

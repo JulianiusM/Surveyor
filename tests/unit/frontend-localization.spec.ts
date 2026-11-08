@@ -1,8 +1,26 @@
 import type {TestFrontendLocalizationRich, TestFrontendLocalizationCall} from '../../src/types/TestFrontendTypes';
 import {describe, expect, it} from 'vitest';
-import {assertRichMessageNodes, catalogVersion, createTranslator, isPlainMessageKey, localeManifest, resolveLocale} from '../../src/common/localization/translator';
+import {assertRichMessageNodes, createTranslator, isPlainMessageKey, localeManifest, resolveLocale} from '../../src/common/localization/translator';
 
 describe('shared request-bound localization', () => {
+    it('declares and independently translates every retained Profile workflow completion in English and German', () => {
+        const english = createTranslator('en');
+        const german = createTranslator('de');
+        expect(english.t('auth.activated')).toBe('Account successfully activated');
+        expect(english.t('auth.logoutDone')).toBe('Logout successful');
+        for (const key of [
+            'profile.migrationCompleted', 'profile.migrationCompletedAccountDeleted', 'profile.migrationCompletedGuestDeleted',
+            'profile.deactivationCompleted', 'profile.deactivationCompletedAccountDeleted', 'profile.deactivationCompletedGuestDeleted',
+            'profile.accountDeleted',
+        ] as const) {
+            expect(isPlainMessageKey(key), key).toBe(true);
+            expect(english.t(key), key).not.toBe(key);
+            expect(german.t(key), key).not.toBe(key);
+            expect(english.t(key).length, key).toBeGreaterThan(0);
+            expect(german.t(key).length, key).toBeGreaterThan(0);
+            expect(german.t(key), key).not.toBe(english.t(key));
+        }
+    });
     it('requires declared nodes and prevents node messages from becoming plain notices', () => {
         expect(isPlainMessageKey('common.save')).toBe(true);
         expect(isPlainMessageKey('activity.recommendations.scheduleHint')).toBe(false);
@@ -16,7 +34,6 @@ describe('shared request-bound localization', () => {
     });
     it('discovers the same frontend languages for browser and server and resolves regional fallback', () => {
         expect(localeManifest.map(locale => locale.locale)).toEqual(expect.arrayContaining(['de', 'en']));
-        expect(catalogVersion).toMatch(/^[a-f\d]{64}$/);
         expect(resolveLocale('DE-de')).toBe('de');
         expect(resolveLocale('en-GB')).toBe('en');
         expect(resolveLocale('de-Qaaa')).toBe('en');

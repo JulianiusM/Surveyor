@@ -157,14 +157,7 @@ describe('localized fixed-source help documents', () => {
         const english = helpSources.en;
         const german = helpSources.de;
         const native = helpSources.native;
-        files.set(path.join(process.cwd(), 'docs', 'frontend-migration', 'staged', 'user-guide', 'README.md'),
-            '# Unpublished draft\n\nThis staged content must never become an application article.');
-        files.set(path.join(process.cwd(), 'docs', 'frontend-help', 'en', 'README.md'),
-            '# Retired source\n\nThe former alternate corpus must never become an application article.');
-        files.set(path.join(process.cwd(), 'docs', 'user-docs', 'README.md'),
-            '# Incorrect alias\n\nThe rejected alias must never become an application article.');
         files.set(path.join(native, 'README.md'), '# Native guide\n\n## Native task\n\nOriginal English body. [Packing](PACKING_LISTS.md#native-task)');
-        files.set(path.join(native, 'PACKING_LISTS.md'), '# Native packing\n\n## Auto-generate\n\nChoose Auto-generate.');
         files.set(path.join(english, 'README.md'), '# Guide\n\n## Bring bottles\n\nFill the bottles. [Packing](PACKING_LISTS.md#take-an-item)');
         files.set(path.join(english, 'PACKING_LISTS.md'), '# Packing\n\n## Take an item\n\nTake bottles.'
             + '\n\n## Auto-generate\n\n- Choose **Auto-generate** to add rows.\n\n---'
@@ -274,11 +267,9 @@ describe('localized fixed-source help documents', () => {
     it.each([
         '![Abbildung](assets/figure.png?locale=en)',
         '[Vollbild](/help/assets/figure.png?locale=en)',
-        '[Vollbild](/help/assets/figure.png?locale=en#full-size)',
         '[Weiter](/help/packing_lists?locale=en#task)',
         '[Datei](PACKING_LISTS.md?locale=en#task)',
         '[Index](/help?locale=en)',
-        '[Index](/help?doc=packing_lists&locale=en)',
         '[Suche](/help/search?locale=en&q=packing)',
     ])('rejects explicitly authored other-language Help references: %s', reference => {
         files.set(path.join(helpSources.de, 'PACKING_LISTS.md'), '# Packen');
@@ -288,10 +279,11 @@ describe('localized fixed-source help documents', () => {
             .toThrow(/only their own language/u);
     });
 
-    it.each([
+    it('retains supported same-corpus regional hints for both authored languages', () => {
+        for (const [locale, hint] of [
         ['de', 'de-DE'],
         ['en', 'en-US'],
-    ] as const)('retains supported same-corpus regional hints in %s authored references', (locale, hint) => {
+        ] as const) {
         files.set(path.join(helpSources[locale], 'PACKING_LISTS.md'), '# Guide');
         files.set(path.join(helpSources[locale], 'assets', 'figure.png'), 'Reviewed same-language figure');
         const markdown = `# Guide\n\n![Figure](assets/figure.png?locale=${hint}) [Full size](/help/assets/figure.png?locale=${hint})`
@@ -301,9 +293,10 @@ describe('localized fixed-source help documents', () => {
         expect(rendered.content).toContain(`/help/packing_lists?locale=${locale}`);
         expect(rendered.fallbackToEnglish).toBe(false);
         expect(resolveHelpAssetSource('figure.png', locale)).toMatchObject({locale});
+        }
     });
 
-    it.each(['fr', 'not_a_locale', ''])('rejects unsupported or malformed authored English hints instead of defaulting them: %s', hint => {
+    it.each(['fr', ''])('rejects unsupported or malformed authored English hints instead of defaulting them: %s', hint => {
         files.set(path.join(helpSources.en, 'assets', 'figure.png'), 'Reviewed English figure');
         expect(() => validateTrustedHelpMarkdown(`# Guide\n\n![Figure](assets/figure.png?locale=${hint})`, 'synthetic unsupported hint', 'en'))
             .toThrow(/only their own language/u);

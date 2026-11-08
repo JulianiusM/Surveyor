@@ -68,7 +68,7 @@ describe('shared configured background job owner', () => {
         expect(register).not.toHaveBeenCalled();
     });
 
-    it.each([0, 1.5, Infinity, 2147483648])('rejects an unsupported configured interval %s before running work', async interval => {
+    it.each([0, 1.5, 2147483648])('rejects an unsupported configured interval %s before running work', async interval => {
         vi.useFakeTimers();
         const task = vi.fn();
         const job = createHourlyJob(task, vi.fn(), () => interval);

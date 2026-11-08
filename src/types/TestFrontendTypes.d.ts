@@ -1,4 +1,5 @@
 import type {components} from './api/v1';
+import type {E2ECreateCase} from './TestDomainTypes';
 import type {FrontendMetadataSnapshot, FrontendEventPickerSource} from './FrontendUiTypes';
 import type {readVisiblePresentation} from '../../tests/keywords/e2eCoreKeywords';
 import type {Locator} from '@playwright/test';
@@ -337,3 +338,16 @@ export type TestPausedNetworkRequest = {requestId: string; responseStatusCode?: 
 
 
 export type TestLocaleProjection = {locale: string};
+
+/** Select only real records consumed by an organizer browser journey. */
+export interface FrontendEventOrganizerFixtureOptions {
+    children?: readonly E2ECreateCase[];
+    attendance?: boolean;
+    links?: boolean;
+    dateWording?: boolean;
+}
+
+export type TestCrossApplicationLifecycleRootFamily = 'packing' | 'activity';
+
+/** Preserve the actual Playwright handle and its absent-element result. */
+export type TestFrontendElementHandle = Awaited<ReturnType<Locator['elementHandle']>> | null;

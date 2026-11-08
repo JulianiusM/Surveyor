@@ -21,6 +21,7 @@ const reporters: ReporterDescription[] = IS_CI || junitReporter
         outputFolder: HTML_REPORT_DIR
     }]]
     : [['list'], ['html', {open: 'never'}]];
+if (process.env.PLAYWRIGHT_JSON_OUTPUT_FILE) reporters.push(['json', {outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_FILE}]);
 
 export default defineConfig({
     testDir: 'tests/e2e',

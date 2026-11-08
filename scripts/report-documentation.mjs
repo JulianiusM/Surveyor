@@ -25,7 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import {spawnSync} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,7 +34,7 @@ function parseOptions(args) {
     const options = {mode: 'default', output: path.join(root, 'artifacts', 'documentation')};
     const modes = new Map([
         ['--strict', 'strict'], ['--help-only', 'help'], ['--tool-tests', 'tooling'],
-        ['--content', 'content'], ['--browser', 'browser'],
+        ['--content', 'content'], ['--browser', 'browser'], ['--all-tests', 'all-tests'],
     ]);
     for (let index = 0; index < args.length; index += 1) {
         if (modes.has(args[index]) && options.mode === 'default') {
@@ -48,19 +48,28 @@ function parseOptions(args) {
     return options;
 }
 
-function specifications(mode) {
+function specifications(mode, output) {
+    if (mode === 'all-tests') return ['tooling', 'content', 'browser'].flatMap(kind => specifications(kind, output));
     if (mode === 'tooling') {
-        return [{name: 'tooling-tests', args: ['--test',
-                'scripts/tests/documentation-check.test.mjs', 'scripts/tests/documentation-advisory.test.mjs',
-                'scripts/tests/package-documentation.test.mjs']}];
+        const policy = JSON.parse(fs.readFileSync(path.join(root, 'tests/suites.json'), 'utf8'));
+        if (!Array.isArray(policy.advisoryToolingFiles) || policy.advisoryToolingFiles.length === 0) {
+            throw new Error('Advisory tooling requires its explicit nonempty file inventory');
+        }
+        const resultFile = path.join(output, 'tooling-results.xml');
+        return [{name: 'tooling-tests', resultFile, args: ['--test', '--test-concurrency=1', '--test-reporter=tap', '--test-reporter-destination=stdout',
+                '--test-reporter=junit', '--test-reporter-destination=' + resultFile, ...policy.advisoryToolingFiles]}];
     }
     if (mode === 'content') {
-        return [{name: 'content-tests', args: ['node_modules/vitest/vitest.mjs', 'run',
-                '--config', 'tests/documentation/vitest.config.mts']}];
+        const resultFile = path.join(output, 'content-results.json');
+        return [{name: 'content-tests', resultFile, environment: {SURVEYOR_VITEST_CACHE_DIR: path.join(output, 'vite-cache-content')}, args: ['node_modules/vitest/vitest.mjs', 'run',
+                '--config', 'tests/documentation/vitest.config.mts', '--reporter=default', '--reporter=json',
+                '--outputFile.json=' + resultFile, '--fsModuleCachePath=' + path.join(output, 'module-cache-content')]}];
     }
     if (mode === 'browser') {
-        return [{name: 'browser-tests', args: ['node_modules/@playwright/test/cli.js', 'test',
-                '--config', 'tests/documentation/playwright.config.ts']}];
+        const resultFile = path.join(output, 'browser-results.json');
+        return [{name: 'browser-tests', resultFile, environment: {PLAYWRIGHT_JSON_OUTPUT_FILE: resultFile},
+            args: ['node_modules/@playwright/test/cli.js', 'test', '--config', 'tests/documentation/playwright.config.ts',
+                '--reporter=list,json', '--workers=1', '--output', path.join(output, 'browser-artifacts')]}];
     }
     const specs = [];
     if (mode !== 'help') {
@@ -71,23 +80,46 @@ function specifications(mode) {
     return specs;
 }
 
-function runCheck(spec, options) {
+async function runCheck(spec, options) {
     const stem = `${options.mode}-${spec.name}`;
     const jsonPath = path.join(options.output, `${stem}.json`);
     const args = [...spec.args, ...(spec.jsonFile ? ['--json', jsonPath] : [])];
     // Never mistake the output of a previous invocation for a crashed check.
     if (spec.jsonFile && fs.existsSync(jsonPath)) fs.unlinkSync(jsonPath);
-    const result = spawnSync(process.execPath, args, {
-        cwd: root, encoding: 'utf8', timeout: 300_000, maxBuffer: 16 * 1024 * 1024,
-    });
-    const log = [result.stdout ?? '', result.stderr ?? '', result.error?.message ?? ''].join('\n');
-    fs.writeFileSync(path.join(options.output, `${stem}.log`), log);
-    process.stdout.write(`\n--- ${spec.name} (advisory) ---\n${log}\n`);
+    // A suite owns its framework budgets. Reporting waits for the child and all
+    // piped output to close; an agent allowance never truncates an active run.
+    // Stream ordinary suite output instead of imposing a buffered-output limit.
+    const log = fs.openSync(path.join(options.output, `${stem}.log`), 'w');
+    let stdout = '';
+    let outputError = null;
+    let childError = null;
+    function record(chunk, diagnosticStdout = false) {
+        if (diagnosticStdout) stdout += chunk;
+        try { fs.writeSync(log, chunk); } catch (error) { outputError ??= error; }
+        process.stdout.write(chunk);
+    }
+    process.stdout.write(`\n--- ${spec.name} (advisory) ---\n`);
+    let result;
+    try {
+        const child = spawn(process.execPath, args, {cwd: root, windowsHide: true,
+            env: {...process.env, ...spec.environment}, stdio: ['ignore', 'pipe', 'pipe']});
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
+        child.stdout.on('data', chunk => record(chunk, spec.jsonStdout));
+        child.stderr.on('data', chunk => record(chunk));
+        child.on('error', error => { childError = error; });
+        result = await new Promise(resolve => child.once('close', (status, signal) => resolve({status, signal})));
+        if (childError) record(childError.message + '\n');
+    } finally {
+        // Never retire the log while its child may still be writing.
+        fs.closeSync(log);
+    }
+    process.stdout.write('\n');
     let diagnostic = null;
     let reportError = null;
     if (spec.jsonFile || spec.jsonStdout) {
         try {
-            diagnostic = JSON.parse(spec.jsonFile ? fs.readFileSync(jsonPath, 'utf8') : result.stdout);
+            diagnostic = JSON.parse(spec.jsonFile ? fs.readFileSync(jsonPath, 'utf8') : stdout);
             if (!diagnostic || !Array.isArray(diagnostic.errors)
                 || (spec.jsonFile && !Number.isInteger(diagnostic.summary?.totalErrors))
                 || (spec.jsonStdout && typeof diagnostic.ok !== 'boolean')) {
@@ -101,22 +133,25 @@ function runCheck(spec, options) {
     const errors = diagnostic?.errors ?? [];
     const findingCount = diagnostic?.summary?.totalErrors ?? errors.length;
     const missingRunner = args[0] !== '--test' && !fs.existsSync(path.resolve(root, args[0]));
-    const couldNotRun = Boolean(result.error || result.signal || reportError || missingRunner);
+    const couldNotRun = Boolean(childError || outputError || result.signal || reportError || missingRunner);
     const status = couldNotRun ? 'tool-error'
         : result.status !== 0 ? (diagnostic ? 'tool-error' : 'failed')
             : findingCount > 0 || diagnostic?.ok === false ? 'findings' : 'clean';
     return {
         name: spec.name, command: ['node', ...args], status,
         childExitCode: result.status, signal: result.signal, findingCount,
-        errors, toolingError: result.error?.message ?? reportError ?? (missingRunner ? `Local runner is unavailable: ${args[0]}` : null),
+        errors, toolingError: childError?.message ?? outputError?.message ?? reportError
+            ?? (missingRunner ? `Local runner is unavailable: ${args[0]}` : null),
         log: `${stem}.log`,
+        ...(spec.resultFile ? {resultFile: spec.resultFile} : {}),
     };
 }
 
-function main() {
+async function main() {
     const options = parseOptions(process.argv.slice(2));
     fs.mkdirSync(options.output, {recursive: true});
-    const checks = specifications(options.mode).map(spec => runCheck(spec, options));
+    const checks = [];
+    for (const spec of specifications(options.mode, options.output)) checks.push(await runCheck(spec, options));
     const report = {
         advisory: true, mode: options.mode,
         reviewNeeded: checks.some(check => check.status !== 'clean'),
@@ -135,7 +170,7 @@ function main() {
 }
 
 try {
-    main();
+    await main();
 } catch (error) {
     console.error(`Documentation reporting could not complete (advisory): ${error.message}`);
 } finally {

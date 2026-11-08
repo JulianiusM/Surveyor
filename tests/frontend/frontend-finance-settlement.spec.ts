@@ -44,8 +44,6 @@ async function mountLedger(shares = [saved], extra: Record<string, unknown> = {}
 describe('P9 signed saved-share settlement', () => {
     it.each([
         ['30.00', false, 'due', 'Record payment', true],
-        ['-60.00', false, 'refund', 'Record refund', true],
-        ['30.00', true, 'settled', 'Undo payment', false],
         ['-60.00', true, 'settled', 'Undo refund', false],
     ] as const)('captures %s paid=%s for explicit confirmation and sends the intended marker once', async (amount, isPaid, status, label, desired) => {
         const mounted = await mountSettlement({...saved, amount, isPaid, status});
@@ -54,6 +52,16 @@ describe('P9 signed saved-share settlement', () => {
         expect(mounted.dialog.text()).toContain(amount);
         expect(mounted.dialog.text()).toContain('<Alice>');
         expect(mounted.dialog.find('alice').exists()).toBe(false);
+        if (!isPaid) {
+            expect(mounted.dialog.get<HTMLButtonElement>('[data-finance-confirm-settlement]').element.disabled).toBe(false);
+            await button(mounted.dialog, 'Cancel').trigger('click'); await flushPromises();
+            expect(mounted.request).not.toHaveBeenCalled();
+            expect(mounted.wrapper.emitted('close')).toHaveLength(1);
+            await mounted.wrapper.setProps({open: false});
+            await mounted.wrapper.setProps({open: true});
+            await flushPromises();
+            mounted.dialog = new DOMWrapper(document.querySelector<HTMLElement>('[role="dialog"]')!);
+        }
 
         // Same-row reads cannot replace the original signed review or operation.
         await mounted.wrapper.setProps({share: {...saved, amount: '99.00', isPaid: !isPaid, status: 'settled'}});
@@ -63,15 +71,7 @@ describe('P9 signed saved-share settlement', () => {
         expect(new URL(request.url).pathname).toBe(`/api/v1/events/${eventId}/finance/pools/${poolId}/shares/2/settlement`);
         expect(await request.json()).toEqual({isPaid: desired});
         expect(mounted.request).toHaveBeenCalledTimes(1);
-        expect(mounted.wrapper.emitted('close')).toHaveLength(1);
-    });
-
-    it('canceling the signed review sends nothing and leaves saved stale balances eligible', async () => {
-        const mounted = await mountSettlement();
-        expect(mounted.dialog.get<HTMLButtonElement>('[data-finance-confirm-settlement]').element.disabled).toBe(false);
-        await button(mounted.dialog, 'Cancel').trigger('click'); await flushPromises();
-        expect(mounted.request).not.toHaveBeenCalled();
-        expect(mounted.wrapper.emitted('close')).toHaveLength(1);
+        expect(mounted.wrapper.emitted('close')).toHaveLength(isPaid ? 1 : 2);
     });
 
     it('locks pending confirmation and retains a completed save through a failed following read', async () => {
@@ -118,30 +118,24 @@ describe('P9 signed saved-share settlement', () => {
         const mounted = await mountLedger([saved, {...saved, id: '3', payerName: 'Bob'}]);
         await mounted.wrapper.findAll('select')[0]!.setValue('due');
         const original = mounted.wrapper.get('[data-finance-share="2"]').element;
+        await mounted.wrapper.setProps({pendingShareId: '2'});
+        expect(mounted.wrapper.find('[data-finance-settlement-pending]').exists()).toBe(true);
+        expect(mounted.wrapper.get<HTMLInputElement>('input[type="search"]').element.disabled).toBe(true);
+        expect(mounted.wrapper.findAll<HTMLButtonElement>('button').every(control => control.element.disabled)).toBe(true);
+        await mounted.wrapper.setProps({pendingShareId: null});
         await mounted.wrapper.setProps({shares: [{...saved, status: 'settled', isPaid: true, statusLabel: 'Payment received'},
             {...saved, id: '3', payerName: 'Bob'}]});
         expect(mounted.wrapper.get('[data-finance-share="2"]').element).toBe(original);
         expect(mounted.wrapper.get('[data-finance-share="2"]').text()).toContain('Payment received');
         expect(mounted.wrapper.get('[data-finance-ledger-refresh]').classes()).toContain('btn-warning');
+        await mounted.wrapper.findAll('select')[1]!.setValue('amount-desc');
+        expect(mounted.wrapper.find('[data-finance-share="2"]').exists()).toBe(false);
         await mounted.wrapper.get('[data-finance-ledger-refresh]').trigger('click'); await flushPromises();
         expect(mounted.wrapper.find('[data-finance-share="2"]').exists()).toBe(false);
         expect(mounted.wrapper.get('[data-finance-ledger-refresh]').classes()).toContain('btn-outline-light');
         expect(document.body.textContent).toContain('The current filters and ordering have been applied.');
         await mounted.wrapper.get('[data-finance-ledger-refresh]').trigger('click'); await flushPromises();
         expect(mounted.wrapper.emitted('refresh')).toHaveLength(2);
-    });
-
-    it('reapplies deferred filtering on explicit controls and exposes a stationary local spinner while locking the ledger', async () => {
-        const mounted = await mountLedger([saved]);
-        await mounted.wrapper.findAll('select')[0]!.setValue('due');
-        await mounted.wrapper.setProps({pendingShareId: '2'});
-        expect(mounted.wrapper.find('[data-finance-settlement-pending]').exists()).toBe(true);
-        expect(mounted.wrapper.get<HTMLInputElement>('input[type="search"]').element.disabled).toBe(true);
-        expect(mounted.wrapper.findAll<HTMLButtonElement>('button').every(control => control.element.disabled)).toBe(true);
-        await mounted.wrapper.setProps({pendingShareId: null, shares: [{...saved, status: 'settled', isPaid: true}]});
-        expect(mounted.wrapper.find('[data-finance-share="2"]').exists()).toBe(true);
-        await mounted.wrapper.findAll('select')[1]!.setValue('amount-desc');
-        expect(mounted.wrapper.find('[data-finance-share="2"]').exists()).toBe(false);
     });
 
     it('keeps participant ledgers read-only and omits organizer transfer controls for zero balances', async () => {

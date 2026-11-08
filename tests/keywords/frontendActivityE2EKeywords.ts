@@ -113,8 +113,12 @@ export async function captureActivityPresentation(page: Page, info: TestInfo, na
     });
     await page.mouse.move(0, 0);
     const path = info.outputPath(`${name}.png`);
-    await surface.screenshot({path, animations: 'disabled'});
-    await info.attach(name, {path, contentType: 'image/png'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await surface.screenshot({path, animations: 'disabled'});
+    }
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await info.attach(name, {path, contentType: 'image/png'});
+    }
     const measured = await readVisiblePresentation(surface, selectors);
     const evidence = JSON.stringify(measured, null, 2);
     await writeFile(info.outputPath(`${name}-presentation.json`), evidence);

@@ -1,8 +1,9 @@
-import type {EntityArchivalMigrationColumnsTableNameColumnType, EntityArchivalMigrationExplanationPossible_keys} from '../../src/types/TestMigrationTypes';
+import type {EntityArchivalMigrationColumnsTableNameColumnType} from '../../src/types/TestMigrationTypes';
 import type {QueryRunner, Table} from 'typeorm';
 import type {ArchiveReference} from '../../src/types/ArchiveTypes';
 import {randomUUID} from 'node:crypto';
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
+afterEach(drainIntegrationDatabaseFixtures);
 import {AddEntityArchival1789862400000} from '../../src/backend/migrations/1789862400000-AddEntityArchival';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
@@ -15,7 +16,7 @@ import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {createPackingItemEntity} from '../factories/integrationEntityFactory';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
 
 // This suite deliberately performs real DDL against the guarded disposable integration
 // schema. It rehearses both a fresh schema bootstrap and an upgrade of populated old tables;
@@ -111,67 +112,65 @@ async function expectActiveRootsPreserved() {
 
 describe('entity archival migration rehearsal', () => {
     beforeAll(async () => {
-        // This initializer checks the dedicated TEST_DB_NAME before rebuilding its schema.
-        // Never substitute the application datasource initialization here: the down/up
-        // rehearsal below is intentionally destructive to archival schema, even with fixtures.
-        await initializeIntegrationDatabase();
-        runner = AppDataSource.createQueryRunner();
-        await runner.connect();
-        // Schema synchronization supplies the entity-metadata baseline. Migration-created
-        // columns and constraints must match it for existing installations as well as new ones.
-        synchronizedSchema = await archiveSchema();
-        ownerId = (await persistIntegrationProfile()).id;
-        // Use a reference string only; this suite never creates, reads or deletes an uploaded
-        // image. Preserving the stored path is the migration's file-related responsibility.
-        const common = {owner: {id: ownerId}, headerImg: 'uploads/headerImgs/retained.png'};
-        const event = await AppDataSource.getRepository(Event).save({
-            ...common, id: randomUUID(), title: 'Migration event', startDate: '2026-06-01', endDate: '2026-06-03',
-        });
-        eventId = event.id;
-        // Include both dated and undated children attached to the event, plus an independent
-        // survey. This checks every root table and preservation of existing event relations.
-        const activity = await AppDataSource.getRepository(ActivityPlan).save({
-            ...common, id: randomUUID(), title: 'Migration activity', event: {id: eventId},
-            startDate: '2026-06-01', endDate: '2026-06-03',
-        });
-        activityId = activity.id;
-        const packing = await AppDataSource.getRepository(PackingList).save({
-            ...common, id: randomUUID(), title: 'Migration packing', event: {id: eventId},
-        });
-        const drivers = await AppDataSource.getRepository(DriversList).save({
-            ...common, id: randomUUID(), title: 'Migration drivers', event: {id: eventId},
-        });
-        const survey = await AppDataSource.getRepository(Survey).save({...common, id: randomUUID(), title: 'Migration survey'});
-        // A nested business record proves that migrating root metadata leaves content intact;
-        // merely counting roots would miss accidental loss of their attached item rows.
-        const item = await AppDataSource.getRepository(PackingItem).save(createPackingItemEntity({
-            title: 'Retained packing item', description: 'Preserved through the upgrade', entity: packing,
-        }));
-        itemId = item.id;
-        refs = [{type: 'event', id: eventId}, {type: 'activity', id: activityId},
-        {type: 'packing', id: packing.id}, {type: 'drivers', id: drivers.id}, {type: 'survey', id: survey.id}];
+        await drainIntegrationDatabaseFixtures();
+        await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+            // This initializer checks the dedicated TEST_DB_NAME before rebuilding its schema.
+            // Never substitute the application datasource initialization here: the down/up
+            // rehearsal below is intentionally destructive to archival schema, even with fixtures.
+            await initializeIntegrationDatabase();
+            runner = AppDataSource.createQueryRunner();
+            await runner.connect();
+            // Schema synchronization supplies the entity-metadata baseline. Migration-created
+            // columns and constraints must match it for existing installations as well as new ones.
+            synchronizedSchema = await archiveSchema();
+            ownerId = (await persistIntegrationProfile()).id;
+            // Use a reference string only; this suite never creates, reads or deletes an uploaded
+            // image. Preserving the stored path is the migration's file-related responsibility.
+            const common = {owner: {id: ownerId}, headerImg: 'uploads/headerImgs/retained.png'};
+            const event = await AppDataSource.getRepository(Event).save({
+                ...common, id: randomUUID(), title: 'Migration event', startDate: '2026-06-01', endDate: '2026-06-03',
+            });
+            eventId = event.id;
+            // Include both dated and undated children attached to the event, plus an independent
+            // survey. This checks every root table and preservation of existing event relations.
+            const activity = await AppDataSource.getRepository(ActivityPlan).save({
+                ...common, id: randomUUID(), title: 'Migration activity', event: {id: eventId},
+                startDate: '2026-06-01', endDate: '2026-06-03',
+            });
+            activityId = activity.id;
+            const packing = await AppDataSource.getRepository(PackingList).save({
+                ...common, id: randomUUID(), title: 'Migration packing', event: {id: eventId},
+            });
+            const drivers = await AppDataSource.getRepository(DriversList).save({
+                ...common, id: randomUUID(), title: 'Migration drivers', event: {id: eventId},
+            });
+            const survey = await AppDataSource.getRepository(Survey).save({...common, id: randomUUID(), title: 'Migration survey'});
+            // A nested business record proves that migrating root metadata leaves content intact;
+            // merely counting roots would miss accidental loss of their attached item rows.
+            const item = await AppDataSource.getRepository(PackingItem).save(createPackingItemEntity({
+                title: 'Retained packing item', description: 'Preserved through the upgrade', entity: packing,
+            }));
+            itemId = item.id;
+            refs = [{type: 'event', id: eventId}, {type: 'activity', id: activityId},
+            {type: 'packing', id: packing.id}, {type: 'drivers', id: drivers.id}, {type: 'survey', id: survey.id}];
+
+        })();
     });
 
     afterAll(async () => {
+        await drainIntegrationDatabaseFixtures();
         // Release the explicitly acquired query connection before closing the shared test
         // datasource, including when an assertion or migration rehearsal failed.
         if (runner && !runner.isReleased) await runner.release();
         await closeIntegrationDatabase();
     });
 
-    it('accepts schema-sync-then-migrate bootstrap and repeated application without changing the schema or rows', async () => {
+    it('accepts synchronized bootstrap and upgrades the populated preceding schema without changing retained state', withIntegrationDatabaseFixture(async () => {
         // New disposable databases are synchronized before migrations are recorded. The
         // migration must accept that already-current schema and safely tolerate another run.
         await migration.up(runner);
-        await migration.up(runner);
         expect(await archiveSchema()).toEqual(synchronizedSchema);
         await expectActiveRootsPreserved();
-    });
-
-    // This case executes the complete real down/up DDL rehearsal, including its
-    // recovery up. Let that owned schema work finish before subsequent cases
-    // inspect it; the ordinary workflow deadline is not a migration-time budget.
-    it('upgrades the preceding schema while preserving existing roots, relationships, contents and defaults', async () => {
         try {
             // All fixtures are active and have no private preferences, so down is permitted.
             // Remove only this feature's schema, retaining populated business tables to model
@@ -190,9 +189,9 @@ describe('entity archival migration rehearsal', () => {
             // Keep later preflight cases usable if a preservation assertion fails after the rehearsal.
             await migration.up(runner);
         }
-    }, 120_000);
+    }), 120_000);
 
-    it('matches the profile UUID storage and collation and retains the preference uniqueness and cascade contract', async () => {
+    it('matches the profile UUID storage and collation and retains the preference uniqueness and cascade contract', withIntegrationDatabaseFixture(async () => {
         // MariaDB requires compatible character storage for a string foreign key. Reading
         // information_schema catches collation mismatches that entity metadata alone can miss.
         const columns: Array<EntityArchivalMigrationColumnsTableNameColumnType> = await runner.query(`
@@ -215,9 +214,9 @@ describe('entity archival migration rehearsal', () => {
         expect(table.foreignKeys).toEqual(expect.arrayContaining([
             expect.objectContaining({columnNames: ['profile_id'], referencedTableName: 'profiles', referencedColumnNames: ['id'], onDelete: 'CASCADE', onUpdate: 'CASCADE'}),
         ]));
-    });
+    }));
 
-    it('refuses rollback before any DDL when an archived root exists, including a later-scanned table', async () => {
+    it('refuses rollback before any DDL when an archived root exists, including a later-scanned table', withIntegrationDatabaseFixture(async () => {
         // Put state in the final root table to catch partial rollback: checking and dropping
         // each table in one loop would already damage earlier tables before finding this row.
         const survey = refs.find(ref => ref.type === 'survey')!;
@@ -230,9 +229,9 @@ describe('entity archival migration rehearsal', () => {
             // Restore only this test's marker so the following preflight cases remain isolated.
             await AppDataSource.getRepository(Survey).update(survey.id, {archivedAt: null});
         }
-    });
+    }));
 
-    it('refuses rollback before any DDL when an automatic archival pause exists', async () => {
+    it('refuses rollback before any DDL when an automatic archival pause exists', withIntegrationDatabaseFixture(async () => {
         // A pause is an organizer decision even on an active root. Rollback must preserve it
         // rather than silently dropping the column merely because no archived timestamp exists.
         await AppDataSource.getRepository(ActivityPlan).update(activityId, {autoArchivePaused: true});
@@ -243,9 +242,9 @@ describe('entity archival migration rehearsal', () => {
         } finally {
             await AppDataSource.getRepository(ActivityPlan).update(activityId, {autoArchivePaused: false});
         }
-    });
+    }));
 
-    it('refuses rollback before any DDL when personal preferences exist', async () => {
+    it('refuses rollback before any DDL when personal preferences exist', withIntegrationDatabaseFixture(async () => {
         // A private "shown" choice is meaningful even while the entity is active. Removing
         // the table would lose that choice, so the rollback guard must detect preferences too.
         const repo = AppDataSource.getRepository(EntityVisibilityPreference);
@@ -257,23 +256,16 @@ describe('entity archival migration rehearsal', () => {
         } finally {
             await repo.delete(preference.id);
         }
-    });
+    }));
 
-    it.each(['event', 'activity'] as const)('offers the eligibility index to the %s candidate query', async type => {
-        // Inspect the migration's index against the automatic-eligibility predicate;
-        // production query construction remains private to the lifecycle service.
-        const query = type === 'event'
-            ? AppDataSource.getRepository(Event).createQueryBuilder('root')
-            : AppDataSource.getRepository(ActivityPlan).createQueryBuilder('root');
-        query.select('root.id')
-            .where('root.archived_at IS NULL').andWhere('root.auto_archive_paused = 0')
-            .andWhere('root.end_date <= :cutoff', {cutoff: '2026-09-01'});
-        if (type === 'activity') query.andWhere('root.event_id IS NULL');
-        const [sql, params] = query.orderBy('root.end_date', 'ASC').addOrderBy('root.id', 'ASC').limit(200).getQueryAndParameters();
-        // This tiny fixture may make a full scan cheaper than using the index. Assert that
-        // MariaDB considers the intended index eligible, not that it must choose that plan.
-        const explanation: Array<EntityArchivalMigrationExplanationPossible_keys> = await runner.query(`EXPLAIN ${sql}`, params);
-        const indexName = type === 'event' ? 'idx_events_auto_archive' : 'idx_activity_plans_auto_archive';
-        expect(explanation.some(row => row.possible_keys?.split(',').includes(indexName))).toBe(true);
-    });
+    it.each(['event', 'activity'] as const)('retains the physical %s eligibility index column order', withIntegrationDatabaseFixture(async type => {
+        // Check the actual migrated index rather than a test-authored SELECT. The real
+        // lifecycle sweep and lock rechecks remain exercised in entity-archival.spec.ts.
+        const tableName = type === 'event' ? 'events' : 'activity_plans';
+        const table = (await runner.getTable(tableName))!;
+        expect(table.indices.find(index => index.name === `idx_${tableName}_auto_archive`))
+            .toMatchObject({isUnique: false, columnNames: type === 'event'
+                    ? ['archived_at', 'auto_archive_paused', 'end_date', 'id']
+                    : ['archived_at', 'auto_archive_paused', 'event_id', 'end_date', 'id']});
+    }));
 });

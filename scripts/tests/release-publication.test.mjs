@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {test} from 'node:test';
+import {after, test} from 'node:test';
 import YAML from 'yaml';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -17,9 +17,13 @@ function git(cwd, ...args) {
     return execFileSync('git', args, {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
 }
 
-/** Every publication uses its own actual local bare origin, never the project remote. */
-function fixture(run) {
+let baseline;
+
+/** Build immutable actual Git input once; cases copy it into independent trees. */
+function publicationBaseline() {
+    if (baseline) return baseline;
     const directory = fs.mkdtempSync(path.join(temporaryRoot, 'surveyor-release-publication-'));
+    baseline = {directory, revision: null};
     const working = path.join(directory, 'working');
     const origin = path.join(directory, 'origin.git');
     fs.mkdirSync(working);
@@ -36,34 +40,54 @@ function fixture(run) {
     git(working, 'commit', '-m', 'Tested application');
     git(working, 'push', 'origin', 'main');
     const revision = git(working, 'rev-parse', 'HEAD');
+    baseline.revision = revision;
+    return baseline;
+}
 
-    const environment = {...process.env, GITHUB_SHA: revision, GITHUB_REF: 'refs/heads/main', RELEASE_VERSION: '1.0.1'};
-    const invoke = operation => spawnSync(process.execPath, [command, operation], {cwd: working, env: environment, encoding: 'utf8'});
-    function bump(extra) {
-        for (const file of ['package.json', 'package-lock.json']) {
-            const filename = path.join(working, file);
-            const value = JSON.parse(fs.readFileSync(filename, 'utf8'));
-            value.version = '1.0.1';
-            if (value.packages) value.packages[''].version = '1.0.1';
-            if (extra) extra(file, value);
-            fs.writeFileSync(filename, JSON.stringify(value));
-        }
-        git(working, 'add', 'package.json', 'package-lock.json');
-        git(working, 'commit', '-m', 'Version bump');
-        git(working, 'tag', '-a', 'v1.0.1', '-m', 'Release fixture');
-    }
-    function archive(receipt) {
-        fs.mkdirSync(path.join(working, 'release'), {recursive: true});
-        fs.mkdirSync(path.join(working, 'artifacts'), {recursive: true});
-        if (receipt) fs.writeFileSync(path.join(working, 'release/release-source.json'), JSON.stringify(receipt));
-        else assert.equal(invoke('record-build').status, 0);
-        execFileSync('tar', ['-czf', path.join(working, 'artifacts/surveyor-v1.0.1.tar.gz'), '-C', path.join(working, 'release'), '.']);
-    }
-    function remoteUnchanged() {
-        assert.equal(git(origin, 'rev-parse', 'refs/heads/main'), revision);
-        assert.equal(git(origin, 'tag', '--list', 'v1.0.1'), '');
-    }
+after(() => {
+    if (!baseline) return;
+    const relative = path.relative(temporaryRoot, fs.realpathSync(baseline.directory));
+    assert.ok(relative.startsWith('surveyor-release-publication-') && !relative.includes(path.sep));
+    fs.rmSync(baseline.directory, {recursive: true, force: true});
+});
+
+/** Every publication owns a writable copy of both repositories, never shared refs. */
+function fixture(run) {
+    const prepared = publicationBaseline();
+    const directory = fs.mkdtempSync(path.join(temporaryRoot, 'surveyor-release-publication-'));
     try {
+        fs.cpSync(prepared.directory, directory, {recursive: true});
+        const working = path.join(directory, 'working');
+        const origin = path.join(directory, 'origin.git');
+        git(working, 'remote', 'set-url', 'origin', origin);
+        const revision = prepared.revision;
+
+        const environment = {...process.env, GITHUB_SHA: revision, GITHUB_REF: 'refs/heads/main', RELEASE_VERSION: '1.0.1'};
+        const invoke = operation => spawnSync(process.execPath, [command, operation], {cwd: working, env: environment, encoding: 'utf8'});
+        function bump(extra) {
+            for (const file of ['package.json', 'package-lock.json']) {
+                const filename = path.join(working, file);
+                const value = JSON.parse(fs.readFileSync(filename, 'utf8'));
+                value.version = '1.0.1';
+                if (value.packages) value.packages[''].version = '1.0.1';
+                if (extra) extra(file, value);
+                fs.writeFileSync(filename, JSON.stringify(value));
+            }
+            git(working, 'add', 'package.json', 'package-lock.json');
+            git(working, 'commit', '-m', 'Version bump');
+            git(working, 'tag', '-a', 'v1.0.1', '-m', 'Release fixture');
+        }
+        function archive(receipt) {
+            fs.mkdirSync(path.join(working, 'release'), {recursive: true});
+            fs.mkdirSync(path.join(working, 'artifacts'), {recursive: true});
+            if (receipt) fs.writeFileSync(path.join(working, 'release/release-source.json'), JSON.stringify(receipt));
+            else assert.equal(invoke('record-build').status, 0);
+            execFileSync('tar', ['-czf', path.join(working, 'artifacts/surveyor-v1.0.1.tar.gz'), '-C', path.join(working, 'release'), '.']);
+        }
+        function remoteUnchanged() {
+            assert.equal(git(origin, 'rev-parse', 'refs/heads/main'), revision);
+            assert.equal(git(origin, 'tag', '--list', 'v1.0.1'), '');
+        }
         run({directory, working, origin, revision, environment, invoke, bump, archive, remoteUnchanged});
     } finally {
         // Verify the resolved task directory remains a single child of the
@@ -82,8 +106,9 @@ test('pins detached checkout to tested input and rejects branch advancement', ()
     git(working, 'add', 'application.txt');
     git(working, 'commit', '-m', 'Application advanced');
     git(working, 'push', 'origin', 'HEAD:refs/heads/main');
-    assert.equal(invoke('verify-source').status, 1);
-    assert.match(invoke('verify-source').stderr, /branch advanced/u);
+    const advanced = invoke('verify-source');
+    assert.equal(advanced.status, 1);
+    assert.match(advanced.stderr, /branch advanced/u);
     assert.equal(git(origin, 'tag', '--list'), '');
 }));
 

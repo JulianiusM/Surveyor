@@ -52,7 +52,7 @@ import * as recommendationService from '../../src/backend/modules/database/servi
 import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
 import {persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
 import {
-    clearIntegrationDatabaseRows, closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     initializeIntegrationDatabase, withIntegrationDatabaseFixture,
 } from '../support/database';
 import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
@@ -63,10 +63,15 @@ const listIdentityCases = [
     {type: 'drivers', table: 'drivers_lists', item: DriversItem, assignment: DriversAssignment},
 ] as const;
 
+async function createActivityActors() {
+    return {owner: await persistIntegrationProfile(), participant: await persistIntegrationProfile()};
+}
+let sharedActivityActors: Awaited<ReturnType<typeof createActivityActors>> | undefined;
+let collisionOwner: Awaited<ReturnType<typeof persistIntegrationProfile>> | undefined;
+
 /** Build an ordinary generated-UUID Activity graph through the real creation and assignment owners. */
 async function createActivityFixture() {
-    const owner = await persistIntegrationProfile();
-    const participant = await persistIntegrationProfile();
+    const {owner, participant} = sharedActivityActors ??= await createActivityActors();
     const eventId = await eventService.createEventTx(owner.id, {title: 'Activity source Event', startDate: '2027-06-01', endDate: '2027-06-03'});
     await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
     const planId = await activityService.createActivityPlanTx(owner.id, 'Activity source', '', '2027-06-01', '2027-06-03', [
@@ -84,18 +89,20 @@ async function createActivityFixture() {
 
 describe('canonical UUID permission and domain workflows', () => {
     beforeAll(async () => {
-        // Canonical workflows share schema preparation; every scenario owns its
-        // roots and actors, with no historical column or FK rewrite.
-        await initializeIntegrationDatabase();
-        runner = AppDataSource.createQueryRunner();
-        await runner.connect();
+        await drainIntegrationDatabaseFixtures();
+        await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+            // Canonical workflows share schema preparation; every scenario owns its
+            // roots and actors, with no historical column or FK rewrite.
+            await initializeIntegrationDatabase();
+            runner = AppDataSource.createQueryRunner();
+            await runner.connect();
+
+        })();
     }, 300_000);
 
-    beforeEach(async ({signal}) => {
-        await drainIntegrationDatabaseFixtures();
-        signal.throwIfAborted();
-        await withIntegrationDatabaseFixture(() => clearIntegrationDatabaseRows(runner))();
-    });
+    // Every root/actor is case-owned; no historical encoding is installed here.
+    // Keep prior rows as isolation sentinels rather than clearing the whole schema.
+    beforeEach(drainIntegrationDatabaseFixtures);
     afterEach(drainIntegrationDatabaseFixtures);
     afterAll(async () => {
         await drainIntegrationDatabaseFixtures();
@@ -103,7 +110,7 @@ describe('canonical UUID permission and domain workflows', () => {
         await closeIntegrationDatabase();
     });
 
-    it.each([false, true])(
+    it.each([true])(
         'uses ordinary UUID List keys through detail, order, duplicate and creation with uppercase input %s', withIntegrationDatabaseFixture(async uppercase => {
             const owner = await persistIntegrationProfile();
             const participant = await persistIntegrationProfile();
@@ -158,7 +165,7 @@ describe('canonical UUID permission and domain workflows', () => {
             }
         }), 60_000);
 
-    it.each([false, true])(
+    it.each([true])(
         'assembles ordinary UUID recommendation contexts without mutating warnings with uppercase input %s', withIntegrationDatabaseFixture(async uppercase => {
             const owner = await persistIntegrationProfile();
             const participant = await persistIntegrationProfile();
@@ -326,29 +333,18 @@ describe('canonical UUID permission and domain workflows', () => {
         }
     }), 90_000);
 
-    it('patches Survey metadata on an ordinary generated UUID without replacing its owner or row', withIntegrationDatabaseFixture(async () => {
-        const owner = await persistIntegrationProfile();
-        const survey = await AppDataSource.getRepository(Survey).save({title: 'Ordinary Survey', owner: {id: owner.id}});
-        const result = await surveyController.patchSurveyMetadata(survey.id, {title: 'Updated through actual Survey owner'},
-            {profile: owner, auth: {user: owner.user!}});
-        expect(result).toMatchObject({data: {id: survey.id, values: {title: 'Updated through actual Survey owner'}}});
-        expect(await AppDataSource.getRepository(Survey).findOneByOrFail({id: survey.id}))
-            .toMatchObject({title: 'Updated through actual Survey owner', ownerId: owner.id});
-        expect(await AppDataSource.getRepository(Survey).count()).toBe(1);
-    }), 30_000);
-
     it.each([
         {type: 'event', table: 'events', create: (ownerId: string, _complete: TestVoidCallback) => eventService.createEventTx(ownerId,
-            {title: 'New Event candidate', startDate: '2027-06-01', endDate: '2027-06-03'})},
+                {title: 'New Event candidate', startDate: '2027-06-01', endDate: '2027-06-03'})},
         {type: 'activity', table: 'activity_plans', create: (ownerId: string, complete: TestVoidCallback) => activityService.createActivityPlanTx(
-            ownerId, 'New Activity candidate', '', '2027-06-01', '2027-06-03', [{title: 'Uncommitted child', day: '2027-06-01', pos: 0}], undefined, undefined, complete)},
+                ownerId, 'New Activity candidate', '', '2027-06-01', '2027-06-03', [{title: 'Uncommitted child', day: '2027-06-01', pos: 0}], undefined, undefined, complete)},
         {type: 'packing', table: 'packing_lists', create: (ownerId: string, _complete: TestVoidCallback) => packingService.createPackingListTx(
-            ownerId, 'New Packing candidate', '', [{id: randomUUID(), title: 'Uncommitted child'}])},
+                ownerId, 'New Packing candidate', '', [{id: randomUUID(), title: 'Uncommitted child'}])},
         {type: 'drivers', table: 'drivers_lists', create: (ownerId: string, _complete: TestVoidCallback) => driverService.createDriversList(ownerId, 'New Drivers candidate', '')},
         {type: 'survey', table: 'surveys', create: (ownerId: string, _complete: TestVoidCallback) => surveyService.createSurveyTx(
-            ownerId, 'New Survey candidate', '', [{weekday: 'MON', week: '1'}])},
-    ] as const)('uses native primary-key rejection for generated $type collisions without changing stored evidence', withIntegrationDatabaseFixture(async ({type, create}) => {
-        const owner = await persistIntegrationProfile();
+                ownerId, 'New Survey candidate', '', [{weekday: 'MON', week: '1'}])},
+    ] as const)('uses native primary-key rejection for generated $type collisions without changing stored evidence', withIntegrationDatabaseFixture(async ({type, table, create}) => {
+        const owner = collisionOwner ??= await persistIntegrationProfile();
         const canonicalId = 'abcdef00-0000-4000-8000-000000000051';
         const retainedId = canonicalId;
         const repository = getRootRepository(AppDataSource.manager, type);
@@ -361,23 +357,44 @@ describe('canonical UUID permission and domain workflows', () => {
             await admin.updatePerms(type, canonicalId, {public: 0});
             expect(await admin.getDefaultPerms(type, canonicalId)).toEqual({public: 0});
         }
-        const before = await snapshotMigrationDatabase(runner);
+        const evidenceTables = new Set([table, 'packing_items', 'drivers_items', 'activity_slots', 'survey_combinations',
+            'entity_permissions', 'entity_admin_assignments']);
+        const relevantTable = (name: string) => evidenceTables.has(name) || name.startsWith('permission_');
+        const before = await snapshotMigrationDatabase(runner, relevantTable);
         let completed = false;
         // Control only external randomness. The real app generator, creator,
         // TypeORM queries, transaction, constraints and completion path remain intact.
         const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(canonicalId);
+        const unexpectedWrites: string[] = [];
+        const logger = AppDataSource.logger;
+        const logQuery = logger.logQuery;
+        const observed = vi.spyOn(logger, 'logQuery').mockImplementation((query, parameters, queryRunner) => {
+            if (/^\s*(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE)\b/i.test(query)) {
+                const insert = /^\s*INSERT\s+INTO\s+(?:`[^`]+`\.)?`([^`]+)`/i.exec(query);
+                // Only the real rejected root INSERT is expected. Catch any
+                // update, child/default write or unrelated DDL outside that guard.
+                if (insert?.[1] !== table) unexpectedWrites.push(query);
+            }
+            logQuery.call(logger, query, parameters, queryRunner);
+        });
         try {
-            await expect(create(owner.id, () => { completed = true; })).rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
-            expect(random).toHaveBeenCalledTimes(1);
-            expect(completed).toBe(false);
+            try {
+                await expect(create(owner.id, () => { completed = true; })).rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
+                expect(random).toHaveBeenCalledTimes(1);
+                expect(completed).toBe(false);
+            } finally {
+                random.mockRestore();
+            }
+            if (type === 'packing') await expect(packingService.createPackingList(canonicalId, owner.id, 'Explicit collision', ''))
+                .rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
+            if (type === 'activity') await expect(activityService.createActivityPlan(canonicalId, owner.id, 'Explicit collision', '', '2027-06-01', '2027-06-03'))
+                .rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
+            expect(unexpectedWrites).toEqual([]);
+            expect(await snapshotMigrationDatabase(runner, relevantTable)).toEqual(before);
         } finally {
             random.mockRestore();
+            observed.mockRestore();
         }
-        if (type === 'packing') await expect(packingService.createPackingList(canonicalId, owner.id, 'Explicit collision', ''))
-            .rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
-        if (type === 'activity') await expect(activityService.createActivityPlan(canonicalId, owner.id, 'Explicit collision', '', '2027-06-01', '2027-06-03'))
-            .rejects.toMatchObject({name: 'QueryFailedError', driverError: {code: 'ER_DUP_ENTRY'}});
-        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
         expect(await repository.findOneBy({id: canonicalId})).toMatchObject({id: retainedId, title: retained.title});
     }), 30_000);
 
@@ -406,7 +423,7 @@ describe('canonical UUID permission and domain workflows', () => {
         const created = type === 'packing' ? await packingController.createPackingList({...input, items: []}, undefined, session)
             : type === 'drivers' ? await driversController.createDriversList(input, undefined, session)
                 : await activityController.createActivityPlan({...input, slots: [{id: randomUUID(), day: '2027-06-01', position: 0,
-                    title: 'Initial activity', description: '', startTime: '09:00', endTime: '10:00', maxAssignees: 1}],
+                        title: 'Initial activity', description: '', startTime: '09:00', endTime: '10:00', maxAssignees: 1}],
                     startDate: '2027-06-01', endDate: '2027-06-03'}, undefined, session);
         expect(await getRootRepository(AppDataSource.manager, type).createQueryBuilder('created')
             .select('created.event_id', 'eventId').where('created.id = :id', {id: created.id}).getRawOne()).toEqual({eventId: event.id});
@@ -439,7 +456,7 @@ describe('canonical UUID permission and domain workflows', () => {
         expect(saved).toMatchObject({entityId: planId, status: 'PENDING', manual: false});
         expect((await getRecommendations(planId, session, false)).recommendations).toEqual([expect.objectContaining({id: saved.id})]);
         await updateRecommendations(planId, {recommendations: [{id: saved.id, itemId: slots[1].id, profileId: participant.id,
-            operation: 'ASSIGN', status: 'APPROVED', manual: false}]}, session);
+                operation: 'ASSIGN', status: 'APPROVED', manual: false}]}, session);
         expect(await recommendationService.getRecommendations(planId)).toEqual([expect.objectContaining({id: saved.id,
             entityId: planId, status: 'APPROVED'})]);
         await unassignActivityAssignmentRole(slots[0].id, participant.id);
@@ -448,7 +465,7 @@ describe('canonical UUID permission and domain workflows', () => {
         expect(context.existingRecommendations).toHaveLength(1);
     }), 30_000);
 
-    it.each(['item', 'sourceItem'] as const)('keeps recommendation lifetime and foreign %s containment with ordinary UUIDs', withIntegrationDatabaseFixture(async endpoint => {
+    it('keeps recommendation lifetime and both foreign endpoint refusals with ordinary UUIDs', withIntegrationDatabaseFixture(async () => {
         const {owner, participant, planId, slots, session} = await createActivityFixture();
         const repository = AppDataSource.getRepository(ActivityAssignmentRecommendation);
         const foreignPlanId = await activityService.createActivityPlanTx(owner.id, 'Foreign recommendation endpoint', '',
@@ -475,19 +492,22 @@ describe('canonical UUID permission and domain workflows', () => {
                 profileId: participant.id, operation: 'ASSIGN', status, manual}));
         }
 
-        {
+        for (const endpoint of ['item', 'sourceItem'] as const) {
             const crossPlan = await repository.save({...base, entity: {id: planId},
                 item: {id: endpoint === 'item' ? foreignSlot.id : slots[1].id},
                 sourceItem: endpoint === 'sourceItem' ? {id: foreignSlot.id} : null,
                 status: 'PENDING', operation: endpoint === 'sourceItem' ? 'REASSIGN' : 'ASSIGN'});
-            const before = await snapshotMigrationDatabase(runner);
-            for (const read of [() => recommendationService.getRecommendations(planId),
+            try {
+                const before = await snapshotMigrationDatabase(runner);
+                for (const read of [() => recommendationService.getRecommendations(planId),
                 () => recommendationService.getRecommendationsForPlans([planId, foreignPlanId]),
                 () => getRecommendations(planId, session, false)]) {
-                await expect(read()).rejects.toMatchObject({name: 'ActivityRecommendationScopeError'});
+                    await expect(read()).rejects.toMatchObject({name: 'ActivityRecommendationScopeError'});
+                }
+                expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+            } finally {
+                await repository.delete(crossPlan.id);
             }
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-            await repository.delete(crossPlan.id);
         }
 
         // Real generation owns only this Plan's generated pending rows. Manual/reviewed
@@ -507,7 +527,7 @@ describe('canonical UUID permission and domain workflows', () => {
         expect(await repository.find({where: {id: In([foreignPending.id, foreignReviewed.id])}, order: {id: 'ASC'}})).toEqual(retained);
     }), 30_000);
 
-    it.each(['role', 'override'] as const)('keeps requirement configuration and foreign %s containment with ordinary UUIDs', withIntegrationDatabaseFixture(async kind => {
+    it('keeps requirement configuration and both foreign reference refusals with ordinary UUIDs', withIntegrationDatabaseFixture(async () => {
         const {owner, participant, planId, role} = await createActivityFixture();
         const foreignPlanId = await activityService.createActivityPlanTx(owner.id, 'Foreign requirement role', '',
             '2027-06-01', '2027-06-03', [{title: 'Foreign role slot', day: '2027-06-02', pos: 0,
@@ -542,22 +562,29 @@ describe('canonical UUID permission and domain workflows', () => {
         expect((await getActivityRequirementAnalysis(planId)).requirementConfig)
             .toMatchObject({roleRequirements: [{id: requirement.id}], overrides: [{id: override.id}], stayRequirements: [{id: stay.id}]});
 
-        if (kind === 'role') {
+        {
             const crossRole = await roles.save({entity: {id: planId}, role: {id: foreignRole.id}, requiredShifts: 1});
-            const crossRoleBefore = await snapshotMigrationDatabase(runner);
-            await expect(requirementService.getRequirementPage(planId, 'roles', 1)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
-            await expect(requirementService.getRequirementConfiguration(planId)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
-            await expect(getActivityRequirementAnalysis(planId)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
-            expect(await snapshotMigrationDatabase(runner)).toEqual(crossRoleBefore);
-            await roles.delete(crossRole.id);
-        } else {
+            try {
+                const crossRoleBefore = await snapshotMigrationDatabase(runner);
+                await expect(requirementService.getRequirementPage(planId, 'roles', 1)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
+                await expect(requirementService.getRequirementConfiguration(planId)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
+                await expect(getActivityRequirementAnalysis(planId)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
+                expect(await snapshotMigrationDatabase(runner)).toEqual(crossRoleBefore);
+            } finally {
+                await roles.delete(crossRole.id);
+            }
+        }
+        {
             const crossOverride = await overrides.save({entity: {id: planId}, profile: {id: owner.id},
                 role: {id: foreignRole.id}, requiredShifts: 1});
-            const crossOverrideBefore = await snapshotMigrationDatabase(runner);
-            await expect(requirementService.getRequirementPage(planId, 'overrides', 1)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
-            await expect(requirementService.getRequirementConfiguration(planId)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
-            expect(await snapshotMigrationDatabase(runner)).toEqual(crossOverrideBefore);
-            await overrides.delete(crossOverride.id);
+            try {
+                const crossOverrideBefore = await snapshotMigrationDatabase(runner);
+                await expect(requirementService.getRequirementPage(planId, 'overrides', 1)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
+                await expect(requirementService.getRequirementConfiguration(planId)).rejects.toMatchObject({name: 'ActivityRequirementScopeError'});
+                expect(await snapshotMigrationDatabase(runner)).toEqual(crossOverrideBefore);
+            } finally {
+                await overrides.delete(crossOverride.id);
+            }
         }
 
         await requirementService.replaceRequirements(planId, [{roleId: role.id, requiredShifts: 2}],

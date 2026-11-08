@@ -30,7 +30,7 @@ test.describe('in-app help experience', () => {
         });
         await expect(results.getByRole('heading', {name: 'Search results', exact: true})).toBeVisible();
         await expect(guestGuide).toBeVisible();
-        await expect(guestGuide).toHaveAttribute('href', '/help/getting_started?locale=en#join-an-invitation-as-a-guest');
+        await expect(guestGuide).toHaveAttribute('href', '/help?locale=en&doc=getting_started#join-an-invitation-as-a-guest');
     });
 
     test('renders a document table of contents and maintained visual aid', async ({page}) => {

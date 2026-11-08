@@ -2,7 +2,8 @@ import type {FreeTextLimitsItemsEntityItem} from '../../src/types/TestDomainType
 import {Request} from 'express';
 import {randomUUID} from 'node:crypto';
 import {EntityTarget, ObjectLiteral} from 'typeorm';
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
+afterEach(drainIntegrationDatabaseFixtures);
 import * as activityController from '../../src/backend/controller/activityController';
 import * as driversController from '../../src/backend/controller/driversController';
 import * as eventController from '../../src/backend/controller/eventController';
@@ -31,7 +32,7 @@ import {
     persistIntegrationProfile,
     registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
 
 let owner: Profile;
 // Includes multiline prose, non-ASCII characters, and supplementary Unicode characters.
@@ -39,17 +40,21 @@ const description = 'Plan 食 🥜\n'.repeat(1600);
 const notes = 'Allergies: ä 食 🥜\n'.repeat(250).slice(0, 4000);
 
 beforeAll(async () => {
-    await initializeIntegrationDatabase();
-    owner = await persistIntegrationProfile();
+    await drainIntegrationDatabaseFixtures();
+    await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+        await initializeIntegrationDatabase();
+        owner = await persistIntegrationProfile();
+
+    })();
 });
 
-afterAll(closeIntegrationDatabase);
+afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
 
 describe('long free-text persistence and validation', () => {
     // This populated-schema rehearsal executes down/up DDL for six columns and
     // checks refusal/recovery. Await that bounded schema work before ordinary
     // content cases begin, rather than applying their default workflow deadline.
-    it('upgrades existing short and null values, stores longer content in every inherited column, and refuses lossy reversion', async () => {
+    it('upgrades existing short and null values, stores longer content in every inherited column, and refuses lossy reversion', withIntegrationDatabaseFixture(async () => {
         const planId = await createActivityPlanWithSlot(owner.id);
         const [slot] = await activityService.getActivitySlotsFlat(planId);
         const [role] = await activityService.ensureRoleId(planId, 'Preparation', false);
@@ -109,9 +114,9 @@ describe('long free-text persistence and validation', () => {
             await migration.up(runner);
             await runner.release();
         }
-    }, 120_000);
+    }), 120_000);
 
-    it('creates and edits long event descriptions and saves allergy details and comments without truncation', async () => {
+    it('creates and edits long event descriptions and saves allergy details and comments without truncation', withIntegrationDatabaseFixture(async () => {
         const body = {
             title: 'Detailed event', description,
             startDate: '2027-06-01', endDate: '2027-06-03',
@@ -145,9 +150,9 @@ describe('long free-text persistence and validation', () => {
                 session: {profile: owner},
             } as Request)).rejects.toThrow();
         }
-    });
+    }));
 
-    it('creates and edits long activity descriptions and shared text while retaining short titles', async () => {
+    it('creates and edits long activity descriptions and shared text while retaining short titles', withIntegrationDatabaseFixture(async () => {
         const slot = createActivitySlotEntity({id: randomUUID(), description, day: '2027-06-01'});
         const body = {
             title: 'Detailed activity plan', description,
@@ -169,9 +174,9 @@ describe('long free-text persistence and validation', () => {
         await expect(activityController.createTextField(planId, {title: 'Notes', text: 'x'.repeat(16001)})).rejects.toThrow('Text too long');
         await expect(activityController.updateTextField(planId, field.id, {text: 'x'.repeat(16001)})).rejects.toThrow('Text too long');
         await expect(activityController.createTextField(planId, {title: 'x'.repeat(256), text: ''})).rejects.toThrow('Title too long');
-    });
+    }));
 
-    it('edits long driver and packing list descriptions through their controllers', async () => {
+    it('edits long driver and packing list descriptions through their controllers', withIntegrationDatabaseFixture(async () => {
         const [driversId] = await createDriversListWithItem(owner.id);
         const [packingId] = await createPackingListWithItem(owner.id);
         await driversController.updateDescription(driversId, {description});
@@ -180,5 +185,5 @@ describe('long free-text persistence and validation', () => {
         expect((await packingService.getPackingListById(packingId))?.description).toBe(description);
         await expect(driversController.updateDescription(driversId, {description: 'x'.repeat(16001)})).rejects.toThrow();
         await expect(packingController.updateDescription(packingId, {description: 'x'.repeat(16001)})).rejects.toThrow();
-    });
+    }));
 });

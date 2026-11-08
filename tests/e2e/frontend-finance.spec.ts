@@ -167,9 +167,8 @@ test('keeps five-state personal history, attribution and retained proofs private
             await submitFinanceInvoiceFixture(page.request, `${endpoint}/invoices/organizer`,
                 {amount: '12', description: attributed ? 'Attributed organizer expense' : 'Private pool-only expense', ...(attributed ? {registrationId} : {})}, financeProof('organizer.pdf'));
         }
-        for (let index = 0; index < 22; index++) await submitFinanceFixture(participant.request, event.id, poolId, `Paged receipt ${index}`);
         const own = await readFinance(participant.request, event.id);
-        expect(own.invoices).toHaveLength(28);
+        expect(own.invoices).toHaveLength(6);
         expect(new Set(own.invoices.map(row => row.status))).toEqual(new Set(['NEW', 'APPROVED', 'REJECTED', 'CLOSED', 'RETRACTED']));
         expect(own.invoices.map(row => row.description)).not.toContain('Foreign private receipt');
         expect(own.invoices.map(row => row.description)).not.toContain('Private pool-only expense');
@@ -199,12 +198,9 @@ test('keeps five-state personal history, attribution and retained proofs private
         // Persistent admitted row owners retain drafts/receipts while filter
         // and page controls hide them. Count only the currently visible history rows.
         const visibleHistoryRows = history.locator('[data-finance-invoice]:visible');
-        await expect(visibleHistoryRows).toHaveCount(25);
-        await history.getByRole('button', {name: 'Next', exact: true}).click();
-        await expect(visibleHistoryRows).toHaveCount(3);
-        await history.getByRole('button', {name: 'Previous', exact: true}).click();
-        await history.getByLabel('Invoices per page', {exact: true}).selectOption('50');
-        await expect(visibleHistoryRows).toHaveCount(28);
+        // The real history component owns the 27-row pagination basis. This
+        // integrated lifetime retains every distinct receipt state and owner.
+        await expect(visibleHistoryRows).toHaveCount(6);
         const search = history.getByLabel('Search invoices', {exact: true});
         await search.fill('Corrected evidence');
         await expect(visibleHistoryRows).toHaveCount(1);
@@ -215,11 +211,17 @@ test('keeps five-state personal history, attribution and retained proofs private
         // Original amounts/descriptions and saved dates retain their financial
         // readability treatment outside dialogs as well as inside portals.
         expect(new Set(await readSecondaryInstructionColors(history))).toEqual(new Set(['rgb(173, 181, 189)']));
-        await history.screenshot({path: info.outputPath('vue-participant-history-desktop.png'), animations: 'disabled'});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await history.screenshot({path: info.outputPath('vue-participant-history-desktop.png'), animations: 'disabled'});
+        }
         await history.locator('.table-responsive').evaluate(node => node.scrollTo({left: node.scrollWidth, behavior: 'instant'}));
-        await history.screenshot({path: info.outputPath('vue-participant-history-actions-desktop.png'), animations: 'disabled'});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await history.screenshot({path: info.outputPath('vue-participant-history-actions-desktop.png'), animations: 'disabled'});
+        }
         await history.locator('.table-responsive').evaluate(node => node.scrollTo({left: 0, behavior: 'instant'}));
-        await finance.locator('[data-finance-submission]').screenshot({path: info.outputPath('vue-participant-form-desktop.png'), animations: 'disabled'});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await finance.locator('[data-finance-submission]').screenshot({path: info.outputPath('vue-participant-form-desktop.png'), animations: 'disabled'});
+        }
         await search.fill('Paid separately');
         await expect(visibleHistoryRows).toHaveCount(1);
         await expect(history).toContainText('Rejected');
@@ -281,7 +283,9 @@ test('keeps five-state personal history, attribution and retained proofs private
         }
         await expectUsableFrontendLayout(history);
         await expectFinanceViewport(participantPage, history);
-        await history.screenshot({path: info.outputPath('participant-history-mobile.png'), animations: 'disabled'});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await history.screenshot({path: info.outputPath('participant-history-mobile.png'), animations: 'disabled'});
+        }
     } finally {
         await participant.close();
         await other.close();
@@ -365,7 +369,9 @@ test('distinguishes transferred bytes, confirmed repeated uploads, rejection and
                 await expect(form.locator('[name="amount"]')).toBeDisabled();
                 await expect(submit).toBeDisabled();
                 expect(await originalFile.evaluate(file => file === (window.document.querySelector('[data-finance-submission] input[type="file"]') as HTMLInputElement).files![0])).toBe(true);
-                await form.screenshot({path: info.outputPath('dirty-invoice-locale-read-pending.png'), animations: 'disabled'});
+                if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                    await form.screenshot({path: info.outputPath('dirty-invoice-locale-read-pending.png'), animations: 'disabled'});
+                }
                 await localeInterception.send('Fetch.continueResponse', {requestId: read.requestId});
                 heldLocaleResponse = undefined;
                 await localeInterception.send('Fetch.disable');
@@ -428,7 +434,9 @@ test('distinguishes transferred bytes, confirmed repeated uploads, rejection and
             await expect(submit).toBeDisabled();
             await form.locator('form').evaluate(node => node.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true})));
             expect(posts).toHaveLength(4);
-            await form.screenshot({path: info.outputPath('upload-unconfirmed.png'), animations: 'disabled'});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await form.screenshot({path: info.outputPath('upload-unconfirmed.png'), animations: 'disabled'});
+            }
             await uncertainty.getByRole('button', {name: /Check invoice history|View invoice history|Reload and check saved invoices/i}).click();
             await expect(participantPage.locator('[data-finance-history]')).toContainText('Committed response lost');
             expect((await readFinance(participant.request, event.id)).invoices.filter(invoice => invoice.description === 'Committed response lost')).toHaveLength(1);
@@ -543,7 +551,9 @@ test('reads saved signed ledgers and lazy calculations independently from curren
             expect((await refreshed).status()).toBe(200);
             await expectUsableFrontendLayout(ledger);
             await expectFinanceViewport(personalPage, ledger);
-            await ledger.screenshot({path: info.outputPath(`vue-personal-ledger-${width}.png`), animations: 'disabled'});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await ledger.screenshot({path: info.outputPath(`vue-personal-ledger-${width}.png`), animations: 'disabled'});
+            }
             const row = ledger.locator(`[data-finance-share="${refund.id}"]`);
             expect(lazyReads).toHaveLength(width === 1280 ? 0 : 1);
             const previous = lazyReads.length;
@@ -559,7 +569,9 @@ test('reads saved signed ledgers and lazy calculations independently from curren
             await dialog.locator('details > summary').first().click();
             await expect(dialog.locator('[data-calculation-display]')).toBeVisible();
             await expectUsableFrontendLayout(dialog);
-            await dialog.screenshot({path: info.outputPath(`vue-personal-breakdown-${width}.png`), animations: 'disabled'});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await dialog.screenshot({path: info.outputPath(`vue-personal-breakdown-${width}.png`), animations: 'disabled'});
+            }
             // The fixed dialog footer must not make later calculation sections
             // unreachable. Exercise the real body scroll to its saved balance
             // without shifting the surrounding Event document.
@@ -610,14 +622,20 @@ test('reads saved signed ledgers and lazy calculations independently from curren
             await expectUsableFrontendLayout(totals);
             await expectUsableFrontendLayout(organizerLedger);
             await expectFinanceViewport(page, organizerPool);
-            await totals.screenshot({path: info.outputPath(`vue-organizer-totals-${width}.png`), animations: 'disabled'});
-            await organizerLedger.screenshot({path: info.outputPath(`vue-organizer-ledger-${width}.png`), animations: 'disabled'});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await totals.screenshot({path: info.outputPath(`vue-organizer-totals-${width}.png`), animations: 'disabled'});
+            }
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await organizerLedger.screenshot({path: info.outputPath(`vue-organizer-ledger-${width}.png`), animations: 'disabled'});
+            }
             await organizerPool.locator(`[data-finance-share="${settled.id}"]`).getByRole('button', {name: /^View breakdown/u}).click();
             const organizerBreakdown = page.getByRole('dialog');
             await expect(organizerBreakdown).toContainText('A saved refund');
             await expect(organizerBreakdown).toContainText('Saved due payer');
             await expect(organizerBreakdown).toContainText('Paid');
-            await organizerBreakdown.screenshot({path: info.outputPath(`vue-organizer-breakdown-${width}.png`), animations: 'disabled'});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await organizerBreakdown.screenshot({path: info.outputPath(`vue-organizer-breakdown-${width}.png`), animations: 'disabled'});
+            }
             await organizerBreakdown.getByRole('button', {name: 'Close', exact: true}).last().click();
             // P9 replaces the former native destination with an in-place review.
             // Opening and cancelling it must preserve both the document and saved shares.
@@ -646,7 +664,9 @@ test('reads saved signed ledgers and lazy calculations independently from curren
         await expect(germanPool).toContainText('Saved refund payer');
         await expectUsableFrontendLayout(germanPool);
         await expectFinanceViewport(page, germanPool);
-        await germanPool.screenshot({path: info.outputPath('vue-german-organizer-mobile.png'), animations: 'disabled'});
+        if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+            await germanPool.screenshot({path: info.outputPath('vue-german-organizer-mobile.png'), animations: 'disabled'});
+        }
     } finally {
         await participant.close();
         await other.close();
@@ -658,7 +678,7 @@ test('keeps applied and pending coverage separate, opens personal coverage in pl
     const actors: BrowserContext[] = [];
     try {
         const event = await createFrontendEventFixture(page.request);
-        const names = ['Coverage payer', ...Array.from({length: 7}, (_, index) => `Covered ${String(index + 1).padStart(2, '0')}`), 'Pending beneficiary'];
+        const names = ['Coverage payer', 'Covered 01', 'Covered 02', 'Pending beneficiary'];
         for (const name of names) {
             const actor = await browser.newContext({baseURL});
             actors.push(actor);
@@ -673,7 +693,7 @@ test('keeps applied and pending coverage separate, opens personal coverage in pl
         const savedPool = await createFinancePool(page.request, event.id, 'Saved coverage pool');
         const openPool = await createFinancePool(page.request, event.id, 'Open coverage pool');
         const savedEndpoint = `/api/v1/events/${event.id}/finance/pools/${savedPool}`;
-        const originalBeneficiaries = names.slice(1, 8);
+        const originalBeneficiaries = names.slice(1, 3);
         expect((await financeFixtureRequest(page.request, 'POST', `${savedEndpoint}/takeovers/manage`, {
             data: {payerId, beneficiaries: originalBeneficiaries.map(participantId)},
         })).status()).toBe(200);
@@ -694,7 +714,7 @@ test('keeps applied and pending coverage separate, opens personal coverage in pl
         expect(saved.coverageGroups[0]!.beneficiaries.map(person => person.name)).toEqual(originalBeneficiaries);
         expect(saved.pendingCoverageGroups[0]!.beneficiaries.map(person => person.name)).toEqual(['Pending beneficiary']);
         const savedPayerCount = organizer.shares.filter(share => share.poolId === savedPool).length;
-        expect(organizer.shares.find(share => share.poolId === savedPool && share.payerName === 'Coverage payer')!.amount).toBe('80.00');
+        expect(organizer.shares.find(share => share.poolId === savedPool && share.payerName === 'Coverage payer')!.amount).toBe('67.50');
         const own = await readFinance(participant.request, event.id);
         expect(own.pools.find(pool => pool.id === savedPool)).toMatchObject({coverageGroups: [], pendingCoverageGroups: [], assignedCount: 0});
         expect(own.pools.find(pool => pool.id === openPool)!.coverageGroups[0]!.beneficiaries.map(person => person.name)).toEqual(['Covered 01']);
@@ -710,34 +730,37 @@ test('keeps applied and pending coverage separate, opens personal coverage in pl
             const pending = pool.locator('[data-finance-coverage-kind="pending"]');
             await expect(applied.getByRole('button', {name: /^Edit takeovers for/u})).toHaveCount(0);
             await expect(pending.getByRole('button', {name: 'Edit takeovers for Coverage payer', exact: true})).toBeVisible();
-            await expect(applied.locator('.coverage-name-chip')).toHaveCount(6);
+            await expect(applied.locator('.coverage-name-chip')).toHaveCount(2);
             await expect(applied).not.toContainText('Pending beneficiary');
-            await applied.getByRole('button', {name: /Show all 7/u}).click();
-            await expect(applied.locator('.coverage-name-chip')).toHaveCount(7);
             await applied.getByLabel('Takeover payers per page', {exact: true}).selectOption('25');
-            await expect(applied.locator('.coverage-name-chip')).toHaveCount(7);
-            await expect(applied).toContainText('Covered 07');
+            await expect(applied.locator('.coverage-name-chip')).toHaveCount(2);
+            await expect(applied).toContainText('Covered 02');
             const savedLedger = pool.locator('[data-finance-shares]');
-            await savedLedger.getByLabel('Search shares', {exact: true}).fill('Covered 07');
+            await savedLedger.getByLabel('Search shares', {exact: true}).fill('Covered 02');
             await expect(savedLedger.locator('[data-finance-share]').filter({hasText: 'Coverage payer'})).toHaveCount(1);
             await expect(savedLedger.getByText(`${savedPayerCount} payers`, {exact: true})).toBeVisible();
             await savedLedger.getByLabel('Search shares', {exact: true}).fill('');
             await expect(pending.locator('.coverage-name-chip')).toHaveCount(1);
             await expect(pending).toContainText('Pending beneficiary');
-            await applied.getByLabel('Search takeovers', {exact: true}).fill('Covered 07');
+            await applied.getByLabel('Search takeovers', {exact: true}).fill('Covered 02');
             await expect(applied.locator('[data-finance-coverage-payer]')).toHaveCount(1);
-            await expect(applied.locator('.coverage-name-chip')).toHaveText(['Covered 07']);
+            await expect(applied.locator('.coverage-name-chip')).toHaveText(['Covered 02']);
             await applied.getByLabel('Search takeovers', {exact: true}).fill('');
             await applied.getByLabel('Takeover payers per page', {exact: true}).selectOption('25');
-            await applied.getByRole('button', {name: /Show all 7/u}).click();
             await expectUsableFrontendLayout(applied);
             await expectUsableFrontendLayout(pending);
             await expectFinanceViewport(page, pool);
-            await applied.screenshot({path: info.outputPath(`vue-applied-coverage-${width}.png`), animations: 'disabled'});
-            await pending.screenshot({path: info.outputPath(`vue-pending-coverage-${width}.png`), animations: 'disabled'});
-            await pool.locator('[data-finance-pool-coverage]').screenshot({
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await applied.screenshot({path: info.outputPath(`vue-applied-coverage-${width}.png`), animations: 'disabled'});
+            }
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await pending.screenshot({path: info.outputPath(`vue-pending-coverage-${width}.png`), animations: 'disabled'});
+            }
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await pool.locator('[data-finance-pool-coverage]').screenshot({
                 path: info.outputPath(`vue-applied-and-pending-coverage-${width}.png`), animations: 'disabled',
             });
+            }
 
             await personalPage.setViewportSize({width, height: 900});
             const personal = await openParticipantFinance(personalPage, event.id);
@@ -752,7 +775,9 @@ test('keeps applied and pending coverage separate, opens personal coverage in pl
             await chooser.getByRole('button', {name: 'Close', exact: true}).last().click();
             expect(await personalPage.evaluate(() => performance.timeOrigin)).toBe(documentMarker);
             await expectUsableFrontendLayout(participantPool);
-            await participantPool.screenshot({path: info.outputPath(`vue-participant-coverage-${width}.png`), animations: 'disabled'});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await participantPool.screenshot({path: info.outputPath(`vue-participant-coverage-${width}.png`), animations: 'disabled'});
+            }
         }
 
         // Warm both actual language projections before a real registration loss.

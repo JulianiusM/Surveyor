@@ -91,13 +91,13 @@ export function useEntityRemoval(command: Pick<ReturnType<typeof useCommand>, 'r
 
     /** Capture one feature intent only after every mounted draft permits leaving.
      * A canceled confirmation releases consent without changing any draft. */
-    async function remove(request: EntityRemovalRequest): Promise<void> {
-        if (!action.isAvailable()) return;
+    async function remove(request: EntityRemovalRequest): Promise<boolean> {
+        if (!action.isAvailable()) return false;
         const approval = command.prepareDeparture();
-        if (!approval) return;
+        if (!approval) return false;
         if (!window.confirm(messages.value.t(request.confirmation))) {
             approval();
-            return;
+            return false;
         }
 
         releaseDeparture = approval;
@@ -120,6 +120,9 @@ export function useEntityRemoval(command: Pick<ReturnType<typeof useCommand>, 'r
                 await destination.navigate(frontendOverviewPath, scope, origin,
                     {kind: 'success', messageKey: request.success}, false, readFamilies);
             }
+            // Report only this attempt, including when a previous command was confirmed.
+            // The shared command still owns settlement and the destination owns delivery.
+            return confirmed === true && context.isCurrent(scope);
         } finally {
             // The confirmed read/navigation receipt survives failed delivery,
             // but the original draft approval ends with this first attempt.

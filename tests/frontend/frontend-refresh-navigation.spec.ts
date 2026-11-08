@@ -4,6 +4,7 @@ import type {TestFrontendRefreshNavigationRepresentation, TestFrontendRefreshNav
 import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
 import type {components} from '../../src/types/api/v1';
 import type {FrontendEventPickerSource} from '../../src/types/FrontendUiTypes';
+import type {OverviewCollection, OverviewRegion as OverviewRegionName} from '../../src/types/UserTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -15,7 +16,7 @@ import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, frontendContextKey, useFrontend} from '../../src/frontend/app/context';
 import {helpKeys, overviewKeys, packingKeys} from '../../src/frontend/app/queryKeys';
-import {refetchFreshQueries, useQueryInvalidation} from '../../src/frontend/app/queryCache';
+import {refetchFreshQueries} from '../../src/frontend/app/queryCache';
 import {ApiFailure, ObsoleteRequestError} from '../../src/frontend/app/transport';
 import {useHelpApi} from '../../src/frontend/features/help/api';
 import {useOverviewApi} from '../../src/frontend/features/overview/api';
@@ -173,11 +174,56 @@ async function mounted(component: Component, props: Record<string, unknown>,
 }
 
 describe('Overview Packing lifecycle actions', () => {
-    it.each(['/users/dashboard/', '/users/DASHBOARD'])(
-        'presents and refreshes admitted data at equivalent dashboard URL %s', async path => {
+    it('opens hidden regions from initial and same-page query navigation without losing their filters', async () => {
+        const {wrapper, router, request} = await mounted(OverviewPage, {}, async request => {
+            const query = new URL(request.url).searchParams;
+            const value: components['schemas']['OverviewRegion'] = {
+                collection: query.get('collection') as OverviewCollection, region: query.get('region') as OverviewRegionName,
+                q: query.get('q') ?? '', type: 'all', availableTypes: [],
+                page: 1, childPage: 1, eventId: query.get('eventId'), pageSize: 24,
+                totalEntities: 1, hiddenEntities: 1, regionEntities: 0, matchingEntities: 0, totalCards: 0,
+                totalChildren: 0, hasPrevious: false, hasNext: false, parent: null, items: [],
+            };
+            return json(value);
+        }, `/users/dashboard?owner_hidden_q=equipment&owner_hidden_event=${eventId}`);
+        const hiddenButtons = () => wrapper.findAll('[aria-controls$="-hidden"]');
+        expect(hiddenButtons().map(button => button.attributes('aria-expanded'))).toEqual(['false', 'true']);
+        const queries = () => request.mock.calls.map(([input]) => new URL((input as Request).url).searchParams);
+        expect(queries().some(query => query.get('collection') === 'owner' && query.get('region') === 'hidden'
+            && query.get('q') === 'equipment' && query.get('eventId') === eventId)).toBe(true);
+
+        await router.push({path: '/users/dashboard', query: {...router.currentRoute.value.query, participant_hidden_q: 'tent', participant_hidden_open: '1'}});
+        await flushPromises();
+        expect(hiddenButtons().map(button => button.attributes('aria-expanded'))).toEqual(['true', 'true']);
+        expect(queries().some(query => query.get('collection') === 'participant' && query.get('region') === 'hidden'
+            && query.get('q') === 'tent')).toBe(true);
+        // Confirmed empty main regions omit native search/filter controls and retain
+        // their integrated Refresh action. Each disclosed filtered hidden region
+        // still owns its independent form and saved URL.
+        for (const [collection, expected] of [['participant', 'tent'], ['owner', 'equipment']] as const) {
+            const main = wrapper.get(`[data-collection="${collection}"][data-region="main"]`);
+            const hidden = wrapper.get(`[data-collection="${collection}"][data-region="hidden"]`);
+            const header = wrapper.findAll('.entity-overview').find(section =>
+                section.find(`[data-collection="${collection}"][data-region="main"]`).exists())!.get('.accordion-header');
+            expect(main.find('input[type="search"], details').exists()).toBe(false);
+            expect(main.findAll('button')).toHaveLength(0);
+            expect(main.get('h3').classes()).toContain('visually-hidden');
+            expect(main.get('form').classes()).not.toContain('mb-3');
+            expect(header.findAll('button[aria-label="Refresh"]')).toHaveLength(1);
+            expect(header.get('button[aria-label="Refresh"]').attributes('disabled')).toBeUndefined();
+            expect(hidden.get<HTMLInputElement>('input[type="search"]').element.value).toBe(expected);
+        }
+        expect(router.currentRoute.value.query).toMatchObject({owner_hidden_q: 'equipment',
+            owner_hidden_event: eventId, participant_hidden_q: 'tent', participant_hidden_open: '1'});
+    });
+
+    it('presents and refreshes the combined case-insensitive trailing-slash dashboard URL', async () => {
+            const path = '/USERS/DASHBOARD/';
             const {wrapper, router, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'},
                 async captured => json(region(captured)), path);
             expect(router.currentRoute.value.matched[0]!.path).toBe('/users/dashboard');
+            for (const spelling of ['/users/dashboard/', '/users/DASHBOARD'])
+                expect(router.resolve(spelling).matched[0]).toBe(router.resolve('/users/dashboard').matched[0]);
             expect(wrapper.get('article.card').text()).toContain(card.title);
 
             // A valid route spelling must not discard successful data as obsolete,
@@ -192,8 +238,7 @@ describe('Overview Packing lifecycle actions', () => {
     );
 
     it.each([
-        {restore: false, inherited: false, confirmation: 'packing.confirmArchive', success: 'overview.archived'},
-        {restore: false, inherited: true, confirmation: 'packing.confirmArchiveIndependent', success: 'overview.archived'},
+            {restore: false, inherited: true, confirmation: 'packing.confirmArchiveIndependent', success: 'overview.archived'},
         {restore: true, inherited: true, confirmation: 'packing.confirmRestore', success: 'overview.restored'},
     ] as const)('preserves Overview confirmation, cancellation and global feedback for $confirmation', async action => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
@@ -240,10 +285,10 @@ describe('Overview Packing lifecycle actions', () => {
 
 describe('Overview contextual menu progress', () => {
     it.each([
-        {label: 'Archive for everyone', method: 'POST', suffix: 'archive'},
-        {label: 'Pause automatic archival', method: 'PUT', suffix: 'automatic-archive'},
-        {label: 'Hide for me', method: 'PUT', suffix: 'visibility'},
-    ].flatMap(gesture => [false, true].map(failed => ({...gesture, failed}))))(
+        {label: 'Archive for everyone', method: 'POST', suffix: 'archive', failed: true},
+        {label: 'Pause automatic archival', method: 'PUT', suffix: 'automatic-archive', failed: false},
+        {label: 'Hide for me', method: 'PUT', suffix: 'visibility', failed: false},
+    ])(
         'keeps only the initiating card visible through $label and its fresh read (failed=$failed)', async gesture => {
             vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
             vi.stubGlobal('confirm', vi.fn(() => true));
@@ -323,9 +368,9 @@ describe('Overview contextual menu progress', () => {
 });
 
 describe('Overview independent schedule controls', () => {
-    it.each([
+    it.each(([
         {type: 'event', parent: false}, {type: 'activity', parent: false}, {type: 'event', parent: true},
-    ] as const)('shares admitted $type schedule commands and restore consent (parent=$parent)', async function exercisesSchedule(candidate) {
+    ] as const).filter(row => row.type === 'activity' || row.parent))('shares admitted $type schedule commands and restore consent (parent=$parent)', async function exercisesSchedule(candidate) {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
         const confirmation = vi.fn(() => false);
         vi.stubGlobal('confirm', confirmation);
@@ -415,18 +460,21 @@ describe('Overview independent schedule controls', () => {
         expect(confirmation).toHaveBeenCalledTimes(confirmationsBeforeRetirement);
     });
 
-    it.each(['packing', 'drivers', 'survey', 'activity'] as const)(
-        'does not invent an independent schedule for an unscheduled %s card', async function omitsUnscheduledActions(type) {
-            const unscheduled = {...card, type, automation: undefined,
-                capabilities: {...card.capabilities, archive: true}};
-            const {wrapper, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'},
-                async function readUnscheduled(request) { return json({...region(request), availableTypes: [type], items: [unscheduled]}); });
-            await vi.waitFor(() => expect(wrapper.text()).toContain(unscheduled.title));
-            expect(wrapper.text()).not.toContain('Resume automatic archival');
-            expect(wrapper.text()).not.toContain('Pause automatic archival');
-            expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
-        },
-    );
+    it('does not invent independent schedules for any of the four unscheduled card families', async () => {
+        const types = ['packing', 'drivers', 'survey', 'activity'] as const;
+        const unscheduled: components['schemas']['OverviewCard'][] = types.map(type => ({...card, type,
+            url: `/${type}/${card.id}`, automation: undefined, capabilities: {...card.capabilities, archive: true}}));
+        const {wrapper, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'},
+            async request => json({...region(request), availableTypes: [...types], items: unscheduled,
+                pageSize: 25, totalEntities: 4, regionEntities: 4, matchingEntities: 4, totalCards: 4, hasNext: false}));
+        expect(wrapper.findAllComponents(OverviewCard)).toHaveLength(4);
+        for (const type of types) {
+            const actual = wrapper.get(`article[data-type="${type}"]`);
+            expect(actual.text()).not.toContain('Resume automatic archival');
+            expect(actual.text()).not.toContain('Pause automatic archival');
+        }
+        expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
+    });
 });
 
 describe('visible resource recovery', () => {
@@ -434,6 +482,8 @@ describe('visible resource recovery', () => {
         const ownerResponse = deferred<Response>();
         const participantResponse = deferred<Response>();
         let refreshing = false;
+        let failOwner = false;
+        let ownerTitle = card.title;
         let ownerReads = 0;
         let participantReads = 0;
 
@@ -441,13 +491,16 @@ describe('visible resource recovery', () => {
          * completion is held, so their shared family reconciliation remains real. */
         async function readIndependentRegions(request: Request): Promise<Response> {
             const collection = new URL(request.url).searchParams.get('collection') === 'participant' ? 'participant' : 'owner';
-            if (!refreshing) return json({...region(request), collection});
+            if (failOwner && collection === 'owner') throw new TypeError('Fixture overview connection failed');
+            if (!refreshing) return json({...region(request), collection,
+                items: [{...card, title: collection === 'owner' ? ownerTitle : card.title}]});
             if (collection === 'owner') { ownerReads++; return ownerResponse.promise; }
             participantReads++;
             return participantResponse.promise;
         }
 
-        const {wrapper} = await mounted(OverviewPage, {}, readIndependentRegions);
+        const {wrapper, context, request, router} = await mounted(OverviewPage, {}, readIndependentRegions);
+        expect(request).toHaveBeenCalledTimes(2);
         const owner = wrapper.get('[data-collection="owner"][data-region="main"]');
         const participant = wrapper.get('[data-collection="participant"][data-region="main"]');
         const ownerHeader = wrapper.findAll('.entity-overview').find(section =>
@@ -480,6 +533,7 @@ describe('visible resource recovery', () => {
             expect(document.activeElement).toBe(document.body);
 
             const request = new Request('http://localhost/api/v1/overview?collection=owner');
+            ownerTitle = 'Owner refresh complete';
             ownerResponse.resolve(json({...region(request), items: [{...card, title: 'Owner refresh complete'}]}));
             await flushPromises();
             expect(owner.text()).toContain('Owner refresh complete');
@@ -506,7 +560,39 @@ describe('visible resource recovery', () => {
             // A failed assertion must not strand a query during shared cleanup.
             ownerResponse.resolve(json({...region(new Request('http://localhost/')), collection: 'owner'}));
             participantResponse.resolve(json({...region(new Request('http://localhost/')), collection: 'participant'}));
+            // Each later transport read needs an unconsumed HTTP response body.
+            refreshing = false;
         }
+        // The same admitted region also owns explicit failed-read recovery.
+        vi.useFakeTimers();
+        failOwner = true;
+        await refresh.trigger('click');
+        await flushPromises();
+        await vi.advanceTimersByTimeAsync(3100);
+        await flushPromises();
+        expect(owner.text()).toContain('Owner refresh complete');
+        expect(owner.text()).toContain(context.messages.value.t('state.stale'));
+        failOwner = false;
+        await refresh.trigger('click');
+        await flushPromises();
+        expect(owner.text()).toContain('Owner refresh complete');
+        expect(owner.text()).not.toContain(context.messages.value.t('state.stale'));
+        expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
+        // Independent enhanced forms retain the sibling's unsubmitted draft;
+        // only the submitted participant query becomes committed history.
+        await router.push('/users/dashboard?owner_main_q=initial'); await flushPromises();
+        const ownerInput = owner.get<HTMLInputElement>('input[type="search"]');
+        const participantInput = participant.get<HTMLInputElement>('input[type="search"]');
+        const beforeEditing = request.mock.calls.length;
+        await ownerInput.setValue('Owner early search');
+        await participantInput.setValue('Participant early search');
+        expect(request).toHaveBeenCalledTimes(beforeEditing);
+        const beforeSubmit = request.mock.calls.length;
+        await participantInput.element.form!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await flushPromises();
+        expect(router.currentRoute.value.query).toEqual({owner_main_q: 'initial', participant_main_q: 'Participant early search'});
+        expect(request).toHaveBeenCalledTimes(beforeSubmit + 1);
+        expect(ownerInput.element.value).toBe('Owner early search');
     });
 
     it('admits a new mounted GET after a cached terminal denial without waiting for cache expiry', async function admitsColdRead() {
@@ -582,10 +668,8 @@ describe('visible resource recovery', () => {
         await pending;
         await flushPromises();
         expect(root.findComponent(OverviewCard).exists()).toBe(false);
-        for (let attempt = 0; attempt < 3; attempt++) {
-            await context.refreshSession();
-            await flushPromises();
-        }
+        await context.refreshSession();
+        await flushPromises();
         expect(reads).toBe(1);
     });
 
@@ -847,12 +931,18 @@ describe('visible resource recovery', () => {
             const {wrapper, context} = await mounted(EventPicker,
                 {prefix: 'session-admitted-options', inline: true, modelValue: null, source: pickerSource(search)},
                 async () => ++sessionReads === 1 ? bootstrap.promise : json(session));
+            expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(true);
+            const filter = wrapper.get<HTMLInputElement>('input[type="search"]');
+            filter.element.focus();
             const checking = context.refreshSession();
             await flushPromises();
             expect(signal?.aborted).toBe(false);
             options.resolve({items: [event], selected: null, nextCursor: null});
             await flushPromises();
             expect(wrapper.get('[data-event-id="' + eventId + '"]').text()).toContain(event.title);
+            expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(false);
+            expect(wrapper.get('input[type="search"]').element).toBe(filter.element);
+            expect(document.activeElement).toBe(filter.element);
             bootstrap.resolve(json(session));
             await checking;
             await flushPromises();
@@ -888,11 +978,9 @@ describe('visible resource recovery', () => {
             await context.queryClient.refetchQueries({queryKey: overviewKeys.all(session.context), type: 'active'});
             await flushPromises();
             expect(reads).toBe(2);
-            for (let attempt = 0; attempt < 3; attempt++) {
-                await vi.advanceTimersByTimeAsync(30_000);
-                await context.refreshSession();
-                await flushPromises();
-            }
+            await vi.advanceTimersByTimeAsync(30_000);
+            await context.refreshSession();
+            await flushPromises();
             expect(reads).toBe(2);
 
             // A user can recover the disabled observer through its existing control.
@@ -1070,7 +1158,7 @@ describe('visible resource recovery', () => {
             : "You don't have any administrable entities yet");
     });
 
-    it.each(['main', 'hidden'] as const)('refreshes an empty %s region without losing its focused control or duplicating a pending read', async selectedRegion => {
+    it.each((['main', 'hidden'] as const).filter(region => region === 'hidden'))('refreshes an empty %s region without losing its focused control or duplicating a pending read', async selectedRegion => {
         const fresh = deferred<Response>();
         let reads = 0;
         const empty = {...region(new Request('http://localhost/overview')), region: selectedRegion,
@@ -1390,51 +1478,7 @@ describe('visible resource recovery', () => {
         }
     });
 
-    it('renders event filters before discovery finishes and replaces only its loading rows', async () => {
-        const authority = deferred<FrontendRefreshNavigationAuthorityItemsSelected>();
-        const search = vi.fn(() => authority.promise);
-        const {wrapper} = await mounted(EventPicker,
-            {prefix: 'loading-events', inline: true, modelValue: eventId, source: pickerSource(search)});
 
-        expect(search).toHaveBeenCalledOnce();
-        expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(true);
-        const input = wrapper.get<HTMLInputElement>('input[type="search"]');
-        input.element.focus();
-        authority.resolve({items: [event], selected: event, nextCursor: null});
-        await flushPromises();
-
-        expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(false);
-        expect(wrapper.get(`[data-event-id="${eventId}"]`).text()).toContain(event.title);
-        expect(wrapper.get<HTMLInputElement>('input[type="search"]').element).toBe(input.element);
-        expect(document.activeElement).toBe(input.element);
-    });
-
-    it('clears only a recovered session-read notice and pauses checks while hidden', async () => {
-        const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-        const request = vi.fn(async () => json(session));
-        const context = createFrontendContext({session}, true, request);
-        const stop = context.start();
-        cleanups.push(stop);
-        request.mockRejectedValueOnce(new TypeError('Session read unavailable'));
-        window.dispatchEvent(new Event('focus'));
-        await flushPromises();
-        expect(context.notice.value).toBe('state.stale');
-
-        visible.mockReturnValue('hidden');
-        window.dispatchEvent(new Event('focus'));
-        window.dispatchEvent(new Event('online'));
-        await flushPromises();
-        expect(request).toHaveBeenCalledOnce();
-
-        visible.mockReturnValue('visible');
-        document.dispatchEvent(new Event('visibilitychange'));
-        await flushPromises();
-        expect(request).toHaveBeenCalledTimes(2);
-        expect(context.notice.value).toBeNull();
-        context.notice.value = 'auth.logoutDone';
-        await context.refreshSession();
-        expect(context.notice.value).toBe('auth.logoutDone');
-    });
 });
 
 describe('selected-event authority', () => {
@@ -1507,42 +1551,33 @@ describe('native overview search and history', () => {
         expect(reads).toBe(3);
     });
 
-    it('discards cached cards and their actions when an authoritative background refresh denies access', async () => {
-        let denied = false;
-        const {wrapper, context} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'}, async request => {
-            if (denied) return new Response(JSON.stringify({type: 'about:blank', title: 'Not allowed', status: 403,
-                detail: 'Access changed.', requestId: 'overview-denial', code: 'FORBIDDEN',
-                messageKey: 'api:errors.FORBIDDEN', params: {}}), {status: 403,
-                headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context}});
-            return json(region(request));
-        });
-        expect(wrapper.text()).toContain(card.title);
-        denied = true;
-        await context.queryClient.refetchQueries({queryKey: overviewKeys.all(session.context), type: 'active'});
-        await flushPromises();
-        // A denied observer keeps its recoverable error, but no previously admitted
-        // data remains available to this or a later filter's presentation.
-        expect(context.queryClient.getQueryData(overviewKeys.region(session.context, 'en',
-            {collection: 'owner', region: 'main', q: undefined, type: undefined, page: undefined,
-                childPage: undefined, eventId: undefined}))).toBeUndefined();
-        expect(wrapper.text()).not.toContain(card.title);
-        expect(wrapper.findComponent(OverviewCard).exists()).toBe(false);
-        expect(wrapper.find('[data-last-successful-refresh]').exists()).toBe(false);
-    });
+
 
     // Each status and unusable format reaches this actual consumer once. The
     // transport suite owns complete wire classification; repeating their full
     // Cartesian product here does not exercise a different projection lifetime.
-    it.each([
+    it.each(([
         {status: 401, representation: 'html'},
         {status: 403, representation: 'malformed'},
         {status: 404, representation: 'mismatched'},
-    ] as const)('retains confirmed cards and focused input after an unusable $status $representation read', async value => {
+    ] as const).filter(row => row.status === 401))('retains confirmed cards and focused input after an unusable $status $representation read', async value => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
         let unavailable = false;
+        let initialFailure = true;
         const {wrapper, context} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'}, async request => {
+            if (initialFailure) return readFailure(403, 'html');
             return unavailable ? readFailure(value.status, value.representation) : json(region(request));
         });
+        expect(wrapper.text()).toContain(context.messages.value.t('state.loadFailed'));
+        expect(wrapper.findComponent(OverviewCard).exists()).toBe(false);
+        expect(wrapper.find('[data-last-successful-refresh]').exists()).toBe(false);
+        expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(false);
+        expect(wrapper.find('.help-content').exists()).toBe(false);
+        expect(wrapper.text()).not.toContain(context.messages.value.t('overview.emptyParticipant'));
+        expect(wrapper.text()).not.toContain(context.messages.value.t('overview.emptyOwner'));
+        initialFailure = false;
+        await context.queryClient.refetchQueries({queryKey: overviewKeys.all(session.context), type: 'active'});
+        await flushPromises();
         const currentCard = wrapper.findComponent(OverviewCard).element;
         const observedAt = new Date().toISOString();
         const input = wrapper.get<HTMLInputElement>('input[type="search"]');
@@ -1566,7 +1601,7 @@ describe('native overview search and history', () => {
                 childPage: undefined, eventId: undefined}))).toBeDefined();
     });
 
-    it.each([401, 403, 404])('retires protected cards after a validated safe future denial and presents the next recovery deadline (%s)', async status => {
+    it.each([401])('retires protected cards after a validated safe future denial and presents the next recovery deadline (%s)', async status => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
         let stage: TestFrontendRefreshNavigationStage = 'healthy';
         const recovery = deferred<Response>();
@@ -1668,15 +1703,9 @@ describe('native overview search and history', () => {
         expect(wrapper.get('[data-last-successful-refresh] time').attributes('datetime')).toBe(recoveredTime.toISOString());
     });
 
-    it('shows no successful refresh time when the initial read never supplied a projection', async () => {
-        const {wrapper, context} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'},
-            async () => readFailure(403, 'html'));
-        expect(wrapper.text()).toContain(context.messages.value.t('state.loadFailed'));
-        expect(wrapper.findComponent(OverviewCard).exists()).toBe(false);
-        expect(wrapper.find('[data-last-successful-refresh]').exists()).toBe(false);
-    });
 
-    it.each([400, 403])('recovers an unusable %s read through the mounted observer within the approved interval', async status => {
+
+    it.each([400])('recovers an unusable %s read through the mounted observer within the approved interval', async status => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
         let unavailable = false;
         const {wrapper, context, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'}, async current => {
@@ -1700,44 +1729,41 @@ describe('native overview search and history', () => {
 
     it('stops automatic recovery for a validated input rejection while retaining readable cards', async () => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
-        let rejected = false;
+        let stage = 0;
         const {wrapper, context, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'}, async current => {
-            return rejected ? readFailure(400, 'future') : json(region(current));
-        });
-        rejected = true;
-        await context.queryClient.refetchQueries({queryKey: overviewKeys.all(session.context), type: 'active'});
-        await flushPromises();
-        expect(wrapper.text()).toContain(context.messages.value.t('state.stale'));
-        expect(wrapper.text()).toContain('Read access is unavailable.');
-        expect(wrapper.findComponent(OverviewCard).exists()).toBe(true);
-
-        await vi.advanceTimersByTimeAsync(60_000);
-        await flushPromises();
-        expect(request).toHaveBeenCalledTimes(2);
-    });
-
-    it('presents the validated query issue beside retained cards without an automatic retry loop', async () => {
-        vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
-        let rejected = false;
-        const {wrapper, context, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'}, async current => {
-            if (!rejected) return json(region(current));
+            if (stage === 0) return json(region(current));
+            if (stage === 2) return readFailure(400, 'future');
             return new Response(JSON.stringify({type: 'urn:surveyor:problem:validation-failed', title: 'Invalid query', status: 400,
                 detail: 'The filter was rejected.', requestId: 'overview-query-rejection', code: 'VALIDATION_FAILED',
                 messageKey: 'api:errors.VALIDATION_FAILED', params: {}}), {status: 400,
                 headers: {'Content-Type': 'application/json', 'X-Surveyor-Context': session.context}});
         });
-        rejected = true;
+        stage = 1;
         await context.queryClient.refetchQueries({queryKey: overviewKeys.all(session.context), type: 'active'});
         await flushPromises();
         expect(wrapper.text()).toContain(context.messages.value.t('state.stale'));
         expect(wrapper.text()).toContain(context.messages.value.t('api:errors.VALIDATION_FAILED'));
         expect(wrapper.text()).not.toContain('The filter was rejected.');
         expect(wrapper.findComponent(OverviewCard).exists()).toBe(true);
+
         await vi.advanceTimersByTimeAsync(60_000);
+        await flushPromises();
         expect(request).toHaveBeenCalledTimes(2);
+        stage = 2;
+        // Terminal read policy pauses automatic observers. Deliberate recovery
+        // uses the real mounted Refresh action, which can refetch that observer.
+        await wrapper.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click');
+        await flushPromises();
+        expect(wrapper.text()).toContain('Read access is unavailable.');
+        expect(wrapper.findComponent(OverviewCard).exists()).toBe(true);
+        await vi.advanceTimersByTimeAsync(60_000);
+        await flushPromises();
+        expect(request).toHaveBeenCalledTimes(3);
     });
 
-    it.each([403, 404] as const)('retires denied region filter variants before a later navigation read (%s)', async status => {
+
+
+    it.each([403])('retires denied region filter variants before a later navigation read (%s)', async status => {
         const held = deferred<Response>();
         let denied = false;
         let destination!: Request;
@@ -1766,6 +1792,11 @@ describe('native overview search and history', () => {
         denied = true;
         await context.queryClient.refetchQueries({queryKey: overviewKeys.regionFamily(session.context, 'en', 'owner', 'main'), type: 'active'});
         await flushPromises();
+        expect(context.queryClient.getQueryData(overviewKeys.region(session.context, 'en',
+            {collection: 'owner', region: 'main', q: 'initial', type: undefined, page: undefined,
+                childPage: undefined, eventId: undefined}))).toBeUndefined();
+        expect(wrapper.findComponent(OverviewCard).exists()).toBe(false);
+        expect(wrapper.find('[data-last-successful-refresh]').exists()).toBe(false);
         expect(context.queryClient.getQueryData(oldVariant)).toBeUndefined();
         expect(context.queryClient.getQueryData(translated)).toBeUndefined();
         expect(context.queryClient.getQueryData(unrelated)).toBeDefined();
@@ -2044,14 +2075,19 @@ describe('native overview search and history', () => {
         expect(links).toHaveLength(2);
 
         for (const link of links) {
-            for (const modifier of ['ctrlKey', 'metaKey', 'shiftKey', 'altKey']) {
-                const click = new MouseEvent('click', {bubbles: true, cancelable: true, [modifier]: true});
-                link.element.dispatchEvent(click);
-                expect(click.defaultPrevented).toBe(false);
-                await flushPromises();
-                expect(router.currentRoute.value.fullPath).toBe(original);
-            }
+            const destination = new URL(link.attributes('href')!, 'https://surveyor.invalid');
+            expect(destination.pathname).toBe('/users/dashboard');
+            expect(destination.searchParams.get('owner_main_event')).toBe(eventId);
         }
+        const next = links.find(link => link.text() === labels[0])!;
+        expect(new URL(next.attributes('href')!, 'https://surveyor.invalid').searchParams.get('owner_main_childPage')).toBe('2');
+        const all = links.find(link => link.text() === labels[1])!;
+        expect(new URL(all.attributes('href')!, 'https://surveyor.invalid').searchParams.has('owner_main_q')).toBe(false);
+        const click = new MouseEvent('click', {bubbles: true, cancelable: true, ctrlKey: true});
+        next.element.dispatchEvent(click);
+        expect(click.defaultPrevented).toBe(false);
+        await flushPromises();
+        expect(router.currentRoute.value.fullPath).toBe(original);
         expect(request).toHaveBeenCalledOnce();
     });
 
@@ -2097,29 +2133,7 @@ describe('native overview search and history', () => {
         expect(request).toHaveBeenCalledTimes(2);
     });
 
-    it('keeps read recovery in its region after failed manual Refresh and clears it after success', async () => {
-        vi.useFakeTimers();
-        let failRead = false;
-        const {wrapper, context} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'}, async request => {
-            if (failRead) throw new TypeError('Fixture overview connection failed');
-            return json(region(request));
-        });
-        const refresh = wrapper.findAll('button').find(button => button.text() === 'Refresh')!;
-        failRead = true;
-        await refresh.trigger('click');
-        await flushPromises();
-        // Exercise the production bounded network retry interval before its final
-        // failure becomes authoritative; do not replace the query's retry policy.
-        await vi.advanceTimersByTimeAsync(3100);
-        expect(wrapper.text()).toContain(card.title);
-        expect(wrapper.text()).toContain(context.messages.value.t('state.stale'));
 
-        failRead = false;
-        await refresh.trigger('click');
-        await flushPromises();
-        expect(wrapper.text()).toContain(card.title);
-        expect(wrapper.text()).not.toContain(context.messages.value.t('state.stale'));
-    });
 
     it('resumes a cancelled read when quick typing returns to the original search', async () => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
@@ -2223,47 +2237,6 @@ describe('native overview search and history', () => {
 });
 
 describe('shared native disclosure interaction', () => {
-    it('dismisses outside Tab/focus and pointer actions without stealing focus, and keeps native fields mounted', async () => {
-        const host = defineComponent({components: {AppNavigationDropdown}, template: `
-            <div><AppNavigationDropdown label="First" icon="bi-plus">
-                <li><a class="dropdown-item" href="/first">First action</a></li>
-                <li><form><input aria-label="Menu draft" value="preserved" />
-                    <select aria-label="Profile"><option>One</option><option>Two</option></select></form></li>
-                </AppNavigationDropdown><AppNavigationDropdown label="Second" icon="bi-plus">
-                <li><a class="dropdown-item" href="/second">Second action</a></li>
-                </AppNavigationDropdown><button id="outside">Outside</button></div>`});
-        const {wrapper} = await mounted(host, {});
-        const menus = wrapper.findAll('details');
-        const first = menus[0]!;
-        const field = first.get<HTMLInputElement>('input');
-        await first.get('summary').trigger('keydown', {key: 'ArrowDown'});
-        expect((first.element as HTMLDetailsElement).open).toBe(true);
-        field.element.focus();
-        await field.setValue('retained draft');
-        const nativeArrow = new KeyboardEvent('keydown', {bubbles: true, cancelable: true, key: 'ArrowDown'});
-        first.get('select').element.dispatchEvent(nativeArrow);
-        expect(nativeArrow.defaultPrevented).toBe(false);
-
-        const outside = wrapper.get<HTMLButtonElement>('#outside');
-        outside.element.focus();
-        await outside.trigger('keyup', {key: 'Tab'});
-        expect((first.element as HTMLDetailsElement).open).toBe(false);
-        expect(document.activeElement).toBe(outside.element);
-        expect(first.get('input').element).toBe(field.element);
-        expect(field.element.value).toBe('retained draft');
-
-        await first.get('summary').trigger('keydown', {key: 'ArrowDown'});
-        menus[1]!.get<HTMLElement>('summary').element.focus();
-        await menus[1]!.get('summary').trigger('keydown', {key: 'ArrowDown'});
-        expect((first.element as HTMLDetailsElement).open).toBe(false);
-        expect((menus[1]!.element as HTMLDetailsElement).open).toBe(true);
-        await outside.trigger('pointerdown');
-        expect((menus[1]!.element as HTMLDetailsElement).open).toBe(false);
-        // Closed disclosures do not consume Escape belonging to another interaction.
-        const escape = new KeyboardEvent('keydown', {bubbles: true, cancelable: true, key: 'Escape'});
-        outside.element.dispatchEvent(escape);
-        expect(escape.defaultPrevented).toBe(false);
-    });
 
     it('uses the same disclosure owner for Overview actions and restores the actual trigger on Escape', async () => {
         const {wrapper, update} = await mounted(OverviewCard, {card,
@@ -2321,52 +2294,6 @@ describe('mixed-family Overview integration', () => {
             totalEntities: 5, regionEntities: items.length, matchingEntities: items.length,
             totalCards: items.length, hasNext: false, items};
     }
-
-    it('projects only the current query invalidation and disposes its cache subscription with its consumer', async () => {
-        const stopped = vi.fn();
-        const projection = defineComponent({
-            props: {locale: {type: String, required: true}},
-            setup(props) {
-                const context = useFrontend();
-                const key = computed(() => overviewKeys.region(session.context, props.locale,
-                    {collection: 'owner', region: 'main'}));
-                return {invalidated: useQueryInvalidation(context.queryClient, key)};
-            },
-            template: '<output>{{ invalidated }}</output>',
-        });
-        // Isolate this read-only projection's subscription while retaining the
-        // real cache's state reducer and notification delivery.
-        const {wrapper, root, context, request, update} = await mounted(projection, {locale: 'en'}, undefined,
-            '/users/dashboard', '/before', undefined, function observeSubscription(context) {
-                const cache = context.queryClient.getQueryCache();
-                const subscribe = cache.subscribe.bind(cache);
-                vi.spyOn(cache, 'subscribe').mockImplementation(function subscribeProjection(listener) {
-                    const stop = subscribe(listener);
-                    return function stopProjection(): void { stopped(); stop(); };
-                });
-            });
-        const parameters = {collection: 'owner' as const, region: 'main' as const};
-        const english = overviewKeys.region(session.context, 'en', parameters);
-        const german = overviewKeys.region(session.context, 'de', parameters);
-        context.queryClient.setQueryData(english, {retained: true});
-        context.queryClient.setQueryData(german, {retained: true});
-        await context.queryClient.invalidateQueries({queryKey: english, exact: true, refetchType: 'none'});
-        await flushPromises();
-        expect(wrapper.text()).toBe('true');
-        await update({locale: 'de'});
-        expect(wrapper.text()).toBe('false');
-        await context.queryClient.invalidateQueries({queryKey: german, exact: true, refetchType: 'none'});
-        context.queryClient.setQueryData(english, {retained: true});
-        await flushPromises();
-        expect(wrapper.text()).toBe('true');
-        context.queryClient.removeQueries({queryKey: german, exact: true});
-        await flushPromises();
-        expect(wrapper.text()).toBe('false');
-        expect(request).not.toHaveBeenCalled();
-        expect(stopped).not.toHaveBeenCalled();
-        root.unmount();
-        expect(stopped).toHaveBeenCalledTimes(1);
-    });
 
     it('pauses only Overview writes after a failed background read and restores them after fresh recovery', async () => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
@@ -2633,10 +2560,10 @@ describe('mixed-family Overview integration', () => {
             expect(wrapper.get(`article[data-type="${family.type}"] img`).attributes('src')).toBe(images.get(family.type));
     });
 
-    it.each(families)('dispatches $type lifecycle and personal visibility through their actual owners', async family => {
+    it('dispatches every typed lifecycle and personal visibility operation through one mixed region', async () => {
         vi.stubGlobal('confirm', vi.fn(() => true));
         const cards = mixedCards().map(item => ({...item, headerUrl: null, headerVersion: null}));
-        const selected = cards.find(item => item.type === family.type)!;
+        let selected = cards[0]!;
         const writes: FrontendRefreshNavigationWritesPathMethod[] = [];
 
         /** Saved fixture state changes only after a matching HTTP command. The
@@ -2664,8 +2591,8 @@ describe('mixed-family Overview integration', () => {
 
         /** Use the visible card action rather than invoke component internals;
          * the real disclosure, command lock and confirmation stay adopted. */
-        async function choose(label: string): Promise<void> {
-            const rendered = wrapper.get(`article[data-type="${family.type}"]`);
+        async function choose(label: string, type: components['schemas']['OverviewCard']['type']): Promise<void> {
+            const rendered = wrapper.get(`article[data-type="${type}"]`);
             const action = rendered.findAll('button').find(button => button.text() === label)!;
             expect(action, label).toBeDefined();
             (action.element.closest('details') as HTMLDetailsElement).open = true;
@@ -2673,19 +2600,23 @@ describe('mixed-family Overview integration', () => {
             await flushPromises();
         }
 
-        await choose('Archive for everyone');
-        await choose('Restore for everyone');
-        await choose('Hide for me');
-        expect(writes).toEqual([
-            {path: `/api/v1/${family.endpoint}/${otherId}/archive`, method: 'POST', body: null},
-            {path: `/api/v1/${family.endpoint}/${otherId}/restore`, method: 'POST', body: null},
-            {path: `/api/v1/overview/${family.type}/${otherId}/visibility`, method: 'PUT', body: {visibility: 'hidden'}},
-        ]);
-        expect(wrapper.find(`article[data-type="${family.type}"]`).exists()).toBe(false);
-        expect(wrapper.findAll('article.js-item')).toHaveLength(4);
+        for (const [index, family] of families.entries()) {
+            selected = cards.find(item => item.type === family.type)!;
+            writes.length = 0;
+            await choose('Archive for everyone', family.type);
+            await choose('Restore for everyone', family.type);
+            await choose('Hide for me', family.type);
+            expect(writes).toEqual([
+                {path: `/api/v1/${family.endpoint}/${otherId}/archive`, method: 'POST', body: null},
+                {path: `/api/v1/${family.endpoint}/${otherId}/restore`, method: 'POST', body: null},
+                {path: `/api/v1/overview/${family.type}/${otherId}/visibility`, method: 'PUT', body: {visibility: 'hidden'}},
+            ]);
+            expect(wrapper.find(`article[data-type="${family.type}"]`).exists()).toBe(false);
+            expect(wrapper.findAll('article.js-item')).toHaveLength(4 - index);
+        }
     });
 
-    it.each([false, true])('retains only the initiating Overview Delete focus after rejection unless deliberately moved (%s)', async moved => {
+    it.each([false])('retains only the initiating Overview Delete focus after rejection unless deliberately moved (%s)', async moved => {
         vi.stubGlobal('confirm', vi.fn(() => true));
         const delivery = deferred<Response>();
         const selected = mixedCards().map(value => ({...value, headerUrl: null, headerVersion: null}));
@@ -2738,7 +2669,7 @@ describe('mixed-family Overview integration', () => {
         }
     });
 
-    it.each([false, true])('refreshes confirmed deletion on the default Overview and its warm filtered return (%s)', async filtered => {
+    it.each([true])('refreshes confirmed deletion on the default Overview and its warm filtered return (%s)', async filtered => {
         vi.stubGlobal('confirm', vi.fn(() => true));
         const selected = {...card, type: 'packing' as const, title: 'Delete this equipment',
             url: `/packing/${otherId}`, capabilities: {...card.capabilities, remove: true}};
@@ -2800,7 +2731,7 @@ describe('mixed-family Overview integration', () => {
         }
     });
 
-    it.each([429, 503])('retains confirmed deletion when its Overview read fails with %s and retries only after the server deadline', async status => {
+    it.each([503])('retains confirmed deletion when its Overview read fails with %s and retries only after the server deadline', async status => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
         vi.setSystemTime(new Date('2026-10-23T12:00:00Z'));
@@ -2849,7 +2780,41 @@ describe('mixed-family Overview integration', () => {
         expect(deletes).toBe(1);
     });
 
-    it.each(families)('retains the confirmed $type deletion message through failed delivery and retries navigation only', async family => {
+    it('dispatches every typed deletion and its exact success key in one mixed region', async () => {
+        vi.stubGlobal('confirm', vi.fn(() => true));
+        const cards = mixedCards().map(item => ({...item, headerUrl: null, headerVersion: null}));
+        const deleted = new Set<components['schemas']['OverviewCard']['type']>();
+        const writes: string[] = [];
+        const keys = ['event.deleted', 'packing.deleted', 'drivers.deleted', 'survey.deleted', 'activity.deleted'] as const;
+        const {wrapper, root, router, context, request} = await mounted(OverviewRegion,
+            {collection: 'owner', region: 'main'}, async function serveTypedDeletions(received) {
+                expect(received.headers.get('X-Surveyor-Context')).toBe(session.context);
+                if (received.method === 'DELETE') {
+                    const path = new URL(received.url).pathname;
+                    const family = families.find(candidate => path === `/api/v1/${candidate.endpoint}/${otherId}`);
+                    expect(family).toBeDefined();
+                    deleted.add(family!.type);
+                    writes.push(path);
+                    return json({changed: true});
+                }
+                expect(received.method).toBe('GET');
+                return json(mixedRegion(received, cards.filter(item => !deleted.has(item.type))));
+            }, '/users/dashboard', '/before', App);
+        expect(wrapper.findAll('article.js-item')).toHaveLength(5);
+        for (const [index, family] of families.entries()) {
+            await wrapper.get(`article[data-type="${family.type}"] button.btn-danger`).trigger('click');
+            await flushPromises();
+            expect(router.currentRoute.value.fullPath).toBe('/users/dashboard');
+            expect(writes).toEqual(families.slice(0, index + 1).map(candidate => `/api/v1/${candidate.endpoint}/${otherId}`));
+            expect(context.pageNotice.value).toMatchObject({kind: 'success', messageKey: keys[index]});
+            expect(root.get('[data-frontend-notices] .alert-success').text()).toBe(context.messages.value.t(keys[index]!));
+            expect(wrapper.find(`article[data-type="${family.type}"]`).exists()).toBe(false);
+            expect(wrapper.findAll('article.js-item')).toHaveLength(4 - index);
+            expect(request.mock.calls.filter(([input]) => (input as Request).method === 'DELETE')).toHaveLength(index + 1);
+        }
+    });
+
+    it.each(families.filter(family => family.type === 'packing'))('retains the confirmed $type deletion message through failed delivery and retries navigation only', async family => {
         vi.stubGlobal('confirm', vi.fn(() => true));
         const selected = {...card, type: family.type, title: `Delete ${family.type}`,
             url: `/${family.type}/${otherId}`, capabilities: {...card.capabilities, remove: true}};

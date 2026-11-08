@@ -1,5 +1,5 @@
 import type {EntityTarget, ObjectLiteral, QueryRunner} from 'typeorm';
-import type {TestValueCallback} from '../../src/types/TestTypes';
+import type {TestValueCallback, TestValueFactory} from '../../src/types/TestTypes';
 import type {TestPermissionIdentityStoredColumn, TestPermissionIdentityReference,
     TestPermissionResourceColumnMetadata, TestPermissionSourceProjectionCollation} from '../../src/types/TestPermissionTypes';
 import {expect} from 'vitest';
@@ -41,7 +41,12 @@ export function withPermissionIdentityTextStorage(action: TestValueCallback<Quer
             if (!/test/i.test(database) || await runner.getCurrentDatabase() !== database) {
                 throw new Error('Permission identity fixture requires the selected disposable integration database');
             }
-            await runPermissionIdentityTextFixture(runner, action, collation, parents);
+            const restore = await preparePermissionIdentityTextStorage(runner, collation, parents);
+            try {
+                await action(runner);
+            } finally {
+                await restore();
+            }
         } finally {
             await runner.release();
         }
@@ -50,8 +55,13 @@ export function withPermissionIdentityTextStorage(action: TestValueCallback<Quer
 }
 
 /** Preserve exact columns, keys, FK actions and retained data while changing the selected UUID representation. */
-async function runPermissionIdentityTextFixture(runner: QueryRunner, action: TestValueCallback<QueryRunner, Promise<void>>,
-    collation: TestPermissionSourceProjectionCollation, parents: readonly EntityTarget<ObjectLiteral>[]): Promise<void> {
+export async function preparePermissionIdentityTextStorage(runner: QueryRunner,
+    collation: TestPermissionSourceProjectionCollation = 'utf8mb4_bin',
+    parents: readonly EntityTarget<ObjectLiteral>[] = [PermissionGroup]): Promise<TestValueFactory<Promise<void>>> {
+    const database = process.env.TEST_DB_NAME ?? '';
+    if (!/test/i.test(database) || await runner.getCurrentDatabase() !== database) {
+        throw new Error('Permission identity fixture requires the selected disposable integration database');
+    }
     const selected = identityOwners.filter(owner => parents.includes(owner.parent));
     if (!selected.length || selected.length !== new Set(parents).size) throw new Error('Unsupported permission UUID fixture owner');
     const metadata = selected.flatMap(owner => [AppDataSource.getMetadata(owner.parent), AppDataSource.getMetadata(owner.child)]);
@@ -78,7 +88,7 @@ async function runPermissionIdentityTextFixture(runner: QueryRunner, action: Tes
     const retained = new Map<string, string[]>();
     const originalStorage = new Map<TestPermissionIdentityStoredColumn, TestPermissionResourceColumnMetadata>();
     const originalForeignKeys = new Map(tables.map(table => [table.name,
-        table.foreignKeys.map(key => key.clone()).sort((left, right) => (left.name ?? '').localeCompare(right.name ?? ''))]));
+    table.foreignKeys.map(key => key.clone()).sort((left, right) => (left.name ?? '').localeCompare(right.name ?? ''))]));
     // Preserve exact native/text definitions, character attributes and all existing rows.
     for (const table of tables) {
         const identifier = runner.dataSource.driver.escape(table.name);
@@ -89,33 +99,14 @@ async function runPermissionIdentityTextFixture(runner: QueryRunner, action: Tes
     }
     for (const original of originals) originalStorage.set(original,
         await readPermissionIdentityColumnStorage(runner, original.table.name, original.column.name));
-    try {
-        // Real FK metadata and matching physical columns remain authoritative throughout the fixture.
-        for (const reference of references) {
-            await runner.dropForeignKey(reference.table.name, reference.key);
-            dropped.push(reference);
-        }
-        for (const original of originals) {
-            const table = runner.dataSource.driver.escape(original.table.name);
-            const column = runner.dataSource.driver.escape(original.column.name);
-            // Native changeColumn drops/re-adds a changed type; MODIFY preserves retained IDs and tracking.
-            await runner.query(`ALTER TABLE ${table} MODIFY ${column} varchar(36) CHARACTER SET utf8mb4 COLLATE ${collation} NOT NULL`);
-            changed.push(original);
-        }
-        for (const {table, key} of references) await runner.createForeignKey(table.name, key);
-        for (const original of originals) {
-            expect(await readPermissionIdentityColumnStorage(runner, original.table.name, original.column.name))
-                .toMatchObject({type: 'varchar(36)', charset: 'utf8mb4', collation, nullable: 'NO'});
-        }
-        await action(runner);
-    } finally {
+    async function restore(): Promise<void> {
         // Remove any recreated FK before restoring every changed column, including partially completed setup.
         for (const {table, key} of dropped) {
             const current = await runner.getTable(table.name);
             const existing = current?.foreignKeys.find(candidate => candidate.name === key.name);
             if (existing) await runner.dropForeignKey(table.name, existing);
         }
-        for (const original of changed.reverse()) {
+        for (const original of [...changed].reverse()) {
             const table = runner.dataSource.driver.escape(original.table.name);
             const column = runner.dataSource.driver.escape(original.column.name);
             const definition = definitions.get(original.table.name)!.split('\n')
@@ -136,4 +127,27 @@ async function runPermissionIdentityTextFixture(runner: QueryRunner, action: Tes
             expect(rows.map(row => JSON.stringify(row)).sort()).toEqual(retained.get(table.name));
         }
     }
+    try {
+        // Real FK metadata and matching physical columns remain authoritative throughout the fixture.
+        for (const reference of references) {
+            await runner.dropForeignKey(reference.table.name, reference.key);
+            dropped.push(reference);
+        }
+        for (const original of originals) {
+            const table = runner.dataSource.driver.escape(original.table.name);
+            const column = runner.dataSource.driver.escape(original.column.name);
+            // Native changeColumn drops/re-adds a changed type; MODIFY preserves retained IDs and tracking.
+            await runner.query(`ALTER TABLE ${table} MODIFY ${column} varchar(36) CHARACTER SET utf8mb4 COLLATE ${collation} NOT NULL`);
+            changed.push(original);
+        }
+        for (const {table, key} of references) await runner.createForeignKey(table.name, key);
+        for (const original of originals) {
+            expect(await readPermissionIdentityColumnStorage(runner, original.table.name, original.column.name))
+                .toMatchObject({type: 'varchar(36)', charset: 'utf8mb4', collation, nullable: 'NO'});
+        }
+    } catch (error) {
+        await restore();
+        throw error;
+    }
+    return restore;
 }

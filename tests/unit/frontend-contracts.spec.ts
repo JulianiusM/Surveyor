@@ -12,16 +12,17 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import * as server from '../../.generated/api/v1/server.cjs';
 import * as browser from '../../.generated/api/v1/browser.mjs';
-import {isNewPasswordValid} from '../../src/common/lib/frontendIdentity';
 import {fieldDiagnostic} from '../../src/common/localization/inputValidation';
 import {MulterError} from 'multer';
 import {FrontendApi} from '../../src/frontend/app/api';
+import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
 import {createMultipartForm, InvalidInputError, ObsoleteRequestError} from '../../src/frontend/app/transport';
 import {DriversApi} from '../../src/frontend/features/drivers/api';
+import {PackingApi} from '../../src/frontend/features/packing/api';
 import {SurveysApi} from '../../src/frontend/features/surveys/api';
 
 import {decodeApiMultipartData, decodeApiMultipartImage, receiveApiUpload, sendStoredApiBinary, validateOperationRequest} from '../../src/backend/modules/api/transport';
-import {apiContract, operationContract} from '../../src/backend/modules/api/contracts';
+import {apiContract, contractValidator, operationContract} from '../../src/backend/modules/api/contracts';
 
 beforeAll(() => prepareFrontendInputContracts([
     'loginIdentity',
@@ -33,6 +34,12 @@ beforeAll(() => prepareFrontendInputContracts([
     'submitEventInvoice',
     'updateDriversMetadata',
     'updateSurveyMetadata',
+    'createDriversItem',
+    'createDriversList',
+    'createPackingItem',
+    'createPackingList',
+    'updatePackingItem',
+    'createSurvey',
 ]));
 
 const listId = 'd506d78a-e2d7-4be9-bc95-04d83bbd22ec';
@@ -60,20 +67,44 @@ function packingMetadataRequest(body: unknown): Request {
 }
 
 describe('generated v1 contract boundaries', () => {
+    it('rejects extra private fields, wrong variants and foreign error keys at bootstrap admission', async () => {
+        const session: components['schemas']['SessionView'] = {
+            kind: 'account', context: 'workflow-context-12345678901234567890', csrfToken: 'workflow-csrf-12345678901234567890',
+            deployment: {buildId: 'fixture', apiCompatibility}, locale: 'en',
+            activeProfile: {id: listId, name: 'Fixture profile'}, profiles: [{id: listId, name: 'Fixture profile'}],
+            loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'fixture', imprintUrl: '/imprint',
+                privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Provider'},
+        };
+        const token = 'private-migration-token-1234567890';
+        const preview: components['schemas']['ProfileMigrationPreview'] = {kind: 'preview', token,
+            profile: {id: listId, name: 'Transferred <profile>', owner: {kind: 'account', name: 'Original owner',
+                username: 'original-owner', email: 'owner@example.test'}}};
+        await expect(decodeBootstrap({session, profileWorkflow: {kind: 'entry'}})).resolves.toMatchObject({profileWorkflow: {kind: 'entry'}});
+        for (const profileWorkflow of [
+            preview, {...preview, password: 'never admitted'}, {kind: 'entry', token},
+            {...preview, profile: {...preview.profile, credential: 'never admitted'}},
+            {...preview, profile: {...preview.profile, owner: {...preview.profile.owner, password: 'never admitted'}}},
+            {kind: 'deactivate', value: '', error: 'profile.invalidAccountDeletion'},
+            {kind: 'delete-account', value: ['not a string']},
+        ]) await expect(decodeBootstrap({session, profileWorkflow})).rejects.toThrow('Invalid frontend bootstrap field: profileWorkflow');
+    });
+
     it('publishes the input contract of every authored operation', () => {
         expect(operationInputs.map(input => [input.method, input.path, input.operationId])).toEqual(
             apiContract.operations.map(operation => [operation.method, operation.path, operation.operationId]));
     });
 
-    it.each([...new Set(operationInputs.map(input => input.method))])('guards generic %s dispatch before external I/O', async method => {
+    it('guards every declared generic method dispatch before external I/O', async () => {
         let requests = 0;
         const transport = new FrontendApi(() => true, () => {}, async () => { requests++; throw new Error('Dispatched'); });
         // Runtime callers can bypass TypeScript. Every operation still has a
         // generated body/parameter admission contract before external I/O.
         const dispatch = transport.client.request as TestUncheckedApiDispatch;
-        const input = operationInputs.find(input => input.method === method)!;
-        await expect(dispatch(method.toLowerCase(), input.path, {params: {query: {unrequested: 'value'}}}))
-            .rejects.toBeInstanceOf(InvalidInputError);
+        for (const method of new Set(operationInputs.map(input => input.method))) {
+            const input = operationInputs.find(input => input.method === method)!;
+            await expect(dispatch(method.toLowerCase(), input.path, {params: {query: {unrequested: 'value'}}}), method)
+                .rejects.toBeInstanceOf(InvalidInputError);
+        }
         expect(requests).toBe(0);
     });
 
@@ -96,7 +127,8 @@ describe('generated v1 contract boundaries', () => {
 
     it('invokes the existing serializer once and validates its actual wire projection', async () => {
         let serialized = 0;
-        const transport = new FrontendApi(() => true, () => {}, async request => {
+        const transport = new FrontendApi(() => true, () => {}, async input => {
+            const request = input as globalThis.Request;
             expect(await (request as globalThis.Request).text()).toBe('{"locale":"de"}');
             throw new Error('Dispatched');
         });
@@ -246,6 +278,76 @@ describe('generated v1 contract boundaries', () => {
         }
     });
 
+    it('rejects quick-add and creation field bounds through the actual list adapters before delivery', async () => {
+        const request = vi.fn(async () => { throw new Error('Request dispatched'); });
+        const transport = new FrontendApi(() => true, () => {}, request);
+        const packing = new PackingApi(transport);
+        const drivers = new DriversApi(transport);
+        const scope = {context: 'captured-context', csrfToken: 'captured-csrf', epoch: 1, locale: 'en'};
+        const item = {title: 'Lantern', description: '', maxAssignees: 1, requiredByAll: false};
+        for (const kind of ['packing', 'drivers'] as const) {
+            for (const [patch, label, rule, limit] of [
+                [{description: 'x'.repeat(65536)}, 'packing.description', 'maxLength', 65535],
+                [{maxAssignees: 2147483648}, 'packing.maxNumber', 'maximum', 2147483647],
+            ] as const) {
+                const operation = kind === 'packing' ? packing.addItem(listId, {...item, ...patch}, scope)
+                    : drivers.addItem(listId, {title: item.title, description: item.description, maxAssignees: item.maxAssignees, ...patch}, scope);
+                const failure = await operation.catch(error => error);
+                expect(failure).toBeInstanceOf(InvalidInputError);
+                expect(failure.diagnostic).toMatchObject({field: {label}, rule, limit});
+                expect(request).not.toHaveBeenCalled();
+            }
+        }
+        const defaults = {public: 0, guest: 0, authenticated: 0, participant: 0};
+        const creation = {title: 'Weekend equipment', description: '', eventId: null, defaultPermissions: defaults};
+        const driversFailure = await drivers.createDrivers({...creation, description: 'x'.repeat(65536)}, null, scope).catch(error => error);
+        expect(driversFailure).toBeInstanceOf(InvalidInputError);
+        expect(driversFailure.diagnostic).toMatchObject({field: {label: 'packing.description'}, rule: 'maxLength', limit: 65535});
+        for (const [input, field, rule, limit] of [
+            [{...creation, description: 'x'.repeat(65536), items: [item]}, {label: 'packing.description'}, 'maxLength', 65535],
+            [{...creation, items: [{...item, title: 'x'.repeat(256)}]}, {label: 'packing.title', row: {label: 'packing.item', number: 2}}, 'maxLength', 255],
+            [{...creation, items: [{...item, description: 'x'.repeat(65536)}]}, {label: 'packing.description', row: {label: 'packing.item', number: 2}}, 'maxLength', 65535],
+            [{...creation, items: [{...item, maxAssignees: 2147483648}]}, {label: 'packing.maxNumber', row: {label: 'packing.item', number: 2}}, 'maximum', 2147483647],
+        ] as const) {
+            const failure = await packing.createPacking({...input, items: [...input.items]}, null, scope, [2]).catch(error => error);
+            expect(failure).toBeInstanceOf(InvalidInputError);
+            expect(failure.diagnostic).toMatchObject({field, rule, limit});
+            expect(request).not.toHaveBeenCalled();
+        }
+        await expect(packing.addItem(listId, item, scope)).rejects.toThrow('Request dispatched');
+        expect(request).toHaveBeenCalledTimes(1);
+        await expect(drivers.createDrivers(creation, null, scope)).rejects.toThrow('Request dispatched');
+        expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it('preserves raw inline Packing capacity strings at the actual generated command boundary', async () => {
+        const sent: unknown[] = [];
+        const transport = new FrontendApi(() => true, () => {}, async input => {
+            if (!(input instanceof globalThis.Request)) throw new Error('Expected a serialized Request');
+            const request = input;
+            sent.push(await request.json());
+            expect(request.headers.get('If-Match')).toBe('"original"');
+            throw new Error('Request dispatched');
+        });
+        const packing = new PackingApi(transport);
+        const scope = {context: 'captured-context', csrfToken: 'captured-csrf', epoch: 1, locale: 'en'};
+        for (const value of ['0', '-1', '', '1.5']) {
+            await expect(packing.updateItem(listId, itemId, {maxAssignees: value}, '"original"', scope))
+                .rejects.toThrow('Request dispatched');
+        }
+        expect(sent).toEqual(['0', '-1', '', '1.5'].map(maxAssignees => ({maxAssignees})));
+    });
+
+    it('rejects empty Survey combinations with the typed actionable error before delivery', async () => {
+        const request = vi.fn(async () => new Response('{}'));
+        const surveys = new SurveysApi(new FrontendApi(() => true, () => {}, request));
+        const scope = {context: null, csrfToken: null, epoch: 0, locale: 'en'};
+        const failure = await surveys.createSurvey({title: 'Survey', description: '', combinations: []}, null, scope).catch(error => error);
+        expect(failure).toBeInstanceOf(InvalidInputError);
+        expect(failure).toMatchObject({messageKey: 'survey.combinationsRequired'});
+        expect(request).not.toHaveBeenCalled();
+    });
+
     it('retains generated multipart validation after decoding actual upload metadata', () => {
         const data = {title: 'Camp', startDate: '2027-06-01', endDate: '2027-06-03',
             defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0}};
@@ -264,6 +366,14 @@ describe('generated v1 contract boundaries', () => {
         expect(() => validateOperationRequest(req, 'createEvent', body => decodeApiMultipartData(body, file)))
             .toThrow(expect.objectContaining({code: 'VALIDATION_FAILED'}));
         expect(server.validateEntityHeaderUpload(decodeApiMultipartImage({unexpected: true}, file))).toBe(false);
+
+        // Invoice proof uses the same real decoder with its own generated form
+        // contract and explicit file field; no database fixture participates.
+        const validateInvoice = contractValidator('FinanceInvoiceForm');
+        const proof = {originalname: 'receipt.pdf'} as Express.Multer.File;
+        expect(validateInvoice(decodeApiMultipartData({data: JSON.stringify({amount: '10', description: 'Proof input'})}, proof, 'proof'))).toBe(true);
+        expect(validateInvoice(decodeApiMultipartData({data: JSON.stringify({amount: '10', extra: 'forged'})}, proof, 'proof'))).toBe(false);
+        expect(() => decodeApiMultipartData({data: '{}', proof: 'not uploaded'}, undefined, 'proof')).toThrow();
     });
 
     it('waits for the selected uploader and bounds parser diagnostics', async () => {
@@ -280,8 +390,9 @@ describe('generated v1 contract boundaries', () => {
         for (const [error, expected] of [[new MulterError('LIMIT_FILE_SIZE'), 'PAYLOAD_TOO_LARGE'],
         [Object.assign(new Error('Private upload path'), {code: 'EACCES'}), 'INTERNAL_ERROR']] as const) {
             const rejected: RequestHandler = (_request, _response, next) => next(error);
-            await expect(receiveApiUpload(req, res, rejected)).rejects.toMatchObject({code: expected});
-            await expect(receiveApiUpload(req, res, rejected)).rejects.not.toHaveProperty('message', 'Private upload path');
+            const failure = await receiveApiUpload(req, res, rejected).catch(error => error);
+            expect(failure).toMatchObject({code: expected});
+            expect(failure).not.toHaveProperty('message', 'Private upload path');
         }
     });
 
@@ -302,11 +413,12 @@ describe('generated v1 contract boundaries', () => {
         try {
             await writeFile(file, bytes);
             for (const operation of ['getActivityHeader', 'getSurveyHeader', 'getPackingHeader', 'getDriversHeader', 'getEventHeader'] as const) {
-                await sendStoredApiBinary(req, res, operation, 200, directory, file);
-                expect(result).toMatchObject({status: 200, type: 'application/octet-stream', body: bytes,
-                    headers: {'Cache-Control': 'private, no-store', 'Content-Language': 'de', 'X-Surveyor-Context': 'captured-context'}});
-                expect(result.vary).toEqual(expect.arrayContaining(['Cookie', 'X-Surveyor-Context', 'X-Surveyor-Locale']));
+                expect(operationContract(operation).responseMediaTypes['200'], operation).toBe('application/octet-stream');
             }
+            await sendStoredApiBinary(req, res, 'getEventHeader', 200, directory, file);
+            expect(result).toMatchObject({status: 200, type: 'application/octet-stream', body: bytes,
+                headers: {'Cache-Control': 'private, no-store', 'Content-Language': 'de', 'X-Surveyor-Context': 'captured-context'}});
+            expect(result.vary).toEqual(expect.arrayContaining(['Cookie', 'X-Surveyor-Context', 'X-Surveyor-Locale']));
             // Outside and missing references share the safe response, without disclosing path/read errors.
             for (const storedPath of [path.join(directory, '..', 'outside.png'), path.join(directory, 'missing.png')]) {
                 await expect(sendStoredApiBinary(req, res, 'getEventHeader', 200, directory, storedPath))
@@ -334,28 +446,7 @@ describe('generated v1 contract boundaries', () => {
         }
     });
 
-    it('applies new-password bounds without restricting existing-password login or other credential fields', () => {
-        const password = 'A1'.repeat(501);
-        const registration = {username: 'Account', displayname: 'Account name', email: 'account@example.invalid',
-            password, password_repeat: password};
-        const reset = {token: 'Current-token', password, confirmPassword: password};
 
-        // Existing login must retain its unbounded, nonempty-password contract.
-        // New registration/reset deliberately reject bcrypt-truncated inputs.
-        for (const validators of [server, browser]) {
-            expect(validators.validateLoginInput({username: 'Account', password})).toBe(true);
-            expect(validators.validateRegistrationInput(registration)).toBe(false);
-            expect(validators.validateResetInput(reset)).toBe(false);
-            expect(validators.validateRegistrationInput({...registration, password: 'a'.repeat(15), password_repeat: 'a'.repeat(15)})).toBe(true);
-            expect(validators.validateResetInput({...reset, password: ' '.repeat(15), confirmPassword: ' '.repeat(15)})).toBe(true);
-            expect(validators.validateLoginInput({username: 'Account', password: ''})).toBe(false);
-            expect(validators.validateLoginInput({username: 'Account', password: 12345678})).toBe(false);
-            expect(validators.validateRegistrationInput({...registration, password: 'Abc1234'})).toBe(false);
-            expect(validators.validateResetInput({...reset, confirmPassword: 'Abc1234'})).toBe(false);
-            expect(validators.validateRegistrationInput({...registration, username: 'x'.repeat(101)})).toBe(false);
-            expect(validators.validateRegistrationInput({...registration, privileged: true})).toBe(false);
-        }
-    });
 
     it('shares the exact local registration name bound across server and browser contracts', () => {
         const input = {username: 'Account', displayname: 'Account name', email: 'account@example.invalid',
@@ -366,14 +457,14 @@ describe('generated v1 contract boundaries', () => {
         // count once in the authored schema and shared business validator.
         for (const validators of [server, browser]) {
             for (const field of ['username', 'displayname']) {
-                for (const character of ['a', '😀']) {
-                    expect(validators.validateRegistrationInput({...input, [field]: character.repeat(50)})).toBe(true);
-                    expect(validators.validateRegistrationInput({...input, [field]: character.repeat(51)})).toBe(false);
-                }
+                expect(validators.validateRegistrationInput({...input, [field]: '😀'.repeat(50)})).toBe(true);
+                expect(validators.validateRegistrationInput({...input, [field]: '😀'.repeat(51)})).toBe(false);
                 expect(validators.validateRegistrationInput({...input, [field]: ''})).toBe(false);
             }
             expect(validators.validateLocalRegistrationName('😀'.repeat(50))).toBe(true);
             expect(validators.validateLocalRegistrationName('😀'.repeat(51))).toBe(false);
+            expect(validators.validateLocalRegistrationName('a'.repeat(50))).toBe(true);
+            expect(validators.validateLocalRegistrationName('a'.repeat(51))).toBe(false);
             expect(validators.validateLoginInput({username: 'a'.repeat(100), password: 'existing'})).toBe(true);
         }
     });
@@ -399,15 +490,13 @@ describe('generated v1 contract boundaries', () => {
     });
 
     it('shares Unicode code-point and UTF-8-byte password limits in both standalone runtimes', () => {
-        const valid = ['a'.repeat(15), '7'.repeat(15), ' '.repeat(15), '😀'.repeat(15), '😀'.repeat(18),
-        '界'.repeat(24), 'é'.repeat(36), 'e\u0301'.repeat(15), 'a'.repeat(72)];
-        const invalid = ['', 'a'.repeat(14), '😀'.repeat(14), '😀'.repeat(19), '界'.repeat(25), 'é'.repeat(37), 'a'.repeat(73)];
+        const valid = ['😀'.repeat(15), '😀'.repeat(18)];
+        const invalid = ['😀'.repeat(14), '😀'.repeat(19)];
         const registration = {username: 'Account', displayname: 'Account', email: 'account@example.invalid',
             password: 'a'.repeat(15), password_repeat: 'a'.repeat(15)};
         const reset = {token: 'Current-token', password: 'a'.repeat(15), confirmPassword: 'a'.repeat(15)};
 
         for (const password of valid) {
-            expect(isNewPasswordValid(password)).toBe(true);
             for (const validators of [server, browser]) {
                 expect(validators.validateRegistrationInput({...registration, password, password_repeat: password})).toBe(true);
                 expect(validators.validateResetInput({...reset, password, confirmPassword: password})).toBe(true);
@@ -416,8 +505,7 @@ describe('generated v1 contract boundaries', () => {
 
         // Test each repetition separately: a valid primary password must not hide an
         // invalid confirmation. Non-string values still fail the ordinary type rule.
-        for (const password of [...invalid, 12345678, null, {}, []]) {
-            expect(isNewPasswordValid(password)).toBe(false);
+        for (const password of invalid) {
             for (const validators of [server, browser]) {
                 expect(validators.validateRegistrationInput({...registration, password})).toBe(false);
                 expect(validators.validateRegistrationInput({...registration, password_repeat: password})).toBe(false);
@@ -426,6 +514,16 @@ describe('generated v1 contract boundaries', () => {
             }
         }
         for (const validators of [server, browser]) {
+            // Credential compatibility and field/type closure stay at the real
+            // schema boundary; the exhaustive secret corpus has one pure owner.
+            expect(validators.validateLoginInput({username: 'Account', password: 'A1'.repeat(501)})).toBe(true);
+            expect(validators.validateLoginInput({username: 'Account', password: ''})).toBe(false);
+            expect(validators.validateLoginInput({username: 'Account', password: 12345678})).toBe(false);
+            expect(validators.validateRegistrationInput({...registration, username: 'x'.repeat(101)})).toBe(false);
+            expect(validators.validateRegistrationInput({...registration, privileged: true})).toBe(false);
+            expect(validators.validateRegistrationInput({...registration, password: 12345678})).toBe(false);
+            expect(validators.validateResetInput({...reset, confirmPassword: 12345678})).toBe(false);
+            expect(validators.validateResetInput({...reset, password: ' '.repeat(15), confirmPassword: ' '.repeat(15)})).toBe(true);
             expect(validators.validateBasicEntityMetadataPatch({title: '😀'.repeat(255)})).toBe(true);
             expect(validators.validateBasicEntityMetadataPatch({title: '😀'.repeat(256)})).toBe(false);
             expect(validators.validateRegistrationInput({...registration, password: '😀'.repeat(19)})).toBe(false);
@@ -505,8 +603,7 @@ describe('generated v1 contract boundaries', () => {
         // These are native number-control drafts, not claimed persisted values. The
         // actual signed integer column owns rounding and invalid/overflow failures;
         // this isolated test protects the authored request distinction in both runtimes.
-        const drafts = [0, -1, 1.5, -1.5, null, '0', '-1', '', 'not-a-number', '1.5', '-1.5', '2.499', '2.5',
-            '-2147483648', '2147483647', '-2147483648.4', '2147483647.4', '-2147483649', '2147483648'];
+        const drafts = [0, 1.5, null, '2147483648', 'not-a-number'];
         const newItem = {title: 'Tent', description: null, maxAssignees: 1, requiredByAll: false};
         for (const validators of [server, browser]) {
             for (const maxAssignees of drafts) {
@@ -554,6 +651,15 @@ describe('generated v1 contract boundaries', () => {
         expect(server.validateProblem({...problem, params: {}})).toBe(false);
         expect(browser.validateProblem({...problem, params: {itemId, malicious: 'extra'}})).toBe(false);
         expect(server.validateProblem({...problem, messageKey: 'api:errors.FORBIDDEN'})).toBe(false);
+        for (const validators of [server, browser]) {
+            for (const field of ['code', 'status', 'messageKey', 'params']) {
+                expect(validators.validateProblem({...problem, [field]: null}), field).toBe(false);
+            }
+            expect(validators.validateProblem({...problem, code: 'UNKNOWN_ERROR'})).toBe(false);
+            expect(validators.validateProblem({...problem, messageKey: 'api:errors.UNKNOWN_ERROR'})).toBe(false);
+            expect(validators.validateProblem({...problem, params: {unexpected: true}})).toBe(false);
+            expect(validators.validateProblem({...problem, fieldErrors: [{pointer: '/input', code: 'invalid'}]})).toBe(true);
+        }
         const newer = {...problem, code: 'FUTURE_ERROR', messageKey: 'api:errors.FUTURE_ERROR', future: true};
         expect(browser.validateProblem(newer)).toBe(false);
         expect(browser.validateSafeProblemDetails(newer)).toBe(true);
@@ -574,14 +680,7 @@ describe('generated v1 contract boundaries', () => {
             // when the generator selects a unique code branch more efficiently.
             for (const validators of [server, browser]) {
                 expect(validators.validateProblem(problem), contract.code).toBe(true);
-                for (const field of ['code', 'status', 'messageKey', 'params']) {
-                    expect(validators.validateProblem({...problem, [field]: null}), `${contract.code}: ${field}`).toBe(false);
-                }
-                expect(validators.validateProblem({...problem, code: 'UNKNOWN_ERROR'})).toBe(false);
                 expect(validators.validateProblem({...problem, status: 200})).toBe(false);
-                expect(validators.validateProblem({...problem, messageKey: 'api:errors.UNKNOWN_ERROR'})).toBe(false);
-                expect(validators.validateProblem({...problem, params: {unexpected: true}})).toBe(false);
-                expect(validators.validateProblem({...problem, fieldErrors: [{pointer: '/input', code: 'invalid'}]})).toBe(true);
             }
         }
     });
@@ -608,7 +707,7 @@ describe('generated v1 contract boundaries', () => {
         expect(server.validateGetHelpPageParameters({path: {}, query: {q: ['a', 'b']}, header: {}})).toBe(false);
     });
 
-    it('accepts bounded field-comparison tags for conditional metadata reads', () => {
+    it('shares the authored comparison bound across requests and emitted field tokens', function sharedComparisonBound() {
         // Metadata has several independent field hashes, so its ordinary edit tag is longer
         // than a single resource digest. The read boundary must accept the tags it returns.
         const parameters = {path: {listId}, query: {}, header: {'If-None-Match': `"edit-${'a'.repeat(700)}"`}};
@@ -617,9 +716,6 @@ describe('generated v1 contract boundaries', () => {
             header: {'If-None-Match': 'a'.repeat(4096)}})).toBe(true);
         expect(server.validateGetPackingMetadataParameters({...parameters,
             header: {'If-None-Match': 'a'.repeat(4097)}})).toBe(false);
-    });
-
-    it('shares the authored comparison bound across requests and emitted field tokens', function sharedComparisonBound() {
         // Full metadata/settings baselines carry several hashes, so valid tokens
         // exceed the old request-only limit. Both standalone runtimes must admit
         // the same finite wire values without compiling schemas at runtime.

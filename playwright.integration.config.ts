@@ -8,6 +8,7 @@ dotenv.config({path: process.env.E2E_DOTENV_FILE ?? '.env.e2e'});
 const reporters: ReporterDescription[] = [['list'], ['html', {open: 'never',
     outputFolder: process.env.PLAYWRIGHT_HTML_OUTPUT_DIR ?? 'playwright-report/browser-integration'}]];
 if (process.env.PLAYWRIGHT_JUNIT_OUTPUT) reporters.push(['junit', {outputFile: process.env.PLAYWRIGHT_JUNIT_OUTPUT}]);
+if (process.env.PLAYWRIGHT_JSON_OUTPUT_FILE) reporters.push(['json', {outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_FILE}]);
 
 // Source-runtime integration uses an explicitly supplied development server and
 // its owned disposable schema. It starts no process and never resets a database;

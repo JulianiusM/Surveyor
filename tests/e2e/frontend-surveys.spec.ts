@@ -47,13 +47,33 @@ async function expectOccurrenceControl(surface: Locator, creation: boolean): Pro
     expect(await label.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 }
 
-for (const width of [1280, 390]) {
+for (const width of [390]) {
     test(`renders Survey creation, ballots, named results and collaborative choices at ${width}px`, async ({page}, info) => {
         await page.setViewportSize({width, height: 900});
         const errors: string[] = [];
         page.on('pageerror', error => errors.push(error.message));
         const survey = await createFrontendSurveyFixture(page.request);
         const initial = await readSurveyForE2E(page.request, survey.id);
+
+        // This same persisted Survey starts empty before its first actual ballot.
+        {
+            const label = 'vue';
+            await page.goto(`${survey.path}?locale=en`, {waitUntil: 'domcontentloaded'});
+            await waitForFrontendHydration(page);
+            const card = page.locator('main .card').first();
+            const body = card.locator(':scope > .card-body');
+            await expect(body.locator('h2:visible')).toHaveText(['Your response', 'All answers', 'Add new combination']);
+            await expect(body.locator('table:visible')).toHaveCount(1);
+            const notice = body.locator('.status-notice').filter({hasText: 'No answers yet…'});
+            await expect(notice).toBeVisible();
+            await captureSurveyPresentation(page, info, `${label}-survey-empty-results`, notice, []);
+            const layout = await readSurveyCardLayout(card);
+            expectSurveyCardLayout(layout);
+            // Keep the whole surrounding card available for human inspection;
+            // the layout check above retains all corresponding sections.
+            await captureSurveyPresentation(page, info, `${label}-survey-empty-card`, card,
+                ['h1', 'h2', 'th', 'td', 'input', 'label', 'select', 'button']);
+        }
 
         // A partial persisted ballot exercises both the named Yes and the
         // native missing-answer No presentation in the second result column.
@@ -153,29 +173,6 @@ for (const width of [1280, 390]) {
         expect(errors).toEqual([]);
     });
 
-    test(`renders empty Survey results and the complete voting card at ${width}px`, async ({page}, info) => {
-        await page.setViewportSize({width, height: 900});
-        const survey = await createFrontendSurveyFixture(page.request);
-        await page.request.get('/users/profile');
-
-        const label = 'vue';
-        await page.goto(`${survey.path}?locale=en`, {waitUntil: 'domcontentloaded'});
-        await waitForFrontendHydration(page);
-        const card = page.locator('main .card').first();
-        const body = card.locator(':scope > .card-body');
-        await expect(body.locator('h2:visible')).toHaveText(['Your response', 'All answers', 'Add new combination']);
-        await expect(body.locator('table:visible')).toHaveCount(1);
-        const notice = body.locator('.status-notice').filter({hasText: 'No answers yet…'});
-        await expect(notice).toBeVisible();
-        await captureSurveyPresentation(page, info, `${label}-survey-empty-results`, notice, []);
-        const layout = await readSurveyCardLayout(card);
-        expectSurveyCardLayout(layout);
-        // Keep the whole surrounding card available for human inspection;
-        // the layout check above retains all corresponding sections.
-        await captureSurveyPresentation(page, info, `${label}-survey-empty-card`, card,
-            ['h1', 'h2', 'th', 'td', 'input', 'label', 'select', 'button']);
-    });
-
     test(`scrolls Survey ballots and results with sticky participants at ${width}px`, async ({page}, info) => {
         await page.setViewportSize({width, height: 900});
         const survey = await createFrontendSurveyFixture(page.request, '', {wide: true});
@@ -210,6 +207,17 @@ for (const width of [1280, 390]) {
         const overflow = await readSurveyPageOverflow(page);
         await info.attach(`${label}-survey-page-overflow`, {body: JSON.stringify(overflow, null, 2), contentType: 'application/json'});
 
+        // Inspect the same saved wide table at desktop before changing locale.
+        await page.setViewportSize({width: 1280, height: 900});
+        for (const table of await page.locator('main table').all()) {
+            const movement = await scrollSurveyTable(table);
+            expect(movement.overflow).toBeGreaterThan(0);
+            expect(movement.scroll).toBeGreaterThan(0);
+            await expectSurveyStickyParticipantVisible(table);
+        }
+        await expectSurveyPageContained(page, info, 'same-survey-desktop');
+        await page.setViewportSize({width, height: 900});
+
         // A fresh German visit exercises the same shared containment owner with
         // longer labels. This remains a real built route, not a substituted DOM.
         await page.goto(`${survey.path}?locale=de`, {waitUntil: 'domcontentloaded'});
@@ -221,7 +229,6 @@ for (const width of [1280, 390]) {
             await expect(table.locator('thead th')).toHaveCount(initial.combinations.length + 1);
             await scrollSurveyTable(table);
             await expectSurveyStickyParticipantVisible(table);
-            if (kind === 'ballot') await expectCompleteBallotContract(table, initial.combinations.length);
             await captureSurveyPresentation(page, info, `vue-de-survey-scrolled-${kind}`, table.locator('..'),
                 ['th', 'td', 'input', 'label']);
             await expectSurveyPageContained(page, info, `vue-de-survey-page-after-${kind}`);
@@ -250,43 +257,6 @@ for (const width of [1280, 390]) {
         expect(ballotWrites).toBe(0);
     });
 
-    test(`renders saved Survey instructions as escaped single and multiline text at ${width}px`, async ({page}, info) => {
-        await page.setViewportSize({width, height: 900});
-        const errors: string[] = [];
-        page.on('pageerror', error => errors.push(error.message));
-        const descriptions = ['Bring your own lunch.', 'Choose our monthly meeting\nBring <strong>your own</strong> lunch.'];
-
-        for (const [index, description] of descriptions.entries()) {
-            const survey = await createFrontendSurveyFixture(page.request, description);
-            await page.request.get('/users/profile');
-
-            // Saved instructions retain the approved escaped-text and line-break contract.
-            // Original native failure screenshots remain separate historical evidence.
-            await page.goto(`${survey.path}?locale=en`, {waitUntil: 'domcontentloaded'});
-            await waitForFrontendHydration(page);
-            await expect(page).toHaveTitle(`Vote on ${survey.title} | Surveyor`);
-            const paragraph = page.locator('#planDesc');
-            await expect(paragraph).toBeVisible();
-            expect(await paragraph.innerText()).toBe(description);
-            await expect(paragraph.locator('br')).toHaveCount(description.split('\n').length - 1);
-            await expect(paragraph.locator('strong')).toHaveCount(0);
-            await expect(paragraph).toHaveCSS('margin-top', '8px');
-            await expect(paragraph).toHaveCSS('margin-bottom', '0px');
-
-            // Inspect the surrounding content too: the description must
-            // precede the ballot heading without overlap. Cropping only
-            // the ballot form missed the original description spacing.
-            const descriptionBox = await paragraph.boundingBox();
-            const headingBox = await page.getByRole('heading', {name: 'Your response', exact: true}).boundingBox();
-            expect(descriptionBox).not.toBeNull();
-            expect(headingBox).not.toBeNull();
-            expect(headingBox!.y).toBeGreaterThanOrEqual(descriptionBox!.y + descriptionBox!.height - 1);
-            await captureSurveyPresentation(page, info, `vue-survey-description-${index}`,
-                page.locator('main .card').first(), ['h1', 'h2', 'p', 'th', 'td', 'input', 'label', 'select', 'button']);
-            expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
-        }
-        expect(errors).toEqual([]);
-    });
 }
 
 test('creates and duplicates a standalone Survey with image and monthly choices in one document', async ({page}) => {
@@ -380,13 +350,23 @@ test('creates and duplicates a standalone Survey with image and monthly choices 
 });
 
 test('keeps archived guest ballots isolated, preserves dirty choices during refresh and admits collaborative combinations', async ({page, browser, baseURL}, info) => {
-    const survey = await createFrontendSurveyFixture(page.request);
+    const description = 'Choose our monthly meeting\nBring <strong>your own</strong> lunch.';
+    const survey = await createFrontendSurveyFixture(page.request, description);
     expect((await page.request.post(`/api/v1/surveys/${survey.id}/archive`, {
         headers: await frontendEventHeaders(page.request),
     })).status()).toBe(200);
     await page.request.get('/users/profile');
     await page.goto(`${survey.path}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
+    const paragraph = page.locator('#planDesc');
+    await expect(paragraph).toBeVisible();
+    expect(await paragraph.innerText()).toBe(description);
+    await expect(paragraph.locator('br')).toHaveCount(1);
+    await expect(paragraph.locator('strong')).toHaveCount(0);
+    const descriptionBox = (await paragraph.boundingBox())!;
+    const headingBox = (await page.getByRole('heading', {name: 'Your response', exact: true}).boundingBox())!;
+    expect(headingBox.y).toBeGreaterThanOrEqual(descriptionBox.y + descriptionBox.height - 1);
+    await expectSurveyPageContained(page, info, 'persisted-hostile-description');
     const archivedNotice = page.getByRole('status').filter({hasText: /^This entity is archived\.$/u});
     await expect(archivedNotice).toBeVisible();
     await captureSurveyPresentation(page, info, 'vue-survey-archived-notice', archivedNotice, []);

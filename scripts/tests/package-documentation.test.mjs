@@ -117,6 +117,11 @@ test('a conflicting profile marker cannot suppress a canonical policy or runtime
     const {root} = fixture(t);
     addProfile(root, 'docs/policies');
     addProfile(root, 'docs/user-guide');
+    if (process.platform === 'win32') {
+        // Preserve a physical Windows casing witness in this same canonical-owner fixture.
+        addProfile(root, 'docs/Features');
+        write(root, 'docs/Features/reference.md', '# Durable feature reference\n');
+    }
     const report = JSON.parse(run(root).stdout);
     assert.equal(report.status, 'findings');
     assert.deepEqual(report.excludedProfiles, []);
@@ -124,25 +129,13 @@ test('a conflicting profile marker cannot suppress a canonical policy or runtime
         return finding.type === 'task-profile-role-conflict';
     }));
     assertCanonicalBytes(root);
+    if (process.platform === 'win32') {
+        assert.deepEqual(fs.readFileSync(path.join(root, 'bundle/docs/Features/reference.md')),
+            fs.readFileSync(path.join(root, 'docs/Features/reference.md')));
+    }
 });
 
-test('Windows category aliases preserve the canonical feature owner', {skip: process.platform !== 'win32'}, function categoryAlias(t) {
-    const {root} = fixture(t);
-    // The physical casing differs from configuration on this case-insensitive
-    // filesystem. Discovery and publication must use the same owner identity.
-    addProfile(root, 'docs/Features');
-    write(root, 'docs/Features/reference.md', '# Durable feature reference\n');
 
-    const report = JSON.parse(run(root).stdout);
-    assert.equal(report.status, 'findings');
-    assert.deepEqual(report.excludedProfiles, []);
-    assert.ok(report.findings.some(function categoryConflict(finding) {
-        return finding.type === 'task-profile-role-conflict';
-    }));
-    assert.deepEqual(fs.readFileSync(path.join(root, 'bundle/docs/Features/reference.md')),
-        fs.readFileSync(path.join(root, 'docs/Features/reference.md')));
-    assertCanonicalBytes(root);
-});
 
 test('existing output and maintained docs destinations are untouched with visible advisory errors', function preservedDestinations(t) {
     const {root} = fixture(t);

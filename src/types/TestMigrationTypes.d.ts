@@ -70,6 +70,7 @@ export type PermissionStorageMigrationCount = {
 };
 
 export type MigrationSnapshotSnapshotMigrationDatabaseNameType = {
+    tableName: string;
     name: string;
     type: string;
 };

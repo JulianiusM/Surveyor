@@ -1,64 +1,45 @@
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {randomUUID} from 'node:crypto';
-import {Request} from 'express';
+
 import * as activityController from '../../src/backend/controller/activityController';
 import * as driversController from '../../src/backend/controller/driversController';
 import * as entityAdminController from '../../src/backend/controller/entityAdminController';
-import * as eventPoolController from '../../src/backend/controller/eventPoolController';
-import * as helpController from '../../src/backend/controller/helpController';
+
 import * as eventController from '../../src/backend/controller/eventController';
 import * as packingController from '../../src/backend/controller/packingController';
-import * as surveyController from '../../src/backend/controller/surveyController';
-import * as userController from '../../src/backend/controller/userController';
+
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
-import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
+
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
-import * as userService from '../../src/backend/modules/database/services/UserService';
-import {
-    createActivitySlotEntity,
-    createDriversItemEntity,
-    createPackingItemEntity,
-} from '../factories/integrationEntityFactory';
-import {
-    assignActivitySlot,
-    assignDriversItem,
-    assignPackingItem,
-    createActivityPlanWithSlot,
-    createDriversListWithItem,
-    createIntegrationEvent,
-    createPackingListWithItem,
-    createSurveyWithCombinations,
-    persistIntegrationProfile,
-    registerEventAttendance,
-    registerLocalAccount,
-    submitSurveyResponses,
-    unassignDriversItem,
-    unassignPackingItem,
-} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+
+import {createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
 
 let owner: Profile;
 let participant: Profile;
 let secondParticipant: Profile;
 
-beforeAll(async () => {
+async function prepareNativeIntegrationFixture(): Promise<void> {
     await initializeIntegrationDatabase();
     owner = await persistIntegrationProfile();
     participant = await persistIntegrationProfile();
     secondParticipant = await persistIntegrationProfile();
-});
+}
+beforeAll(async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); });
+beforeEach(drainIntegrationDatabaseFixtures);
+afterEach(drainIntegrationDatabaseFixtures);
 
 afterAll(async () => {
+    await drainIntegrationDatabaseFixtures();
     await closeIntegrationDatabase();
 });
 
 describe('permission user stories', () => {
     it.each(['packing', 'drivers', 'event', 'activity'] as const)(
-        '%s preserves administrator target and comparison rejection order', async function retainsAdministratorAdmissionOrder(type) {
+        '%s preserves administrator target and comparison rejection order', withIntegrationDatabaseFixture(async function retainsAdministratorAdmissionOrder(type) {
             // Use each public feature command and real persisted root. Activity's
             // direct path deliberately reviews comparison evidence before the profile;
             // the other roots retain their locked profile-first diagnostics.
@@ -82,6 +63,7 @@ describe('permission user stories', () => {
             };
             expect((await baselines[type](entityId, participant.id, session)).mask).toBeNull();
             const missingProfile = randomUUID();
+            await expect(baselines[type](entityId, missingProfile, session)).rejects.toMatchObject({status: 404});
 
             // A missing target and invalid comparison must not silently exchange
             // diagnostic precedence when the business owner moves between modules.
@@ -98,10 +80,10 @@ describe('permission user stories', () => {
             await expect(entityAdminController.updateAdmin(type, entityId, participant.id, {}))
                 .rejects.toThrow('Either mask or perms must be provided');
             expect(await adminService.getAdminGrant(type, entityId, participant.id)).toBeNull();
-        },
+        }),
     );
 
-    it('delegates, lists, updates and revokes event administration while accepting an unchanged mask', async () => {
+    it('delegates, lists, updates and revokes event administration while accepting an unchanged mask', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Permission workflow event');
         const viewAdmin = PERM.ACCESS_VIEW;
         await entityAdminController.addAdmin('event', eventId, {profileId: participant.id, mask: viewAdmin});
@@ -126,98 +108,51 @@ describe('permission user stories', () => {
         await entityAdminController.removeAdmin('event', eventId, participant.id);
         expect(await adminService.isAdmin('event', eventId, participant.id)).toBe(false);
         expect(await adminService.getIds('event', participant.id, PERM.ACCESS_ADMIN)).not.toContain(eventId);
-    });
+    }));
 
-    it('keeps permissions isolated between entities', async () => {
+    it('keeps permissions isolated between entities', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Permission workflow event');
         const viewAdmin = PERM.ACCESS_VIEW;
         await entityAdminController.addAdmin('event', eventId, {profileId: participant.id, mask: viewAdmin});
 
         const otherEventId = await createIntegrationEvent(owner.id, 'Permission isolation event');
         expect(await adminService.getProfilePerms('event', otherEventId, participant.id)).toBe(0);
-    });
+    }));
 
-    it('persists public audience access', async () => {
-        const eventId = await createIntegrationEvent(owner.id, 'Public permission event');
-        const viewAdmin = PERM.ACCESS_VIEW;
-
-        await eventController.updateSettings(eventId, {defaultPerms: {public: ['ACCESS_VIEW']}});
-        expect(await adminService.getDefaultPerms('event', eventId)).toMatchObject({public: viewAdmin});
-    });
-
-    it('accepts unchanged entity audience permissions', async () => {
-        // Protects the group-permission form when Save is clicked without changing any checkbox.
-        const eventId = await createIntegrationEvent(owner.id, 'Unchanged audience permission event');
-        const body = {defaultPerms: {public: ['ACCESS_VIEW']}};
+    it('persists all audience keys through unchanged, sparse update and explicit zero stages', withIntegrationDatabaseFixture(async () => {
+        const eventId = await createIntegrationEvent(owner.id, 'Audience permission lifecycle');
+        const body = {defaultPerms: {public: ['ACCESS_VIEW'], authenticated: ['ACCESS_CREATE'],
+                guest: ['ACCESS_VIEW'], participant: ['ACCESS_VIEW']}};
+        const original = {public: PERM.ACCESS_VIEW, authenticated: PERM.ACCESS_CREATE,
+            guest: PERM.ACCESS_VIEW, participant: PERM.ACCESS_VIEW};
         await eventController.updateSettings(eventId, body);
-
+        expect(await adminService.getDefaultPerms('event', eventId)).toEqual(original);
         await eventController.updateSettings(eventId, body);
-
-        expect(await adminService.getDefaultPerms('event', eventId)).toMatchObject({public: PERM.ACCESS_VIEW});
-    });
-
-    it('persists authenticated audience access', async () => {
-        const eventId = await createIntegrationEvent(owner.id, 'Authenticated permission event');
-        const viewAdmin = PERM.ACCESS_VIEW;
-
-        await eventController.updateSettings(eventId, {defaultPerms: {authenticated: ['ACCESS_VIEW']}});
-        expect(await adminService.getDefaultPerms('event', eventId)).toMatchObject({authenticated: viewAdmin});
-    });
-
-    it('persists guest audience access', async () => {
-        const eventId = await createIntegrationEvent(owner.id, 'Guest permission event');
-        const viewAdmin = PERM.ACCESS_VIEW;
-
-        await eventController.updateSettings(eventId, {defaultPerms: {guest: ['ACCESS_VIEW']}});
-        expect(await adminService.getDefaultPerms('event', eventId)).toMatchObject({guest: viewAdmin});
-    });
-
-    it('persists participant audience access', async () => {
-        const eventId = await createIntegrationEvent(owner.id, 'Participant permission event');
-        const viewAdmin = PERM.ACCESS_VIEW;
-
-        await eventController.updateSettings(eventId, {defaultPerms: {participant: ['ACCESS_VIEW']}});
-        expect(await adminService.getDefaultPerms('event', eventId)).toMatchObject({participant: viewAdmin});
-    });
-
-    it('updates one audience without erasing another', async () => {
-        const eventId = await createIntegrationEvent(owner.id, 'Permission workflow event');
-        const viewAdmin = PERM.ACCESS_VIEW;
-
-        await eventController.updateSettings(eventId, {defaultPerms: {public: ['ACCESS_VIEW'], authenticated: ['ACCESS_CREATE']}});
+        expect(await adminService.getDefaultPerms('event', eventId)).toEqual(original);
         await eventController.updateSettings(eventId, {defaultPerms: {public: ['ACCESS_VIEW', 'ACCESS_REGISTRATION']}});
-        expect(await adminService.getDefaultPerms('event', eventId)).toEqual({
-            public: PERM.ACCESS_VIEW | PERM.ACCESS_REGISTRATION,
-            authenticated: PERM.ACCESS_CREATE,
-        });
-    });
-
-    it('stores an explicit zero mask to revoke an audience', async () => {
-        const eventId = await createIntegrationEvent(owner.id, 'Permission workflow event');
-        const viewAdmin = PERM.ACCESS_VIEW;
-
-        await eventController.updateSettings(eventId, {defaultPerms: {public: ['ACCESS_VIEW']}});
+        expect(await adminService.getDefaultPerms('event', eventId)).toEqual({...original,
+            public: PERM.ACCESS_VIEW | PERM.ACCESS_REGISTRATION});
         await eventController.updateSettings(eventId, {defaultPerms: {public: []}});
-        expect(await adminService.getDefaultPerms('event', eventId)).toMatchObject({public: 0});
-    });
+        expect(await adminService.getDefaultPerms('event', eventId)).toEqual({...original, public: 0});
+    }));
 
-    it('finds only entities matching the requested permission mask', async () => {
+    it('finds only entities matching the requested permission mask', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(owner.id, 'Permission workflow event');
         const viewAdmin = PERM.ACCESS_VIEW;
         await entityAdminController.addAdmin('event', eventId, {profileId: participant.id, mask: viewAdmin});
 
         expect(await adminService.getIds('event', participant.id, PERM.ACCESS_VIEW)).toContain(eventId);
         expect(await adminService.getIds('event', participant.id, PERM.ACCESS_ADMIN)).not.toContain(eventId);
-    });
+    }));
 
-    it('includes owned and delegated activity plans in management', async () => {
+    it('includes owned and delegated activity plans in management', withIntegrationDatabaseFixture(async () => {
 
         const planId = await activityService.createActivityPlanTx(owner.id, 'Delegated activity', 'Shared', '2027-06-01', '2027-06-03', []);
         await entityAdminController.addAdmin('activity', planId, {profileId: participant.id, mask: PERM.ACCESS_ADMIN});
         expect((await activityService.getManagedPlans(participant.id)).map((plan) => plan.id)).toContain(planId);
-    });
+    }));
 
-    it('persists audience permissions under a survey resource type', async () => {
+    it('persists audience permissions under a survey resource type', withIntegrationDatabaseFixture(async () => {
         // Retain the polymorphic storage boundary formerly checked by the general
         // service suite. Packing and Drivers management remain in their own workflows.
         const surveyId = await surveyService.createSurveyTx(owner.id, 'Shared survey', 'Visibility', [
@@ -229,6 +164,6 @@ describe('permission user stories', () => {
         expect(await adminService.getDefaultPerms('survey', surveyId)).toEqual({
             public: PERM.ACCESS_VIEW, authenticated: PERM.ACCESS_VIEW | PERM.ITEM_ADD,
         });
-    });
+    }));
 
 });

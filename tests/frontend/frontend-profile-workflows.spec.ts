@@ -237,6 +237,33 @@ async function guardedWorkflow() {
     return {wrapper, request, context: application.context, busy, dirty, uncertain};
 }
 
+/** Keep the finite approved presentation on the actual operation lifetimes. */
+function expectWorkflowPresentation(host: HTMLElement, template: keyof typeof workflowPresentation,
+    context: ReturnType<typeof createFrontendApp>['context']): void {
+    const expected = workflowPresentation[template];
+    const actual = host.querySelector('main > section.card')!;
+    expect(text(actual.querySelector('h1')!)).toBe(expected.headings[0]);
+    const lead = template === 'profile/delete' ? [context.messages.value.t('profile.deactivateIntro')] : expected.lead;
+    expect(Array.from(actual.querySelectorAll('p.lead'), text)).toEqual(lead);
+    expect(Array.from(actual.querySelectorAll('label'), text)).toEqual(expected.labels);
+    expect(Array.from(actual.querySelectorAll('form button'), text)).toEqual(expected.buttons);
+    for (const anchor of host.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+        expect(anchor.href).not.toContain(token);
+        expect(anchor.href).not.toContain('validated-response-token');
+    }
+    expect(actual.querySelector('profile')).toBeNull();
+}
+
+/** Explicit Refresh may re-admit authority but may not issue a bearer or preview. */
+async function expectAuthorityRefresh(host: HTMLElement, request: ReturnType<typeof vi.fn>): Promise<void> {
+    const before = request.mock.calls.length;
+    host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click();
+    await flushPromises();
+    const reads = request.mock.calls.slice(before).map(([input]) => input as Request);
+    expect(reads.map(input => new URL(input.url).pathname)).toEqual(['/api/v1/session', '/api/v1/profiles/workflow-entry']);
+    expect(reads.every(input => input.method === 'GET')).toBe(true);
+}
+
 describe('SPA profile workflows', () => {
     it('recovers a failed workflow authority read through the visible common retry without releasing its draft', async function recoversWorkflowRead() {
         vi.useFakeTimers();
@@ -361,18 +388,13 @@ describe('SPA profile workflows', () => {
         expectPrivateCache(context);
     });
 
-    it.each([
-        {kind: 'entry', path: 'profile/migrate/show', field: 'token'},
-        {kind: 'deactivate', path: 'profile/delete', field: 'name'},
-        {kind: 'delete-account', path: 'account/delete', field: 'username'},
-    ] as const)('shows paused $kind admission and retains its draft until an explicit recovered submit', async function mirrorsWorkflowAdmission(candidate) {
+    it.each([{kind: 'entry', path: 'profile/migrate/show', field: 'token'}] as const)('shows paused $kind admission and retains its draft until an explicit recovered submit', async function mirrorsWorkflowAdmission(candidate) {
         let finishBootstrap!: TestValueConsumer<Response>;
         const bootstrap = new Promise<Response>(resolve => { finishBootstrap = resolve; });
-        const {host, context, request} = await mounted(candidate.kind === 'entry' ? {kind: 'entry'}
-            : {kind: candidate.kind, value: ''}, `/users/${candidate.path}`,
+        const {host, context, request} = await mounted({kind: 'entry'}, `/users/${candidate.path}`,
             async function readWorkflow(request) {
                 if (new URL((request as Request).url).pathname === '/api/v1/session') return bootstrap;
-                return candidate.kind === 'entry' ? previewResponse(preview) : rejection(400);
+                return previewResponse(preview);
             });
         const form = host.querySelector<HTMLFormElement>('#forgotForm')!;
         const input = form.querySelector<HTMLInputElement>('#' + candidate.field)!;
@@ -407,97 +429,6 @@ describe('SPA profile workflows', () => {
         expect(submit(form).defaultPrevented).toBe(true);
         await flushPromises();
         expect(request).toHaveBeenCalledTimes(2);
-    });
-
-    it.each([
-        {workflow: {kind: 'token', token}, path: 'profile/migrate/request', template: 'profile/migrate-token', data: {token}},
-        {workflow: {kind: 'entry'}, path: 'profile/migrate/show', template: 'profile/migrate-token-enter'},
-        {workflow: {kind: 'entry'}, preview: true, path: 'profile/migrate/show', template: 'profile/migrate-validate',
-            data: {profile: {id: profileId, name: 'Transferred <profile>', migrationToken: token,
-                    user: {name: 'Original owner', username: 'original-owner', email: 'owner@example.test'}}}},
-        {workflow: {kind: 'deactivate', value: ''}, path: 'profile/delete', template: 'profile/delete'},
-        {workflow: {kind: 'delete-account', value: ''}, path: 'account/delete', template: 'delete-account'},
-    ] as const)('retains native $workflow.kind headings and submitted fields with approved copy', async function matchesNative(candidate) {
-        const withPreview = 'preview' in candidate;
-        const {host, context, request} = await mounted(candidate.workflow, `/users/${candidate.path}`,
-            withPreview ? async function readNativePreview() { return previewResponse(preview); } : rejectUnexpectedRequest);
-        if (withPreview) await enterPreview(host);
-        const expected = workflowPresentation[candidate.template];
-        const actual = host.querySelector('main > section.card')!;
-
-        expect(text(actual.querySelector('h1')!)).toBe(expected.headings[0]);
-        // Approved R2 (2026-10-25) changes only Vue's deactivation consequence
-        // warning. Other workflow prose retains the unchanged native comparator.
-        const expectedLead = candidate.workflow.kind === 'deactivate'
-            ? [context.messages.value.t('profile.deactivateIntro')]
-            : expected.lead;
-        expect(Array.from(actual.querySelectorAll('p.lead'), text)).toEqual(expectedLead);
-        expect(Array.from(actual.querySelectorAll('label'), text)).toEqual(expected.labels);
-        expect(Array.from(actual.querySelectorAll('form button'), text)).toEqual(expected.buttons);
-        expect(request).toHaveBeenCalledTimes(withPreview ? 1 : 0);
-        expectPrivateCache(context);
-        for (const anchor of host.querySelectorAll<HTMLAnchorElement>('a[href]')) expect(anchor.href).not.toContain(token);
-        expect(actual.querySelector('profile')).toBeNull();
-        if (withPreview) {
-            const form = actual.querySelector('form')!;
-            expect(new FormData(form).get('token')).toBe(token);
-            expect(form.hasAttribute('action')).toBe(false);
-            expect(actual.querySelector('input[name="token"]')?.hasAttribute('hidden')).toBe(true);
-        }
-    });
-
-    it('expires actual confirmation rejection without reviving it on translation or clearing input', async function expiresConfirmationFeedback() {
-        vi.useFakeTimers();
-        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
-        const {host, context} = await mounted({kind: 'deactivate', value: ''}, '/users/profile/delete',
-            async function rejectConfirmation() { return rejection(400); });
-        const input = host.querySelector<HTMLInputElement>('#name')!;
-        input.value = 'Incorrect confirmation';
-        input.dispatchEvent(new Event('input', {bubbles: true}));
-        await nextTick();
-        submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
-        await flushPromises();
-        expect(host.textContent).toContain(context.messages.value.t('profile.invalidDeactivation'));
-        await vi.advanceTimersByTimeAsync(10_001);
-        await flushPromises();
-        expect(host.querySelector('.alert-danger')).toBeNull();
-        context.locale.value = 'de';
-        await flushPromises();
-        expect(host.querySelector('.alert-danger')).toBeNull();
-        expect(host.querySelector('#name')).toBe(input);
-        expect(input.value).toBe('Incorrect confirmation');
-    });
-
-    it.each(['token', 'entry', 'preview'] as const)('refreshes workflow authority while retaining its %s without replaying secret commands', async kind => {
-        const workflow: FrontendProfileWorkflow = kind === 'token' ? {kind: 'token', token} : {kind: 'entry'};
-        const path = kind === 'token' ? '/users/profile/migrate/request' : '/users/profile/migrate/show';
-        const {host, context, request} = await mounted(workflow, path, async input => {
-            const received = input as Request;
-            if (new URL(received.url).pathname === '/api/v1/session') return json(session);
-            expect(new URL(received.url).pathname).toBe('/api/v1/profiles/migration/preview');
-            return previewResponse(preview);
-        });
-        if (kind === 'preview') await enterPreview(host);
-        const input = host.querySelector<HTMLInputElement>('input[name="token"]');
-        if (kind === 'entry') {
-            input!.value = 'Keep unsubmitted token';
-            input!.dispatchEvent(new Event('input', {bubbles: true}));
-            await nextTick();
-        }
-        const before = request.mock.calls.length;
-        host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click();
-        await flushPromises();
-
-        const refreshed = request.mock.calls.slice(before).map(([input]) => input as Request);
-        expect(refreshed.map(input => new URL(input.url).pathname)).toEqual(['/api/v1/session', '/api/v1/profiles/workflow-entry']);
-        expect(refreshed.every(input => input.method === 'GET')).toBe(true);
-        if (kind === 'token') expect(host.querySelector('h3')?.textContent).toBe(token);
-        else {
-            expect(host.querySelector('input[name="token"]')).toBe(input);
-            expect(input!.value).toBe(kind === 'entry' ? 'Keep unsubmitted token' : token);
-            if (kind === 'preview') expect(host.textContent).toContain(preview.profile.name);
-        }
-        expectPrivateCache(context);
     });
 
     it('retains the admitted workflow input and focus through failed authority Refresh and explicit read recovery', async function retainsFailedAuthorityDraft() {
@@ -647,9 +578,11 @@ describe('SPA profile workflows', () => {
 
     it('keeps entry text through secret-free preview Back/Forward and uses only the validated token for execution', async function retainsPreviewHistory() {
         let executedToken: string | undefined;
+        let failPreview = true;
         const path = '/users/profile/migrate/show?locale=en&keep=hello%20world';
         const {host, router, context, request} = await mounted({kind: 'entry'}, path, async function readPreview(input) {
             const received = input as Request;
+            if (new URL(received.url).pathname === '/api/v1/session') return json(session);
             if (new URL(received.url).pathname === '/api/v1/profiles/migration/execute') {
                 expect(received.method).toBe('POST');
                 executedToken = (await received.json()).token;
@@ -661,14 +594,32 @@ describe('SPA profile workflows', () => {
             expect(received.method).toBe('POST');
             expect(await received.json()).toEqual({token});
             expect(received.headers.get('X-CSRF-Token')).toBe(session.csrfToken);
+            if (failPreview) throw new TypeError('Fixture read response unavailable');
             return previewResponse({...preview, token: 'validated-response-token'});
         });
+        expectWorkflowPresentation(host, 'profile/migrate-token-enter', context);
         const input = host.querySelector<HTMLInputElement>('#token')!;
         input.value = token;
         input.dispatchEvent(new Event('input', {bubbles: true}));
         await nextTick();
         expect(submit(host.querySelector<HTMLFormElement>('#forgotForm')!).defaultPrevented).toBe(true);
         await flushPromises();
+        expect(host.querySelector('#token')).toBe(input);
+        expect(input.value).toBe(token);
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(host.textContent).toContain(context.messages.value.t('state.loadFailed'));
+        failPreview = false;
+        const retry = Array.from(host.querySelectorAll('button')).find(button => text(button) === context.messages.value.t('common.retry'))!;
+        retry.click();
+        await flushPromises();
+        expectWorkflowPresentation(host, 'profile/migrate-validate', context);
+        expect(host.querySelector('form')!.hasAttribute('action')).toBe(false);
+        expect(host.querySelector('input[name="token"]')!.hasAttribute('hidden')).toBe(true);
+        const validatedInput = host.querySelector<HTMLInputElement>('input[name="token"]')!;
+        await expectAuthorityRefresh(host, request);
+        expect(host.querySelector('input[name="token"]')).toBe(validatedInput);
+        expect(validatedInput.value).toBe('validated-response-token');
+        expect(host.textContent).toContain(preview.profile.name);
         expect(router.currentRoute.value.hash).toBe('#migration-preview');
         expect(router.currentRoute.value.fullPath).toBe(path + '#migration-preview');
         expect(router.currentRoute.value.fullPath).not.toContain(token);
@@ -681,7 +632,7 @@ describe('SPA profile workflows', () => {
         router.forward();
         await flushPromises();
         expect(host.textContent).toContain('Transferred <profile>');
-        expect(request).toHaveBeenCalledTimes(1);
+        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(2);
         expectPrivateCache(context);
         // Confirmation submits the validated preview bearer, not the entry draft.
         const confirm = vi.fn(() => false);
@@ -690,54 +641,8 @@ describe('SPA profile workflows', () => {
         await flushPromises();
         expect(executedToken).toBe('validated-response-token');
         expect(confirm).not.toHaveBeenCalled();
-        expect(request).toHaveBeenCalledTimes(2);
+        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(3);
         expectPrivateCache(context);
-    });
-
-    it('retains entry text through a failed preview read and retries only on explicit request', async function recoversPreviewRead() {
-        let fail = true;
-        const {host, context, request} = await mounted({kind: 'entry'}, undefined, async function readRecoverablePreview() {
-            if (fail) throw new TypeError('Fixture read response unavailable');
-            return previewResponse(preview);
-        });
-        const input = host.querySelector<HTMLInputElement>('#token')!;
-        input.value = token;
-        input.dispatchEvent(new Event('input', {bubbles: true}));
-        await nextTick();
-        submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
-        await flushPromises();
-        expect(host.querySelector('#token')).toBe(input);
-        expect(input.value).toBe(token);
-        expect(request).toHaveBeenCalledTimes(1);
-        expect(host.textContent).toContain(context.messages.value.t('state.loadFailed'));
-        fail = false;
-        const retry = Array.from(host.querySelectorAll('button')).find(button => text(button) === context.messages.value.t('common.retry'))!;
-        retry.click();
-        await flushPromises();
-        expect(host.textContent).toContain('Transferred <profile>');
-        expect(request).toHaveBeenCalledTimes(2);
-    });
-
-    it('shows native invalid-token feedback while retaining the valid account and entry draft for Back', async function deniesCapabilityOnly() {
-        const {host, context, router, request} = await mounted({kind: 'entry'}, undefined, async function readDeniedPreview() {
-            return previewResponse({kind: 'denied', status: 401, messageKey: 'profile.invalidMigrationToken'});
-        });
-        const input = host.querySelector<HTMLInputElement>('#token')!;
-        input.value = 'Invalid entered token';
-        input.dispatchEvent(new Event('input', {bubbles: true}));
-        await nextTick();
-        submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
-        await flushPromises();
-        expect(host.textContent).toContain('Invalid or mismatched token');
-        expect(host.querySelector('form#forgotForm')).toBeNull();
-        expect(context.session.value?.kind).toBe('account');
-        expect(context.ready.value).toBe(true);
-        expect(context.pageTitle.value).toBe('Error | ControlPanel');
-        router.back();
-        await flushPromises();
-        expect(host.querySelector<HTMLInputElement>('#token')!.value).toBe('Invalid entered token');
-        expect(context.pageTitle.value).toBe('Migrate Profile | Surveyor');
-        expect(request).toHaveBeenCalledTimes(1);
     });
 
     it('reloads a public preview marker as a blank entry without storing or automatically reading its private result', async function reloadsWithoutPrivateResult() {
@@ -761,7 +666,16 @@ describe('SPA profile workflows', () => {
         const {host, context, router, request} = await mounted({kind: 'entry'}, undefined, async function readDeniedPreview() {
             return previewResponse({kind: 'denied', status: 401, messageKey: 'profile.invalidMigrationToken'});
         });
-        await enterPreview(host);
+        const input = host.querySelector<HTMLInputElement>('#token')!;
+        input.value = 'Invalid entered token';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        await nextTick();
+        submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
+        await flushPromises();
+        expect(host.querySelector('form#forgotForm')).toBeNull();
+        expect(context.session.value?.kind).toBe('account');
+        expect(context.ready.value).toBe(true);
+        expect(context.pageTitle.value).toBe('Error | ControlPanel');
         expect(host.textContent).toContain('Invalid or mismatched token');
         await vi.advanceTimersByTimeAsync(10_001);
         await flushPromises();
@@ -773,7 +687,7 @@ describe('SPA profile workflows', () => {
         expect(context.pageTitle.value).toBe('Fehler | ControlPanel');
         router.back();
         await flushPromises();
-        expect(host.querySelector<HTMLInputElement>('#token')!.value).toBe(token);
+        expect(host.querySelector<HTMLInputElement>('#token')!.value).toBe('Invalid entered token');
         expect(context.pageTitle.value).toBe('Profil übertragen | Surveyor');
         expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(1);
         expectPrivateCache(context);
@@ -783,15 +697,50 @@ describe('SPA profile workflows', () => {
         {kind: 'deactivate', path: 'profile/delete', field: 'name', method: 'POST', endpoint: '/profiles/current/deactivate'},
         {kind: 'delete-account', path: 'account/delete', field: 'username', method: 'DELETE', endpoint: '/account'},
     ] as const)('submits one captured $kind command while pending work fences navigation', async function submitsWorkflowOnce(candidate) {
+        let finishBootstrap!: TestValueConsumer<Response>;
+        const bootstrap = new Promise<Response>(resolve => { finishBootstrap = resolve; });
         let finish!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finish = resolve; });
-        const {host, context, router, request} = await mounted({kind: candidate.kind, value: ''},
-            '/users/' + candidate.path, function holdWorkflow() { return held; });
+        const {host, context, router, request} = await mounted(undefined, '/', function holdWorkflow(input) {
+            return new URL((input as Request).url).pathname === '/api/v1/session' ? bootstrap : held;
+        });
+        await router.push('/users/' + candidate.path);
+        await flushPromises();
+        expect(request).toHaveBeenCalledOnce();
+        const admission = request.mock.calls[0]![0] as Request;
+        expect(admission.method).toBe('GET');
+        expect(new URL(admission.url).pathname).toBe('/api/v1/profiles/workflow-entry');
+        expect(host.textContent).not.toContain('Open this page again to continue.');
+        expectWorkflowPresentation(host, candidate.kind === 'deactivate' ? 'profile/delete' : 'delete-account', context);
+        request.mockClear();
+        vi.useFakeTimers();
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
         const form = host.querySelector<HTMLFormElement>('#forgotForm')!;
         const input = form.querySelector<HTMLInputElement>('#' + candidate.field)!;
         input.value = '  native confirmation text  ';
         input.dispatchEvent(new Event('input', {bubbles: true}));
         await nextTick();
+        input.focus();
+        input.setSelectionRange(2, 8);
+        const checking = context.refreshSession();
+        await nextTick();
+        const submitButton = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        try {
+            expect(submitButton.disabled).toBe(true);
+            expect(submitButton.getAttribute('aria-busy')).toBe('false');
+            expect(input.disabled).toBe(false);
+            expect(submit(form).defaultPrevented).toBe(true);
+            expect(new FormData(form).get(candidate.field)).toBe(input.value);
+            await flushPromises();
+            expect(request).toHaveBeenCalledOnce();
+            expect((request.mock.calls[0]![0] as Request).method).toBe('GET');
+        } finally { finishBootstrap(json(session)); await checking; await flushPromises(); }
+        expect(form.querySelector('#' + candidate.field)).toBe(input);
+        expect([input.selectionStart, input.selectionEnd]).toEqual([2, 8]);
+        expect(document.activeElement).toBe(input);
+        expect(submitButton.disabled).toBe(false);
+        expect(request).toHaveBeenCalledOnce();
+        request.mockClear();
         const confirm = vi.fn(() => false);
         vi.stubGlobal('confirm', confirm);
         expect(submit(form).defaultPrevented).toBe(true);
@@ -825,14 +774,28 @@ describe('SPA profile workflows', () => {
         await flushPromises();
         expect(input.value).toBe('  native confirmation text  ');
         expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
+        const key = candidate.kind === 'deactivate' ? 'profile.invalidDeactivation' : 'profile.invalidAccountDeletion';
+        expect(host.textContent).toContain(context.messages.value.t(key));
+        context.locale.value = 'de';
+        await flushPromises();
+        expect(host.querySelector('#' + candidate.field)).toBe(input);
+        expect(input.value).toBe('  native confirmation text  ');
+        expect(host.textContent).toContain(context.messages.value.t(key));
+        expect(request.mock.calls.filter(([input]) => (input as Request).method !== 'GET')).toHaveLength(1);
+        if (candidate.kind === 'deactivate') {
+            await vi.advanceTimersByTimeAsync(10_001);
+            await flushPromises();
+            expect(host.querySelector('.alert-danger')).toBeNull();
+            context.locale.value = 'en';
+            await flushPromises();
+            expect(host.querySelector('.alert-danger')).toBeNull();
+            expect(host.querySelector('#name')).toBe(input);
+            expect(input.value).toBe('  native confirmation text  ');
+        }
         expectPrivateCache(context);
     });
 
-    it.each([
-        {path: 'profile/migrate/show', field: 'token'},
-        {path: 'profile/delete', field: 'name'},
-        {path: 'account/delete', field: 'username'},
-    ])('admits the warm $path form through a read without a Refresh dead end or command', async function admitsWarmWorkflow(candidate) {
+    it.each([{path: 'profile/migrate/show', field: 'token'}])('admits the warm $path form through a read without a Refresh dead end or command', async function admitsWarmWorkflow(candidate) {
         const {host, router, request, context} = await mounted(undefined, '/');
         await router.push('/users/' + candidate.path);
         await flushPromises();
@@ -846,9 +809,17 @@ describe('SPA profile workflows', () => {
         expectPrivateCache(context);
     });
 
-    it('retires private token/confirmation controls when the admitted actor is lost', async function retiresActorProjection() {
-        const {host, context} = await mounted({kind: 'entry'}, undefined,
-            async function readPrivatePreview() { return previewResponse(preview); });
+    it('never publishes a preview read completed after the admitted actor is retired', async function rejectsLatePreview() {
+        let finish: TestValueConsumer<Response> = () => { throw new Error('The read has not started.'); };
+        const response = new Promise<Response>(function captureCompletion(resolve) { finish = resolve; });
+        let hold = false;
+        const {host, context, request, router} = await mounted({kind: 'entry'}, undefined,
+            function readPrivatePreview(input) {
+                const received = input as Request;
+                if (new URL(received.url).pathname === '/api/v1/session') return Promise.resolve(json(session));
+                expect(new URL(received.url).pathname).toBe('/api/v1/profiles/migration/preview');
+                return hold ? response : Promise.resolve(previewResponse(preview));
+            });
         await enterPreview(host);
         expect(host.textContent).toContain('Transferred <profile>');
         context.session.value = {...session, context: 'another-workflow-context-1234567890'};
@@ -856,15 +827,18 @@ describe('SPA profile workflows', () => {
         await flushPromises();
         expect(host.textContent).not.toContain('Transferred <profile>');
         expect(host.querySelector<HTMLInputElement>('input[name="token"]')?.value ?? '').toBe('');
-    });
+        expectPrivateCache(context);
 
-    it('never publishes a preview read completed after the admitted actor is retired', async function rejectsLatePreview() {
-        let finish: TestValueConsumer<Response> = () => { throw new Error('The read has not started.'); };
-        const response = new Promise<Response>(function captureCompletion(resolve) { finish = resolve; });
-        const {host, context, request} = await mounted({kind: 'entry'}, undefined,
-            function holdPrivatePreview() { return response; });
+        // Re-enter through actual warm route admission, retaining this same app.
+        context.session.value = session;
+        context.epoch.value++;
+        await router.push('/');
+        await flushPromises();
+        await router.push('/users/profile/migrate/show');
+        await flushPromises();
+        hold = true;
         await enterPreview(host);
-        expect(request).toHaveBeenCalledTimes(1);
+        expect(request.mock.calls.filter(([input]) => new URL((input as Request).url).pathname === '/api/v1/profiles/migration/preview')).toHaveLength(2);
         context.session.value = {...session, context: 'another-workflow-context-1234567890'};
         context.epoch.value++;
         await nextTick();
@@ -892,41 +866,8 @@ describe('SPA profile workflows', () => {
         expect(request).not.toHaveBeenCalled();
     });
 
-    it('rejects extra private fields, wrong variants and foreign error keys at bootstrap admission', async function validatesPrivateProjection() {
-        await expect(decodeBootstrap({session, profileWorkflow: {kind: 'entry'}})).resolves.toMatchObject({profileWorkflow: {kind: 'entry'}});
-        for (const profileWorkflow of [
-            preview, {...preview, password: 'never admitted'}, {kind: 'entry', token},
-            {...preview, profile: {...preview.profile, credential: 'never admitted'}},
-            {...preview, profile: {...preview.profile, owner: {...preview.profile.owner, password: 'never admitted'}}},
-            {kind: 'deactivate', value: '', error: 'profile.invalidAccountDeletion'},
-            {kind: 'delete-account', value: ['not a string']},
-        ]) await expect(decodeBootstrap({session, profileWorkflow})).rejects.toThrow('Invalid frontend bootstrap field: profileWorkflow');
-    });
-
-    it.each([
-        {kind: 'deactivate', path: 'profile/delete', field: 'name', key: 'profile.invalidDeactivation'},
-        {kind: 'delete-account', path: 'account/delete', field: 'username', key: 'profile.invalidAccountDeletion'},
-    ] as const)('retains rejected $kind confirmation in the same input through translation', async function retainsRejectedCommand(candidate) {
-        const {host, context, request} = await mounted({kind: candidate.kind, value: ''},
-            '/users/' + candidate.path, async function rejectConfirmation() { return rejection(400); });
-        const input = host.querySelector<HTMLInputElement>('#' + candidate.field)!;
-        input.value = 'Wrong confirmation';
-        input.dispatchEvent(new Event('input', {bubbles: true}));
-        await nextTick();
-        submit(host.querySelector<HTMLFormElement>('#forgotForm')!);
-        await flushPromises();
-        expect(host.textContent).toContain(context.messages.value.t(candidate.key));
-        expect(input.value).toBe('Wrong confirmation');
-        expect(host.querySelector<HTMLButtonElement>('main button[type="submit"]')!.disabled).toBe(false);
-        context.locale.value = 'de';
-        await flushPromises();
-        expect(host.querySelector('#' + candidate.field)).toBe(input);
-        expect(input.value).toBe('Wrong confirmation');
-        expect(host.textContent).toContain(context.messages.value.t(candidate.key));
-        expect(request.mock.calls.filter(([input]) => (input as Request).method !== 'GET')).toHaveLength(1);
-    });
-
-    it.each([false, true])('keeps an uncertain command locked through recovery with bootstrap failure=%s', async function retainsUnknownCommand(bootstrapFailure) {
+    it('keeps an uncertain command locked after failed and successful read recovery', async function retainsUnknownCommand() {
+        let bootstrapFailure = true;
         const {host, context, request} = await mounted({kind: 'deactivate', value: ''}, '/users/profile/delete',
             async function readUnknownWorkflow(input) {
                 if (new URL((input as Request).url).pathname === '/api/v1/session') {
@@ -959,6 +900,17 @@ describe('SPA profile workflows', () => {
         expect(request.mock.calls.some(([input]) => new URL((input as Request).url).pathname === '/api/v1/session')).toBe(true);
         expect(request.mock.calls.some(([input]) => new URL((input as Request).url).pathname === '/api/v1/profiles/workflow-entry')).toBe(!bootstrapFailure);
         expect(confirm).not.toHaveBeenCalled();
+        bootstrapFailure = false;
+        review.click();
+        await flushPromises();
+        expect(host.querySelector('#name')).toBe(input);
+        expect(input.value).toBe('Uncertain confirmation');
+        expect(host.textContent).toContain(context.messages.value.t('state.unknownOutcome'));
+        expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(1);
+        expect(request.mock.calls.filter(([input]) => new URL((input as Request).url).pathname === '/api/v1/session')).toHaveLength(2);
+        expect(request.mock.calls.filter(([input]) => new URL((input as Request).url).pathname === '/api/v1/profiles/workflow-entry')).toHaveLength(1);
+        expect(confirm).not.toHaveBeenCalled();
         expectPrivateCache(context);
     });
 
@@ -987,6 +939,10 @@ describe('SPA profile workflows', () => {
         expect(host.querySelector('h3')?.textContent).toBe(token);
         expect(router.currentRoute.value.fullPath).not.toContain(token);
         expect(JSON.stringify(window.history.state)).not.toContain(token);
+        expectWorkflowPresentation(host, 'profile/migrate-token', context);
+        await expectAuthorityRefresh(host, request);
+        expect(host.querySelector('h3')?.textContent).toBe(token);
+        expect(issued).toBe(1);
         expectPrivateCache(context);
 
         router.back();

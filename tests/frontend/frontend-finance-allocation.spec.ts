@@ -250,11 +250,22 @@ describe('P8 independently saved allocation inputs', () => {
         }, {eventId, pool, participants, open: true, active: true, refresh});
         cleanups.push(mounted.dispose);
         const surface = body();
+        expect(surface.get('.modal-title').text()).toBe('Surcharges & rebates · Saved pool');
+        expect(surface.findAll('h3').map(heading => heading.text())).toContain('Add an adjustment');
+        expect(surface.get('input[type="number"]').attributes('placeholder')).toBe('e.g. 10.00 or -10.00');
+        expect(surface.get('input[id$="-note"]').attributes('placeholder')).toBe('Explain the surcharge or rebate');
         await surface.get('select').setValue('7');
+        await surface.get('input[type="number"]').setValue('0');
+        await surface.get('input[id$="-note"]').setValue('Unchanged adjustment draft');
+        const form = surface.get('form'); valid(form);
+        await form.trigger('submit'); await flushPromises();
+        expect(mounted.request).not.toHaveBeenCalled();
+        expect(surface.get('.alert-danger').text()).toContain(mounted.context.messages.value.t('finance.enterAPositiveSurchargeOrANegativeRebateAmount'));
+        expect(surface.get<HTMLInputElement>('input[type="number"]').element.value).toBe('0');
+        expect(surface.get<HTMLInputElement>('input[id$="-note"]').element.value).toBe('Unchanged adjustment draft');
         await surface.get('input[type="number"]').setValue('-003.25');
         await surface.get('input[id$="-note"]').setValue('Retained rebate');
         await surface.get('input[type="checkbox"]').setValue(false);
-        const form = surface.get('form'); valid(form);
         await form.trigger('submit'); await flushPromises();
         await form.trigger('submit'); await flushPromises();
         expect(writes).toEqual([{registrationId: '7', amount: '-3.25', note: 'Retained rebate', subtractFromPool: false}]);
@@ -266,29 +277,6 @@ describe('P8 independently saved allocation inputs', () => {
         await button(surface, 'I have reviewed the saved adjustments').trigger('click'); await flushPromises();
         expect(surface.get<HTMLInputElement>('input[type="number"]').element.value).toBe('');
         expect(button(surface, 'Add surcharge or rebate').attributes('disabled')).toBeUndefined();
-    });
-
-    it('explains a zero adjustment without writing or discarding the submitted fields', async () => {
-        const mounted = await mountFrontendEvent(FinanceAdjustments, async () => json({changed: true}), {
-            eventId, pool, participants, open: true, active: true, refresh: vi.fn(async () => {}),
-        });
-        cleanups.push(mounted.dispose);
-        const surface = body();
-        expect(surface.get('.modal-title').text()).toBe('Surcharges & rebates · Saved pool');
-        expect(surface.findAll('h3').map(heading => heading.text())).toContain('Add an adjustment');
-        expect(surface.get('input[type="number"]').attributes('placeholder')).toBe('e.g. 10.00 or -10.00');
-        expect(surface.get('input[id$="-note"]').attributes('placeholder')).toBe('Explain the surcharge or rebate');
-        await surface.get('select').setValue('7');
-        await surface.get('input[type="number"]').setValue('0');
-        await surface.get('input[id$="-note"]').setValue('Unchanged adjustment draft');
-        const form = surface.get('form'); valid(form);
-        await form.trigger('submit');
-        await flushPromises();
-
-        expect(mounted.request).not.toHaveBeenCalled();
-        expect(surface.get('.alert-danger').text()).toContain(mounted.context.messages.value.t('finance.enterAPositiveSurchargeOrANegativeRebateAmount'));
-        expect(surface.get<HTMLInputElement>('input[type="number"]').element.value).toBe('0');
-        expect(surface.get<HTMLInputElement>('input[id$="-note"]').element.value).toBe('Unchanged adjustment draft');
     });
 
     it('reviews one saved adjustment without replacing its additive fields and confirms only its captured ID', async () => {
@@ -334,31 +322,6 @@ describe('P8 independently saved allocation inputs', () => {
         expect(refresh).toHaveBeenCalledOnce();
     });
 
-    it('keeps an unknown removal locked after Cancel and cannot retarget a review to another pool', async () => {
-        const mounted = await mountFrontendEvent(FinanceAdjustments, async () => {throw new TypeError('Response lost');},
-            {eventId, pool: {...pool, surcharges: [{id: '51', registrationId: '7', amount: '3.00', note: 'Saved adjustment',
-                        subtractFromPool: true}]}, participants, open: true, active: true, refresh: vi.fn(async () => {})});
-        cleanups.push(mounted.dispose);
-        const surface = body();
-        await button(surface, 'Remove').trigger('click'); await flushPromises();
-        await mounted.wrapper.setProps({pool: {...pool, id: '33333333-3333-4333-8333-333333333333'}});
-        await button(surface, 'Remove adjustment').trigger('click'); await flushPromises();
-        expect(mounted.request).not.toHaveBeenCalled();
-        await button(surface, 'Cancel').trigger('click'); await flushPromises();
-        await mounted.wrapper.setProps({pool: {...pool, surcharges: [{id: '51', registrationId: '7', amount: '3.00', note: 'Saved adjustment',
-                    subtractFromPool: true}]}});
-        await button(surface, 'Remove').trigger('click'); await flushPromises();
-        await button(surface, 'Remove adjustment').trigger('click'); await flushPromises();
-        await button(surface, 'Cancel').trigger('click'); await flushPromises();
-        expect(button(surface, 'Remove').attributes('disabled')).toBeDefined();
-        expect(button(surface, 'Add surcharge or rebate').attributes('disabled')).toBeDefined();
-        await button(surface, 'Remove').trigger('click'); await flushPromises();
-        expect(mounted.request).toHaveBeenCalledOnce();
-        await button(surface, 'Refresh').trigger('click'); await flushPromises();
-        expect(mounted.request).toHaveBeenCalledOnce();
-        expect(button(surface, 'Remove').attributes('disabled')).toBeUndefined();
-    });
-
     it('protects one held inspection of an uncertain removal before allowing another Refresh or Close', async () => {
         let finishRead!: TestVoidCallback;
         const refresh = vi.fn(() => new Promise<void>(resolve => { finishRead = resolve; }));
@@ -372,7 +335,18 @@ describe('P8 independently saved allocation inputs', () => {
         await surface.get('input[id$="-note"]').setValue('Independent unfinished addition');
         await button(surface, 'Remove').trigger('click');
         await flushPromises();
+        await mounted.wrapper.setProps({pool: {...pool, id: '33333333-3333-4333-8333-333333333333'}});
         await button(surface, 'Remove adjustment').trigger('click'); await flushPromises();
+        expect(mounted.request).not.toHaveBeenCalled();
+        await button(surface, 'Cancel').trigger('click'); await flushPromises();
+        await mounted.wrapper.setProps({pool: {...pool, surcharges: [{id: '51', registrationId: '7', amount: '3.00', note: 'Saved adjustment', subtractFromPool: true}]}});
+        await surface.get('input[id$="-note"]').setValue('Independent unfinished addition');
+        await button(surface, 'Remove').trigger('click'); await flushPromises();
+        await button(surface, 'Remove adjustment').trigger('click'); await flushPromises();
+        await button(surface, 'Cancel').trigger('click'); await flushPromises();
+        expect(button(surface, 'Remove').attributes('disabled')).toBeDefined();
+        expect(button(surface, 'Add surcharge or rebate').attributes('disabled')).toBeDefined();
+        await button(surface, 'Remove').trigger('click'); await flushPromises();
         expect(mounted.request).toHaveBeenCalledOnce();
         const inspection = button(surface, 'Refresh');
         await inspection.trigger('click');

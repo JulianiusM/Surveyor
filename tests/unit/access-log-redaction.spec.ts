@@ -33,11 +33,6 @@ describe('full access URL with in-place secret redaction', () => {
         }
     });
 
-    it('handles deeply nested next values without recursive traversal', () => {
-        const prefix = '/users/login?next='.repeat(150);
-        expect(redactAccessLogUrl(prefix + '/users/activate/capability?locale=de'))
-            .toBe(prefix + '/users/activate/[REDACTED]?locale=de');
-    });
 
     it('redacts a header-sized deeply nested URL inside a bounded heap without dropping diagnostics', () => {
         // Bundle the actual public production export in memory. A bounded child

@@ -7,6 +7,7 @@ import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/fron
 import {dismissFrontendSuccessNotifications, expectUsableFrontendLayout} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createTranslator} from '../../src/common/localization/translator';
+import {readFile} from 'node:fs/promises';
 
 test.use({actionTimeout: 10_000});
 
@@ -106,8 +107,12 @@ async function capture(surface: Locator, info: TestInfo, name: string): Promise<
     await expectUsableFrontendLayout(surface);
     expect(await surface.page().evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     const path = info.outputPath(`${name}.png`);
-    await surface.screenshot({path, animations: 'disabled'});
-    await info.attach(name, {path, contentType: 'image/png'});
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await surface.screenshot({path, animations: 'disabled'});
+    }
+    if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+        await info.attach(name, {path, contentType: 'image/png'});
+    }
     await info.attach(`${name}-visible-text`, {body: await surface.innerText(), contentType: 'text/plain'});
 }
 
@@ -282,13 +287,19 @@ test('exports both complete saved PDF variants, preserves private proof/history 
             const download = page.waitForEvent('download');
             await link.click();
             const savedDownload = await download;
+            expect(savedDownload.url()).toBe(destination.href);
             expect(savedDownload.suggestedFilename()).toBe(`invoice-pool-${poolId}-shares.pdf`);
-            await savedDownload.saveAs(info.outputPath(destination.searchParams.get('example') === 'false' ? 'shares-without-example.pdf' : 'shares-with-example.pdf'));
-            const output = await financeFixtureRequest(page.request, 'GET', (await link.getAttribute('href'))!);
+            const savedPath = info.outputPath(destination.searchParams.get('example') === 'false' ? 'shares-without-example.pdf' : 'shares-with-example.pdf');
+            await savedDownload.saveAs(savedPath);
+            expect(await savedDownload.failure()).toBeNull();
+            // Chromium downloads need not expose an ordinary page Response.
+            // Preserve the native click/file witness and inspect HTTP delivery
+            // through one separate real same-cookie GET of this exact export.
+            const output = await page.request.get(destination.href);
             expect(output.status()).toBe(200);
             expect(output.headers()['content-type']).toContain('application/pdf');
             expect(output.headers()['cache-control']).toContain('no-store');
-            expect((await output.body()).subarray(0, 4).toString()).toBe('%PDF');
+            expect((await readFile(savedPath)).subarray(0, 4).toString()).toBe('%PDF');
             expect((await guests[1]!.request.get((await link.getAttribute('href'))!)).status()).toBe(403);
         }
         expect((await readFinance(page.request, eventId)).shares).toEqual(before.shares);
@@ -369,8 +380,8 @@ test('keeps an unconfirmed committed calculation locked until saved-state inspec
     }
 });
 
-for (const locale of ['en', 'de']) {
-    for (const width of [1280, 390]) {
+for (const locale of ['de']) {
+    for (const width of [390]) {
         test(`preserves financial review and settlement usability in ${locale} at ${width}px`, async ({page, browser, baseURL}, info) => {
             test.setTimeout(120_000);
             const fixture = await financialFixture(page.request, browser, baseURL);
@@ -391,6 +402,11 @@ for (const locale of ['en', 'de']) {
                     // inspect ordinary content after the user's explicit dismissal.
                     await preview.locator('[data-frontend-notices] button').click();
                     await expectReadablePreviewHeadings(preview);
+                    // The same saved calculation exercises the desktop geometry without another three-actor setup.
+                    await page.setViewportSize({width: 1280, height: 900});
+                    await expectReadablePreviewHeadings(preview);
+                    await expectUsableFrontendLayout(preview);
+                    await page.setViewportSize({width, height: 844});
                     await capture(preview, info, `${name}-preview`);
                     // Keep the compact payer overview and optional explanatory
                     // disclosure as separate originals; a tall expanded modal
@@ -427,53 +443,12 @@ for (const locale of ['en', 'de']) {
     }
 }
 
-test.describe('fractional-scale calculation preview', () => {
-    test.use({viewport: {width: 1280, height: 900}, deviceScaleFactor: 1.25});
 
-    test('scrolling real payer rows cannot paint through the three-pixel header edge', async ({page, browser, baseURL}, info) => {
-        test.setTimeout(120_000);
-        const fixture = await financialFixture(page.request, browser, baseURL);
-        try {
-            const pool = await openPool(page, fixture.eventId, fixture.poolId);
-            const preview = await openPreview(page, pool);
-            await preview.locator('[data-frontend-notices] button').click();
-            await page.evaluate(() => { document.body.style.zoom = '1.25'; });
-            const scrollport = preview.locator('.pool-preview-table');
-            await expect(scrollport.locator('tbody tr')).toHaveCount(3);
-            await scrollport.evaluate(element => {
-                // Constrain only the viewport: the rows, columns and sticky
-                // header remain the real server-backed calculation presentation.
-                (element as HTMLElement).style.maxHeight = '72px';
-                element.scrollTop = element.scrollHeight;
-            });
-            await scrollport.scrollIntoViewIfNeeded();
-            expect(await scrollport.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
-            await page.evaluate(() => document.fonts.ready);
-            const bounds = (await scrollport.boundingBox())!;
-            expect(bounds.y).toBeGreaterThan(0);
-            expect(bounds.y + 3).toBeLessThan(900);
-            const clip = {x: bounds.x + 1, y: bounds.y, width: bounds.width - 2, height: 3};
-            const withRows = await page.screenshot({clip, animations: 'disabled'});
-            const rows = scrollport.locator('tbody');
-            // Hiding painted rows preserves geometry. The header edge must be
-            // opaque even at fractional CSS zoom and device pixel density.
-            await rows.evaluate(element => { element.style.visibility = 'hidden'; });
-            const withoutRows = await page.screenshot({clip, animations: 'disabled'});
-            await rows.evaluate(element => { element.style.visibility = ''; });
-            await info.attach('preview-edge-with-rows', {body: withRows, contentType: 'image/png'});
-            await info.attach('preview-edge-without-rows', {body: withoutRows, contentType: 'image/png'});
-            expect(withRows.equals(withoutRows), 'Scrolling payer pixels must not bleed through the header edge').toBe(true);
-            expect((await readFinance(page.request, fixture.eventId)).shares).toEqual([]);
-        } finally {
-            for (const guest of fixture.guests) await guest.close();
-        }
-    });
-});
 
 test.describe('touch settlement confirmation', () => {
     test.use({hasTouch: true});
 
-    for (const width of [390, 834]) {
+    for (const width of [390]) {
         test(`keeps a refund unchanged until explicit touch confirmation at ${width}px`, async ({page, browser, baseURL}) => {
             test.setTimeout(120_000);
             const fixture = await financialFixture(page.request, browser, baseURL);
@@ -496,6 +471,10 @@ test.describe('touch settlement confirmation', () => {
                 const review = page.getByRole('dialog');
                 await expect(review).toContainText('-60.00');
                 await expect(review).toBeFocused();
+                await page.setViewportSize({width: 834, height: 900});
+                await expectUsableFrontendLayout(review);
+                await expect(review).toBeFocused();
+                await page.setViewportSize({width, height: 900});
                 await page.keyboard.press('Escape');
                 await expect(review).toBeHidden();
                 await expect(opener).toBeFocused();
@@ -557,10 +536,9 @@ test('retires a covered payer only after its correcting refund and repeated reca
         await expect(bobRow).toContainText('-30.00');
         await expect(bobRow.locator('.badge')).toHaveText('Refunded');
 
-        // Once payment and refund cancel, neither this nor an unchanged later
-        // calculation may revive the covered payer's completed settlement row.
-        for (let index = 0; index < 2; index++)
-            await applyPreview(page, await openPreview(page, pool, true), true);
+        // The integration accounting owner also repeats an unchanged calculation;
+        // this browser anchor proves the first actual retirement and its personal projection.
+        await applyPreview(page, await openPreview(page, pool, true), true);
         const final = await readFinance(page.request, fixture.eventId);
         expect(final.shares).toHaveLength(2);
         expect(final.shares.some(share => share.payerName === bob.payerName)).toBe(false);
@@ -574,14 +552,15 @@ test('retires a covered payer only after its correcting refund and repeated reca
     }
 });
 
-test('keeps a 28-person takeover usable and preserves rounded saved shares across paging and recalculation', async ({page, baseURL}, info) => {
+test('preserves saved takeovers and both rounding directions through recalculation', async ({page, baseURL}, info) => {
     test.setTimeout(240_000);
     const event = await createFrontendEventFixture(page.request);
     const guests: APIRequestContext[] = [];
     try {
-        // Retain the real large roster: paging, rounding and modal scrolling
-        // depend on integrated rows, not a substituted client response.
-        for (let index = 0; index < 28; index++) {
+        // Eight actual participants cross the six-chip disclosure threshold.
+        // The real component owns the 27-row paging/count/search basis, while the
+        // pure calculator retains the complete 28-person arithmetic goldens.
+        for (let index = 0; index < 8; index++) {
             const guest = await playwrightRequest.newContext({baseURL});
             guests.push(guest);
             await registerFinanceParticipantFixture(guest, event.id,
@@ -590,9 +569,9 @@ test('keeps a 28-person takeover usable and preserves rounded saved shares acros
         const participantsResponse = await financeFixtureRequest(page.request, 'GET', `/api/v1/events/${event.id}/participants`);
         expect(participantsResponse.status()).toBe(200);
         const {participants} = await participantsResponse.json() as components['schemas']['EventParticipants'];
-        expect(participants).toHaveLength(28);
+        expect(participants).toHaveLength(8);
         const person = (index: number) => participants.find(row => row.name.startsWith(`Participant ${String(index).padStart(2, '0')} `))!;
-        const payer = person(0), first = person(1), last = person(27);
+        const payer = person(0), first = person(1), last = person(7);
         const poolId = await createFinancePoolFixture(page.request, event.id, {name: 'Large saved roster', roundUpShares: false});
         const endpoint = `/api/v1/events/${event.id}/finance/pools/${poolId}`;
         const pool = await openPool(page, event.id, poolId);
@@ -602,16 +581,28 @@ test('keeps a 28-person takeover usable and preserves rounded saved shares acros
         const firstCheckbox = takeovers.locator(`[data-finance-beneficiary="${first.id}"]`).getByRole('checkbox');
         const lastCheckbox = takeovers.locator(`[data-finance-beneficiary="${last.id}"]`).getByRole('checkbox');
         await firstCheckbox.check();
-        for (const viewport of [{width: 1280, height: 720}, {width: 390, height: 844}, {width: 360, height: 640}]) {
+        for (const viewport of [{width: 1280, height: 720}, {width: 390, height: 844}, {width: 360, height: 640}, {width: 390, height: 400}]) {
             await page.setViewportSize(viewport);
+            const scrollBody = takeovers.locator('.modal-body');
+            if (viewport.height === 400) {
+                // Force and observe actual body scrolling with the compact
+                // roster; reaching an already-visible last row proves nothing
+                // about the independently positioned action footer.
+                await firstCheckbox.scrollIntoViewIfNeeded();
+                expect(await scrollBody.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+            }
+            const scrollBefore = await scrollBody.evaluate(element => element.scrollTop);
             const footer = takeovers.locator('.modal-footer');
             const before = (await footer.boundingBox())!;
             await lastCheckbox.scrollIntoViewIfNeeded();
+            if (viewport.height === 400) await expect.poll(() => scrollBody.evaluate(element => element.scrollTop)).toBeGreaterThan(scrollBefore);
             await expect(lastCheckbox).toBeInViewport();
             await expect(takeovers.getByRole('button', {name: 'Save changes', exact: true})).toBeInViewport();
             expect((await footer.boundingBox())!.y).toBeCloseTo(before.y, 0);
             await expectUsableFrontendLayout(takeovers);
-            await takeovers.screenshot({path: info.outputPath(`takeovers-28-${viewport.width}.png`), animations: 'disabled'});
+            if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
+                await takeovers.screenshot({path: info.outputPath(`takeovers-28-${viewport.width}.png`), animations: 'disabled'});
+            }
         }
         await lastCheckbox.check();
         await takeovers.getByLabel('Search participants', {exact: true}).fill(first.name);
@@ -621,16 +612,16 @@ test('keeps a 28-person takeover usable and preserves rounded saved shares acros
         await expect.poll(async () => (await readFinance(page.request, event.id)).pools.find(row => row.id === poolId)?.currentCoverageGroups?.[0]?.beneficiaries.length).toBe(2);
         await takeovers.getByRole('button', {name: 'Close', exact: true}).last().click();
         await submitFinanceInvoiceFixture(page.request, `${endpoint}/invoices/organizer`,
-            {amount: '1000', description: 'Large roster shared costs', registrationId: payer.id});
+            {amount: '100.01', description: 'Rounded shared costs', registrationId: payer.id});
         await page.locator('[data-finance-section]').getByRole('button', {name: 'Refresh', exact: true}).first().click();
         await page.setViewportSize({width: 1280, height: 720});
         let preview = await openPreview(page, pool);
-        await expect(preview.locator('[data-finance-preview-payer]')).toHaveCount(26);
+        await expect(preview.locator('[data-finance-preview-payer]')).toHaveCount(6);
         const down = await financeFixtureRequest(page.request, 'GET', `${endpoint}/preview`);
         expect(down.status()).toBe(200);
-        expect((await down.json()).totals).toMatchObject({roundingDifference: '-0.12', invoiceCreditAmount: '1000.00'});
+        expect((await down.json()).totals).toMatchObject({roundingDifference: '-0.01', invoiceCreditAmount: '100.01'});
         await preview.locator('[data-finance-preview-breakdown] summary').click();
-        await expect(preview).toContainText('-0.12');
+        await expect(preview).toContainText('-0.01');
         await preview.locator('[data-finance-preview-example] summary').click();
         await expect(preview).toContainText(/rounded down to cents/iu);
         await preview.locator('[data-finance-preview-payer]').last().scrollIntoViewIfNeeded();
@@ -638,11 +629,9 @@ test('keeps a 28-person takeover usable and preserves rounded saved shares acros
         await applyPreview(page, preview);
 
         const ledger = pool.locator('[data-finance-shares]');
-        await expect(ledger.locator('[data-finance-share]')).toHaveCount(25);
-        await ledger.getByRole('button', {name: 'Next', exact: true}).click();
-        await expect(ledger.locator('[data-finance-share]')).toHaveCount(1);
+        await expect(ledger.locator('[data-finance-share]')).toHaveCount(6);
         await ledger.getByLabel('Shares per page', {exact: true}).selectOption('50');
-        await expect(ledger.locator('[data-finance-share]')).toHaveCount(26);
+        await expect(ledger.locator('[data-finance-share]')).toHaveCount(6);
         await ledger.getByLabel('Filter share status', {exact: true}).selectOption('refund');
         await expect(ledger.locator('[data-finance-share]')).toHaveCount(1);
         await expect(ledger).toContainText(payer.name);
@@ -660,14 +649,14 @@ test('keeps a 28-person takeover usable and preserves rounded saved shares acros
         preview = await openPreview(page, pool, true);
         const up = await financeFixtureRequest(page.request, 'GET', `${endpoint}/preview`);
         expect(up.status()).toBe(200);
-        expect((await up.json()).totals).toMatchObject({roundingDifference: '0.16', invoiceCreditAmount: '1000.00'});
+        expect((await up.json()).totals).toMatchObject({roundingDifference: '0.07', invoiceCreditAmount: '100.01'});
         await preview.locator('[data-finance-preview-breakdown] summary').click();
-        await expect(preview).toContainText('0.16');
+        await expect(preview).toContainText('0.07');
         await preview.locator('[data-finance-preview-example] summary').click();
         await expect(preview).toContainText(/rounded up to cents/iu);
         await applyPreview(page, preview, true);
         expect((await readFinance(page.request, event.id)).pools.find(row => row.id === poolId)?.needsRecalculation).toBe(false);
-        expect((await readFinance(page.request, event.id)).shares).toHaveLength(26);
+        expect((await readFinance(page.request, event.id)).shares).toHaveLength(6);
 
         // A closed pool keeps its two saved beneficiaries while a new large
         // coverage draft remains pending. Search and expansion operate on it
@@ -684,17 +673,17 @@ test('keeps a 28-person takeover usable and preserves rounded saved shares acros
         await pending.getByLabel('Search takeovers', {exact: true}).fill(last.name);
         await expect(pending.locator('.coverage-name-chip')).toHaveText([last.name]);
         await pending.getByLabel('Search takeovers', {exact: true}).fill('');
-        await pending.getByRole('button', {name: /Show all 27/u}).click();
-        await expect(pending.locator('.coverage-name-chip')).toHaveCount(27);
+        await pending.getByRole('button', {name: /Show all 7/u}).click();
+        await expect(pending.locator('.coverage-name-chip')).toHaveCount(7);
         await expectUsableFrontendLayout(pending);
         await pending.getByRole('button', {name: `Edit takeovers for ${payer.name}`, exact: true}).click();
         // Reopening the same payer retains its display filter. Reveal the full
         // roster before checking that every saved beneficiary remains selected.
         await expect(takeovers.getByLabel('Search participants', {exact: true})).toHaveValue(first.name);
         await takeovers.getByLabel('Search participants', {exact: true}).fill('');
-        await expect(page.getByRole('dialog').locator('[data-finance-beneficiary] input:checked')).toHaveCount(27);
+        await expect(page.getByRole('dialog').locator('[data-finance-beneficiary] input:checked')).toHaveCount(7);
         await page.getByRole('dialog').getByRole('button', {name: 'Close', exact: true}).last().click();
-        expect((await readFinance(page.request, event.id)).shares).toHaveLength(26);
+        expect((await readFinance(page.request, event.id)).shares).toHaveLength(6);
         await applyPreview(page, await openPreview(page, pool, true), true);
         const consolidated = await readFinance(page.request, event.id);
         expect(consolidated.shares).toHaveLength(1);

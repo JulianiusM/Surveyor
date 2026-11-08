@@ -70,10 +70,11 @@ describe('configured session renewal completion', () => {
         expect(disconnected).toHaveBeenCalledExactlyOnceWith(failure);
     });
 
-    it.each([true, false])('retains the one-day expiry-only update when cookie expiry exists: %s', async hasExpiry => {
+    it('retains the one-day expiry-only update with either cookie expiry representation', async () => {
         const now = 1_800_000_000_000;
         const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
         try {
+            for (const hasExpiry of [true, false]) {
             const {store, repository, builder} = storeWithRenewal(async () => ({affected: 1}));
             // The configured store TTL remains authoritative, even when a
             // browser cookie has a shorter remaining lifetime or no expiry.
@@ -87,6 +88,7 @@ describe('configured session renewal completion', () => {
             expect(builder.update).toHaveBeenCalledExactlyOnceWith({expiredAt: now + 86_400_000});
             expect(builder.whereInIds).toHaveBeenCalledExactlyOnceWith(['synthetic-session']);
             expect(JSON.stringify(session)).toBe(original);
+            }
         } finally {
             clock.mockRestore();
         }

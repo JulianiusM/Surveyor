@@ -4,7 +4,7 @@ import type {ParticipantAttendance} from '../../src/types/ActivityRequirementTyp
 import {
     createRoleRequirement,
     createStayRequirement,
-} from './activityRequirementFactory';
+} from './unitEntityFactory';
 
 export function createAutoAssignmentSlot(
     id: string,

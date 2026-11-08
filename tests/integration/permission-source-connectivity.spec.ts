@@ -1,10 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import type {MysqlDriver} from 'typeorm/driver/mysql/MysqlDriver';
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
+afterEach(drainIntegrationDatabaseFixtures);
 import {AppDataSource, initDataSource} from '../../src/backend/modules/database/dataSource';
 import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionSourceService';
 import {evaluatePermissionBatch, evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
-import {closeIntegrationDatabase} from '../support/database';
+import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
 
 let fixturePoolClosed = false;
 
@@ -19,24 +20,26 @@ function closeFixturePool(): Promise<void> {
 
 describe('permission snapshot connection acquisition', () => {
     beforeAll(async () => {
-        // This fixture needs a real connection and transaction, without rebuilding or writing any schema.
-        if (!/test/i.test(process.env.TEST_DB_NAME ?? '')) throw new Error('Dedicated test database required');
-        await initDataSource();
+        await drainIntegrationDatabaseFixtures();
+        await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+            // This fixture needs a real connection and transaction, without rebuilding or writing any schema.
+            if (!/test/i.test(process.env.TEST_DB_NAME ?? '')) throw new Error('Dedicated test database required');
+            await initDataSource();
+
+        })();
     }, 60_000);
     afterAll(async () => {
+        await drainIntegrationDatabaseFixtures();
         // Restore a real pool after the deliberate fault so normal TypeORM teardown closes it once.
         // Reconnection changes only this process's client resources; no schema or business row is touched.
         if (fixturePoolClosed && AppDataSource?.isInitialized) await (AppDataSource.driver as MysqlDriver).connect();
         await closeIntegrationDatabase();
     });
 
-    it('uses the real ORM transaction and preserves a consumer exception', async () => {
+    it('preserves live transactions and consumer errors, then normalizes actual closed-pool acquisition failures', withIntegrationDatabaseFixture(async () => {
         expect(await withPermissionReadSnapshot(async manager => manager.queryRunner?.isTransactionActive)).toBe(true);
         const failure = new TypeError('Consumer programming failure');
         await expect(withPermissionReadSnapshot(async () => { throw failure; })).rejects.toBe(failure);
-    });
-
-    it('normalizes raw closed-pool acquisition failure before direct, batch or SQL callbacks can run', async () => {
         await closeFixturePool();
         // Closing mysql2's actual pool intentionally leaves TypeORM initialized, reproducing the gap
         // missed by an isInitialized-only guard. No repository, query result or service is substituted.
@@ -62,5 +65,5 @@ describe('permission snapshot connection acquisition', () => {
             () => {}, async () => { callbackRan = true; return []; }))
             .toEqual({status: 'failed', reason: 'unavailable'});
         expect(callbackRan).toBe(false);
-    });
+    }));
 });

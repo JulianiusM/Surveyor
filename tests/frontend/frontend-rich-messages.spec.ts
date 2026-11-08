@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type {TestVoidCallback} from '../../src/types/TestTypes';
+import type {TestNamedRow, TestVoidCallback} from '../../src/types/TestTypes';
 import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it} from 'vitest';
@@ -32,6 +32,8 @@ function mounted() {
 describe('declared authored-node translations', () => {
     it('preserves zero scalar text, authored emphasis and live language changes', async () => {
         const {wrapper, context} = mounted();
+        expect(() => context.messages.value.t('app.activeProfile', {} as TestNamedRow))
+            .toThrow('Missing translation parameter: name');
         expect(wrapper.get('strong').element.parentElement!.textContent).toBe('Complete 0 of 2 required slots covered.');
         expect(wrapper.findAll('strong')).toHaveLength(1);
         context.locale.value = 'de';

@@ -3,6 +3,8 @@ import type {FrontendDevelopmentAssetsPathStatus} from '../../../src/types/TestF
 import type {TestSessionView as SessionView} from '../../../src/types/TestIdentityTypes';
 import {expect, test, type Page, type Route} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import path from 'node:path';
 import {createE2EEvent, createE2ELogin, createE2EPackingList} from '../../factories/e2eCoreFactory';
 import {createProfileForE2E, createResourceViaForm, loginForE2E, selectProfileForE2E} from '../../keywords/e2eCoreKeywords';
 import {createBrowserReadGate, waitForFrontendHydration} from '../../keywords/frontendDynamicKeywords';
@@ -95,6 +97,7 @@ test.describe('actual frontend development runtime', () => {
         expect(assets.some(asset => asset.path.endsWith('/entry-client.ts') && /javascript/i.test(asset.contentType))).toBe(true);
         expect(assets.filter(asset => asset.status >= 400 || asset.path.includes('/app/app/'))).toEqual([]);
         expect(errors).toEqual([]);
+        await verifySourceTransport(page);
     });
 
     test('withholds source Overview controls until initialization and retains its focused search through a real read', async ({page}) => {
@@ -221,4 +224,81 @@ test.describe('actual frontend development runtime', () => {
 
 async function documentMarker(page: Page): Promise<string | undefined> {
     return page.evaluate(() => document.documentElement.dataset.developmentDocument);
+}
+
+/** Exercise source-only HTTP boundaries on the already owned browser server.
+ * Reuse its real cold compiler, SSR and middleware lifetime instead of starting
+ * a second Vite graph merely to fetch the same modules and source stylesheet. */
+async function verifySourceTransport(page: Page): Promise<void> {
+    const origin = new URL(page.url()).origin;
+    const scripts = await page.locator('script[type="module"][src]').evaluateAll(nodes => nodes.map(node => node.getAttribute('src')!));
+    expect(scripts.map(source => new URL(source, origin).pathname)).toContain('/app/@vite/client');
+    for (const source of scripts) expect(new URL(source, origin).origin).toBe(origin);
+
+    // Follow the actual document's direct Sass URL, then the CSS-authored font
+    // reference. A hardcoded package URL would miss broken source URL bases.
+    const stylePath = await page.locator('head link[href^="/app/src/frontend/styles/application.sass"]').getAttribute('href');
+    expect(stylePath).toBeTruthy();
+    const stylesheet = await page.request.get(new URL(stylePath!, origin).href, {headers: {Accept: 'text/css'}});
+    expect(stylesheet.status()).toBe(200);
+    expect(stylesheet.headers()['content-type']).toContain('css');
+    const compiledStyle = await stylesheet.text();
+    for (const selector of ['.accordion-dark', '.tz-picker', '.help-content', '.help-toc', '.frontend-app']) {
+        expect(compiledStyle).toContain(selector);
+    }
+    const fontReferences = [...compiledStyle.matchAll(/url\(["']?([^\s)"']+\.woff2(?:\?[^\s)"']*)?)["']?\)/gu)]
+        .map(match => new URL(match[1]!, stylesheet.url()));
+    expect(fontReferences).toHaveLength(1);
+    const iconUrl = fontReferences[0]!;
+    expect(iconUrl.origin).toBe(origin);
+    expect(iconUrl.pathname.startsWith('/app/')).toBe(true);
+    const iconFont = await page.request.get(iconUrl.href);
+    expect(iconFont.status()).toBe(200);
+    expect(iconFont.headers()['content-type']).toContain('font/woff2');
+    expect(await iconFont.body()).toEqual(await readFile('node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff2'));
+
+    // Read the helper URL emitted by the actual SFC transform and admit exactly
+    // that virtual module. Nearby aliases remain part of the refusal basis.
+    const component = await page.request.get(origin + '/app/src/frontend/features/help/HelpPage.vue');
+    expect(component.status()).toBe(200);
+    expect(component.headers()['content-type']).toContain('javascript');
+    const componentSource = await component.text();
+    expect(componentSource).toContain('__VUE_HMR_RUNTIME__');
+    const helperImport = componentSource.match(/from\s+["']([^"']*plugin-vue:export-helper)["']/u)?.[1];
+    expect(helperImport).toBeDefined();
+    const helperUrl = new URL(helperImport!, component.url());
+    expect(helperUrl.origin).toBe(origin);
+    expect(helperUrl.pathname).toBe('/app/@id/__x00__plugin-vue:export-helper');
+    const helper = await page.request.get(helperUrl.href);
+    expect(helper.status()).toBe(200);
+    expect(helper.headers()['content-type']).toContain('javascript');
+    expect(await helper.text()).toContain('export default');
+
+    // This nonexistent extensionless path falls through Vite. Only a restored
+    // /app prefix reaches the production asset404 before session/document routing.
+    const fallback = await page.request.get(origin + '/app/fallthrough-fixture?locale=en');
+    expect(fallback.status()).toBe(404);
+    expect(fallback.headers()['content-type']).toContain('text/plain');
+    expect(fallback.headers()['cache-control']).toBe('no-store');
+    expect(fallback.headers()['set-cookie']).toBeUndefined();
+    expect(await fallback.text()).toBe('Not found');
+    const unprefixedEntry = await page.request.get(origin + '/src/frontend/app/entry-client.ts');
+    expect(unprefixedEntry.status()).toBe(404);
+
+    // The live compiler boundary must reject private/raw/generated sources and
+    // neighboring helper aliases, independently of successful browser hydration.
+    const privateFile = path.join(process.cwd(), 'src/backend/modules/settings.ts').split(path.sep).join('/');
+    for (const target of ['/app/src/backend/modules/settings.ts', '/app/src/backend/modules/settings.ts?raw',
+        '/app/src/backend/modules/settings.ts?url', '/app/src/backend/modules/settings.ts.map',
+        '/app/src/frontend/app/entry-server.ts', '/app/src/types/FrontendTypes.d.ts?raw',
+        '/app/package.json', '/app/.generated/api/v1/server.cjs?raw',
+        '/app/node_modules/express/package.json', '/app/node_modules/vite/package.json',
+        `/app/@fs/${privateFile}?raw`, '/app/@id/express', '/app/@id/__x00__src/backend/modules/settings.ts',
+        '/app/@id/__x00__plugin-vue:export-helper-private', '/app/@id/__x00__plugin-vue:export-helper/secret',
+        '/app/src%2fbackend%2fmodules%2fsettings.ts?raw', '/app/src%5cbackend%5cmodules%5csettings.ts?raw',
+        '/app/src%252fbackend%252fmodules%252fsettings.ts?raw', '/app/src/frontend/%2e%2e/backend/modules/settings.ts?raw']) {
+        const denied = await page.request.get(origin + target);
+        expect(denied.status(), target).toBe(404);
+        expect(await denied.text(), target).not.toContain('sessionSecret');
+    }
 }

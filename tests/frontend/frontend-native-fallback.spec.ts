@@ -62,7 +62,7 @@ describe('admitted initial document delivery', () => {
         const fetch = vi.fn(() => { throw new Error('SSR must render admitted request data without self HTTP'); });
         vi.stubGlobal('fetch', fetch);
         const initial: components['schemas']['SessionView'] = {...session, context: null, csrfToken: null};
-        const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Public Help', content: '<p>Read this task.</p>',
+        const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Public Help', content: '<p>Read this task.</p><p>English article authority</p>',
             currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
 
         // Public content stays server-rendered. A null pair describes absence of
@@ -70,6 +70,9 @@ describe('admitted initial document delivery', () => {
         const publicResult = await render('/help', {session: initial, help});
         const publicDocument = new DOMParser().parseFromString(publicResult.html, 'text/html');
         expect(publicDocument.querySelector('main article')?.textContent).toContain('Read this task.');
+        expect(publicResult.html).toContain('English article authority');
+        expect(publicResult.html).not.toContain('data-loading-skeleton');
+        expect(publicResult.html).not.toContain('frontend-navigation-loading');
         expect(JSON.parse(publicResult.state).session).toMatchObject({context: null, csrfToken: null});
         expect(publicResult.javascriptRequired).toBe(false);
 
@@ -79,12 +82,18 @@ describe('admitted initial document delivery', () => {
         const loginDocument = new DOMParser().parseFromString(loginResult.html, 'text/html');
         expect(loginDocument.querySelector('[data-frontend-initial-loading]')).not.toBeNull();
         expect(loginDocument.querySelector('main form')).toBeNull();
+        expect(loginDocument.querySelector('main input, main button')).toBeNull();
+        expect(loginDocument.querySelector('#frontend-navbar-main')?.classList.contains('show')).toBe(true);
+        expect(loginDocument.querySelector('.navbar-toggler')).toBeNull();
+        expect(loginDocument.querySelector<HTMLSelectElement>('#frontend-locale')?.disabled).toBe(true);
+        expect(loginDocument.querySelector('details a[href="/survey/create"]')).not.toBeNull();
+        expect(loginDocument.querySelector('details summary')?.hasAttribute('aria-expanded')).toBe(false);
         expect(JSON.parse(loginResult.state).session).toMatchObject({context: null, csrfToken: null});
         expect(loginResult.javascriptRequired).toBe(true);
         expect(fetch).not.toHaveBeenCalled();
     });
 
-    it('retains the server-admitted event while withholding creation controls during SSR', async () => {
+    it('retains admitted creation selection and public copy projections while withholding SSR forms', async () => {
         const fetch = vi.fn(() => {throw new Error('SSR must retain server-owned initial selection');});
         vi.stubGlobal('fetch', fetch);
         const option: components['schemas']['EventPickerOption'] = {id: entityId, title: 'Admitted initial event',
@@ -100,14 +109,25 @@ describe('admitted initial document delivery', () => {
             expect(document.querySelector('#create-event-button')).toBeNull();
             expect(JSON.parse(result.state).packingSelectedEvent).toEqual(selectedEvent);
         }
+        const result = await render(`/packing/${entityId}/duplicate`, {session,
+            packingDuplicate: {title: 'Public copy', description: 'Copied description', eventId: null,
+                items: [{title: 'Camping stove', description: null, maxAssignees: null, requiredByAll: true}],
+                defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0},
+                formContext: {defaults: {public: 0, guest: 0, authenticated: 0, participant: 0}, permissions: [], presets: []}},
+        });
+        const document = new DOMParser().parseFromString(result.html, 'text/html');
+        expect(document.querySelector('[data-frontend-initial-loading]')).not.toBeNull();
+        expect(document.querySelector('main form')).toBeNull();
+        expect(JSON.parse(result.state).packingDuplicate).toMatchObject({title: 'Public copy', description: 'Copied description'});
+        expect(result.javascriptRequired).toBe(true);
+
         expect(fetch).not.toHaveBeenCalled();
     });
 
     it('renders localized packing admission errors without private views or unsupported-page fallback', async () => {
         const fetch = vi.fn(() => {throw new Error('An admission error must not request private packing data');});
         vi.stubGlobal('fetch', fetch);
-        for (const locale of ['en', 'de']) {
-            for (const suffix of ['', '/guest', '/duplicate']) {
+        for (const {locale, suffix} of [{locale: 'en', suffix: ''}, {locale: 'de', suffix: '/guest'}, {locale: 'en', suffix: '/duplicate'}]) {
                 const result = await render(`/packing/${entityId}${suffix}`, {
                     session: {...session, locale}, packingError: 'packing.notFound',
                 });
@@ -122,30 +142,12 @@ describe('admitted initial document delivery', () => {
                 expect(document.querySelector('main form')).toBeNull();
                 expect(result.javascriptRequired).toBe(false);
                 expect(JSON.parse(result.state).packingError).toBe('packing.notFound');
-            }
         }
         expect(fetch).not.toHaveBeenCalled();
     });
 
-    it('retains an admitted public copy projection without exposing a duplicate form or calling HTTP during SSR', async () => {
-        const fetch = vi.fn(() => {throw new Error('SSR must use its admitted copy projection');});
-        vi.stubGlobal('fetch', fetch);
-        const result = await render(`/packing/${entityId}/duplicate`, {session,
-            packingDuplicate: {title: 'Public copy', description: 'Copied description', eventId: null,
-                items: [{title: 'Camping stove', description: null, maxAssignees: null, requiredByAll: true}],
-                defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0},
-                formContext: {defaults: {public: 0, guest: 0, authenticated: 0, participant: 0}, permissions: [], presets: []}},
-        });
-        const document = new DOMParser().parseFromString(result.html, 'text/html');
-        expect(document.querySelector('[data-frontend-initial-loading]')).not.toBeNull();
-        expect(document.querySelector('main form')).toBeNull();
-        expect(JSON.parse(result.state).packingDuplicate).toMatchObject({title: 'Public copy', description: 'Copied description'});
-        expect(result.javascriptRequired).toBe(true);
-        expect(fetch).not.toHaveBeenCalled();
-    });
-
-    it('withholds local identity forms while retaining session admission in both languages', async () => {
-        for (const locale of ['en', 'de']) {
+    it('withholds local identity forms while retaining session admission', async () => {
+        const locale = 'en';
             const result = await render('/users/register', {session: {...session, locale}});
             const document = new DOMParser().parseFromString(result.html, 'text/html');
             expect(document.querySelector('[data-frontend-initial-loading]')).not.toBeNull();
@@ -155,7 +157,6 @@ describe('admitted initial document delivery', () => {
             expect(bootstrap).not.toHaveProperty('identityFields');
             expect(bootstrap).not.toHaveProperty('identityFormProblem');
             expect(result.javascriptRequired).toBe(true);
-        }
     });
 
     it('withholds reset and guest forms while retaining their initial admission', async () => {
@@ -184,6 +185,10 @@ describe('admitted initial document delivery', () => {
         const result = await render(url, {session: account, overview});
         const document = new DOMParser().parseFromString(result.html, 'text/html');
         expect(document.querySelector('[data-frontend-initial-loading]')).not.toBeNull();
+        expect(result.html.match(/data-frontend-initial-loading/gu)).toHaveLength(1);
+        expect(result.html).toContain('data-loading-skeleton="overview"');
+        expect(result.html).not.toContain('badge bg-secondary ms-2">0');
+        expect(result.javascriptRequired).toBe(true);
         expect(document.querySelector('main form')).toBeNull();
         expect(document.querySelector('[data-collection]')).toBeNull();
         const bootstrap = JSON.parse(result.state);

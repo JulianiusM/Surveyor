@@ -73,6 +73,14 @@ export interface MigrationPrimaryColumnRow {
     columnName: string;
 }
 
+/** A complete named index component in physical SEQ_IN_INDEX order. */
+export interface MigrationIndexColumnRow extends MigrationPrimaryColumnRow {
+    nonUnique: number | string;
+    prefixLength: number | string | null;
+    direction: string | null;
+    indexType: string;
+}
+
 export interface ForeignKeyDef {
     table: string;
     name: string;

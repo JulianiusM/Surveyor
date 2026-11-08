@@ -31,6 +31,7 @@ import {
     assertMigrationColumnCanBeRetired,
     assertMigrationForeignKeyNameAvailable,
     sameMigrationColumnStorage,
+    migrationIndexMatches,
     tableExists
 } from '../modules/database/utils/migration-helper';
 import type {MigrationColumnStorage} from '../../types/MigrationTypes';
@@ -299,7 +300,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
     private async preflightTracking(queryRunner: QueryRunner): Promise<void> {
         if (!await columnExists(queryRunner, 'activity_assignments', 'updatedAt')) return;
         const columns: ProfileMigrationColumnPrecision[] = await queryRunner.query(`SELECT COLUMN_NAME AS name,
-            DATA_TYPE AS type, DATETIME_PRECISION AS precision FROM information_schema.COLUMNS
+            DATA_TYPE AS type, DATETIME_PRECISION AS \`precision\` FROM information_schema.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'activity_assignments' AND COLUMN_NAME IN ('updatedAt', 'updated_at')`);
         const source = columns.find(column => column.name === 'updatedAt');
         const destination = columns.find(column => column.name === 'updated_at');
@@ -1007,6 +1008,19 @@ export class AddProfiles1785610467095 implements MigrationInterface {
         ];
 
         const owners = await this.preflightUp(queryRunner, mappings, [...prioNewIndexes, ...newIndexes], newForeignKeys);
+        // A current bootstrap or admitted retry can already have the final key.
+        // Retain only an exact physical match: dropping it can orphan the index
+        // support of a still-current FK even while FOREIGN_KEY_CHECKS is disabled.
+        // Resolve this complete read-only plan before the first schema mutation.
+        const retainedTargetIndexes = new Set<string>();
+        for (const [table, name] of oldUniqueIndexes) {
+            const target = newIndexes.find(index => index.table === table && index.name === name);
+            if (!target) continue;
+            const columns = [...target.columns.matchAll(/`([^`]+)`/gu)].map(match => match[1]!);
+            if (await migrationIndexMatches(queryRunner, table, name, columns, target.unique)) {
+                retainedTargetIndexes.add(`${table}.${name}`);
+            }
+        }
         // MariaDB constraint names compare without case; retain the actual spelling for DDL.
         const protectedOwnerKeys = new Set(owners.flatMap(owner => owner.protectedForeignKeys.map(name => `${owner.table}.${name}`.toLowerCase())));
         // Temporarily release old references, create profiles and migrate their
@@ -1027,7 +1041,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
             }
 
             for (const [table, index] of oldUniqueIndexes) {
-                await dropIndexIfExists(queryRunner, table, index);
+                if (!retainedTargetIndexes.has(`${table}.${index}`)) await dropIndexIfExists(queryRunner, table, index);
             }
 
             await this.ensureProfileTable(queryRunner);

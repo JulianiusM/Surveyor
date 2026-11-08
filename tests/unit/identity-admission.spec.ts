@@ -78,14 +78,28 @@ describe('shared identity HTTP budgets', () => {
 
     it('keeps all-attempt admission separate and expires failures through the installed store', async () => {
         vi.useFakeTimers();
-        const owner = admission({authLoginClientLimit: 2, authLoginFailureClientLimit: 1, authLoginWindowMinutes: 1});
+        const owner = admission({authLoginClientLimit: 20, authLoginFailureClientLimit: 1, authLoginWindowMinutes: 1});
         const failure = await owner.login(request(), response().res, 'unknown');
         await failure.account(null);
         await failure.finish(invalidCredentials());
         await expect(owner.login(request(), response().res, 'other')).rejects.toMatchObject({code: 'RATE_LIMITED'});
+
+        // Operational and successful work release failure reservations, but
+        // both still consume the independent all-attempt counter.
+        const attempts = admission({authLoginClientLimit: 2, authLoginFailureClientLimit: 20, authLoginWindowMinutes: 1});
+        const operational = await attempts.login(request(), response().res, 'lookup');
+        await operational.finish(new Error('Identity lookup unavailable'));
+        const success = await attempts.login(request(), response().res, 'valid');
+        await success.account(7);
+        await success.verified();
+        await success.succeeded();
+        await success.finish();
+        await expect(attempts.login(request(), response().res, 'third')).rejects.toMatchObject({code: 'RATE_LIMITED'});
+
         await vi.advanceTimersByTimeAsync(60_001);
         const nextWindow = await owner.login(request(), response().res, 'unknown');
         await nextWindow.finish();
+        await (await attempts.login(request(), response().res, 'next-window')).finish();
     });
 
     it('shares recipient pressure across case variants and request sources while retaining generic rejection', async () => {
@@ -105,22 +119,30 @@ describe('shared identity HTTP budgets', () => {
         const read = MemoryStore.prototype.get;
         let releaseRead!: TestVoidCallback;
         const delayed = new Promise<void>(resolve => { releaseRead = resolve; });
+        let markReadEntered!: TestVoidCallback;
+        const readEntered = new Promise<void>(resolve => { markReadEntered = resolve; });
         let held = false;
         // Exercise a counter read settling after expiry, rather than asserting
         // private call counts. Its result can now describe a successor window.
         vi.spyOn(MemoryStore.prototype, 'get').mockImplementation(async function getAfterExpiry(this: MemoryStore, key: string) {
-            if (!held) { held = true; await delayed; }
+            if (!held) { held = true; markReadEntered(); await delayed; }
             return read.call(this, key);
         });
-        const older = owner.login(request(), response().res, 'old-request');
-        for (let tick = 0; tick < 20; tick++) await Promise.resolve();
-        await vi.advanceTimersByTimeAsync(60_001);
-        const newer = await owner.login(request(), response().res, 'new-request');
-        await newer.account(null);
-        await newer.finish(invalidCredentials());
-        releaseRead();
-        await (await older).finish();
-        await expect(owner.login(request(), response().res, 'third-request')).rejects.toMatchObject({code: 'RATE_LIMITED'});
+        const older = await owner.login(request(), response().res, 'old-request');
+        const finishing = older.finish();
+        try {
+            await readEntered;
+            await vi.advanceTimersByTimeAsync(60_001);
+            const newer = await owner.login(request(), response().res, 'new-request');
+            await newer.account(null);
+            await newer.finish(invalidCredentials());
+            releaseRead();
+            await finishing;
+            await expect(owner.login(request(), response().res, 'third-request')).rejects.toMatchObject({code: 'RATE_LIMITED'});
+        } finally {
+            releaseRead();
+            await finishing;
+        }
     });
 
     it.each(['signup', 'guestCreation', 'guestLookup'] as const)('bounds shared %s attempts across consumers', async operation => {

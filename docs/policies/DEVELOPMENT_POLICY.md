@@ -129,6 +129,12 @@ apply the required change explanation separately to every actual approval reques
 under the final-answer question rule above. This clarification adds no blanket approval or requirement to seek
 permission again for authorized work.
 
+**Plan/history routing amendment (2026-11-07):** apply the Documentation Policy's
+[active-plan and history boundary](DOCUMENTATION_POLICY.md#implementation-plans-and-historical-evidence).
+The saved plan contains planned steps/phases and concise current status; preserve retrospective evidence separately
+at its classified history owner. This changes the document's responsibility, not implementation authority or the
+applicable final-answer presentation requirement.
+
 An independent nonauthor and the root agent review the actual proposed final-answer wording for completeness,
 clarity, scope, decision boundaries and question placement. Reviewing a saved plan or checking its identifiers is
 insufficient. The root agent checks the final answer that will actually be sent. Automated checks and metadata

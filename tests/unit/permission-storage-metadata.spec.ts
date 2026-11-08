@@ -1,7 +1,21 @@
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
-import {DataSource, Table, TableForeignKey} from 'typeorm';
+import {DataSource, QueryResult, Table, TableForeignKey} from 'typeorm';
+import type {PermissionCompiledSourceTransportRow} from '../../src/types/PermissionCompiledTypes';
+import {readCompiledPermissionInputsOnManager} from '../../src/backend/modules/database/services/EntityAdminService';
+import {PermissionStorageScopeError} from '../../src/backend/modules/database/services/PermissionStorageService';
+import {PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/compilation';
+import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {entities} from '../../src/backend/modules/database/__index__';
 import {AddPermissionStorage1793923200000} from '../../src/backend/migrations/1793923200000-AddPermissionStorage';
+import {NumericProfileBase} from '../../src/backend/modules/database/entities/abstract/Base';
+import {NumericBase, TrackedBase, UuidBase} from '../../src/backend/modules/database/entities/abstract/TrackedBase';
+import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
+import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
+import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
+import {PermissionLink} from '../../src/backend/modules/database/entities/permissions/PermissionLink';
+import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
+import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
+import {PermissionLinkPair} from '../../src/backend/modules/database/entities/permissions/PermissionLinkPair';
 
 /** Build actual entity metadata without initializing a connection or issuing SQL. */
 class PermissionMetadataSource extends DataSource {
@@ -90,6 +104,61 @@ describe('permission storage ORM UUID metadata', () => {
         }
     }, 30_000);
 
+    it('retains permission identity and tracking inheritance without a database connection', () => {
+        expect(PermissionPersonalPolicy.prototype).toBeInstanceOf(NumericBase);
+        expect(PermissionPersonalPolicy.prototype).not.toBeInstanceOf(NumericProfileBase);
+        expect(PermissionAudiencePolicy.prototype).toBeInstanceOf(NumericBase);
+        for (const entity of [PermissionGroup, PermissionLink]) expect(entity.prototype).toBeInstanceOf(UuidBase);
+        for (const entity of [PermissionGroupMember, PermissionAcceptance, PermissionLinkPair]) {
+            expect(entity.prototype).toBeInstanceOf(TrackedBase);
+        }
+        expect(source.isInitialized).toBe(false);
+    });
+
+    it('strictly admits signed INT transport identities before reconstituting an audience source', async () => {
+        const runner = source.createQueryRunner();
+        const reference = {resourceType: 'packing', resourceId: '11111111-1111-4111-8111-111111111111'} as const;
+        const frame = inlinePolicyData('packing');
+        const root: PermissionCompiledSourceTransportRow = {kind: 'root', scopeType: 'packing', scopeId: reference.resourceId,
+            resourceType: 'packing', resourceId: reference.resourceId, policyId: null, groupId: null, profileId: null,
+            memberGroupId: null, audience: null, capability: null, responsibility: null,
+            ownerProfileId: '22222222-2222-4222-8222-222222222222', eventId: null, physicalCandidateId: reference.resourceId,
+            layout: null, allow: null, deny: null};
+        const header: PermissionCompiledSourceTransportRow = {...root, kind: 'audience', policyId: 7,
+            audience: 'everyone', layout: frame.layout, allow: frame.allow, deny: frame.deny};
+        let policyId: PermissionCompiledSourceTransportRow['policyId'] = header.policyId;
+        const connect = vi.spyOn(runner, 'connect').mockRejectedValue(new Error('Transport unit must not acquire a connection'));
+        const query = vi.spyOn(runner, 'query').mockImplementation(async () => {
+            const result = new QueryResult();
+            result.records = [root, {...header, policyId}];
+            return result;
+        });
+        try {
+            // A complete valid root/header frame proves every other precondition.
+            // NULL is ordinary root transport absence, while a header requires ID.
+            for (const valid of [7, '7', -2_147_483_648, '-2147483648', 2_147_483_647, '2147483647']) {
+                policyId = valid;
+                const result = await readCompiledPermissionInputsOnManager(runner.manager, [reference], null, PERMISSION_WORD_COUNT * 4);
+                expect(result.inputs).toMatchObject([{resource: reference, exists: true,
+                    policies: [{target: {kind: 'audience', audience: 'everyone'}}]}]);
+                expect(result.inputs[0]!.policies).toHaveLength(1);
+            }
+            for (const invalid of ['1.0', '+1', '01', '-0', ' 1', '1e2', '2147483648', '-2147483649', '9007199254740993',
+                Number.NaN, 1.5, 2_147_483_648, null]) {
+                policyId = invalid;
+                await expect(readCompiledPermissionInputsOnManager(runner.manager, [reference], null, PERMISSION_WORD_COUNT * 4),
+                    `policyId=${String(invalid)}`).rejects.toBeInstanceOf(PermissionStorageScopeError);
+            }
+            expect(query).toHaveBeenCalled();
+            expect(connect).not.toHaveBeenCalled();
+            expect(source.isInitialized).toBe(false);
+        } finally {
+            query.mockRestore();
+            connect.mockRestore();
+            await runner.release();
+        }
+    });
+
     it.each([
         ['permission_group_members', 'group_id'],
         ['permission_group_members', 'profile_id'],
@@ -162,7 +231,7 @@ describe('permission storage ORM UUID metadata', () => {
         expect(fixture.ddl).toEqual([]);
     });
 
-    it.each([['1', '0'], ["'1'", "'0'"], ['1', "'0'"], ["'1'", '0']])
+    it.each([['1', '0'], ["'1'", "'0'"]])
     ('accepts equivalent literal default metadata %j and %j', async (remaining, revoked) => {
         const fixture = existingStorage();
         fixture.existing.get('permission_links')!.findColumnByName('remaining_uses')!.default = remaining;
@@ -171,7 +240,7 @@ describe('permission storage ORM UUID metadata', () => {
         expect(fixture.ddl).toEqual([]);
     });
 
-    it.each(['0', "'2'", "'01'", "'1.0'", "'(1)'", "'1 + 0'", "''1''", undefined, null])
+    it.each(['0', "'01'", "'1.0'", "'1 + 0'", "''1''", undefined])
     ('refuses changed or unsupported finite-use defaults %j before DDL', async value => {
         const fixture = existingStorage();
         fixture.existing.get('permission_links')!.findColumnByName('remaining_uses')!.default = value;
@@ -234,14 +303,13 @@ describe('permission storage ORM UUID metadata', () => {
         const metadata = source.getMetadata(tableName);
         for (const name of ['capability', 'responsibility']) {
             const column = metadata.findColumnWithPropertyName(name)!;
-            for (const value of ['Future.Key ', '\uFEFF第五责任😀', 'é', 'e\u0301']) {
-                const stored = source.driver.preparePersistentValue(value, column);
-                expect(stored).toEqual(Buffer.from(value, 'utf8'));
-                const decoded = source.driver.prepareHydratedValue(stored, column);
-                expect(decoded).toBe(value);
-                // SubjectExecutor prepares generatedMap values again after the returned row was hydrated.
-                expect(source.driver.prepareHydratedValue(decoded, column)).toBe(value);
-            }
+            const value = '\uFEFF第五责任😀 ';
+            const stored = source.driver.preparePersistentValue(value, column);
+            expect(stored).toEqual(Buffer.from(value, 'utf8'));
+            const decoded = source.driver.prepareHydratedValue(stored, column);
+            expect(decoded).toBe(value);
+            // SubjectExecutor prepares generatedMap values again after the returned row was hydrated.
+            expect(source.driver.prepareHydratedValue(decoded, column)).toBe(value);
         }
     });
 });

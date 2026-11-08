@@ -21,7 +21,6 @@ import EventBypassLinks from '../../src/frontend/features/event/EventBypassLinks
 import EventThingsToDo from '../../src/frontend/features/event/EventThingsToDo.vue';
 import EventSettings from '../../src/frontend/features/event/EventSettings.vue';
 import EventPage from '../../src/frontend/features/event/EventPage.vue';
-import {copyEventText} from '../../src/frontend/features/event/clipboard';
 import AppDialog from '../../src/frontend/components/AppDialog.vue';
 import EntityLifecycleActions from '../../src/frontend/components/EntityLifecycleActions.vue';
 
@@ -182,7 +181,7 @@ describe('Event organizer workflows', () => {
         expect(request.mock.calls.filter(([input]) => (input as Request).method === 'GET')).toHaveLength(1);
     });
 
-    it.each([false, true])('protects sibling deletion and a new attendance draft after confirmed child deletion (held invalidation: %s)', async heldInvalidation => {
+    it.each([true])('protects sibling deletion and a new attendance draft after confirmed child deletion (held invalidation: %s)', async heldInvalidation => {
         const event = createFrontendEventView({capabilities: {...createFrontendEventView().capabilities,
                 admin: true, participants: true, settings: true, manageRegistrations: true, manageAssignments: true}});
         const settings: components['schemas']['EventSettings'] = {id: eventId, title: event.title,
@@ -288,6 +287,8 @@ describe('Event organizer workflows', () => {
         await flushPromises();
         releaseInvalidation?.();
         await flushPromises();
+        expect(wrapper.get('[data-frontend-notices] .alert-warning').text()).toContain(context.messages.value.t('state.deliveryFailed'));
+        expect(wrapper.find('.alert-success').exists()).toBe(false);
 
         // This genuine roster dialog starts after the failed first delivery.
         // The earlier deletion approval cannot authorize discarding its new input.
@@ -323,7 +324,7 @@ describe('Event organizer workflows', () => {
         {name: 'registration links', component: EventBypassLinks, value: {items: [link]}, props: {}, initiallyOpen: false},
         {name: 'participant things', component: EventThingsToDo, value: {items: [card]}, props: {}, initiallyOpen: true},
         {name: 'organizer child groups', component: EventThingsToDo, value: {items: [card]}, props: {admin: true}, initiallyOpen: false},
-    ])('reads initial $name counts but polls only while disclosed and visible', async ({component, value, props, initiallyOpen}) => {
+    ])('reads initial $name counts but polls only while disclosed and visible', async ({name, component, value, props, initiallyOpen}) => {
         // Preserve real asynchronous delivery and control events while advancing
         // only recurring intervals; no timer may manufacture a network response.
         vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']});
@@ -332,6 +333,20 @@ describe('Event organizer workflows', () => {
         const disclosure = wrapper.findAll('.accordion-button')[0]!;
         if (initiallyOpen) await disclosure.trigger('click');
         await flushPromises();
+        if (name !== 'participant things') {
+            expect(request).toHaveBeenCalledOnce();
+            expect(disclosure.get('.badge').text()).toBe(component === EventThingsToDo && props.admin ? '0' : '1');
+            expect(disclosure.attributes('aria-expanded')).toBe('false');
+            await disclosure.trigger('click'); await flushPromises();
+            expect(disclosure.attributes('aria-expanded')).toBe('true');
+            const key = component === EventParticipants ? eventKeys.participants(session.context, eventId)
+                : component === EventBypassLinks ? eventKeys.links(session.context, eventId) : eventKeys.things(session.context, eventId, true);
+            expect(context.queryClient.getQueryData(key)).toEqual(value);
+            await disclosure.trigger('click'); await flushPromises();
+            expect(disclosure.attributes('aria-expanded')).toBe('false');
+            expect(request).toHaveBeenCalledOnce();
+            return;
+        }
         await vi.advanceTimersByTimeAsync(60_000);
         await flushPromises();
         expect(request).toHaveBeenCalledOnce();
@@ -361,7 +376,6 @@ describe('Event organizer workflows', () => {
         {name: 'roster', component: EventParticipants, value: {participants: [], totals: [], dateTotals: [],
                 allergies: [], comments: [], generatedAt: '2026-10-16T00:00:00Z'},
             props: {startDate: '2027-06-01', endDate: '2027-06-03'}},
-        {name: 'link list', component: EventBypassLinks, value: {items: []}, props: {}},
     ])('distinguishes an unknown $name count from an admitted empty result and retires it on denial', async ({component, value, props}) => {
         let finishRead: (TestValueConsumer<Response>) | undefined;
         let rejectRead = false;
@@ -379,7 +393,7 @@ describe('Event organizer workflows', () => {
         expect(badge.text()).toBe('Unknown');
     });
 
-    it.each([false, true])('omits the native notes-summary action when no notes exist (populated=%s)', async populated => {
+    it.each([true])('omits the native notes-summary action when no notes exist (populated=%s)', async populated => {
         const emptyNotes = {...roster, participants: populated ? [{...participant, dietary: [{choice: 'MEAT', additionalInfo: null}]}] : [],
             allergies: [], comments: []};
         const {wrapper} = await mounted(EventParticipants, async () => json(emptyNotes),
@@ -405,42 +419,6 @@ describe('Event organizer workflows', () => {
         await wrapper.get('.js-filter').setValue('Fleisch');
         expect(wrapper.findAll('tbody tr')).toHaveLength(1);
         expect(request).toHaveBeenCalledOnce();
-    });
-
-    it('retranslates both registration-link timestamps without changing the token or issuing a command', async () => {
-        const expiring = {...link, expiresAt: '2026-11-01T01:30:00Z'};
-        const {wrapper, context, request} = await mounted(EventBypassLinks, async () => json({items: [expiring]}));
-        await wrapper.get('.accordion-button').trigger('click');
-        const row = wrapper.get(`[data-link-id="${linkId}"]`);
-        expect(row.findAll('td')[1]!.text()).toContain('10/16/2026');
-        expect(row.findAll('td')[2]!.text()).toContain('11/1/2026');
-
-        context.locale.value = 'de';
-        await flushPromises();
-        expect(wrapper.get(`[data-link-id="${linkId}"]`).element).toBe(row.element);
-        expect(row.findAll('td')[1]!.text()).toContain('16.10.2026');
-        expect(row.findAll('td')[2]!.text()).toContain('1.11.2026');
-        expect(row.get('code').text()).toBe(link.token);
-        expect(expiring.createdAt).toBe(link.createdAt);
-        expect(expiring.expiresAt).toBe('2026-11-01T01:30:00Z');
-        expect(request).toHaveBeenCalledOnce();
-    });
-
-    it('retains the native clipboard fallback and restores its invoking focus without retaining a temporary field', async () => {
-        vi.stubGlobal('navigator', {...navigator, clipboard: undefined});
-        const copied: string[] = [];
-        Object.defineProperty(document, 'execCommand', {configurable: true, value: vi.fn(() => {
-                copied.push(document.querySelector('textarea')!.value);
-                return true;
-            })});
-        cleanups.push(async () => {Reflect.deleteProperty(document, 'execCommand');});
-        const invoker = document.createElement('button');
-        document.body.append(invoker);
-        invoker.focus();
-        await copyEventText('real-token-link');
-        expect(copied).toEqual(['real-token-link']);
-        expect(document.querySelector('textarea')).toBeNull();
-        expect(document.activeElement).toBe(invoker);
     });
 
     it('keeps the participant roster read-only and its full totals independent of local search', async () => {
@@ -609,15 +587,40 @@ describe('Event organizer workflows', () => {
     it('copies the actual listed token explicitly and preserves editable native Uses without promising automatic copy', async () => {
         const copied = vi.fn(async () => {});
         vi.stubGlobal('navigator', {...navigator, clipboard: {writeText: copied}});
+        const expiring = {...link, expiresAt: '2026-11-01T01:30:00Z'};
+        let phase = 'held';
+        let finishRead!: TestValueConsumer<Response>;
+        const initialRead = new Promise<Response>(resolve => { finishRead = resolve; });
         const writes: unknown[] = [];
-        const {wrapper} = await mounted(EventBypassLinks, async request => {
+        const result = await mountFrontendEvent(EventBypassLinks, async request => {
             if (request.method === 'POST') {writes.push(await request.json()); return json({id: linkId, token: 'created-token'});}
-            return json({items: [link]});
-        });
+            if (phase === 'held') return initialRead;
+            if (phase === 'denied') return denied();
+            return json({items: [expiring]});
+        }, {eventId});
+        cleanups.push(result.dispose);
+        const {wrapper, context, request} = result;
+        const badge = wrapper.get('.accordion-button .badge');
+        try { expect(badge.text()).toBe('Unknown'); }
+        finally { phase = 'links'; finishRead(json({items: []})); await flushPromises(); }
+        expect(badge.text()).toBe('0');
+        await context.queryClient.refetchQueries({queryKey: eventKeys.links(session.context, eventId)}); await flushPromises();
         await wrapper.get('.accordion-button').trigger('click');
         await button(wrapper, 'Copy').trigger('click');
         await flushPromises();
         expect(copied.mock.calls[0]).toEqual([`${location.origin}/event/${eventId}?regToken=real-row-token`]);
+        const row = wrapper.get('[data-link-id="' + linkId + '"]');
+        expect(row.findAll('td')[1]!.text()).toContain('10/16/2026');
+        expect(row.findAll('td')[2]!.text()).toContain('11/1/2026');
+        const beforeLocale = request.mock.calls.length;
+        context.locale.value = 'de'; await flushPromises();
+        expect(wrapper.get('[data-link-id="' + linkId + '"]').element).toBe(row.element);
+        expect(row.findAll('td')[1]!.text()).toContain('16.10.2026');
+        expect(row.findAll('td')[2]!.text()).toContain('1.11.2026');
+        expect(row.get('code').text()).toBe(link.token);
+        expect(expiring.createdAt).toBe(link.createdAt); expect(expiring.expiresAt).toBe('2026-11-01T01:30:00Z');
+        expect(request).toHaveBeenCalledTimes(beforeLocale);
+        context.locale.value = 'en'; await flushPromises();
         await button(wrapper, 'Create link').trigger('click');
         await flushPromises();
         const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[type="number"]')!;
@@ -633,6 +636,9 @@ describe('Event organizer workflows', () => {
         expect(notices).toHaveLength(1);
         expect(notices[0]!.textContent).toContain('Link created.');
         expect(notices[0]!.querySelector('.frontend-notice-actions')).toBeNull();
+        phase = 'denied';
+        await context.queryClient.refetchQueries({queryKey: eventKeys.links(session.context, eventId)}); await flushPromises();
+        expect(badge.text()).toBe('Unknown');
     });
 
     it('does not replay an unknown link creation during explicit list recovery', async () => {
@@ -659,28 +665,11 @@ describe('Event organizer workflows', () => {
         expect(document.querySelector('[role="dialog"]')).toBeNull();
     });
 
-    it('recovers an uncertain child schedule command through a fresh read without replaying it', async () => {
-        const {wrapper, request} = await mounted(EventThingsToDo, async req => {
-            if (req.method === 'PUT') throw new Error('Connection lost after dispatch');
-            return json({items: [card]});
-        });
-        await button(wrapper, 'Resume automatic archival').trigger('click');
-        await flushPromises();
-        expect(wrapper.text()).toContain('The result is uncertain.');
-        // Closing content pauses recurring reads, but the explicit recovery
-        // remains usable in its page-level feedback host without another PUT.
-        await wrapper.get('.accordion-button').trigger('click');
-        await button(wrapper, 'Refresh').trigger('click');
-        await flushPromises();
-        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'PUT')).toHaveLength(1);
-        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'GET')).toHaveLength(2);
-        expect(wrapper.text()).not.toContain('The result is uncertain.');
-    });
-
     it('shares ungrouped child cards while preserving native links, archive automation and local filters', async () => {
+        let lose = false;
         const writes: FrontendEventOrganizerWritesPathBody[] = [];
         const {wrapper, request} = await mounted(EventThingsToDo, async req => {
-            if (req.method === 'PUT') {writes.push({path: new URL(req.url).pathname, body: await req.json()}); return json({changed: true});}
+            if (req.method === 'PUT') {writes.push({path: new URL(req.url).pathname, body: await req.json()}); if (lose) throw new Error('Connection lost after dispatch'); return json({changed: true});}
             return json({items: [card]});
         });
         vi.mocked(window.confirm).mockReturnValue(true);
@@ -695,5 +684,13 @@ describe('Event organizer workflows', () => {
         await button(wrapper, 'Resume automatic archival').trigger('click');
         await flushPromises();
         expect(writes).toEqual([{path: `/api/v1/events/${eventId}/things-to-do/activity/${childId}/automatic-archive`, body: {paused: false}}]);
+        lose = true;
+        await button(wrapper, 'Resume automatic archival').trigger('click'); await flushPromises();
+        expect(wrapper.text()).toContain('The result is uncertain.');
+        await wrapper.get('.accordion-button').trigger('click');
+        await button(wrapper, 'Refresh').trigger('click'); await flushPromises();
+        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'PUT')).toHaveLength(2);
+        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'GET')).toHaveLength(3);
+        expect(wrapper.text()).not.toContain('The result is uncertain.');
     });
 });

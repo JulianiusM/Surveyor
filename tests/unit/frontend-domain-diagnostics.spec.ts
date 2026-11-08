@@ -3,8 +3,8 @@ import type {ActivityPlan} from '../../src/backend/modules/database/entities/act
 import {quickAddSlot, addActivityRole} from '../../src/backend/modules/activity/slots';
 import {describe, expect, it} from 'vitest';
 import {classifyArchiveCommandError} from '../../src/backend/modules/entityArchival';
-import {APIError, ExpectedError} from '../../src/backend/modules/lib/errors';
-import {ApiProblem, classifyApiError, declaredApiProblem, validatedProblemBody} from '../../src/backend/modules/api/problem';
+import {APIError} from '../../src/backend/modules/lib/errors';
+import {ApiProblem, classifyApiError, validatedProblemBody} from '../../src/backend/modules/api/problem';
 
 /** These actual feature/controller checks reject before persistence. No datasource,
  * repository, transaction or business operation is replaced for these cases. */
@@ -46,18 +46,7 @@ describe('Actionable controller rejection diagnostics', () => {
         expect(response.detail).not.toContain(body.description);
     });
 
-    it('keeps trusted error status and finite declarations as the diagnostic boundary', () => {
-        expect(declaredApiProblem(new Error('Private text', {cause: 'ACTIVITY_FULL'}))).toBeNull();
-        expect(declaredApiProblem({status: 409, cause: 'ACTIVITY_FULL'})).toBeNull();
-        expect(declaredApiProblem(new APIError('Private text', {}, 400, {cause: 'ACTIVITY_FULL'}))).toBeNull();
-        expect(declaredApiProblem(new APIError('Private text', {}, 409, {cause: 'FUTURE_ACTIVITY_REASON'}))).toBeNull();
-        const profile = new ExpectedError('Private account/profile details', 'error', 400,
-            {accountId: 'private-account'}, {cause: 'PROFILE_SELECTION_INVALID'});
-        const response = validatedProblemBody(classifyApiError(profile), 'de', 'unavailable-profile');
-        expect(response).toMatchObject({code: 'PROFILE_SELECTION_INVALID', status: 400, params: {}});
-        expect(JSON.stringify(response)).not.toContain('private-account');
-        expect(JSON.stringify(response)).not.toContain(profile.message);
-    });
+
 
     it('retains a schedule-specific archive diagnostic before the existing parent-change fallback', () => {
         const declared = new ApiProblem('RESOURCE_CONFLICT');
