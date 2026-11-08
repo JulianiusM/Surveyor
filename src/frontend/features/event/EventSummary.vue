@@ -54,7 +54,7 @@ function deadlineCountdown(): string {
                         </template>
                         <template v-if="event.maxParticipants">
                             <dt class="col-sm-4">{{ messages.t('event.capacity') }}</dt>
-                            <dd class="col-sm-8">{{ event.maxParticipants }} / {{ event.registrationCount }}</dd>
+                            <dd class="col-sm-8">{{ event.maxParticipants }}<template v-if="event.registrationCount !== undefined"> / {{ event.registrationCount }}</template></dd>
                         </template>
                         <template v-if="event.bindingDeadline">
                             <dt class="col-sm-4">{{ messages.t('event.deadlineLabel') }}</dt>

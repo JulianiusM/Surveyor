@@ -36,7 +36,7 @@ export type ActivityMetadataFieldsEmits = {close: []; saved: []; accessLost: []}
 export type ActivityPageEditorIdDay = {id?: string; day: string};
 
 export type ActivityParticipantsProps = {participants: components['schemas']['ActivityParticipant'][]; assignmentMode: 'FREE' | 'REQUIRED';
-id?: string; heading?: boolean; localizeAttendance?: boolean; requirementsAvailable?: boolean};
+id?: string; heading?: boolean; localizeAttendance?: boolean; requirementsAvailable?: boolean; completeRoster?: boolean};
 
 export type ActivityParticipantsFiltersValueLabel = {value: string; label: FrontendPlainMessageKey; color: string};
 

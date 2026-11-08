@@ -92,7 +92,7 @@ export type FinanceAdjustmentsProps = {
 
 export type FinanceAdjustmentsEmits = {close: []};
 
-export type FinanceAssignmentsDraftIdName = {id: string; name: string; email: string | null; selected: boolean; factor: string; exempt: boolean};
+export type FinanceAssignmentsDraftIdName = {id: string; name: string; email?: string | null; selected: boolean; factor: string; exempt: boolean};
 
 export type FinanceBreakdownProps = {eventId: string; share: components['schemas']['FinanceShare']; admin: boolean};
 

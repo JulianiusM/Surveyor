@@ -231,6 +231,7 @@ const reorder = useListReorder({
                                 />
                                 <td class="text-center">
                                     <EntityAssignees :assignees="item.assignees" :removable="item.capabilities.removeAssignments"
+                                        :hidden-count="item.hiddenParticipantCount"
                                         :disabled="blocked" :pending-assignment-id="command.pending.value && pendingControl?.kind === 'assignment' ? pendingControl.id : null"
                                         :remove-label="messages.t('packing.removeAssignment')" @remove="removeAssignment" />
                                 </td>

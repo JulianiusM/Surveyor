@@ -434,8 +434,9 @@ export async function hasActivitySlotsOutsideRange(
         .getExists();
 }
 
-export async function getActivityPlanTextFields(planId: string) {
-    return await AppDataSource.getRepository(ActivityPlanTextField).find({
+/** Retain existing field order while allowing permission-scoped reads on the caller's held snapshot. */
+export async function getActivityPlanTextFields(planId: string, manager: EntityManager = AppDataSource.manager) {
+    return await manager.getRepository(ActivityPlanTextField).find({
         where: {entity: preparedRootReference(planId)},
         order: {track: {createdAt: "ASC"}},
     });

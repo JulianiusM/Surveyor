@@ -32,15 +32,21 @@ import {User} from '../entities/user/User';
 import {Session} from '../entities/session/Session';
 import {EntityVisibilityPreference} from '../entities/archive/EntityVisibilityPreference';
 import {BaseEntity} from '../entities/abstract/BaseEntity';
-import { sqlTextEqual, sqlUuidEqual } from '../utils/textComparison';
+import { sqlTextEqual, sqlUuidEqual, sqlUuidKey } from '../utils/textComparison';
 import {getActivityParticipationQuery} from './ActivityService';
 import {getDriversParticipationQuery} from './DriverService';
 import {createManagedEntityQuery} from './EntityAdminService';
-import { addOverviewArchiveProjection, getArchiveSnapshot, getRootRepository } from './EntityLifecycleService';
+import { addOverviewArchiveProjection, getArchiveSnapshot, getRootEventColumn, getRootRepository, RootIdentityScopeError } from './EntityLifecycleService';
 import {getEventParticipationQuery} from './EventService';
 import {getPackingParticipationQuery} from './PackingService';
 import {getSurveyParticipationQuery} from './SurveyService';
 import type {OverviewSource, OverviewRootRow, OverviewDisplayRow, OverviewTypeCount, OverviewChildCount, ProfileIdentityRow, OverviewPageCounts, ProfileReferenceLockState} from '../../../../types/UserTypes';
+import type {PermissionOverviewDescriptionRow, PermissionOverviewRelations} from '../../../../types/PermissionDiscoveryTypes';
+import type {PermissionQueryScope} from '../../../../types/PermissionQueryTypes';
+import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
+import {PermissionGroup} from '../entities/permissions/PermissionGroup';
+import {PermissionGroupMember} from '../entities/permissions/PermissionGroupMember';
+import {composedSubquery} from './QueryCompositionService';
 
 /** Persist the account/default profile using standalone transaction scope or the supplied registration manager. */
 export async function registerUser(username: string, name: string, password: string, email: string, manager?: EntityManager) {
@@ -493,6 +499,68 @@ const participationQueries = {
 const OVERVIEW_PAGE_SIZE = 24;
 const OVERVIEW_TYPES: EntityType[] = ['survey', 'activity', 'packing', 'drivers', 'event'];
 
+/** Actual ownership, personal headers and direct local groups supply discovery eligibility, never Read. */
+export function createPermissionOverviewMembershipQuery(manager: EntityManager, profileId: string,
+    collection: OverviewCollection, type: EntityType): SelectQueryBuilder<BaseEntity> {
+    if (collection === 'participant') return participationQueries[type](profileId, manager) as SelectQueryBuilder<BaseEntity>;
+    const query = getRootRepository(manager, type).createQueryBuilder('entity');
+    const personal = manager.getRepository(PermissionPersonalPolicy).createQueryBuilder('overviewPersonal').select('1')
+        .where(sqlTextEqual('overviewPersonal.resource_type', ':overviewEntityType'))
+        .andWhere(sqlUuidEqual('overviewPersonal.resource_id', 'entity.id'))
+        .andWhere(sqlUuidEqual('overviewPersonal.profile_id', ':overviewProfileId'));
+    const groups = manager.getRepository(PermissionGroup).createQueryBuilder('overviewGroup').select('1')
+        .innerJoin(PermissionGroupMember, 'overviewMember', 'overviewMember.group_id = overviewGroup.id')
+        .where(sqlTextEqual('overviewGroup.resource_type', ':overviewEntityType'))
+        .andWhere(sqlUuidEqual('overviewGroup.resource_id', 'entity.id'))
+        .andWhere(sqlUuidEqual('overviewMember.profile_id', ':overviewProfileId'));
+    query.where(new Brackets(eligible => {
+        eligible.where(sqlUuidEqual('entity.owner_id', ':overviewProfileId'))
+            .orWhere(`EXISTS (${personal.getQuery()})`).orWhere(`EXISTS (${groups.getQuery()})`);
+    })).setParameters({overviewEntityType: type, overviewProfileId: profileId});
+    return query;
+}
+
+/** Capture only source-owned discovery candidates; Event context candidates add no membership or authority. */
+export function permissionOverviewScope(manager: EntityManager, profileId: string, collections: readonly OverviewCollection[],
+    type: EntityType): PermissionQueryScope {
+    return function constrainOverviewCandidates(scope) {
+        const parameters = manager.createQueryBuilder();
+        const eligible: string[] = [];
+        for (const collection of collections) {
+            const roots = createPermissionOverviewMembershipQuery(manager, profileId, collection, type);
+            roots.select(`${roots.alias}.id`, 'id');
+            eligible.push(`${scope.alias}.id IN ${composedSubquery(parameters, roots, `discovery_${collection}_${type}`)}`);
+            if (type !== 'event') continue;
+            // Independently readable context Events need not themselves belong to this overview collection.
+            for (const childType of OVERVIEW_TYPES) {
+                const eventColumn = getRootEventColumn(manager, childType);
+                if (!eventColumn) continue;
+                const children = createPermissionOverviewMembershipQuery(manager, profileId, collection, childType);
+                const eventId = `${children.alias}.${manager.dataSource.driver.escape(eventColumn)}`;
+                children.innerJoin(getRootRepository(manager, 'event').metadata.tablePath, 'contextTarget', sqlUuidEqual('contextTarget.id', eventId))
+                    .select('contextTarget.id', 'id');
+                eligible.push(`${scope.alias}.id IN ${composedSubquery(parameters, children, `context_${collection}_${childType}`)}`);
+            }
+        }
+        scope.where(eligible.length ? `(${eligible.join(' OR ')})` : '1 = 0', parameters.getParameters());
+    };
+}
+
+/** Flatten serialized ORM authorization relations into named CTE inputs before overview materialization.
+ * String bodies preserve each relation's private WITH scope; no nested TypeORM CTE builder is installed. */
+function permissionOverviewExpressions(manager: EntityManager, permissions: PermissionOverviewRelations | undefined,
+    parameters: ObjectLiteral): OverviewSource['expressions'] {
+    if (!permissions) return [];
+    const host = manager.createQueryBuilder();
+    const expressions: OverviewSource['expressions'] = [];
+    for (const type of OVERVIEW_TYPES) {
+        expressions.push({alias: `overviewRead_${type}`, query: composedSubquery(host, permissions.read[type], `read_${type}`)});
+        expressions.push({alias: `overviewDescription_${type}`, query: composedSubquery(host, permissions.description[type], `description_${type}`)});
+    }
+    Object.assign(parameters, host.getParameters());
+    return expressions;
+}
+
 /** Reuse exactly the predicates also used to authorize personal visibility writes. */
 function overviewMembershipQuery(manager: EntityManager, profileId: string, collection: OverviewCollection, type: EntityType): SelectQueryBuilder<BaseEntity> {
     if (collection === 'owner') {
@@ -506,9 +574,16 @@ function overviewMembershipQuery(manager: EntityManager, profileId: string, coll
  * Shared membership factories retain their own parameter names; the generated
  * UNION composition below namespaces those binds before combining branches.
  */
-function overviewRootQuery(manager: EntityManager, profileId: string, collection: OverviewCollection, type: EntityType, input: OverviewQuery, parent = false): SelectQueryBuilder<BaseEntity> {
-    const query = overviewMembershipQuery(manager, profileId, collection, type);
+function overviewRootQuery(manager: EntityManager, profileId: string, collection: OverviewCollection, type: EntityType, input: OverviewQuery,
+    parent = false, permissions?: PermissionOverviewRelations): SelectQueryBuilder<BaseEntity> {
+    const query = permissions ? createPermissionOverviewMembershipQuery(manager, profileId, collection, type)
+        : overviewMembershipQuery(manager, profileId, collection, type);
     const alias = query.alias;
+    if (permissions) {
+        // Eligibility is not permission. This inner relation removes denied roots before any searchable predicate.
+        query.innerJoin(`overviewRead_${type}`, 'overviewRead', `overviewRead.id = ${alias}.id`)
+            .leftJoin(`overviewDescription_${type}`, 'overviewDescription', `overviewDescription.id = ${alias}.id`);
+    }
     // UUIDs contain ASCII only. Keep their temporary-table representation narrow;
     // retaining the root tables' utf8mb4 allocation spills large unions to disk.
     // The parent lookup keeps its primary-key expression unwrapped so MariaDB
@@ -520,7 +595,7 @@ function overviewRootQuery(manager: EntityManager, profileId: string, collection
         .addSelect('overviewPreference.visibility', 'visibility')
         .setParameters({overviewCardType: type, overviewActor: profileId});
     addOverviewArchiveProjection(query, type);
-    addOverviewMatchProjection(query, type, input);
+    addOverviewMatchProjection(query, type, input, !!permissions);
     return query;
 }
 
@@ -554,13 +629,13 @@ function withOverviewSource<T extends ObjectLiteral>(query: SelectQueryBuilder<T
 }
 
 /** Build heterogeneous membership with native CTEs and one composition of ORM-generated UNION branches. */
-function overviewSource(manager: EntityManager, profileId: string, input: OverviewQuery): OverviewSource {
+function overviewSource(manager: EntityManager, profileId: string, input: OverviewQuery, permissions?: PermissionOverviewRelations): OverviewSource {
     const branches: string[] = [];
     const parameters: ObjectLiteral = {};
     // Branch-local namespaces prevent a later resource from replacing an earlier
     // type/profile/search bind. Ordinary membership callers keep their existing API.
     for (const type of OVERVIEW_TYPES) {
-        const query = overviewRootQuery(manager, profileId, input.collection, type, input);
+        const query = overviewRootQuery(manager, profileId, input.collection, type, input, false, permissions);
         const branch = overviewUnionBranch(query, type);
         branches.push(branch.sql);
         Object.assign(parameters, branch.parameters);
@@ -568,11 +643,11 @@ function overviewSource(manager: EntityManager, profileId: string, input: Overvi
 
     // Parent membership is a small event-only relation. Joining the complete
     // heterogeneous union again would materialize every child a second time.
-    const eventQuery = overviewRootQuery(manager, profileId, input.collection, 'event', input, true);
+    const eventQuery = overviewRootQuery(manager, profileId, input.collection, 'event', input, true, permissions);
     // This is the single SQL translation of isHiddenInOverview. Parent preference
     // does not occur here: only shared parent archival affects a child's default.
     return {
-        expressions: [
+        expressions: [...permissionOverviewExpressions(manager, permissions, parameters),
             {alias: 'overview_roots', query: branches.join('\nUNION ALL\n')},
             {alias: 'overview_eligible', query: overviewPlacementQuery(manager, 'overview_roots')},
             {alias: 'overview_event_roots', query: eventQuery},
@@ -597,7 +672,7 @@ function overviewPlacementQuery(manager: EntityManager, source: string): SelectQ
  * for a 24-card page. Only matching and identity fields belong in this stage;
  * even titles are loaded after grouping so wide strings cannot inflate it.
  */
-function addOverviewMatchProjection(builder: SelectQueryBuilder<BaseEntity>, type: EntityType, query: OverviewQuery): void {
+function addOverviewMatchProjection(builder: SelectQueryBuilder<BaseEntity>, type: EntityType, query: OverviewQuery, protectedDescription = false): void {
     const alias = builder.alias;
     const conditions: string[] = [];
     if (query.type !== 'all' && query.type !== type) {
@@ -610,7 +685,7 @@ function addOverviewMatchProjection(builder: SelectQueryBuilder<BaseEntity>, typ
         const pattern = `%${query.q.toLowerCase().replace(/[!%_]/g, '!$&')}%`;
         conditions.push(`(
             LOWER(CONVERT(${alias}.title USING utf8mb4)) COLLATE utf8mb4_bin LIKE :overviewPattern ESCAPE '!'
-            OR LOWER(CONVERT(COALESCE(${alias}.description, '') USING utf8mb4)) COLLATE utf8mb4_bin LIKE :overviewPattern ESCAPE '!'
+            OR (${protectedDescription ? 'overviewDescription.id IS NOT NULL AND ' : ''}LOWER(CONVERT(COALESCE(${alias}.description, '') USING utf8mb4)) COLLATE utf8mb4_bin LIKE :overviewPattern ESCAPE '!')
             OR CONVERT(:overviewCardType USING utf8mb4) COLLATE utf8mb4_bin LIKE :overviewPattern ESCAPE '!'
         )`);
         builder.setParameter('overviewPattern', pattern);
@@ -638,13 +713,13 @@ function overviewRegionSource(manager: EntityManager, source: OverviewSource, qu
  * an event can therefore remain as navigation to a matching child. This mapping
  * occurs before the mixed-grid LIMIT, so large events occupy one overview slot.
  */
-function overviewRepresentativeSource(manager: EntityManager, source: OverviewSource): OverviewSource {
+function overviewRepresentativeSource(manager: EntityManager, source: OverviewSource, normalized = false): OverviewSource {
     return {
         expressions: [...source.expressions,
         {alias: 'overview_matches', query: manager.createQueryBuilder().from('overview_region', 'item')
                 .select('item.*').where('item.matches = :overviewMatchFlag', {overviewMatchFlag: 1})},
         {alias: 'overview_representatives', query: manager.createQueryBuilder().from('overview_matches', 'item')
-                .leftJoin('overview_parent_region', 'parent', 'parent.id = item.eventId')
+                .leftJoin('overview_parent_region', 'parent', normalized ? sqlUuidEqual('parent.id', 'item.eventId') : 'parent.id = item.eventId')
                 .select('CASE WHEN parent.id IS NULL THEN item.id ELSE parent.id END', 'id')
                 .addSelect('CASE WHEN parent.id IS NULL THEN item.type ELSE parent.type END', 'type')
                 .addSelect('CASE WHEN parent.id IS NULL THEN item.eventId ELSE NULL END', 'eventId')
@@ -671,19 +746,27 @@ function overviewCard(row: OverviewRootRow & OverviewDisplayRow, visibility: Map
 }
 
 /** Load full display fields only for a selected page, in at most one query per type. */
-async function loadOverviewCards(manager: EntityManager, rows: OverviewRootRow[], visibility: Map<string, PersonalVisibility>): Promise<Entity[]> {
-    const fields = new Map<string, OverviewDisplayRow>();
+async function loadOverviewCards(manager: EntityManager, rows: OverviewRootRow[], visibility: Map<string, PersonalVisibility>,
+    permissions?: PermissionOverviewRelations): Promise<Entity[]> {
+    const fields = new Map<string, OverviewDisplayRow & Partial<PermissionOverviewDescriptionRow>>();
     // Hydrate only selected identities, batching by physical resource table.
     // Wide descriptions/images stay outside membership UNION/pagination queries.
     for (const type of OVERVIEW_TYPES) {
         const ids: string[] = [];
         for (const row of rows) if (row.type === type) ids.push(row.id);
         if (!ids.length) continue;
-        const displayRows = await getRootRepository(manager, type).createQueryBuilder('display')
+        const displayQuery = getRootRepository(manager, type).createQueryBuilder('display')
             .select('display.id', 'id').addSelect('display.title', 'title')
-            .addSelect('display.description', 'description').addSelect('display.header_img', 'headerImg')
+            .addSelect('display.header_img', 'headerImg')
             .addSelect('display.owner_id', 'ownerId')
-            .where({id: In(ids)}).getRawMany<OverviewDisplayRow>();
+            .where({id: In(ids)});
+        if (permissions) {
+            displayQuery.leftJoin(composedSubquery(displayQuery, permissions.description[type], 'displayDescription'), 'descriptionRead',
+                'descriptionRead.id = display.id')
+                .addSelect('CASE WHEN descriptionRead.id IS NOT NULL THEN display.description ELSE NULL END', 'description')
+                .addSelect('CASE WHEN descriptionRead.id IS NOT NULL THEN 1 ELSE 0 END', 'descriptionAllowed');
+        } else displayQuery.addSelect('display.description', 'description');
+        const displayRows = await displayQuery.getRawMany<OverviewDisplayRow & Partial<PermissionOverviewDescriptionRow>>();
         for (const row of displayRows) fields.set(archiveKey({type, id: row.id}), row);
     }
     // Rejoin display data in the page's original mixed order. A disappeared row
@@ -691,7 +774,11 @@ async function loadOverviewCards(manager: EntityManager, rows: OverviewRootRow[]
     const cards: Entity[] = [];
     for (const row of rows) {
         const display = fields.get(archiveKey(row));
-        if (display) cards.push(overviewCard({...row, ...display}, visibility));
+        if (display) {
+            const card = overviewCard({...row, ...display}, visibility);
+            if (permissions && Number(display.descriptionAllowed) !== 1) delete card.description;
+            cards.push(card);
+        } else if (permissions) throw new RootIdentityScopeError();
     }
     return cards;
 }
@@ -702,7 +789,7 @@ async function loadOverviewCards(manager: EntityManager, rows: OverviewRootRow[]
  * tables for profiles with many linked children. Type-qualified joins preserve
  * polymorphic identities even when two root tables contain the same UUID.
  */
-function overviewCardPage(manager: EntityManager, query: OverviewQuery, children = false): SelectQueryBuilder<ObjectLiteral> {
+function overviewCardPage(manager: EntityManager, query: OverviewQuery, children = false, normalized = false): SelectQueryBuilder<ObjectLiteral> {
     const page = manager.createQueryBuilder().select('card.*')
         .from(children ? 'overview_region' : 'overview_cards', 'card');
     // Resource-qualified title lookups avoid collisions between table-local IDs
@@ -722,30 +809,42 @@ function overviewCardPage(manager: EntityManager, query: OverviewQuery, children
         .offset(((children ? query.childPage : query.page) - 1) * OVERVIEW_PAGE_SIZE);
     // A child page is constrained to the selected event and current search;
     // representative pages use the already grouped eligible card set.
-    if (children) page.where('card.eventId = :overviewSelectedEvent AND card.matches = 1', {overviewSelectedEvent: query.eventId});
+    if (children) page.where(`${normalized ? sqlUuidEqual('card.eventId', ':overviewSelectedEvent') : 'card.eventId = :overviewSelectedEvent'} AND card.matches = 1`,
+        {overviewSelectedEvent: query.eventId});
     return page;
 }
 
 /** Count only eligible children of the bounded set of displayed event cards. */
-async function overviewChildCounts(manager: EntityManager, source: OverviewSource, eventIds: string[]): Promise<Map<string, OverviewChildCount>> {
+async function overviewChildCounts(manager: EntityManager, source: OverviewSource, eventIds: string[], normalized = false): Promise<Map<string, OverviewChildCount>> {
     const counts = new Map<string, OverviewChildCount>();
     if (!eventIds.length) return counts;
     const query = manager.createQueryBuilder().from('overview_region', 'child')
-        .select('child.eventId', 'eventId').addSelect('COUNT(*)', 'total').addSelect('SUM(child.matches)', 'matching')
-        .where('child.eventId IN (:...overviewChildEvents)', {overviewChildEvents: eventIds}).groupBy('child.eventId');
+        .select(normalized ? 'MIN(child.eventId)' : 'child.eventId', 'eventId')
+        .addSelect('COUNT(*)', 'total').addSelect('SUM(child.matches)', 'matching')
+        .groupBy(normalized ? sqlUuidKey('child.eventId') : 'child.eventId');
+    if (normalized) {
+        // One logical parent can have retained case variants in historical CI foreign keys. Count them once.
+        query.where(new Brackets(where => {
+            // Each bounded displayed parent contributes one logical predicate; their physical spellings can differ from child FKs.
+            for (const [index, id] of eventIds.entries()) {
+                where.orWhere(sqlUuidEqual('child.eventId', `:overviewChildEvent${index}`), {[`overviewChildEvent${index}`]: id});
+            }
+        }));
+    } else query.where('child.eventId IN (:...overviewChildEvents)', {overviewChildEvents: eventIds});
     const rows = await withOverviewSource(query, source).getRawMany<OverviewChildCount>();
-    for (const row of rows) counts.set(row.eventId, row);
+    for (const row of rows) counts.set(normalized ? uuidKey(row.eventId) : row.eventId, row);
     return counts;
 }
 
 /** Read one surface using a caller-owned transaction, never an event's full relations. */
-async function readOverviewRegion(manager: EntityManager, profileId: string, input: OverviewQuery): Promise<OverviewReadResult> {
+async function readOverviewRegion(manager: EntityManager, profileId: string, input: OverviewQuery,
+    permissions?: PermissionOverviewRelations): Promise<OverviewReadResult> {
     // Navigation is validated and normalized by userController before this DBAL call.
     // Keep a local copy because bounded pagination adjusts page numbers in the read result.
     const query = {...input};
-    const source = overviewSource(manager, profileId, query);
+    const source = overviewSource(manager, profileId, query, permissions);
     const region = overviewRegionSource(manager, source, query);
-    const representatives = overviewRepresentativeSource(manager, region);
+    const representatives = overviewRepresentativeSource(manager, region, !!permissions);
     const typeCounts = manager.createQueryBuilder().from('overview_eligible', 'eligible')
         .select('eligible.type', 'type').addSelect('eligible.overviewHidden', 'overviewHidden')
         .addSelect('COUNT(*)', 'total').groupBy('eligible.type').addGroupBy('eligible.overviewHidden');
@@ -783,19 +882,22 @@ async function readOverviewRegion(manager: EntityManager, profileId: string, inp
         // A stale/forged selection cannot act as a container. Its surviving
         // children naturally reappear in the mixed grid through the same query.
         const parent = manager.createQueryBuilder().from('overview_parent_region', 'parent')
-            .select('parent.*').where('parent.id = :overviewSelectedEvent', {overviewSelectedEvent: query.eventId}).limit(1);
+            .select('parent.*').where(permissions ? sqlUuidEqual('parent.id', ':overviewSelectedEvent') : 'parent.id = :overviewSelectedEvent',
+                {overviewSelectedEvent: query.eventId}).limit(1);
         const parents = await withOverviewSource(parent, region).getRawMany<OverviewRootRow>();
         if (parents.length) {
-            [result.event] = await loadOverviewCards(manager, parents, result.visibility);
-            const childCounts = await overviewChildCounts(manager, region, [query.eventId]);
-            const count = childCounts.get(query.eventId);
+            // The selected value is a logical UUID; source loaders/page navigation retain the proved physical key.
+            if (permissions) query.eventId = parents[0]!.id;
+            [result.event] = await loadOverviewCards(manager, parents, result.visibility, permissions);
+            const childCounts = await overviewChildCounts(manager, region, [query.eventId], !!permissions);
+            const count = childCounts.get(permissions ? uuidKey(query.eventId) : query.eventId);
             const matching = Number(count?.matching ?? 0);
             result.childTotal = Number(count?.total ?? 0);
             result.event.overview = {total: result.childTotal, matching};
             query.childPage = clampOverviewPage(query.childPage, matching);
-            const page = overviewCardPage(manager, query, true);
+            const page = overviewCardPage(manager, query, true, !!permissions);
             const rows = await withOverviewSource(page, region).getRawMany<OverviewRootRow>();
-            result.items = await loadOverviewCards(manager, rows, result.visibility);
+            result.items = await loadOverviewCards(manager, rows, result.visibility, permissions);
             return result;
         }
         query.eventId = undefined;
@@ -805,13 +907,13 @@ async function readOverviewRegion(manager: EntityManager, profileId: string, inp
     const page = overviewCardPage(manager, query);
     const rows = await withOverviewSource(page, representatives).getRawMany<OverviewRootRow>();
     const eventIds: string[] = [];
-    result.items = await loadOverviewCards(manager, rows, result.visibility);
+    result.items = await loadOverviewCards(manager, rows, result.visibility, permissions);
     for (const card of result.items) {
         if (card.type === 'event') eventIds.push(card.id);
     }
-    const childCounts = await overviewChildCounts(manager, region, eventIds);
+    const childCounts = await overviewChildCounts(manager, region, eventIds, !!permissions);
     for (const card of result.items) {
-        const count = card.type === 'event' ? childCounts.get(card.id) : undefined;
+        const count = card.type === 'event' ? childCounts.get(permissions ? uuidKey(card.id) : card.id) : undefined;
         if (count) card.overview = {total: Number(count.total), matching: Number(count.matching)};
     }
     return result;
@@ -858,6 +960,42 @@ export async function getOverviewPages(profileId: string, queries: OverviewQuery
         return results;
     }
     return AppDataSource.transaction('REPEATABLE READ', readPages);
+}
+
+/** Staged normalized source owner: all card relations are admitted before search, counts, grouping and LIMIT.
+ * Caller owns actor validation and this snapshot; no legacy authority is consulted or returned on this path. */
+export async function getPermissionOverviewPages(manager: EntityManager, profileId: string, queries: readonly OverviewQuery[],
+    permissions: PermissionOverviewRelations): Promise<OverviewReadResult[]> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Permission overview requires its held read snapshot');
+    const results: OverviewReadResult[] = [];
+    const references: ArchiveReference[] = [];
+    const contextIds = new Set<string>();
+    for (const query of queries) {
+        const result = await readOverviewRegion(manager, profileId, query, permissions);
+        results.push(result);
+        for (const item of result.items) {
+            references.push(item);
+            if (item.eventId) contextIds.add(item.eventId);
+        }
+        if (result.event) references.push(result.event);
+    }
+    const archives = await getArchiveSnapshot(references, manager);
+    const contexts: Entity[] = [];
+    if (contextIds.size) {
+        const parents = getRootRepository(manager, 'event').createQueryBuilder('contextEvent')
+            .select('contextEvent.id', 'id').addSelect('contextEvent.title', 'title').addSelect('contextEvent.owner_id', 'ownerId')
+            .where({id: In([...contextIds])});
+        parents.innerJoin(composedSubquery(parents, permissions.read.event, 'contextRead'), 'contextPermission',
+            'contextPermission.id = contextEvent.id');
+        for (const parent of await parents.getRawMany<Pick<OverviewDisplayRow, 'id' | 'title' | 'ownerId'>>()) {
+            contexts.push(convertEntity(parent, 'event'));
+        }
+    }
+    for (const result of results) {
+        result.archiveSnapshot = archives;
+        result.contextEvents = contexts;
+    }
+    return results;
 }
 
 /** Test actual managed-or-participating overview membership on the visibility writer's manager, without granting generic view access. */

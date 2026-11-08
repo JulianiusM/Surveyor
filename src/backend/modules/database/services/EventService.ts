@@ -16,6 +16,7 @@
 
 // TypeORM-based implementation of the event module
 import type {EventStorageAction} from '../../../../types/EventTypes';
+import type {BaseEntity} from '../entities/abstract/BaseEntity';
 import {sqlUuidEqual, sqlTextEqual} from '../utils/textComparison';
 import {Brackets, EntityManager, Equal, IsNull, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, Not, Raw, type ObjectLiteral, type SelectQueryBuilder} from 'typeorm';
 import type {DIETARY, EventLinkOptionsQuery} from '../../../../types/EventTypes';
@@ -39,6 +40,14 @@ import type {EventSettingsPatch, EventDateReference, EventRegistrationLinkPatch}
 // ─────────────────────────────────────────────────────────────────────────────
 // Events (CRUD)
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** Read only card fields after the permission owner has constrained and authorized the actual candidate relation. */
+export async function getPermissionAttachmentCardRows(query: SelectQueryBuilder<ObjectLiteral>): Promise<BaseEntity[]> {
+    // Select no owner, private parent, header path or business collection. Stored creation order remains stable.
+    const alias = query.alias;
+    return query.select([`${alias}.id`, `${alias}.title`, `${alias}.description`]).orderBy(`${alias}.created_at`, 'ASC')
+        .addOrderBy(`${alias}.id`, 'ASC').getMany() as Promise<BaseEntity[]>;
+}
 
 /** Insert a generated Event identity with its explicit owner; metadata cannot replace either identity. */
 export async function createEventTx(

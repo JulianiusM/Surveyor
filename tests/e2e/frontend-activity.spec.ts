@@ -270,13 +270,16 @@ test('retains schedule filters across assignments, edits shared text and slot de
         () => textDialog.getByRole('button', {name: 'Save', exact: true}).click());
     const withText = await readActivityForE2E(page.request, plan.id);
     expect(withText.textFields).toHaveLength(1);
-    expect(withText.textFields[0]).toMatchObject({title: 'Kitchen notes', text: 'Bring clean towels.\nDo not leave the stove on.'});
+    const savedText = withText.textFields![0]!;
+    expect(savedText).toMatchObject({title: 'Kitchen notes', text: 'Bring clean towels.\nDo not leave the stove on.'});
     await expect(page.locator('.text-field-content')).toContainText('Bring clean towels.');
     await page.locator('.text-field-edit').click();
     await textDialog.locator('#textFieldText').fill('Updated shared instructions');
-    await observeActivityCommand(page, plan.id, `/text-fields/${withText.textFields[0]!.id}`, 'PUT',
+    await observeActivityCommand(page, plan.id, `/text-fields/${savedText.id}`, 'PUT',
         () => textDialog.getByRole('button', {name: 'Save', exact: true}).click());
-    expect((await readActivityForE2E(page.request, plan.id)).textFields[0]!.text).toBe('Updated shared instructions');
+    const updatedText = (await readActivityForE2E(page.request, plan.id)).textFields;
+    expect(updatedText).toHaveLength(1);
+    expect(updatedText![0]!.text).toBe('Updated shared instructions');
 
     // Printing is an explicit standalone output, opened without replacing the
     // current SPA document or requiring a duplicate printable implementation.
@@ -289,7 +292,7 @@ test('retains schedule filters across assignments, edits shared text and slot de
     await expect(print.getByRole('button', {name: 'Print', exact: true})).toBeVisible();
     await expect(print.getByText('Updated shared instructions', {exact: true})).toBeVisible();
     await print.close();
-    await observeActivityCommand(page, plan.id, `/text-fields/${withText.textFields[0]!.id}`, 'DELETE',
+    await observeActivityCommand(page, plan.id, `/text-fields/${savedText.id}`, 'DELETE',
         () => page.locator('.text-field-delete').click());
     expect((await readActivityForE2E(page.request, plan.id)).textFields).toEqual([]);
     await observeActivityCommand(page, plan.id, `/slots/${first.id}/self-assignment`, 'PUT',
@@ -375,7 +378,7 @@ test('restores Schedule after a refreshed participant roster disappears without 
     const admitted = await readActivityForE2E(page.request, plan.id);
     expect(admitted.participants).toHaveLength(1);
     const assignment = admitted.slots.find(value => value.id === first.id)!.assignees[0]!;
-    const participantName = admitted.participants[0]!.name;
+    const participantName = admitted.participants![0]!.name;
 
     await page.goto(`${plan.path}?locale=en`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);

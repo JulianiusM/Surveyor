@@ -47,9 +47,10 @@ html(lang="en")
                     div
                         strong Empty slots:&nbsp;
                         span= data.counters.empty
-                    div
-                        strong Participants:&nbsp;
-                        span= data.counters.participants
+                    if data.counters.participants !== undefined
+                        div
+                            strong Participants:&nbsp;
+                            span= data.counters.participants
                 if data.plan.description
                     p.small= data.plan.description
 
@@ -104,7 +105,9 @@ html(lang="en")
                                                                 span= asg.name
                                                                 if asg.roles && asg.roles.length
                                                                     span.muted= ` (${asg.roles.join(', ')})`
-                                                else
+                                                if slot.hiddenParticipantCount
+                                                    p.small.muted= `+${slot.hiddenParticipantCount} participants you don't have the permission to view`
+                                                else if !slot.assignees || !slot.assignees.length
                                                     .muted.slot-time No assignees yet.
                                     else
                                         p.slot-title.muted No slots scheduled for this day.

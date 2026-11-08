@@ -209,8 +209,6 @@ schemas:
       - "name"
       - "maxQty"
       - "assignedQty"
-      - "assignmentId"
-      - "assigneeName"
       - "self"
     properties:
       id:
@@ -313,6 +311,10 @@ schemas:
         type: "array"
         items:
           "$ref": "#/schemas/ActivityAssignee"
+      hiddenParticipantCount:
+        type: integer
+        minimum: 0
+        description: Distinct omitted Profiles in this actual slot roster after permitted own and slot-owner rows.
       editToken:
         type: "string"
       capabilities:
@@ -377,8 +379,6 @@ schemas:
       - "requiredShifts"
       - "remainingShifts"
       - "source"
-      - "attendanceDays"
-      - "attendance"
       - "assignmentMode"
     properties:
       participantKey:
@@ -476,25 +476,19 @@ schemas:
       - "entityType"
       - "id"
       - "title"
-      - "description"
       - "startDate"
       - "endDate"
       - "headerUrl"
       - "headerVersion"
-      - "currentEventId"
-      - "currentEventUrl"
       - "archived"
       - "inheritedArchived"
       - "assignmentMode"
       - "canSelfAssign"
       - "allowOverfillAfterFull"
       - "bindingDeadline"
-      - "requirementProgress"
       - "slots"
       - "weeks"
       - "allRoles"
-      - "textFields"
-      - "participants"
       - "counters"
       - "orderToken"
       - "capabilities"
@@ -579,7 +573,6 @@ schemas:
         type: "object"
         additionalProperties: false
         required:
-          - "participants"
           - "open"
           - "empty"
         properties:

@@ -34,8 +34,9 @@ export async function getSurveyById(id: string, manager: EntityManager = AppData
     return await manager.getRepository(Survey).findOne({where: {id: preparedRootReference(id)}});
 }
 
-export async function getCombinationsBySurveyId(surveyId: string) {
-    return await AppDataSource.getRepository(SurveyCombination).find({
+/** Reuse ordered structural choices on an admitted caller's snapshot, without reading response/Profile records. */
+export async function getCombinationsBySurveyId(surveyId: string, manager: EntityManager = AppDataSource.manager) {
+    return await manager.getRepository(SurveyCombination).find({
         where: {entity: {id: surveyId}},
         order: {weekday: 'ASC', nthWeek: 'ASC'},
     });

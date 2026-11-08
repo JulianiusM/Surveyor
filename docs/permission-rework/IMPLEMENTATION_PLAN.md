@@ -101,16 +101,19 @@ Actual route adoption remains P5–P6 and the later coherent cutover.
 
 ### P4 — [Guarded policy, group and association operations](FUTURE_PHASE_CONTRACTS.md#p4--shared-guarded-policy-group-and-association-operations)
 
-Status: dormant foundation implemented, independently reviewed and selectively verified on MariaDB/MySQL; see the
-[P4 record](history/P4_GUARDED_OPERATIONS_2026_11_08.md). Preserve current lock-time authority, atomic ordinary saves,
+Status: dormant foundation implemented; fresh critical review repaired association no-op and token/response privacy
+defects in the [current review](history/P4_REVIEW_AND_P5_FOUNDATION_2026_11_08.md). Preserve current lock-time authority, atomic ordinary saves,
 protected projections and shared current-value comparisons. Complete relevant P9 assessment before access-changing
 activation; browser draft/recovery adoption remains with P7.
 
 ### P5 — [Admission, discovery and information delivery](FUTURE_PHASE_CONTRACTS.md#p5--ordinary-admission-discovery-and-protected-information-delivery)
 
-Status: pending P4 coordination and phase authorization. Adopt ordinary Read and separate information projections
-in actual HTML/API/overview/search/export/file owners, preserving independent readable children and canonical
-calculation inputs.
+Status: authorized, partially implemented. Independently reviewed staged source readers, SQL overview/title discovery,
+information projections, metadata/header/page entries, read-contract/client omissions and actual PDF/Pug adapters
+are selectively verified; see the [current record](history/P4_REVIEW_AND_P5_FOUNDATION_2026_11_08.md).
+Complete actual HTML/JSON/SSR/view assembly and caller adoption under the [P5 contract](FUTURE_PHASE_CONTRACTS.md#p5--ordinary-admission-discovery-and-protected-information-delivery).
+Preserve independent children, canonical calculations, separate Survey/finance and P6/P7 action/Access contexts.
+P9 assessment and P10 conversion/coherent activation remain required; staged source/delivery support is not full P5 completion.
 
 ### P6 — [Finite domain actions](FUTURE_PHASE_CONTRACTS.md#p6--finite-domain-action-adoption)
 

@@ -232,16 +232,18 @@ test('offers, edits, reorders and removes rides and passenger places in the same
     expect(initial.items[0].driverName).toBe(initial.items[1].driverName);
     const first = initial.items[0];
     const second = initial.items[1];
+    const driverName = first.driverName;
+    if (!driverName) throw new Error('The owned ride fixture must disclose its actual driver name');
     const table = page.locator('main table');
     await expect(table.locator('tbody tr')).toHaveCount(2);
     await expect(table.locator('thead th')).toHaveText(['Driver', 'Description', 'Assignees', 'Assigned / Max', 'Action']);
     for (const ride of initial.items) {
         const saved = table.locator(`tr[data-item-id="${ride.id}"]`);
-        await expect(saved.locator('td').nth(0)).toHaveText(ride.driverName);
+        await expect(saved.locator('td').nth(0)).toHaveText(driverName);
         await expect(saved.locator('td').nth(1)).toHaveText(ride.description!);
         await expect(saved.locator('td').nth(3)).toHaveText(`0 / ${ride.maxAssignees}`);
     }
-    await expect(page.locator('#quick-title')).toHaveValue(first.driverName);
+    await expect(page.locator('#quick-title')).toHaveValue(driverName);
     await expect(page.locator('#quick-title')).toHaveAttribute('readonly', '');
     await expect(page.locator('#quick-max')).toHaveValue('1');
     await expect(page.locator('#quick-max')).toHaveAttribute('min', '1');

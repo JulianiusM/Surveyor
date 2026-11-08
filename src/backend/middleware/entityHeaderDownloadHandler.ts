@@ -1,5 +1,6 @@
 // Controller-admitted header delivery is reusable HTTP middleware, not a route registry.
 import type {EntityHeaderPathReader} from '../../types/EntityHeaderTypes';
+import type {PermissionResourceType} from '../../types/PermissionPolicyTypes';
 import type {RequestHandler} from 'express';
 import fs from 'node:fs/promises';
 import {captureApiActor} from '../modules/api/session';
@@ -8,6 +9,13 @@ import {APIError} from '../modules/lib/errors';
 import type {SessionLike} from '../../types/PermissionTypes';
 import settings from '../modules/settings';
 import {resolveStoredFile} from '../modules/lib/fileCommons';
+import {readPermissionHeaderPath} from '../modules/permissions/reading';
+
+/** Normalized header transport for coherent route adoption: the same file confinement and delivery owner
+ * consumes current ordinary Read. Merely constructing this adapter does not switch a legacy route. */
+export function createPermissionHeaderHandler(type: PermissionResourceType): RequestHandler {
+    return createHeaderHandler((id, session) => readPermissionHeaderPath({resource: {resourceType: type, resourceId: id}, session}));
+}
 
 /** Serve a domain-authorized header file with its stored MIME and private cache
  * policy. The calling domain supplies its controller read; this adapter owns

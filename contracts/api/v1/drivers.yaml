@@ -18,7 +18,6 @@ schemas:
       - assignees
       - capabilities
       - editToken
-      - driverName
     properties:
       id:
         $ref: ./common.yaml#/schemas/Uuid
@@ -41,6 +40,10 @@ schemas:
         type: array
         items:
           $ref: "#/schemas/DriversAssignee"
+      hiddenParticipantCount:
+        type: integer
+        minimum: 0
+        description: Distinct omitted Profiles in this actual offer roster, including the driver and passengers, after permitted own/counterpart rows.
       capabilities:
         type: object
         additionalProperties: false
@@ -77,10 +80,7 @@ schemas:
       - entityType
       - id
       - title
-      - description
       - headerUrl
-      - currentEventId
-      - currentEventUrl
       - archived
       - inheritedArchived
       - capabilities
@@ -141,7 +141,6 @@ schemas:
         type: object
         additionalProperties: false
         required:
-          - participants
           - open
           - empty
         properties:

@@ -290,9 +290,9 @@ export async function evaluatePermissions(request: PermissionEvaluationRequest):
 
 /** Resolve command/inspection authority on the caller's existing manager through the same fresh dispatcher.
  * Independent association consent validates the complete Event source before excluding its contribution. */
-export async function evaluatePermissionsOnManager(manager: EntityManager, request: PermissionEvaluationRequest,
+export async function evaluatePermissionsOnManager(manager: EntityManager, request: Omit<PermissionEvaluationRequest, 'localPolicy'>,
     independent = false): Promise<PermissionEvaluationResult> {
-    const captured = {...request, resource: normalizePermissionResource(request.resource),
+    const captured = {resource: normalizePermissionResource(request.resource), context: request.context,
         recipient: capturePermissionRecipient(request.recipient), pairs: request.pairs.map(pair => ({...pair}))};
     assertPermissionPairs(captured.resource.resourceType, captured.pairs);
     return dispatchPermissionRead({kind: 'detailed', load: async () => {
@@ -310,6 +310,21 @@ export async function evaluatePermissionsOnManager(manager: EntityManager, reque
 export async function withPermissionQuery<T>(input: PermissionQuerySelection | readonly PermissionQuerySelection[],
     scope: PermissionQueryScope,
     action: PermissionQueryAction<T>): Promise<PermissionQueryResult<T>> {
+    return dispatchPermissionRead({kind: 'query', load: () => loadPermissionQuery(input, scope, action)});
+}
+
+/** Compose relational authorization on a source owner's held snapshot through the same fresh dispatcher.
+ * This internal entry does not admit an actor or open another transaction; its caller owns those prerequisites. */
+export async function withPermissionQueryOnManager<T>(manager: EntityManager,
+    input: PermissionQuerySelection | readonly PermissionQuerySelection[], scope: PermissionQueryScope,
+    action: PermissionQueryAction<T>): Promise<PermissionQueryResult<T>> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Permission query requires an active source snapshot');
+    const {selections, candidates} = capturePermissionQuery(input, scope);
+    return dispatchPermissionRead({kind: 'query', load: () => authorizePermissionQuery(manager, selections, candidates, action)});
+}
+
+/** Validate and detach every composed mask and candidate binding before any admitted source work can wait. */
+function capturePermissionQuery(input: PermissionQuerySelection | readonly PermissionQuerySelection[], scope: PermissionQueryScope) {
     const requested: readonly PermissionQuerySelection[] = Array.isArray(input) ? input : [input as PermissionQuerySelection];
     if (!requested.length) throw new TypeError('Permission query requires at least one selection');
     const type = requested[0]!.resourceType;
@@ -319,21 +334,19 @@ export async function withPermissionQuery<T>(input: PermissionQuerySelection | r
         assertPermissionPairs(selection.resourceType, selection.requiredPairs);
         if (!selection.requiredPairs.length || selection.resourceType !== type) throw new TypeError('Permission query selections require pairs on one root kind');
     }
-    return dispatchPermissionRead({kind: 'query', load: () => loadPermissionQuery(requested, type, scope, action)});
+    const selections = requested.map(selection => ({resourceType: selection.resourceType, context: selection.context,
+        recipient: capturePermissionRecipient(selection.recipient),
+        requiredPairs: selection.requiredPairs.map(pair => ({capability: pair.capability, responsibility: pair.responsibility}))}));
+    return {selections, candidates: createPermissionQuery(type, scope)};
 }
 
 /** Capture relational syntax and all recipient masks before the normal snapshot admission can yield. */
-async function loadPermissionQuery<T>(requested: readonly PermissionQuerySelection[], type: PermissionResourceType,
-    scope: PermissionQueryScope,
+async function loadPermissionQuery<T>(input: PermissionQuerySelection | readonly PermissionQuerySelection[], scope: PermissionQueryScope,
     action: PermissionQueryAction<T>): Promise<PermissionQueryResult<T>> {
     return withPermissionReadSnapshot((manager, {selections, candidates}) =>
         authorizePermissionQuery(manager, selections, candidates, action), () => {
         // Admission reserves capacity before copying large selections or invoking the scope callback.
-        const selections = requested.map(selection => ({resourceType: selection.resourceType, context: selection.context,
-            recipient: capturePermissionRecipient(selection.recipient),
-            requiredPairs: selection.requiredPairs.map(pair => ({capability: pair.capability, responsibility: pair.responsibility}))}));
-        // The DBAL captures only unbound syntax; execution remains on the admitted transaction's manager.
-        return {selections, candidates: createPermissionQuery(type, scope)};
+        return capturePermissionQuery(input, scope);
     }).catch(error => {
         // Infrastructure/admission failure is not an empty authorized relation; programming failures stay visible.
         if (error instanceof PermissionReadAdmissionError || error && typeof error === 'object'

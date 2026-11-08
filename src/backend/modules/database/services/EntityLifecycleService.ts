@@ -47,6 +47,20 @@ export function getRootRepository(manager: EntityManager, type: EntityType): Rep
     return manager.getRepository(getRootDescriptor(type).entity);
 }
 
+/** Read only the header value for an already admitted, physically prepared source root. */
+export async function getPreparedRootHeader(manager: EntityManager, ref: ArchiveReference): Promise<string | null> {
+    const root = await getRootRepository(manager, ref.type).findOne({where: {id: Equal(ref.id)}, select: {id: true, headerImg: true}});
+    if (!root || !sameUuid(root.id, ref.id)) throw new RootIdentityScopeError();
+    return root.headerImg ?? null;
+}
+
+/** Load only ordinary root metadata after logical admission has supplied its actual physical key. */
+export async function getPreparedRootMetadata(manager: EntityManager, ref: ArchiveReference): Promise<Pick<BaseEntity, 'id' | 'title' | 'description'>> {
+    const root = await getRootRepository(manager, ref.type).findOne({where: {id: Equal(ref.id)}, select: {id: true, title: true, description: true}});
+    if (!root || !sameUuid(root.id, ref.id)) throw new RootIdentityScopeError();
+    return {id: root.id, title: root.title, description: root.description};
+}
+
 /** Read logical root existence without acquiring a lock or returning writable root facts. */
 export function rootIdentityExists(manager: EntityManager, ref: ArchiveReference): Promise<boolean> {
     if (!ref || !Object.hasOwn(roots, ref.type) || !isUuidIdentity(ref.id)) {

@@ -52,7 +52,8 @@ export function projectEntityCard(card: Entity, ownsCard: boolean, ownerCollecti
         : card.type === 'survey' ? 'surveys' : card.type === 'activity' ? 'activity-plans' : 'packing-lists';
     const eventContext = card.eventContext ? {...card.eventContext,
         url: card.eventContext.url.replace(/^\/event\//u, '/event/')} : null;
-    return {id: card.id, type: card.type, title: card.title, description: card.description ?? null,
+    return {id: card.id, type: card.type, title: card.title,
+        ...(card.description !== undefined ? {description: card.description} : {}),
         url: supportedType ? `/${card.type}/${resource}` : card.url,
         headerUrl: card.imageUrl ? supportedType ? `/api/v1/${headerFamily}/${resource}/header` : card.imageUrl : null,
         headerVersion: card.imageVersion ?? null, eventContext,

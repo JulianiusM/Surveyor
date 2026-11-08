@@ -24,6 +24,9 @@ requirements. Read the relevant historical record only when investigating its or
 
 ## P3 inheritance
 
+The [critical P4/P5 review](P4_REVIEW_AND_P5_FOUNDATION_2026_11_08.md) supersedes the earlier association/privacy
+acceptance, records corrections and staged P5 source adapters, and explicitly identifies remaining live adoption.
+
 The [P4 guarded-operations record](P4_GUARDED_OPERATIONS_2026_11_08.md) records the subsequent authorized dormant
 implementation, independent findings/corrections and selected verification. It retains the rejected R1 exception
 decision and the P9 prerequisite before relevant live activation.

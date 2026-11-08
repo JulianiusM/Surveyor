@@ -13,6 +13,11 @@ next-review: authorized-P5-P9-adoption-or-material-source-change
 
 ## Authority and owners
 
+Subsequent critical review, 8 November 2026: the earlier association/optional-selection privacy acceptance below
+is withdrawn. Unqualified no-op requests could probe protected state, and optional editing disclosed Event identity.
+The [fresh review and corrections](P4_REVIEW_AND_P5_FOUNDATION_2026_11_08.md) own current acceptance; original native
+results remain evidence only of their exercised cases. This does not invalidate P3 ordinary-content inheritance.
+
 The maintainer explicitly rejected the preceding R1 narrowing of IH07/CN01 and directed planned P4 after the
 reviewed P3 foundation. The deliberate broad-audience connection exception remains. P4 is dormant feature code;
 no controller, route, API contract or browser activation, installed conversion, dependency or schema change follows.

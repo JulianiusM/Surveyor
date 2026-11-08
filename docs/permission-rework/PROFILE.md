@@ -12,7 +12,14 @@ next-review: authorized-next-phase-or-scope-change
 activation-scope: shared permission rework, permission conversion and migration planning, its inventories, decision preparation, implementation or cutover review
 -->
 
-## Current task: implement planned P4 — 2026-11-08
+## Current task: critical review, repairs and planned P5 — 2026-11-08
+
+Apply the [review/P5 direction](AUTHORIZATION.md#operative-amendment-critical-review-corrections-and-p5-implementation--2026-11-08).
+Independently review actual P4 source and fix authorized defects, then implement P5 through existing owners.
+Keep ordinary linked-content access distinct from the retained connection exception. P9 assessment and P10
+conversion/coherent activation remain actual dependencies; no implicit dual-read or flag-based workaround follows.
+
+## Earlier task: implement planned P4 — 2026-11-08
 
 Apply the [P4 direction](AUTHORIZATION.md#operative-amendment-retain-connection-exception-and-implement-p4--2026-11-08).
 The maintainer rejected R1 narrowing IH07/CN01; retain the deliberate connection exception. P3's dormant foundation

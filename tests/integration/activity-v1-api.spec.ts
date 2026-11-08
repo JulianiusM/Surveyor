@@ -684,7 +684,7 @@ describe('versioned Activity production operations', () => {
         expect(visible.slots[0].roles[0].assigneeName).toBe(participant.name);
         expect(visible.slots[0].roles[0].id).toBe(String(role.id));
         expect(visible.allRoles.find(candidate => candidate.title === 'Coordinator')?.id).toBe(String(role.id));
-        expect(visible.participants.find(person => person.name === participant.name)?.roleIds).toContain(String(role.id));
+        expect(visible.participants!.find(person => person.name === participant.name)?.roleIds).toContain(String(role.id));
         const baseline = await nativeActivity.readActivitySlotBaseline(id, slot.id, actor(owner));
         expect(baseline.values.roles).toContain(String(role.id));
         expect(contractValidator('ActivityView')(visible)).toBe(true);
@@ -813,7 +813,9 @@ describe('versioned Activity production operations', () => {
     it('keeps participant text grants across UUID aliases while rejecting foreign and stale fields', withIntegrationDatabaseFixture(async () => {
         const {id} = await fixture();
         await nativeActivity.createActivityTextField(id, {title: 'Instructions', text: 'Bring water'}, actor(owner));
-        const field = (await nativeActivity.readActivityPlan(id, actor(participant))).data.textFields[0];
+        const textFields = (await nativeActivity.readActivityPlan(id, actor(participant))).data.textFields;
+        expect(textFields).toHaveLength(1);
+        const field = textFields![0]!;
         const foreign = await fixture();
         await expect(nativeActivity.patchActivityTextField(foreign.id.toUpperCase(), field.id.toUpperCase(), {text: 'Foreign'}, actor(owner), field.editToken))
             .rejects.toMatchObject({status: 404});

@@ -9,7 +9,7 @@ import ActionButton from '../../components/ActionButton.vue';
 // Search/filter are local presentation only. The server has already admitted
 // every participant field, requirement target, role and attendance window.
 const props = withDefaults(defineProps<ActivityParticipantsProps>(),
-    {id: 'participant-status-overview', heading: true, localizeAttendance: false, requirementsAvailable: true});
+    {id: 'participant-status-overview', heading: true, localizeAttendance: false, requirementsAvailable: true, completeRoster: true});
 const {messages} = useFrontend();
 const search = ref('');
 const filter = ref('all');
@@ -24,11 +24,12 @@ function state(person: components['schemas']['ActivityParticipant']): string {
     return person.requiredShifts <= 0 ? 'no-requirement' : person.remainingShifts <= 0 ? 'complete'
         : person.assignedShifts <= 0 ? 'unstarted' : 'needs-more';
 }
-/** Summaries use the full admitted collection, independently of local filters. */
+/** Whole-roster summaries are shown only when the source admitted the complete roster. */
 function countState(value: string): number {
     return props.participants.filter(person => state(person) === value).length;
 }
 const assigned = computed(() => props.participants.filter(person => person.assignedShifts > 0).length);
+const hasAttendance = computed(() => props.participants.some(person => person.attendance !== undefined || person.attendanceDays !== undefined));
 // Requirement provenance is a machine value. Its label belongs to the same
 // catalog as the surrounding progress in both saved and unsaved consumers.
 const sourceLabels = {
@@ -66,6 +67,7 @@ function attendance(person: components['schemas']['ActivityParticipant']): strin
     <section
         :id="id"
         class="participant-status-component"
+        :class="{'participant-status-without-attendance': !hasAttendance}"
         data-participant-status
         :data-assignment-mode="assignmentMode">
         <!-- The Rules coverage step supplies its own heading. Both views
@@ -102,7 +104,7 @@ function attendance(person: components['schemas']['ActivityParticipant']): strin
                         @click="filter = option.value">{{ messages.t(option.label) }}</ActionButton>
                 </div>
             </div>
-            <div class="d-flex flex-wrap gap-1 participant-status-stats" data-participant-summary-stats>
+            <div v-if="completeRoster" class="d-flex flex-wrap gap-1 participant-status-stats" data-participant-summary-stats>
                 <span class="badge bg-light text-dark">{{ messages.t('activity.countTotal', {count: participants.length}) }}</span>
                 <template v-if="requirementsAvailable && assignmentMode === 'REQUIRED'">
                     <span class="badge bg-danger text-white">{{ messages.t('activity.countNotStarted', {count: countState('unstarted')}) }}</span>
@@ -122,7 +124,7 @@ function attendance(person: components['schemas']['ActivityParticipant']): strin
                 <span>{{ messages.t('activity.participant') }}</span>
                 <span>{{ messages.t('activity.assignments') }}</span>
                 <span>{{ messages.t('activity.requirement') }}</span>
-                <span>{{ messages.t('activity.attendance') }}</span>
+                <span v-if="hasAttendance">{{ messages.t('activity.attendance') }}</span>
                 <span>{{ messages.t('activity.roles') }}</span>
             </div>
             <div class="participant-status-body" data-participant-status-body>
@@ -167,10 +169,12 @@ function attendance(person: components['schemas']['ActivityParticipant']): strin
                             <small class="text-secondary">{{ messages.t('activity.freeMode') }}</small>
                         </div>
                     </div>
-                    <div class="participant-status-cell">
-                        <span class="participant-status-label">{{ messages.t('activity.attendance') }}</span>
-                        <span class="small d-block">{{ attendance(person) }}</span>
-                        <small class="text-secondary">{{ messages.t('activity.dayCount', {count: person.attendanceDays}) }}</small>
+                    <div v-if="hasAttendance" class="participant-status-cell" data-participant-attendance>
+                        <template v-if="person.attendance !== undefined || person.attendanceDays !== undefined">
+                            <span class="participant-status-label">{{ messages.t('activity.attendance') }}</span>
+                            <span v-if="person.attendance !== undefined" class="small d-block">{{ attendance(person) }}</span>
+                            <small v-if="person.attendanceDays !== undefined" class="text-secondary">{{ messages.t('activity.dayCount', {count: person.attendanceDays}) }}</small>
+                        </template>
                     </div>
                     <div class="participant-status-cell">
                         <span class="participant-status-label">{{ messages.t('activity.roles') }}</span>

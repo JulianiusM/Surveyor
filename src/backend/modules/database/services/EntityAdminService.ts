@@ -1072,3 +1072,14 @@ export async function readPermissionConnection(manager: EntityManager,
     }
     return rows[0]!;
 }
+
+/** Apply title-only search and bounded ordering to an already authorized Event connection relation.
+ * Dates, descriptions and archival/deadline state never influence no-Read connection choices. */
+export function getPermissionEventConnectionChoiceIds(query: SelectQueryBuilder<ObjectLiteral>, term: string, limit: number): Promise<Pick<PermissionConnectionRecord, 'id'>[]> {
+    const alias = query.alias;
+    const pattern = `%${term.toLowerCase().replace(/[!%_]/g, '!$&')}%`;
+    return query.select(`${alias}.id`, 'id')
+        .andWhere(`LOWER(CONVERT(${alias}.title USING utf8mb4)) COLLATE utf8mb4_bin LIKE :connectionChoiceTitle ESCAPE '!'`, {connectionChoiceTitle: pattern})
+        .orderBy(`LOWER(CONVERT(${alias}.title USING utf8mb4)) COLLATE utf8mb4_bin`).addOrderBy(`${alias}.id`)
+        .limit(limit).getRawMany<Pick<PermissionConnectionRecord, 'id'>>();
+}

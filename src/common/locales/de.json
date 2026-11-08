@@ -1272,6 +1272,7 @@
         "privacy": "Datenschutzerklärung"
       },
       "common": {
+        "hiddenParticipants": "+{{count}} Teilnehmende, für die dir die Berechtigung zur Ansicht fehlt",
         "archival": "Archivierung",
         "archive": "Für alle archivieren",
         "restore": "Für alle wiederherstellen",

@@ -34,6 +34,7 @@ import {Profile} from '../entities/user/Profile';
 import {InvoiceProofFile} from '../entities/event/InvoiceProofFile';
 import type {InvoiceProofOperation} from '../../../../types/InvoiceProofTypes';
 import { getRegistrationsForEvent, lockEvent } from './EventService';
+import {sqlUuidEqual} from '../utils/textComparison';
 
 import type {InvoiceFilePathRow, InvoiceFileIdentityRow, InvoiceNullableCountRow, InvoicePreparedOperation, InvoiceParticipantFactorRow, InvoiceSurchargeRow, InvoiceTakeoverRow, InvoicePendingTakeoverRow} from '../../../../types/InvoicePoolTypes';
 
@@ -496,6 +497,17 @@ export async function getInvoiceWithRegistration(poolId: string, invoiceId: numb
         where: {id: invoiceId, pool: {id: poolId}},
         relations: {registration: {profile: {user: true, guest: true}}, recordedByProfile: {user: true, guest: true}},
     });
+}
+
+/** Read only the saved pool/Event association before an independently authorized invoice/proof projection. */
+export async function getPoolInformationReferences(poolId: string, manager: EntityManager): Promise<Pick<EventInvoicePool, 'id' | 'eventId'>[]> {
+    // This is a logical UUID lookup, not a prepared-physical-key read. Two candidates suffice to prove
+    // ambiguity on retained binary text schemas; the feature refuses rather than selecting one spelling.
+    // No financial values, collections or joined Event metadata enter the source-reference lookup.
+    return manager.getRepository(EventInvoicePool).createQueryBuilder('pool')
+        .select('pool.id', 'id').addSelect('pool.event_id', 'eventId')
+        .where(sqlUuidEqual('pool.id', ':informationPoolId'), {informationPoolId: poolId}).limit(2)
+        .getRawMany<Pick<EventInvoicePool, 'id' | 'eventId'>>();
 }
 
 export async function getShareWithRegistration(poolId: string, shareId: number, manager: EntityManager = AppDataSource.manager) {

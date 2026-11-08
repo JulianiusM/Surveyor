@@ -421,6 +421,50 @@ describe('Event organizer workflows', () => {
         expect(request).toHaveBeenCalledOnce();
     });
 
+    it('accepts an exact partial roster without specialized fields, aggregates or date prefill', async () => {
+        const limited: components['schemas']['EventParticipants'] = {participants: [
+            {id: '17', profileId: childId, name: 'Permitted participant'}], hiddenParticipantCount: 2,
+            generatedAt: roster.generatedAt};
+        let current = limited;
+        const {wrapper, request, context} = await mounted(EventParticipants, async () => json(current),
+            {startDate: '2027-06-01', endDate: '2027-06-03', manageRegistrations: true});
+        await wrapper.get('.accordion-button').trigger('click');
+        expect(wrapper.text()).toContain('Permitted participant');
+        expect(wrapper.find('.accordion-button .badge').exists()).toBe(false);
+        expect(wrapper.get('[data-hidden-participants]').text()).toBe("+2 participants you don't have the permission to view");
+        expect(wrapper.find('.js-totals').exists()).toBe(false);
+        expect(wrapper.find('.js-date-totals').exists()).toBe(false);
+        expect(wrapper.findAll('th').map(heading => heading.text())).toEqual(['Name', 'Actions']);
+        expect(wrapper.findAll('button').some(control => control.text().includes('Edit dates'))).toBe(false);
+        await wrapper.get('.js-filter').setValue('guest@example.test');
+        expect(wrapper.findAll('tbody tr')).toHaveLength(0);
+        expect(wrapper.get('[data-hidden-participants]').text()).toContain('+2');
+        expect(request).toHaveBeenCalledOnce();
+
+        // A newly admitted date draft survives an admitted refresh, then retires with its source fields.
+        current = roster;
+        await context.queryClient.refetchQueries({queryKey: eventKeys.participants(session.context, eventId)});
+        await flushPromises();
+        await button(wrapper, 'Edit dates').trigger('click');
+        await flushPromises();
+        const arrival = document.querySelector<HTMLInputElement>('[role="dialog"] [name="arrivalDate"]')!;
+        arrival.value = '2027-06-02';
+        arrival.dispatchEvent(new Event('input', {bubbles: true}));
+        current = {...roster, generatedAt: '2026-10-17T00:00:00Z'};
+        await context.queryClient.refetchQueries({queryKey: eventKeys.participants(session.context, eventId)});
+        await flushPromises();
+        expect(arrival.value).toBe('2027-06-02');
+        const staleForm = document.querySelector<HTMLFormElement>('[role="dialog"] form')!;
+        current = limited;
+        await context.queryClient.refetchQueries({queryKey: eventKeys.participants(session.context, eventId)});
+        await flushPromises();
+        expect(document.querySelector('[role="dialog"]')).toBeNull();
+        expect(wrapper.findAll('button').some(control => control.text().includes('Edit dates'))).toBe(false);
+        staleForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await flushPromises();
+        expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
+    });
+
     it('keeps the participant roster read-only and its full totals independent of local search', async () => {
         const {wrapper, request} = await mounted(EventParticipants, async () => json(roster),
             {startDate: '2027-06-01', endDate: '2027-06-03'});

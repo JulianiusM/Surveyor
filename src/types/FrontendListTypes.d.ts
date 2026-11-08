@@ -153,6 +153,7 @@ export type PackingInlineField = keyof Pick<PackingApiItem, 'title' | 'descripti
 export type DriversInlineField = keyof Pick<DriversApiItem, 'description' | 'maxAssignees'>;
 
 export type EntityAssigneesProps = {
+    hiddenCount?: number;
     assignees: {
         name: string;
         assignmentId: string | null;
@@ -187,7 +188,7 @@ export type EntityAssignmentActionsEmits = {
 };
 
 export type EntityListCountersProps = {
-    participants: number;
+    participants?: number;
     items: number;
     open: number;
     empty: number;

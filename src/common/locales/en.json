@@ -1265,6 +1265,7 @@
         "privacy": "Privacy Policy"
       },
       "common": {
+        "hiddenParticipants": "+{{count}} participants you don't have the permission to view",
         "archival": "Archival",
         "archive": "Archive for everyone",
         "restore": "Restore for everyone",
@@ -1989,6 +1990,7 @@
     }
   },
   "uiContracts": {
+    "common.hiddenParticipants": {"parameters": {"count": "number"}},
     "finance.poolDialogTitle": {"parameters":{"title":"string","name":"string"}},
     "finance.invoiceCaption": {"parameters":{"count":"number"}},
     "finance.invoiceCaptionAwaitingReview": {"parameters":{"count":"number","awaitingReview":"number"}},

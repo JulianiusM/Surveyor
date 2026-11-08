@@ -20,10 +20,27 @@ import type {RegistrationEmailDelivery} from '../../types/IdentityTypes';
 import type {GuestFlow, GuestFlowConfig, GuestFlowCreateEntry, GuestFlowResponse,
     GuestFlowResourceEntry, GuestFlowSchemas} from '../../types/GuestFlowTypes';
 import type {SessionLike} from '../../types/PermissionTypes';
+import type {PermissionResourceReference} from '../../types/PermissionPolicyTypes';
+import {APIError} from '../modules/lib/errors';
+import {withPermissionResourceRead} from '../modules/permissions/reading';
 import type {EntityBase} from '../../types/UserTypes';
 import type {EntityType} from '../../types/UtilTypes';
 import type {components} from '../../types/api/v1';
 import type {GuestFlowParsedInput} from '../../types/GuestFlowTypes';
+
+/** One normalized ordinary page entry for both document and typed entry delivery at coherent cutover.
+ * Session/Profile presence and Event registration supply no blanket admission. Separate identity creation,
+ * registration, manager-only Access and retained-contribution flows keep their own specific contexts. */
+export async function readPermissionPageEntry(resource: PermissionResourceReference, session: SessionLike): Promise<GuestFlowResourceEntry> {
+    const type = resource.resourceType;
+    try {
+        return await withPermissionResourceRead({resource, session}, async () => ({entry: {kind: 'render'}, guest: null}));
+    } catch (error) {
+        if (!(error instanceof APIError) || error.status !== 403 && error.status !== 404) throw error;
+        return {entry: {kind: 'denied', status: error.status,
+            messageKey: error.status === 404 ? `${type}.notFound` : 'api:errors.FORBIDDEN'}, guest: null};
+    }
+}
 
 /** Bind one generated operation to its exact result type for shared HTTP delivery. */
 export function guestFlowResponse<Operation extends ApiOperationId, Status extends ApiSuccessStatus<NoInfer<Operation>>>(

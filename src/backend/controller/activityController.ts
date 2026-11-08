@@ -30,6 +30,7 @@ import {
 } from './entityAdminController';
 import type {RequirementPageSection} from '../../types/ActivityRequirementTypes';
 import * as requirementService from '../modules/database/services/ActivityRequirementService';
+import {summarizeActivityParticipants} from '../modules/activity/participants';
 import {
     toParticipantKey,
     toParticipantName, calculateParticipantRequirement,
@@ -63,6 +64,11 @@ import type {CivilDateWindow} from '../../types/CivilDateTypes';
 import type {
     ActivityPrintDay,
     ActivityPrintWeek,
+    ActivityPrintOccupancy,
+    ActivityPrintDaySlots,
+    ActivityPrintCalendar,
+    PermissionActivityPrintData,
+    PermissionActivityPrintSlot,
     SlotAssignmentMap,
     RecommendationJobView,
     ActivityCreationCompletion,
@@ -73,6 +79,8 @@ import type {
     RecommendationApplicationSummary,
     ActivityRequirementUpdate,
 } from '../../types/ActivityTypes';
+import type {PermissionActivityContent} from '../../types/PermissionInformationTypes';
+import {readPermissionActivityExport} from '../modules/activity/reading';
 import {
     getRecommendations, getRecommendationWarningPreview, applyRecommendations,
     getAssignmentWarningPreview,
@@ -136,7 +144,7 @@ import {APIError, ValidationError} from '../modules/lib/errors';
 
 import type {PermBundle, PermView, PermType, SessionLike} from '../../types/PermissionTypes';
 import type {EntityBase} from '../../types/UserTypes';
-import type {ParticipantStatusAccumulator, ActivitySlotCreationInput, ActivitySlotPosition} from '../../types/ActivityTypes';
+import type {ActivitySlotCreationInput, ActivitySlotPosition} from '../../types/ActivityTypes';
 
 // Template constant for create errors
 const CREATE_TEMPLATE = 'activity/activity-create';
@@ -338,108 +346,8 @@ export async function fetchForView(plan: ActivityPlan, req: Request, includeName
         })()
         : undefined;
 
-    // Record whether a display name was manufactured before its origin is lost.
-    // A later genuine assignee name replaces both the text and that provenance.
-    const participantStatusMap = new Map<string, ParticipantStatusAccumulator>();
-    /** Reuse one accumulator across registration and assignment sources. A real
-     * later name replaces a fallback without losing the collected status. */
-    const ensureParticipantStatus = (
-        participantKey: string,
-        profileId: string | null | undefined,
-        name?: string | null,
-    ): ParticipantStatusAccumulator => {
-        const existing = participantStatusMap.get(participantKey);
-        if (existing) {
-            // Empty source values cannot erase an already known person's name.
-            if (name) {
-                existing.name = name;
-                existing.nameIsFallback = false;
-            }
-            return existing;
-        }
-
-        // Preserve controller wording while retaining its origin for the Vue DTO.
-        const created: ParticipantStatusAccumulator = {
-            participantKey,
-            profileId: profileId ?? undefined,
-            name: name || 'Participant',
-            nameIsFallback: !name,
-            assignedShifts: 0,
-            roleIds: new Set<number>(),
-            roles: new Set<string>(),
-        };
-        participantStatusMap.set(participantKey, created);
-        return created;
-    };
-
-    eventParticipants.forEach((participant) => {
-        const participantKey = participant.profileId
-            ? toParticipantKey({profileId: uuidKey(participant.profileId)})
-            : `registration:${participant.id}`;
-        const status = ensureParticipantStatus(participantKey, participant.profileId ? uuidKey(participant.profileId) : participant.profileId, participant.name);
-        status.arrivalDate = participant.arrivalDate;
-        status.departureDate = participant.departureDate;
-    });
-
-    Object.values(assigneeLists).flat().forEach((assignee) => {
-        // Accumulate recorded work by profile while keeping the default role out of visible named roles.
-        const participantKey = toParticipantKey({profileId: uuidKey(assignee.profileId)});
-        const status = ensureParticipantStatus(participantKey, uuidKey(assignee.profileId), assignee.name);
-        status.assignedShifts += 1;
-        assignee.roles.forEach((role) => {
-            if (role !== 'default') status.roles.add(role);
-        });
-    });
-
-    const roleTitles = new Map(allRoles.map((role) => [Number(role.id), role.title]));
-    participantRoles.forEach(({participantKey, roleIds}) => {
-        // Enrich existing participants only; a role record never creates another participant.
-        const status = participantStatusMap.get(participantKey);
-        if (!status) return;
-        roleIds.forEach((roleId) => {
-            status.roleIds.add(roleId);
-            const title = roleTitles.get(roleId);
-            if (title && title !== 'default') status.roles.add(title);
-        });
-    });
-
-    const participantList = Array.from(participantStatusMap.values())
-        .map((status) => {
-            const requirement = calculateParticipantRequirement(
-                requirementConfig.plan,
-                {
-                    profileId: status.profileId,
-                    arrivalDate: status.arrivalDate,
-                    departureDate: status.departureDate,
-                    roleIds: [...status.roleIds],
-                    name: status.name,
-                },
-                requirementConfig.roleRequirements,
-                requirementConfig.overrides,
-                requirementConfig.stayRequirements,
-            );
-            return {
-                participantKey: status.participantKey,
-                name: status.name,
-                // Only the new transport needs the origin of this presentation.
-                // Standard projections retain their exact established shape.
-                ...(includeNameProvenance ? {nameIsFallback: status.nameIsFallback} : {}),
-                count: status.assignedShifts,
-                assignedShifts: status.assignedShifts,
-                roles: [...status.roles].sort((a, b) => a.localeCompare(b)),
-                roleIds: [...status.roleIds],
-                requiredShifts: requirement.requiredShifts,
-                remainingShifts: Math.max(requirement.requiredShifts - status.assignedShifts, 0),
-                source: requirement.source,
-                attendanceDays: requirement.breakdown.attendanceDays,
-                attendance: status.arrivalDate || status.departureDate
-                    ? {arrivalDate: status.arrivalDate, departureDate: status.departureDate}
-                    : undefined,
-                assignmentMode: requirementConfig.plan.assignmentMode,
-            };
-        })
-        .sort((a, b) => a.name.localeCompare(b.name));
-
+    const participantList = summarizeActivityParticipants(requirementConfig, eventParticipants, assigneeLists,
+        allRoles, participantRoles, includeNameProvenance);
     return {
         plan,
         slots: slotsByDate,
@@ -472,6 +380,15 @@ export async function getScheduleExport(plan: ActivityPlan, requestedStart?: unk
     ]);
 
     return presentActivitySchedule(plan, slotsByDate, assigneeLists, slotRoles, textFields, participantCount, window);
+}
+
+/** Prepare the actual print renderer's input only from the current normalized export projection.
+ * The existing route remains on its legacy owner until coherent cutover is authorized. */
+export async function getPermissionScheduleExport(id: string, session: SessionLike,
+    requestedStart?: unknown): Promise<PermissionActivityPrintData> {
+    const content = await readPermissionActivityExport(id, session);
+    const window = civilDateWindow(content.startDate, content.endDate, settings.value.activityMaxDurationDays, requestedStart);
+    return presentPermissionActivitySchedule(content, window);
 }
 
 /**
@@ -1339,19 +1256,45 @@ function presentActivitySchedule(plan: ActivityPlan,
     slotsByDate: Awaited<ReturnType<typeof activityService.getActivitySlots>>, assigneeLists: SlotAssignmentMap,
     slotRoles: Awaited<ReturnType<typeof activityService.getActivitySlotRoles>>,
     textFields: Awaited<ReturnType<typeof activityService.getActivityPlanTextFields>>, participantCount: number, window: CivilDateWindow) {
+    const calendar = activityPrintCalendar(window, dayKey => (slotsByDate[dayKey] || []).map(slot => ({
+        ...slot, assignees: assigneeLists[uuidKey(slot.id)] || [], roles: slotRoles[uuidKey(slot.id)] || [],
+    })));
+    return {plan, window, event: plan.event, days: calendar.days, weeks: calendar.weeks, textFields,
+        counters: {participants: participantCount, ...calendar.counters}, generatedAt: new Date().toISOString()};
+}
+
+/** Use the same calendar/occupancy and Pug format for admitted restricted output, without raw source rows. */
+export function presentPermissionActivitySchedule(content: PermissionActivityContent,
+    window: CivilDateWindow): PermissionActivityPrintData {
+    const slotsByDay = new Map<string, PermissionActivityPrintSlot[]>();
+    for (const slot of content.slots) {
+        const day = slotsByDay.get(slot.day) ?? [];
+        day.push({title: slot.title,
+            description: slot.description, startTime: slot.startTime, endTime: slot.endTime,
+            maxAssignees: slot.maxAssignees, assignedCount: slot.assignedCount,
+            assignees: slot.participants.rows.map(participant => ({name: participant.name, roles: participant.roles})),
+            hiddenParticipantCount: slot.participants.hiddenCount});
+        slotsByDay.set(slot.day, day);
+    }
+    const calendar = activityPrintCalendar(window, dayKey => slotsByDay.get(dayKey) ?? []);
+    return {plan: {title: content.title, startDate: content.startDate, endDate: content.endDate,
+        ...(content.description !== undefined ? {description: content.description} : {})}, window, ...calendar,
+        ...(content.textFields !== undefined ? {textFields: content.textFields.map(field => ({title: field.title, text: field.text}))} : {}),
+        generatedAt: new Date().toISOString()};
+}
+
+/** Group caller-selected print rows by the existing UTC civil weeks; roster projection never supplies occupancy. */
+function activityPrintCalendar<Slot extends ActivityPrintOccupancy>(window: CivilDateWindow,
+    slotsForDay: ActivityPrintDaySlots<Slot>): ActivityPrintCalendar<Slot> {
     // Stored plan dates already passed feature admission. Reuse the same civil
     // Monday-week enumeration as creation and versioned schedule presentation.
-    const dayMap = new Map<string, ActivityPrintDay>();
-    const weeks: ActivityPrintWeek[] = [];
+    const dayMap = new Map<string, ActivityPrintDay<Slot>>();
+    const weeks: ActivityPrintWeek<Slot>[] = [];
     for (const week of civilDateWeeks(window.startDate, window.endDate)) {
-        const days: ActivityPrintDay[] = [];
+        const days: ActivityPrintDay<Slot>[] = [];
         for (const dayKey of week.days) {
             const weekday = (new Date(dayKey + 'T00:00:00Z').getUTCDay() + 6) % 7;
-            const slots = (slotsByDate[dayKey] || []).map((slot) => ({
-                ...slot,
-                assignees: assigneeLists[uuidKey(slot.id)] || [],
-                roles: slotRoles[uuidKey(slot.id)] || [],
-            }));
+            const slots = slotsForDay(dayKey);
             const day = {date: dayKey, dayIndex: weekday, slots};
             dayMap.set(dayKey, day);
             days.push(day);
@@ -1359,8 +1302,7 @@ function presentActivitySchedule(plan: ActivityPlan,
         weeks.push({start: week.start, days});
     }
 
-    // Occupancy still comes from the displayed slots; only the participant
-    // counter uses UUID deduplication, independently of display-name spelling.
+    // Counters use complete supplied slot occupancy, independently of visible assignee names.
     const slotList = Array.from(dayMap.values()).flatMap((d) => d.slots);
     let empty = 0, open = 0;
 
@@ -1370,19 +1312,13 @@ function presentActivitySchedule(plan: ActivityPlan,
     }
 
     return {
-        plan,
-        window,
-        event: plan.event,
         days: Array.from(dayMap.values()),
         weeks,
-        textFields,
         counters: {
-            participants: participantCount,
             slots: slotList.length,
             open,
             empty,
         },
-        generatedAt: new Date().toISOString(),
     };
 }
 

@@ -12,7 +12,7 @@ defineProps<EntityListCountersProps>();
          badges together so template whitespace introduces no extra spacing.
          This root replaces the existing panel without another layout wrapper. -->
     <div class="d-flex justify-content-between align-items-center mb-3">
-        <span class="fs-6 fw-semibold"
+        <span v-if="participants !== undefined" class="fs-6 fw-semibold"
             ><i class="bi bi-people-fill me-1" aria-hidden="true"></i
             >{{ participantsLabel }}:<span class="badge bg-light text-dark ms-1">{{
                 participants

@@ -137,7 +137,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
         </div>
     </div>
     <div class="d-flex justify-content-between align-items-center mb-3">
-        <span class="fs-6 fw-semibold">
+        <span v-if="view.counters.participants !== undefined && view.counters.participants !== null" class="fs-6 fw-semibold" data-participant-total>
             <i class="bi bi-people-fill me-1" aria-hidden="true"></i>{{ messages.t('activity.participantsLabel') }}<span class="badge bg-light text-dark ms-1">{{ view.counters.participants }}</span>
         </span>
         <!-- Count every admitted saved slot; All/My/Open only change visibility. -->
@@ -263,7 +263,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                             <!-- Occupancy remains visible without an assignee identity.
                                             A redacted ID never turns an occupied role into Take. -->
                                             <i class="bi bi-person-badge" aria-hidden="true"></i>
-                                            <span class="flex-grow-1">{{ role.assignedQty > 0 ? roleLabel(role) + ': ' + (role.assigneeName ?? messages.t('activity.privateAssignee')) : messages.t('activity.noRoleAssignee', {role: roleLabel(role)}) }}</span>
+                                            <span class="flex-grow-1">{{ role.assignedQty > 0 ? roleLabel(role) + (role.assigneeName !== undefined ? ': ' + (role.assigneeName ?? messages.t('activity.privateAssignee')) : '') : messages.t('activity.noRoleAssignee', {role: roleLabel(role)}) }}</span>
                                             <ActionButton
                                                 v-if="role.self"
                                                 type="button"
@@ -312,7 +312,8 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                                 />
                                             </span>
                                         </div>
-                                        <EntityAssignees v-if="slot.assignees.length" :assignees="slot.assignees"
+                                        <EntityAssignees v-if="slot.assignees.length || slot.hiddenParticipantCount" :assignees="slot.assignees"
+                                            :hidden-count="slot.hiddenParticipantCount"
                                             :removable="slot.capabilities.manageAssignments" :disabled="!!disabled"
                                             :remove-label="messages.t('packing.removeAssignment')">
                                             <template #remove="{assignmentId}">

@@ -5,6 +5,8 @@ import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {render} from '../../src/frontend/app/entry-server';
+import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
+import {projectEntityCard} from '../../src/backend/modules/lib/util';
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const entityId = '22222222-2222-4222-8222-222222222222';
@@ -39,6 +41,61 @@ describe('admitted initial document delivery', () => {
             import('../../src/frontend/features/help/HelpPage.vue'),
         ]);
     }, 60_000);
+
+    it('preserves normalized omission through source SSR and validated hydration bootstrap', async () => {
+        const account: components['schemas']['SessionView'] = {...session, kind: 'account',
+            activeProfile: {id: profileId, name: 'Read recipient'}, profiles: [{id: profileId, name: 'Read recipient'}],
+            logoutUrl: '/users/logout'};
+        const privateParent = '33333333-3333-4333-8333-333333333333';
+        const privateOwner = '44444444-4444-4444-8444-444444444444';
+        const privateDescription = 'PrivateSSRDescriptionToken';
+        const privateContact = 'PrivateSSRContactToken';
+        const privateText = 'PrivateSSRTextToken';
+        // This fixture starts after source admission and description projection. The actual card
+        // owner must preserve omission and whitelist fields even when its source has private facts.
+        // It is composition evidence, not a normalized overview producer or P6 action policy.
+        const source = {id: entityId, type: 'activity' as const, title: 'Independently readable child',
+            ownerId: privateOwner, url: `/activity/${entityId}`, eventId: privateParent,
+            description: undefined, privateDescription, email: privateContact, sharedText: privateText};
+        const card = projectEntityCard(source, false);
+        const overview: components['schemas']['OverviewRegion'] = {...region('participant', 'main'),
+            totalEntities: 1, hiddenEntities: 0, regionEntities: 1, matchingEntities: 1, totalCards: 1,
+            availableTypes: ['activity'], items: [card]};
+        const request = vi.fn(() => {throw new Error('SSR must use admitted projections without self HTTP');});
+        vi.stubGlobal('fetch', request);
+
+        const deniedEntry: components['schemas']['PageEntryOutcome'] = {kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'};
+        const denied = await render(`/packing/${entityId}`, {session: account, pageEntry: deniedEntry});
+        const deniedDocument = new DOMParser().parseFromString(denied.html, 'text/html');
+        expect(deniedDocument.querySelector('main [role="alert"]')).not.toBeNull();
+        expect(deniedDocument.querySelector('.js-item, main form')).toBeNull();
+        expect((await decodeBootstrap(JSON.parse(denied.state))).pageEntry).toEqual(deniedEntry);
+        expect(denied.javascriptRequired).toBe(false);
+
+        const url = '/users/dashboard';
+        const result = await render(url, {session: account, pageEntry: {kind: 'render'}, overview: [overview]});
+        expect(result.html).toContain('data-loading-skeleton="overview"');
+        expect(result.html).not.toContain('badge bg-secondary ms-2">0');
+        expect(request).not.toHaveBeenCalled();
+        const decoded = await decodeBootstrap(JSON.parse(result.state));
+        expect(decoded.overview?.[0]?.items[0]?.title).toBe(source.title);
+        for (const field of ['description', 'email', 'sharedText', 'eventId', 'ownerId']) {
+            expect(decoded.overview?.[0]?.items[0]).not.toHaveProperty(field);
+        }
+        expect(decoded.overview).toHaveLength(1);
+        expect(decoded.overview?.some(value => value.collection === 'owner')).toBe(false);
+        expect(Object.hasOwn(projectEntityCard({...source, description: null}, false), 'description')).toBe(true);
+        expect(projectEntityCard({...source, description: null}, false).description).toBeNull();
+        const readableDescription = projectEntityCard({...source, description: 'Permitted SSR description'}, false);
+        const readable = await render(url, {session: account, overview: [{...overview, items: [readableDescription]}]});
+        expect((await decodeBootstrap(JSON.parse(readable.state))).overview?.[0]?.items[0]?.description).toBe('Permitted SSR description');
+        const delivered = [denied.html, denied.state, result.html, result.state, readable.html, readable.state].join('\n');
+        for (const value of [privateDescription, privateContact, privateText, privateParent, privateOwner]) {
+            expect(delivered).not.toContain(value);
+        }
+        expect(new DOMParser().parseFromString(result.html, 'text/html').querySelector(`a[href="/event/${privateParent}"]`)).toBeNull();
+        expect(request).not.toHaveBeenCalled();
+    });
 
     it('renders one localized startup notice beneath the shared header in the same SSR tree', async () => {
         for (const locale of ['en', 'de']) {

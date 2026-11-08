@@ -11,6 +11,15 @@ source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT
 next-review: approved-C-repair-verification-and-independent-review
 -->
 
+## Operative amendment: critical review, corrections and P5 implementation — 2026-11-08
+
+The maintainer requests an independent critical review, correction of discovered issues and implementation of
+planned P5. Retain the deliberate IH07/CN01 exception. Implement the reviewed read/admission and information
+boundaries through existing source owners. The request does not explicitly waive P9 assessment or P10's lossless
+conversion/coherent activation requirements; do not switch active readers to an unconverted store or introduce
+dual authority, fallback grants or a new activation flag. Complete independent authorized corrections and staged
+P5 work, report remaining adoption dependencies truthfully, and resolve any actual scope conflict directly.
+
 ## Operative amendment: retain connection exception and implement P4 — 2026-11-08
 
 The maintainer explicitly rejects the preceding answer's R1 registration restriction for the two connection Use

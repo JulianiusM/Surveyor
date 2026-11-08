@@ -64,7 +64,7 @@ const blocked = computed(() => commandBlocked.value || previewPending.value);
 const editingSlot = computed(() => data.value?.slots.find(slot => slot.id === editor.value?.id));
 const tabs = computed(() => [
     {key: 'schedule', label: messages.value.t('activity.schedule'), id: 'activity-schedule-tab', controls: 'tab-schedule', icon: 'bi-calendar3'},
-    ...(data.value?.participants.length ? [
+    ...(data.value?.participants?.length ? [
         {key: 'participants', label: messages.value.t('activity.participants'), id: 'activity-participants-tab', controls: 'tab-participants', icon: 'bi-people-fill'},
     ] : []),
     ...(data.value?.capabilities.rulesWorkspace ? [
@@ -277,6 +277,7 @@ async function confirmAssignment(): Promise<void> {
                 <StatusNotice v-if="data.archived || data.inheritedArchived" kind="info">{{ messages.t('packing.archived') }}</StatusNotice>
                 <EntityDescription :description="data.description" separator />
                 <ActivityTextFields
+                    v-if="data.textFields !== undefined"
                     :key="planId"
                     :plan-id="planId"
                     :fields="data.textFields"
@@ -303,12 +304,13 @@ async function confirmAssignment(): Promise<void> {
                         @window="windowStart = $event"
                     />
                 </div>
-                <div v-if="data.participants.length" v-show="tab === 'participants'" id="tab-participants"
+                <div v-if="data.participants?.length" v-show="tab === 'participants'" id="tab-participants"
                     role="tabpanel" aria-labelledby="activity-participants-tab">
                     <ActivityParticipants
                         :key="planId + '-participants'"
                         :participants="data.participants"
                         :assignment-mode="data.assignmentMode"
+                        :complete-roster="data.counters.participants !== undefined && data.counters.participants !== null"
                         :requirements-available="!data.window?.oversized"
                     />
                 </div>

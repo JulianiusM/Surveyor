@@ -411,6 +411,7 @@ const reorder = useListReorder({
                                         >{{ messages.t('packing.everyone') }}</span
                                     >
                                     <EntityAssignees v-else :assignees="item.assignees"
+                                        :hidden-count="item.hiddenParticipantCount"
                                         :removable="item.capabilities.removeAssignments" :disabled="blocked"
                                         :pending-assignment-id="command.pending.value && pendingControl?.kind === 'assignment' ? pendingControl.id : null"
                                         :remove-label="messages.t('packing.removeAssignment')" @remove="removeAssignment" />

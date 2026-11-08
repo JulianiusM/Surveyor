@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import type {EntityAssigneesProps, EntityAssigneesEmits} from '../../types/FrontendListTypes';
 import ActionButton from './ActionButton.vue';
+import {useFrontend} from '../app/context';
 
 // Lists pass their admitted names and removable assignment IDs. This shared
 // presentation never treats the visible control as server authorization.
 defineProps<EntityAssigneesProps>();
 const emit = defineEmits<EntityAssigneesEmits>();
+const {messages} = useFrontend();
 </script>
 
 <template>
@@ -23,5 +25,8 @@ const emit = defineEmits<EntityAssigneesEmits>();
                 </slot>
             </template>
         </li>
+        <li v-if="hiddenCount !== undefined && hiddenCount > 0" class="text-secondary" data-hidden-participants>{{
+            messages.t('common.hiddenParticipants', {count: hiddenCount})
+        }}</li>
     </ul>
 </template>

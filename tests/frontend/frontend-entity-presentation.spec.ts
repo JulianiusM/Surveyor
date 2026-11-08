@@ -6,6 +6,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {defineComponent} from 'vue';
 import EntityHeader from '../../src/frontend/components/EntityHeader.vue';
+import EntityListCounters from '../../src/frontend/components/EntityListCounters.vue';
 import EventPage from '../../src/frontend/features/event/EventPage.vue';
 import EventSettings from '../../src/frontend/features/event/EventSettings.vue';
 import EventThingsToDo from '../../src/frontend/features/event/EventThingsToDo.vue';
@@ -56,6 +57,34 @@ function action(label: string): HTMLButtonElement {
 }
 
 describe('shared displayed entity header consumers', () => {
+    it('renders omitted protected list fields and exact roster notices through the generated detail contract', async () => {
+        const view = createPackingView();
+        delete view.description;
+        delete view.currentEventId;
+        delete view.currentEventUrl;
+        delete view.counters.participants;
+        view.headerUrl = null;
+        view.headerVersion = null;
+        view.items = [{id: childId, title: 'Admitted item', description: null, position: 0, requiredByAll: false,
+            maxAssignees: 5, assignedCount: 3, selfAssigned: true, assignees: [{name: 'Own admitted name', assignmentId: null}],
+            hiddenParticipantCount: 2, editToken: '"edit-item"', capabilities: {showTitleEdit: false, showCapacityEdit: false,
+                editTitle: false, editDescription: false, editCapacity: false, editRequired: false, removeItem: false, removeAssignments: false}}];
+        const mounted = await mountFrontendEvent(PackingPage, async () => json(view), {}, `/packing/${frontendEventId}`);
+        cleanups.push(mounted.dispose);
+        await vi.waitFor(() => expect(mounted.wrapper.text()).toContain('Own admitted name'));
+        expect(mounted.wrapper.get('[data-hidden-participants]').text()).toBe("+2 participants you don't have the permission to view");
+        expect(mounted.wrapper.findComponent(EntityListCounters).text()).not.toContain('Participants');
+        expect(mounted.wrapper.find('#planDesc').exists()).toBe(false);
+        expect(mounted.wrapper.find(`a[href="/event/${childId}"]`).exists()).toBe(false);
+
+        // An admitted real zero is displayed. It is distinct from the omitted directory total above.
+        view.counters.participants = 0;
+        view.items[0]!.hiddenParticipantCount = 0;
+        await mounted.context.queryClient.refetchQueries({queryKey: packingKeys.detail(session.context, frontendEventId), exact: true});
+        await flushPromises();
+        expect(mounted.wrapper.find('[data-hidden-participants]').exists()).toBe(false);
+        expect(mounted.wrapper.findComponent(EntityListCounters).text()).toContain('Participants:0');
+    });
     it('keeps settings dispatch disabled until its feature permits the action', async () => {
         const mounted = await mountFrontendEvent(EntityHeader, async () => json({}), {
             resourceId: frontendEventId, title: 'Admitted header', icon: 'bi-calendar2-event',

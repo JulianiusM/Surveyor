@@ -365,7 +365,6 @@ schemas:
     required:
       - id
       - title
-      - description
       - headerUrl
       - headerVersion
       - startDate
@@ -379,7 +378,6 @@ schemas:
       - allowRegDateUpdatesAfterDeadline
       - allowRegCancelationAfterDeadline
       - allowRegDietUpdateAfterDeadline
-      - registrationCount
       - isFull
       - registration
       - capabilities
@@ -548,10 +546,6 @@ schemas:
       - id
       - profileId
       - name
-      - email
-      - arrivalDate
-      - departureDate
-      - dietary
     properties:
       id:
         $ref: ./common.yaml#/schemas/DecimalId
@@ -600,16 +594,16 @@ schemas:
     additionalProperties: false
     required:
       - participants
-      - totals
-      - dateTotals
-      - allergies
-      - comments
       - generatedAt
     properties:
       participants:
         type: array
         items:
           $ref: "#/schemas/EventParticipant"
+      hiddenParticipantCount:
+        type: integer
+        minimum: 0
+        description: Distinct omitted Profiles in this actual Event roster after permitted own registration and contextual information rows.
       totals:
         type: array
         items:

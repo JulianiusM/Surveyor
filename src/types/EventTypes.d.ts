@@ -36,6 +36,38 @@ export type EventDietaryExportData = {
     generatedAt: string;
 };
 
+/** Renderer input contains admitted output only; omitted families carry no denied-field placeholder. */
+export interface EventParticipantPdfRow {
+    readonly name: string;
+    readonly email?: string | null;
+    readonly arrivalDate?: string | null;
+    readonly departureDate?: string | null;
+    readonly dietaryChoices?: readonly {readonly choice: DIETARY; readonly additionalInfo?: string | null}[] | null;
+}
+
+export interface EventParticipantsPdfProjection {
+    readonly event: {
+        readonly title: string;
+        readonly description?: string | null;
+        readonly location?: string | null;
+        readonly startDate?: string;
+        readonly endDate?: string;
+        readonly bindingDeadline?: string | Date | null;
+        readonly timezone?: string | null;
+    };
+    readonly participants: readonly EventParticipantPdfRow[];
+    readonly dateTotals?: Readonly<Record<string, number>>;
+    readonly totals?: Readonly<Record<string, number>>;
+    readonly hiddenParticipantCount?: number;
+    readonly generatedAt: string;
+}
+
+export type EventParticipantPdfColumn = 'name' | 'email' | 'dates' | 'dietary' | 'information';
+
+/** Information-only projections remain renderable; actual export metadata must come from the same admitted source. */
+export type PermissionEventPdfSource = import('./PermissionInformationTypes').PermissionEventInformation
+    & Partial<import('./PermissionInformationTypes').PermissionEventOrdinaryFacts>;
+
 export type PdfTableNode = {
     table?: {
         body?: unknown[];

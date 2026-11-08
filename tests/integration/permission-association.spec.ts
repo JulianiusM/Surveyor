@@ -169,7 +169,11 @@ describe('dormant guarded permission associations', () => {
         const actor = session(helper);
         await grant(child, helper.id, [reading, {...reading, responsibility: 'share'}]);
         const baseline = await readPermissionInheritance(child, actor);
-        await replacePermissionInheritance(child, {optionalPairs: [reading], editToken: baseline.editToken}, actor);
+        const result = await replacePermissionInheritance(child, {optionalPairs: [reading], editToken: baseline.editToken}, actor);
+        expect(result).toEqual({changed: true});
+        expect(JSON.stringify({result, baseline})).not.toContain(event.resourceId);
+        const fields = JSON.parse(Buffer.from(baseline.editToken.slice(6, -1), 'base64url').toString('utf8')) as ApiFieldComparisonContext;
+        expect(fields.fields.association).not.toBe(entityTag('field', event.resourceId));
         const current = await readPermissionInheritance(child, actor);
         expect(current.optionalPairs).toEqual([reading]);
         // No connection Manage is required to edit a separately qualified source pair.
@@ -179,6 +183,34 @@ describe('dormant guarded permission associations', () => {
         expect((await readPermissionInheritance(child, actor)).optionalPairs).toEqual([reading]);
         await expect(replacePermissionInheritance(child,
             {optionalPairs: [connectionUses[0]!], editToken: current.editToken}, actor)).rejects.toThrow('Mandatory connection Use');
+    }));
+
+    it('rejects unauthorized no-op source and optional-selection probes for linked and unlinked children', withIntegrationDatabaseFixture(async () => {
+        const owner = await persistIntegrationProfile();
+        const stranger = await persistIntegrationProfile();
+        const event = await resource('event', owner.id);
+        const other = await resource('event', owner.id);
+        const linked = await resource('packing', owner.id, event.resourceId);
+        const standalone = await resource('packing', owner.id);
+        const actor = session(stranger);
+        for (const child of [linked, standalone]) {
+            // Equal and unequal guesses must have the same admission result; no token is needed to expose
+            // the former defect because an empty actual change set skipped every permission check.
+            for (const eventId of [event.resourceId, other.resourceId, null]) {
+                await expect(changePermissionAssociation(child, {eventId, expectedEventId: eventId}, actor))
+                    .rejects.toMatchObject({status: 403});
+            }
+            await expect(replacePermissionInheritance(child, {optionalPairs: []}, actor)).rejects.toMatchObject({status: 403});
+            await expect(replacePermissionInheritance(child, {optionalPairs: [reading]}, actor)).rejects.toMatchObject({status: 403});
+        }
+        await AppDataSource.getRepository(PermissionAcceptance).save({...linked, ...reading});
+        // A matching nonempty selection must not become a second oracle for protected policy choices.
+        await expect(replacePermissionInheritance(linked, {optionalPairs: [reading]}, actor)).rejects.toMatchObject({status: 403});
+        await expect(changePermissionAssociation(linked,
+            {eventId: event.resourceId, expectedEventId: event.resourceId, optionalPairs: [reading]}, actor)).rejects.toMatchObject({status: 403});
+        expect(await eventReference(linked)).toBe(event.resourceId);
+        expect(await eventReference(standalone)).toBeNull();
+        expect(await AppDataSource.getRepository(PermissionAcceptance).countBy(linked)).toBe(1);
     }));
 
     it('compares current whole selections and permits a changed then restored baseline without a revision counter', withIntegrationDatabaseFixture(async () => {

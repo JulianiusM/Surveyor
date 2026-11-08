@@ -45,7 +45,10 @@ const refreshAction = useActionState({eligible: () => section.readAction.isAvail
     blocked: () => command.recoveryAction.disabled.value, pending: () => section.query.isFetching.value || command.recovering.value});
 const rows = computed(filteredRows);
 const dateTotals = computed(() => (section.data.value?.dateTotals ?? []).map(total => ({key: total.date, count: total.count})));
-const hasSummary = computed(() => !!section.data.value?.allergies.length || !!section.data.value?.comments.length);
+const hasSummary = computed(() => !!section.data.value?.allergies?.length || !!section.data.value?.comments?.length);
+const hasContacts = computed(() => section.data.value?.participants.some(row => row.email !== undefined));
+const hasAttendance = computed(() => section.data.value?.participants.some(row => row.arrivalDate !== undefined || row.departureDate !== undefined));
+const hasDietary = computed(() => section.data.value?.participants.some(row => row.dietary !== undefined));
 const details = computed(currentDetails);
 
 /** Roster search matches names, email and dietary tokens locally while
@@ -57,7 +60,7 @@ function filteredRows(): Participant[] {
     // Filtering never requests another projection or recomputes server totals.
     for (const row of section.data.value?.participants ?? []) {
         const terms = [row.name, row.email ?? ''];
-        for (const choice of row.dietary) {
+        for (const choice of row.dietary ?? []) {
             terms.push(choice.choice, eventDietaryLabel(messages.value, choice.choice));
         }
         if (!needle || terms.some(value => value.toLowerCase().includes(needle))) matches.push(row);
@@ -66,6 +69,7 @@ function filteredRows(): Participant[] {
 }
 watch([() => props.eventId, context.epoch, () => context.session.value?.context], retireLocalState);
 watch(section.denied, denied => { if (denied) retireLocalState(); });
+watch(section.data, retireUnavailableDates);
 watch(details, closeMissingDetails);
 
 function readParticipants(scope: Parameters<typeof api.participants>[1], signal: AbortSignal) {
@@ -84,6 +88,17 @@ function retireLocalState(): void {
 }
 function resetDates(): void { Object.assign(edit, {id: '', arrivalDate: '', departureDate: '', originalArrival: '', originalDeparture: ''}); }
 
+/** Successful omission retires previously delivered dates; an admitted refresh leaves genuine edits intact. */
+function retireUnavailableDates(): void {
+    if (edit.id && section.data.value && !currentDatesAvailable()) resetDates();
+}
+
+/** Current source fields qualify both retained date drafts and direct Save; management alone cannot restore denied prefill. */
+function currentDatesAvailable(): boolean {
+    const row = section.data.value?.participants.find(participant => participant.id === edit.id);
+    return !!row && row.arrivalDate !== undefined && row.departureDate !== undefined;
+}
+
 /** Resolve an open read-only selection from the full current authorized roster.
  * Background reads update notes immediately without replacing genuine date drafts. */
 function currentDetails(): EventParticipantsCurrentDetailsAllergiesComments | null {
@@ -95,7 +110,7 @@ function currentDetails(): EventParticipantsCurrentDetailsAllergiesComments | nu
     // must not narrow either their scope or an already-open participant dialog.
     if (selection.kind === 'summary') {
         if (!hasSummary.value) return null;
-        return {allergies: [...roster.allergies].sort(), comments: [...roster.comments].sort()};
+        return {allergies: [...(roster.allergies ?? [])].sort(), comments: [...(roster.comments ?? [])].sort()};
     }
 
     const row = roster.participants.find(participant => participant.id === selection.id);
@@ -109,7 +124,7 @@ function participantNotes(row: Participant, choice: FrontendEventNoteChoice): st
     const notes: string[] = [];
     // Individual dietary records can contain several notes; blank fragments
     // remain absent and Vue renders every retained value as escaped text.
-    for (const entry of row.dietary) {
+    for (const entry of row.dietary ?? []) {
         if (entry.choice !== choice) continue;
         for (const fragment of (entry.additionalInfo ?? '').split(';')) {
             const note = fragment.trim();
@@ -137,13 +152,13 @@ function showDetails(row?: Participant): void {
 /** A Details control requires a nonempty allergy/comment note on this admitted row. */
 function hasDetails(row: Participant): boolean {
     // Meal-only choices do not disclose a meaningless empty notes dialog.
-    return row.dietary.some(value => (value.choice === 'ALLERGIES' || value.choice === 'COMMENT') && !!value.additionalInfo);
+    return row.dietary?.some(value => (value.choice === 'ALLERGIES' || value.choice === 'COMMENT') && !!value.additionalInfo) ?? false;
 }
 
 /** Open a separate date draft from the current authorized row. Polling cannot
  * replace its values; only successful submission or approved dismissal releases it. */
 function editDates(row: Participant): void {
-    if (!management.isAvailable()) return;
+    if (!management.isAvailable() || row.arrivalDate === undefined || row.departureDate === undefined) return;
     // The registration ID scopes the subsequent operation to this Event server-side.
     Object.assign(edit, {id: row.id, arrivalDate: row.arrivalDate ?? '', departureDate: row.departureDate ?? '',
         originalArrival: row.arrivalDate ?? '', originalDeparture: row.departureDate ?? ''});
@@ -153,7 +168,7 @@ function closeDates(): void { if (!command.pending.value && !command.recovering.
 /** Submit the captured registration/date draft once, retaining it after rejection
  * or uncertain delivery. Controller validation owns the attendance/date policy. */
 async function saveDates(event: Event): Promise<void> {
-    if (!management.isAvailable()) return;
+    if (!management.isAvailable() || !currentDatesAvailable()) return;
     const form = event.target as HTMLFormElement;
     if (!form.reportValidity()) return;
     // Date controls constrain each bound; the shared server checks their order.
@@ -206,7 +221,7 @@ async function refresh(): Promise<void> {
                 <h2 class="accordion-header">
                     <AppAccordionButton class="text-light bg-dark"
                         :expanded="open" :controls="`${id}-roster`" @click="open = !open">
-                        <i class="bi bi-people-fill me-2" aria-hidden="true"></i>{{ messages.t('event.organizer.participants') }}<span class="badge bg-secondary ms-2">{{ section.data.value ? section.data.value.participants.length : messages.t('common.unknown') }}</span>
+                        <i class="bi bi-people-fill me-2" aria-hidden="true"></i>{{ messages.t('event.organizer.participants') }}<span v-if="!section.data.value?.hiddenParticipantCount" class="badge bg-secondary ms-2">{{ section.data.value ? section.data.value.participants.length : messages.t('common.unknown') }}</span>
                     </AppAccordionButton>
                 </h2>
                 <div v-show="open" :id="`${id}-roster`" class="accordion-collapse">
@@ -221,7 +236,7 @@ async function refresh(): Promise<void> {
                         <template v-if="section.data.value">
                             <!-- Totals describe the full admitted roster. Search only
                                  filters table rows and never hides summary notes. -->
-                            <div class="mb-2">
+                            <div v-if="section.data.value.dateTotals !== undefined" class="mb-2">
                                 <div class="js-date-totals small text-secondary">
                                     <EventTotals :entries="dateTotals" dates />
                                 </div>
@@ -238,7 +253,7 @@ async function refresh(): Promise<void> {
                                 </div>
                             </div>
                             <div class="frontend-action-row mb-2">
-                                <div class="js-totals small text-secondary">
+                                <div v-if="section.data.value.totals !== undefined" class="js-totals small text-secondary">
                                     <EventTotals :entries="section.data.value.totals" />
                                 </div>
                                 <ActionButton v-if="hasSummary" class="btn-sm ms-auto" variant="outline-warning"
@@ -251,9 +266,9 @@ async function refresh(): Promise<void> {
                                     <thead>
                                         <tr>
                                             <th>{{ messages.t('event.organizer.name') }}</th>
-                                            <th class="d-none d-md-table-cell">{{ messages.t('event.organizer.email') }}</th>
-                                            <th>{{ messages.t('event.organizer.dates') }}</th>
-                                            <th>{{ messages.t('event.organizer.dietary') }}</th>
+                                            <th v-if="hasContacts" class="d-none d-md-table-cell">{{ messages.t('event.organizer.email') }}</th>
+                                            <th v-if="hasAttendance">{{ messages.t('event.organizer.dates') }}</th>
+                                            <th v-if="hasDietary">{{ messages.t('event.organizer.dietary') }}</th>
                                             <th class="text-end">{{ messages.t('event.organizer.actions') }}</th>
                                         </tr>
                                     </thead>
@@ -261,26 +276,26 @@ async function refresh(): Promise<void> {
                                         <tr v-for="row in rows" :key="row.id" :data-registration-id="row.id">
                                             <td>
                                                 <div class="fw-semibold">{{ row.name }}</div>
-                                                <div class="small text-secondary d-md-none">{{ row.email ?? '' }}</div>
+                                                <div v-if="row.email !== undefined" class="small text-secondary d-md-none">{{ row.email ?? '' }}</div>
                                             </td>
-                                            <td class="d-none d-md-table-cell">
+                                            <td v-if="hasContacts" class="d-none d-md-table-cell">
                                                 <span v-if="row.email" class="d-none d-md-inline">{{ row.email }}</span>
-                                                <span v-else class="text-secondary d-none d-md-inline">—</span>
+                                                <span v-else-if="row.email !== undefined" class="text-secondary d-none d-md-inline">—</span>
                                             </td>
-                                            <td>
-                                                <div>{{ formatEventDate(row.arrivalDate, messages.locale) }} → {{ formatEventDate(row.departureDate, messages.locale) }}</div>
+                                            <td v-if="hasAttendance">
+                                                <div v-if="row.arrivalDate !== undefined || row.departureDate !== undefined">{{ formatEventDate(row.arrivalDate, messages.locale) }} → {{ formatEventDate(row.departureDate, messages.locale) }}</div>
                                             </td>
-                                            <td>
+                                            <td v-if="hasDietary">
                                                 <span v-for="choice in row.dietary" :key="choice.choice"
                                                     class="badge rounded-pill me-1"
                                                     :class="choice.choice === 'ALLERGIES' ? 'text-bg-danger' : choice.choice === 'COMMENT' ? 'text-bg-warning' : 'text-bg-secondary'">{{ eventDietaryLabel(messages, choice.choice) }}</span>
-                                                <span v-if="!row.dietary.length" class="text-secondary">—</span>
+                                                <span v-if="row.dietary !== undefined && !row.dietary.length" class="text-secondary">—</span>
                                             </td>
                                             <td class="text-end">
                                                 <div class="btn-group btn-group-sm" role="group">
                                                     <ActionButton v-if="hasDetails(row)" variant="outline-warning"
                                                         :state="available" @click="showDetails(row)"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ messages.t('event.organizer.details') }}</ActionButton>
-                                                    <ActionButton v-if="manageRegistrations" variant="outline-info"
+                                                    <ActionButton v-if="manageRegistrations && row.arrivalDate !== undefined && row.departureDate !== undefined" variant="outline-info"
                                                         :state="management" @click="editDates(row)"><i class="bi bi-calendar2-week" aria-hidden="true"></i> {{ messages.t('event.organizer.editDates') }}</ActionButton>
                                                     <ActionButton v-if="row.email" variant="outline-light"
                                                         :state="available" :disabled="clipboard.pending.has(row.id)"
@@ -292,14 +307,17 @@ async function refresh(): Promise<void> {
                                                 </div>
                                             </td>
                                         </tr>
-                                        <tr v-if="!section.data.value.participants.length">
-                                            <td colspan="5">
+                                        <tr v-if="!section.data.value.participants.length && !section.data.value.hiddenParticipantCount">
+                                            <td :colspan="2 + Number(hasContacts) + Number(hasAttendance) + Number(hasDietary)">
                                                 <div class="text-secondary small">{{ messages.t('event.organizer.noParticipants') }}</div>
                                             </td>
                                         </tr>
                                     </tbody>
                                 </table>
                             </div>
+                            <p v-if="section.data.value.hiddenParticipantCount" class="text-secondary small mt-2" data-hidden-participants>{{
+                                messages.t('common.hiddenParticipants', {count: section.data.value.hiddenParticipantCount})
+                            }}</p>
                         </template>
                     </div>
                 </div>

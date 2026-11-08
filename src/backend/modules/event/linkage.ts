@@ -41,7 +41,7 @@ import {archiveKey} from '../archive/policy';
 import {getArchivePresentations, requireLockedArchiveRoot} from '../entityArchival';
 import type {EventLinkageDateReference} from '../../../types/EventTypes';
 import type {PermissionAssociationBaseline, PermissionAssociationChange, PermissionAssociationOutcome,
-    PermissionInheritanceBaseline, PermissionInheritanceChange} from '../../../types/PermissionAssociationTypes';
+    PermissionInheritanceBaseline, PermissionInheritanceChange, PermissionInheritanceOutcome} from '../../../types/PermissionAssociationTypes';
 import type {PermissionAdministrationContext} from '../../../types/PermissionAdministrationTypes';
 import type {PermissionPair, PermissionPairResult, PermissionResourceReference} from '../../../types/PermissionPolicyTypes';
 import type {PermissionStoredPair} from '../../../types/PermissionStorageTypes';
@@ -421,21 +421,24 @@ function comparePermissionStoredPairs(left: PermissionStoredPair, right: Permiss
     return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
 }
 
+/** Bind private values before the existing field-hash wrapper; neither reader can guess the other's fields. */
+function privatePermissionAssociationValue(context: PermissionAdministrationContext, field: string, value: unknown): string {
+    // AD can inspect optional choices without connection identity; connection Read can inspect identity without
+    // policy choices. Blinding both values prevents dictionary probes in either protected baseline.
+    return crypto.createHmac('sha256', settings.value.sessionSecret).update(JSON.stringify({
+        domain: `permission-association-${field}`,
+        resource: {resourceType: context.resource.resourceType, resourceId: uuidKey(context.resource.resourceId)},
+        recipient: context.recipient, value,
+    })).digest('base64url');
+}
+
 /** Association and whole-set selection comparisons reuse the existing current-value owner. */
 function permissionAssociationToken(context: PermissionAdministrationContext): string {
-    // Connection-only actors may not inspect optional policy choices. Protect even
-    // low-entropy choices from dictionary guesses before the existing field-hash
-    // wrapper sees them. Reuse the existing configured application secret and
-    // scope the digest so equal sets cannot correlate across resources or actors.
-    // Ordinary process restarts preserve current-value comparisons while that key is unchanged.
-    const accepted = crypto.createHmac('sha256', settings.value.sessionSecret).update(JSON.stringify({
-        domain: 'permission-association-accepted',
-        resource: {resourceType: context.resource.resourceType, resourceId: uuidKey(context.resource.resourceId)},
-        recipient: context.recipient, pairs: orderedPermissionPairs(context.access.acceptedPairs),
-    })).digest('base64url');
+    // Stable configured-key reuse preserves changed-then-restored current values and ordinary restarts.
+    const association = context.write.root?.eventId ? uuidKey(context.write.root.eventId) : null;
     return comparisonToken(`permission-association:${context.resource.resourceType}`, uuidKey(context.resource.resourceId), context.session,
-        {association: context.write.root?.eventId ? uuidKey(context.write.root.eventId) : null,
-            accepted});
+        {association: privatePermissionAssociationValue(context, 'association', association),
+            accepted: privatePermissionAssociationValue(context, 'accepted', orderedPermissionPairs(context.access.acceptedPairs))});
 }
 
 /** Validate and detach an explicit optional selection before transaction admission or source reads. */
@@ -504,6 +507,13 @@ export async function readPermissionInheritance(resource: PermissionResourceRefe
  * All authority comes from the pre-change context; a new Event or selection cannot authorize itself. */
 export async function applyPermissionAssociation(manager: EntityManager, context: PermissionAdministrationContext,
     input: PermissionAssociationChange): Promise<PermissionAssociationOutcome> {
+    return applyPermissionAssociationOperation(manager, context, input, true);
+}
+
+/** Keep source actions and separately authorized optional edits on one persistence owner.
+ * The private operation selector comes only from these two feature entries, never submitted request data. */
+async function applyPermissionAssociationOperation(manager: EntityManager, context: PermissionAdministrationContext,
+    input: PermissionAssociationChange, associationAction: boolean): Promise<PermissionAssociationOutcome> {
     const captured = capturePermissionAssociationChange(context.resource, input);
     const root = requireLockedArchiveRoot(context.write);
     requirePermissionAssociationSupport(manager, context.resource);
@@ -514,6 +524,14 @@ export async function applyPermissionAssociation(manager: EntityManager, context
         .filter(pair => !isMandatoryPermissionPair(pair));
     const desired = captured.optionalPairs;
     const optionalChanges = desired ? changedOptionalPermissionPairs(currentOptional, desired) : [];
+
+    // No-op acknowledgements still disclose actual state. A guessed equal source/selection must never succeed
+    // for an unqualified Profile merely because the change set is empty.
+    if (!associationAction && changed) throw new APIError('The Event connection changed.', {}, 409);
+    if (associationAction && !changed) requirePermissionConnections(context.authority);
+    if (desired !== undefined && !qualifiesPermissionInspection(context.authority)) {
+        throw new APIError('Not allowed to inspect permission settings.', {}, 403);
+    }
 
     // Only a real relationship change selects the attach/replace/unlink matrix.
     // Optional-only changes retain their D01-M scope without extra connection rights.
@@ -592,13 +610,16 @@ export async function changePermissionAssociation(resource: PermissionResourceRe
 
 /** Replace active optional choices against their complete current-set comparison and pre-change authority. */
 export async function replacePermissionInheritance(resource: PermissionResourceReference, input: PermissionInheritanceChange,
-    session: SessionLike): Promise<PermissionAssociationOutcome> {
+    session: SessionLike): Promise<PermissionInheritanceOutcome> {
     const optionalPairs = captureOptionalPermissionPairs(resource, input.optionalPairs);
     const editToken = input.editToken;
     return withPermissionAdministration(resource, session, [], async (manager, context) => {
+        if (!qualifiesPermissionInspection(context.authority)) throw new APIError('Not allowed to inspect permission settings.', {}, 403);
         const eventId = context.write.root!.eventId ?? null;
         if (!eventId) throw new APIError('Optional inheritance requires a linked Event.', {}, 400);
-        return applyPermissionAssociation(manager, context,
-            {eventId, expectedEventId: eventId, optionalPairs, editToken});
+        const result = await applyPermissionAssociationOperation(manager, context,
+            {eventId, expectedEventId: eventId, optionalPairs, editToken}, false);
+        // Editing local source choices never grants connection Read or reveals the protected Event UUID.
+        return {changed: result.changed};
     });
 }

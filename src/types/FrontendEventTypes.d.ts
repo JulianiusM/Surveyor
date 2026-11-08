@@ -42,7 +42,7 @@ export type EventThingsToDoDeletingChildTypeId = {type: FrontendEventChildType; 
 
 export type EventThingsToDoPendingMenuTypeId = {type: FrontendEventCard['type']; id: string};
 
-export type EventTotalsProps = {entries: components['schemas']['EventParticipants']['totals']; dates?: boolean};
+export type EventTotalsProps = {entries: NonNullable<components['schemas']['EventParticipants']['totals']>; dates?: boolean};
 
 /** Event section callbacks preserve their captured request, cancellation and retention boundaries. */
 
@@ -52,6 +52,6 @@ export type FrontendEventSectionRetention = (previousKey: readonly unknown[], cu
 
 export type EventPageRefreshMode = 'dependencies' | 'page';
 
-export type FrontendEventNoteChoice = Extract<FrontendEventParticipant['dietary'][number]['choice'], 'ALLERGIES' | 'COMMENT'>;
+export type FrontendEventNoteChoice = Extract<NonNullable<FrontendEventParticipant['dietary']>[number]['choice'], 'ALLERGIES' | 'COMMENT'>;
 
 export type EventRegistrationPendingAction = 'save' | 'cancel';

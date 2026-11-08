@@ -102,6 +102,32 @@ async function mounted(component: Component, handler: TestValueCallback<Request,
 }
 
 describe('Activity production frontend consumers', () => {
+    it('accepts omitted information without text controls, roster totals or fabricated attendance', async () => {
+        const limited: components['schemas']['ActivityView'] = {...view, counters: {open: 2, empty: 1},
+            participants: [{participantKey: otherId, name: 'Visible committed participant', count: 1,
+                assignedShifts: 1, roles: [], roleIds: [], requiredShifts: 0, remainingShifts: 0,
+                source: 'none', assignmentMode: 'FREE'}],
+            slots: [{...slot, assignedCount: 3, hiddenParticipantCount: 2}]};
+        delete limited.description;
+        delete limited.textFields;
+        delete limited.currentEventId;
+        delete limited.currentEventUrl;
+        delete limited.requirementProgress;
+        const {wrapper, request} = await mounted(ActivityPage, async () => json(limited));
+        expect(wrapper.find('.text-field-content').exists()).toBe(false);
+        expect(wrapper.find('#addTextFieldBtn').exists()).toBe(false);
+        expect(wrapper.find('[data-participant-total]').exists()).toBe(false);
+        expect(wrapper.text()).not.toContain('Shared camp duties');
+        expect(wrapper.get('[data-hidden-participants]').text()).toBe("+2 participants you don't have the permission to view");
+        expect(wrapper.get('[data-count]').text()).toBe('3');
+        await wrapper.get('#activity-participants-tab').trigger('click');
+        expect(wrapper.get('[data-participant-row]').text()).toContain('Visible committed participant');
+        expect(wrapper.find('[data-participant-summary-stats]').exists()).toBe(false);
+        expect(wrapper.find('[data-participant-attendance]').exists()).toBe(false);
+        expect(wrapper.get('[data-participant-status]').text()).not.toContain('Full plan');
+        expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
+    });
+
     it('reads selected oversized windows, fences inline drafts and retains independent shared text', async () => {
         const {wrapper, request} = await mounted(ActivityPage, async input => {
             const next = new URL(input.url).searchParams.get('windowStart') === '2030-07-13';
@@ -786,7 +812,8 @@ describe('Activity production frontend consumers', () => {
         title.dispatchEvent(new Event('input', {bubbles: true}));
         text.value = 'Keep my unfinished instructions';
         text.dispatchEvent(new Event('input', {bubbles: true}));
-        current = {...current, textFields: [{...current.textFields[0]!, editToken: '"text-without-title"',
+        expect(current.textFields).toHaveLength(1);
+        current = {...current, textFields: [{...current.textFields![0]!, editToken: '"text-without-title"',
                 capabilities: {edit: true, editTitle: false, delete: false}}]};
         await context.queryClient.invalidateQueries({queryKey: activityKeys.detail(session.context, planId)});
         await flushPromises();

@@ -1916,7 +1916,7 @@ schemas:
   EntityCard:
     type: object
     additionalProperties: false
-    required: [id, type, title, description, url, headerUrl, headerVersion, eventContext, visibility, overviewHidden, archived, inheritedArchived, capabilities, children]
+    required: [id, type, title, url, headerUrl, headerVersion, eventContext, visibility, overviewHidden, archived, inheritedArchived, capabilities, children]
     properties:
       id: {type: string, format: uuid}
       type: {type: string, enum: [activity, drivers, event, packing, survey]}

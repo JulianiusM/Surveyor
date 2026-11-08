@@ -15,7 +15,7 @@
  */
 
 import type {ActivitySlot} from '../backend/modules/database/entities/activity/ActivitySlot';
-import type {ParticipantAttendance, ActivityAssignmentMode, RoleRequirementInput, StayRequirementInput, RequirementOverrideInput} from './ActivityRequirementTypes';
+import type {ParticipantAttendance, ParticipantRequirementResult, ActivityAssignmentMode, RoleRequirementInput, StayRequirementInput, RequirementOverrideInput} from './ActivityRequirementTypes';
 import type {components} from './api/v1';
 import type {ActivityPlan} from '../backend/modules/database/entities/activity/ActivityPlan';
 import type {ActivityPlanRequirement} from '../backend/modules/database/entities/activity/ActivityPlanRequirement';
@@ -46,6 +46,23 @@ export interface ParticipantStatusAccumulator {
     assignedShifts: number;
     roleIds: Set<number>;
     roles: Set<string>;
+}
+
+/** Complete canonical participant analysis; the consuming output owner applies information permissions later. */
+export interface ActivityParticipantSummary {
+    participantKey: string;
+    name: string;
+    nameIsFallback?: boolean;
+    count: number;
+    assignedShifts: number;
+    roles: string[];
+    roleIds: number[];
+    requiredShifts: number;
+    remainingShifts: number;
+    source: ParticipantRequirementResult['source'];
+    attendanceDays: number;
+    attendance?: Pick<ParticipantAttendance, 'arrivalDate' | 'departureDate'>;
+    assignmentMode: ActivityAssignmentMode;
 }
 
 export type ActivitySlotCreationInput = {
@@ -218,16 +235,44 @@ export type ActivityPrintSlot = ActivitySlot & {
 };
 
 /** One printed UTC day and its admitted schedule rows. */
-export interface ActivityPrintDay {
+export interface ActivityPrintDay<Slot = ActivityPrintSlot> {
     date: string;
     dayIndex: number;
-    slots: ActivityPrintSlot[];
+    slots: Slot[];
 }
 
 /** Monday-based print grouping without changing the original included-day range. */
-export interface ActivityPrintWeek {
+export interface ActivityPrintWeek<Slot = ActivityPrintSlot> {
     start: string;
-    days: ActivityPrintDay[];
+    days: ActivityPrintDay<Slot>[];
+}
+
+export interface ActivityPrintOccupancy {
+    readonly assignedCount: number;
+    readonly maxAssignees?: number | null;
+}
+
+export type ActivityPrintDaySlots<Slot> = (day: string) => Slot[];
+
+/** One shared print calendar preserves complete supplied occupancy independently of visible names. */
+export interface ActivityPrintCalendar<Slot> {
+    readonly days: ActivityPrintDay<Slot>[];
+    readonly weeks: ActivityPrintWeek<Slot>[];
+    readonly counters: {readonly slots: number; readonly open: number; readonly empty: number};
+}
+
+export type PermissionActivityPrintSlot = Pick<import('./PermissionInformationTypes').PermissionActivitySlotContent,
+    'title' | 'description' | 'startTime' | 'endTime' | 'maxAssignees' | 'assignedCount'> & {
+    readonly assignees: readonly Pick<import('./PermissionInformationTypes').PermissionActivityParticipant, 'name' | 'roles'>[];
+    readonly hiddenParticipantCount: number;
+};
+
+/** The existing Pug renderer receives no source entities, identity handles or denied output families. */
+export interface PermissionActivityPrintData extends ActivityPrintCalendar<PermissionActivityPrintSlot> {
+    readonly plan: Pick<import('./PermissionInformationTypes').PermissionActivityContent, 'title' | 'startDate' | 'endDate' | 'description'>;
+    readonly window: import('./CivilDateTypes').CivilDateWindow;
+    readonly textFields?: readonly Pick<import('./PermissionInformationTypes').PermissionActivityTextField, 'title' | 'text'>[];
+    readonly generatedAt: string;
 }
 
 /** Optional completion is prepared while the existing creation transaction can still roll back. */

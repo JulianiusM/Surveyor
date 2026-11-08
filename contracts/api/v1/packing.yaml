@@ -46,6 +46,10 @@ schemas:
         type: array
         items:
           $ref: "#/schemas/PackingAssignee"
+      hiddenParticipantCount:
+        type: integer
+        minimum: 0
+        description: Distinct omitted Profiles in this actual item roster, after permitted own rows. Absent on Everyone rows.
       capabilities:
         type: object
         additionalProperties: false
@@ -86,10 +90,7 @@ schemas:
       - entityType
       - id
       - title
-      - description
       - headerUrl
-      - currentEventId
-      - currentEventUrl
       - archived
       - inheritedArchived
       - capabilities
@@ -150,7 +151,6 @@ schemas:
         type: object
         additionalProperties: false
         required:
-          - participants
           - open
           - empty
         properties:

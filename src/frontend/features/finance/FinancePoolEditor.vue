@@ -248,7 +248,7 @@ async function save(): Promise<void> {
                                     <input :id="`${id}-participant-${participant.id}`" v-model="draft.registrations" :value="participant.id"
                                         type="checkbox" name="registrations" class="form-check-input" :disabled="draft.assignAll" />
                                     <label class="form-check-label" :for="`${id}-participant-${participant.id}`">
-                                        {{ messages.t('finance.nameAndEmail', {name: participant.name, email: participant.email ?? ''}) }}
+                                        {{ participant.email ? messages.t('finance.nameAndEmail', {name: participant.name, email: participant.email}) : participant.name }}
                                     </label>
                                 </div>
                                 <p v-if="!participants.length" class="text-secondary small mb-0">{{ messages.t('finance.noParticipantsYet') }}</p>

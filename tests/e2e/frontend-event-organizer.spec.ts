@@ -307,9 +307,11 @@ async function capture(page: Page, info: TestInfo, name: string, surface: Locato
 async function dietaryRead(response: Response): Promise<DietaryRead> {
     expect(response.status()).toBe(200);
     const data = await response.json() as components['schemas']['EventParticipants'];
+    expect(data.totals).toBeDefined();
     return {participants: data.participants.map(function participantChoices(row) {
-            return {id: row.id, choices: row.dietary.map(choice => choice.choice)};
-        }), totals: data.totals};
+            expect(row.dietary).toBeDefined();
+            return {id: row.id, choices: row.dietary!.map(choice => choice.choice)};
+        }), totals: data.totals!};
 }
 
 /** Measure just the dietary cells and derived totals of the actual roster.

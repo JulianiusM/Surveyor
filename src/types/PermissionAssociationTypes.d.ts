@@ -48,3 +48,8 @@ export interface PermissionAssociationOutcome {
     readonly changed: boolean;
     readonly eventId: string | null;
 }
+
+/** Optional policy editing does not disclose the independently protected Event relationship. */
+export interface PermissionInheritanceOutcome {
+    readonly changed: boolean;
+}

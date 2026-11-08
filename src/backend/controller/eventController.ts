@@ -45,7 +45,8 @@ import pdfmake, {type TCreatedPdf} from 'pdfmake';
 import type {Content, Table, TableCell, TDocumentDefinitions} from 'pdfmake/interfaces';
 import {PAGE_MARGINS, FONT_SIZE_BASE, FONT_SIZE_SMALL, FONT_SIZE_TITLE, FONT_SIZE_SECTION, formatDateTime, keyValueLine} from '../modules/lib/pdf';
 import type {
-    ParticipantRow, DIETARY, EventMethod,
+    ParticipantRow, EventMethod, EventParticipantPdfColumn, EventParticipantPdfRow, EventParticipantsPdfProjection,
+    PermissionEventPdfSource,
 } from '../../types/EventTypes';
 // Business logic for the Event routes
 import Joi from 'joi';
@@ -75,9 +76,10 @@ import {ApiProblem} from '../modules/api/problem';
 import {APIError, ValidationError} from '../modules/lib/errors';
 import {checkNewImage, performImageSwap, removeImage} from '../modules/lib/fileCommons';
 import {
-    buildDateTotals, projectEventParticipants, convertToSingleList, ENTITIES, getResource,
+    projectEventParticipants, convertToSingleList, ENTITIES, getResource,
     getHeaderImageVersion, rewriteISOToZone, uuidKey, projectEntityCard, validateCalendarDate,
 } from '../modules/lib/util';
+import {summarizeEventParticipants} from '../modules/event/participants';
 import {requireSessionProfileId} from '../modules/lib/session';
 import type {PermBundle, PermView, SessionLike} from '../../types/PermissionTypes';
 import type {components} from '../../types/api/v1';
@@ -372,68 +374,9 @@ export async function deleteRegistration(event: Event, registrationId: string) {
 
 /** Aggregate registered participants, dietary details and date totals for the existing export projection. */
 export async function getParticipantsExtended(event: Event) {
-    // Read the current roster before counting choices and collecting unique authored notes.
+    // The shared Event owner retains the complete-roster calculations for every transport.
     const participants = await eventService.getEventParticipantRows(event.id).then(projectEventParticipants);
-    const totals: Record<string, number> = {};
-    const allergies: Set<string> = new Set();
-    const comments: Set<string> = new Set();
-    for (const p of participants) {
-        const choices = new Set(p.dietaryChoices.map(c => c.choice));
-        const allergy = p.dietaryChoices.find(c => c.choice === "ALLERGIES")?.additionalInfo;
-        if (allergy) {
-            aggregateInfos(allergies, allergy);
-        }
-
-        const comment = p.dietaryChoices.find(c => c.choice === "COMMENT")?.additionalInfo;
-        if (comment) {
-            aggregateInfos(comments, comment);
-        }
-
-        countChoices(choices, totals);
-    }
-    const dateTotals: Record<string, number> = buildDateTotals(event.startDate, event.endDate, participants);
-    return {
-        event: event,
-        participants: participants,
-        totals: totals,
-        dateTotals: dateTotals,
-        allergies: [...allergies],
-        comments: [...comments],
-        generatedAt: new Date().toISOString(),
-    }
-}
-
-/** Split semicolon-delimited authored notes into trimmed unique export entries. */
-function aggregateInfos(infoSet: Set<string>, infoString: string) {
-    // Ignore empty fragments while retaining each distinct note in the supplied aggregation set.
-    const coms = infoString.split(';')
-        .map(v => v.trim())
-        .filter(Boolean);
-    for (const com of coms) {
-        infoSet.add(com);
-    }
-}
-
-/** Increment the supplied dietary totals once per selected choice, keeping
- * combined meat/fish participation exclusive from the individual meat/fish buckets. */
-function countChoices(choices: Set<DIETARY>, totals: Record<string, number>) {
-    const hasMeat = choices.has('MEAT');
-    const hasFish = choices.has('FISH');
-
-    // A participant selecting both contributes to the combined category only;
-    // a single selection keeps its existing individual category.
-    if (hasMeat && hasFish) {
-        totals['MEAT_OR_FISH'] = (totals['MEAT_OR_FISH'] || 0) + 1;
-    } else {
-        if (hasMeat) totals['JUST_MEAT'] = (totals['JUST_MEAT'] || 0) + 1;
-        if (hasFish) totals['JUST_FISH'] = (totals['JUST_FISH'] || 0) + 1;
-    }
-
-    // Count all remaining dietary choices normally.
-    for (const choice of choices) {
-        if (choice === 'MEAT' || choice === 'FISH') continue;
-        totals[choice] = (totals[choice] || 0) + 1;
-    }
+    return summarizeEventParticipants(event, participants);
 }
 
 /** Interpret nullable persistence evidence without leaking ORM data or database errors. */
@@ -1017,12 +960,12 @@ function chipGrid(values: Array<string | number | null | undefined>, maxPerRow =
     } as Content;
 }
 
-function participantDates(participant: ParticipantRow): string {
+function participantDates(participant: EventParticipantPdfRow): string {
     return `${participant.arrivalDate} -> ${participant.departureDate}`;
 }
 
 /** Select only supported saved dietary choices for this participant's export. */
-function participantDietaryChoices(participant: ParticipantRow): Array<string> {
+function participantDietaryChoices(participant: EventParticipantPdfRow): Array<string> {
     // Unknown persisted labels never become a new dietary badge.
     return (participant.dietaryChoices || [])
         .map((choice) => choice.choice)
@@ -1030,21 +973,21 @@ function participantDietaryChoices(participant: ParticipantRow): Array<string> {
 }
 
 /** Return the first saved allergy note or the shared absent-value marker. */
-function participantAllergyText(participant: ParticipantRow): string {
+function participantAllergyText(participant: EventParticipantPdfRow): string {
     // Keep the note paired with its dietary choice rather than another free text.
     const allergyChoice = participant.dietaryChoices?.find((choice) => choice.choice === 'ALLERGIES');
     return asText(allergyChoice?.additionalInfo);
 }
 
 /** Return the first saved participant comment or the shared absence marker. */
-function participantCommentText(participant: ParticipantRow): string {
+function participantCommentText(participant: EventParticipantPdfRow): string {
     // Comments remain separate from medical/dietary notes in the export.
     const commentChoice = participant.dietaryChoices?.find((choice) => choice.choice === 'COMMENT');
     return asText(commentChoice?.additionalInfo);
 }
 
 /** Compose this participant's accepted dietary badges in their saved order. */
-function participantDietaryContent(participant: ParticipantRow): Content {
+function participantDietaryContent(participant: EventParticipantPdfRow): Content {
     // Empty dietary evidence uses one marker rather than an empty nested stack.
     const choices = participantDietaryChoices(participant);
     if (!choices.length) return {text: '—', color: '#6b7280'};
@@ -1055,8 +998,9 @@ function participantDietaryContent(participant: ParticipantRow): Content {
     };
 }
 
-/** Project one already-authorized participant into the five export columns. */
-function buildParticipantRow(participant: ParticipantRow): TableCell[] {
+/** Project one already-authorized participant into only the supplied information columns. */
+function buildParticipantRow(participant: EventParticipantPdfRow, columns: readonly EventParticipantPdfColumn[],
+    legacy: boolean): TableCell[] {
     // Normalize contact/notes independently; neither note substitutes for the other.
     const email = participant.email ?? '—';
     const allergy = participantAllergyText(participant);
@@ -1074,53 +1018,51 @@ function buildParticipantRow(participant: ParticipantRow): TableCell[] {
         infoStack.push({text: '—', fontSize: FONT_SIZE_BASE});
     }
 
-    // Preserve column order and mail-link behavior after the optional note stack.
-    return [
-        {text: participant.name, fontSize: FONT_SIZE_BASE},
-        email === '—'
+    // Missing fields in a mixed own/contextual roster have no empty-value marker or inferred dates.
+    const cells: Record<EventParticipantPdfColumn, TableCell> = {
+        name: {text: participant.name, fontSize: FONT_SIZE_BASE},
+        email: !legacy && participant.email === undefined ? {text: ''} : email === '—'
             ? {text: '—', color: '#6b7280', fontSize: FONT_SIZE_BASE}
             : {text: email, link: `mailto:${email}`, fontSize: FONT_SIZE_BASE},
-        {text: participantDates(participant), fontSize: FONT_SIZE_SMALL},
-        participantDietaryContent(participant),
-        {stack: infoStack}
-    ];
+        dates: !legacy && participant.arrivalDate === undefined && participant.departureDate === undefined
+            ? {text: ''} : {text: participantDates(participant), fontSize: FONT_SIZE_SMALL},
+        dietary: !legacy && participant.dietaryChoices === undefined ? {text: ''} : participantDietaryContent(participant),
+        information: !legacy && participant.dietaryChoices === undefined ? {text: ''} : {stack: infoStack},
+    };
+    return columns.map(column => cells[column]);
 }
+
+const participantPdfColumns: readonly EventParticipantPdfColumn[] = ['name', 'email', 'dates', 'dietary', 'information'];
 
 /** Build a repeatable-header participant table, including its five-column empty row. */
 export function buildParticipantsTable(participants: ParticipantRow[]): Table {
-    // Header and data share the same fixed column order and export widths.
-    const body: TableCell[][] = [
-        [
-            {text: 'Name', bold: true, fillColor: '#e5e7eb'},
-            {text: 'Email', bold: true, fillColor: '#e5e7eb'},
-            {text: 'Dates', bold: true, fillColor: '#e5e7eb'},
-            {text: 'Dietary', bold: true, fillColor: '#e5e7eb'},
-            {text: 'Information', bold: true, fillColor: '#e5e7eb'},
-        ],
-    ];
+    return participantsTable(participants, participantPdfColumns, true, true);
+}
 
-    if (!participants.length) {
-        body.push([
-            {text: 'No registrations yet.', colSpan: 5, italics: true, color: '#6b7280', margin: [0, 6, 0, 6]},
-            {},
-            {},
-            {},
-            {},
-        ]);
+/** Share actual PDF table layout while omitting denied whole columns and hidden-only empty claims. */
+function participantsTable(participants: readonly EventParticipantPdfRow[], columns: readonly EventParticipantPdfColumn[],
+    mayShowEmpty: boolean, legacy: boolean): Table {
+    const labels = {name: 'Name', email: 'Email', dates: 'Dates', dietary: 'Dietary', information: 'Information'};
+    const widths = {name: 70, email: 115, dates: 45, dietary: 55, information: 200};
+    const body: TableCell[][] = [columns.map(column => ({text: labels[column], bold: true, fillColor: '#e5e7eb'}))];
+
+    if (!participants.length && mayShowEmpty) {
+        body.push([{text: 'No registrations yet.', colSpan: columns.length, italics: true, color: '#6b7280', margin: [0, 6, 0, 6]},
+            ...columns.slice(1).map(() => ({}))]);
     } else {
-        for (const participant of participants) body.push(buildParticipantRow(participant));
+        for (const participant of participants) body.push(buildParticipantRow(participant, columns, legacy));
     }
 
     return {
         headerRows: 1,
-        widths: [70, 115, 45, 55, 200],
+        widths: columns.map(column => widths[column]),
         body,
         dontBreakRows: true,
     };
 }
 
 /** Compose available event metadata with separators only between real values. */
-function buildEventInfoInline(event: Event): Content {
+function buildEventInfoInline(event: EventParticipantsPdfProjection['event']): Content {
     // The local accumulator omits absent fields without leaving stray bullets.
     const fragments: Content[] = [];
     const push = (label: string, value?: string | null) => {
@@ -1130,7 +1072,7 @@ function buildEventInfoInline(event: Event): Content {
     };
 
     if (event.location) push('Location', asText(event.location) === '—' ? null : asText(event.location));
-    push('Dates', `${asText(event.startDate)} -> ${asText(event.endDate)}`);
+    if (event.startDate !== undefined || event.endDate !== undefined) push('Dates', `${asText(event.startDate)} -> ${asText(event.endDate)}`);
     if (event.bindingDeadline) {
         push('Binding deadline', formatDateTime(event.bindingDeadline, event.timezone));
         push('Timezone', asText(event.timezone));
@@ -1145,7 +1087,7 @@ function buildEventInfoInline(event: Event): Content {
 }
 
 /** Display only positive totals through the existing common badge layout. */
-function buildTotalsStack(values: Record<string, number>): Content {
+function buildTotalsStack(values: Readonly<Record<string, number>>): Content {
     // Zero categories remain omitted; grouping never changes the supplied totals.
     const items = Object.entries(values)
         .filter(([, count]) => count > 0)
@@ -1159,19 +1101,55 @@ function buildTotalsStack(values: Record<string, number>): Content {
 export function buildParticipantsPdfDefinition(
     data: EventDietaryExportData,
 ): TDocumentDefinitions {
-    // Retain the existing input update before composing the summary and table.
+    // Retain the existing full-output input update and layout for legacy callers.
     data.dateTotals['Total'] = data.participants.length;
+    return composeParticipantsPdf(data, participantPdfColumns, true);
+}
+
+/** Feed normalized, already-admitted information into the actual participant PDF renderer.
+ * This pure adapter does not authorize a request, load raw Event facts or activate a route. */
+export function buildPermissionParticipantsPdfDefinition(data: PermissionEventPdfSource): TDocumentDefinitions {
+    const projection: EventParticipantsPdfProjection = {
+        event: {title: data.title, ...(data.description !== undefined ? {description: data.description} : {}),
+            ...(data.startDate !== undefined ? {startDate: data.startDate} : {}),
+            ...(data.endDate !== undefined ? {endDate: data.endDate} : {}),
+            ...(data.location !== undefined ? {location: data.location} : {}),
+            ...(data.bindingDeadline !== undefined ? {bindingDeadline: data.bindingDeadline} : {}),
+            ...(data.timezone !== undefined ? {timezone: data.timezone} : {})},
+        participants: data.participants.rows.map(participant => ({name: participant.name,
+            ...(participant.email !== undefined ? {email: participant.email} : {}),
+            ...(participant.attendance !== undefined ? {arrivalDate: participant.attendance.arrivalDate ?? '—',
+                departureDate: participant.attendance.departureDate ?? '—'} : {}),
+            ...(participant.dietaryChoices !== undefined ? {dietaryChoices: participant.dietaryChoices} : {})})),
+        ...(data.dateTotals !== undefined ? {dateTotals: {...data.dateTotals,
+            ...(data.participants.hiddenCount === 0 ? {Total: data.participants.rows.length} : {})}} : {}),
+        ...(data.dietary !== undefined ? {totals: data.dietary.totals} : {}),
+        hiddenParticipantCount: data.participants.hiddenCount, generatedAt: new Date().toISOString(),
+    };
+    const columns = participantPdfColumns.filter(column => column === 'name'
+        || column === 'email' && projection.participants.some(row => row.email !== undefined)
+        || column === 'dates' && projection.participants.some(row => row.arrivalDate !== undefined || row.departureDate !== undefined)
+        || (column === 'dietary' || column === 'information') && projection.participants.some(row => row.dietaryChoices !== undefined));
+    return composeParticipantsPdf(projection, columns, false);
+}
+
+/** Compose only supplied output families through the existing document sections, styles and pagination. */
+function composeParticipantsPdf(data: EventParticipantsPdfProjection,
+    columns: readonly EventParticipantPdfColumn[], legacy: boolean): TDocumentDefinitions {
+    const hasEventInfo = data.event.startDate !== undefined || data.event.endDate !== undefined || data.event.location
+        || data.event.bindingDeadline || data.event.description;
     const content: Content[] = [
         {text: data.event.title, style: 'title', margin: [0, 0, 0, 8]},
-        {text: 'Event info', style: 'sectionTitle', margin: [0, 0, 0, 4]},
-        buildEventInfoInline(data.event),
-        data.event.description ? keyValueLine('Description', data.event.description) : '',
+        ...(hasEventInfo ? [{text: 'Event info', style: 'sectionTitle', margin: [0, 0, 0, 4]} as Content,
+            buildEventInfoInline(data.event), data.event.description ? keyValueLine('Description', data.event.description) : ''] : []),
         {text: 'Participants', style: 'sectionTitle', margin: [0, 8, 0, 4]},
-        buildTotalsStack(data.dateTotals),
-        {text: 'Dietary totals', style: 'subsectionTitle', margin: [0, 4, 0, 4]},
-        buildTotalsStack(data.totals),
+        ...(data.dateTotals !== undefined ? [buildTotalsStack(data.dateTotals)] : []),
+        ...(data.totals !== undefined ? [{text: 'Dietary totals', style: 'subsectionTitle', margin: [0, 4, 0, 4]} as Content,
+            buildTotalsStack(data.totals)] : []),
+        ...(data.hiddenParticipantCount ? [{text: `+${data.hiddenParticipantCount} participants you don't have the permission to view`,
+            fontSize: FONT_SIZE_SMALL, color: '#6b7280'} as Content] : []),
         {
-            table: buildParticipantsTable(data.participants),
+            table: participantsTable(data.participants, columns, !data.hiddenParticipantCount, legacy),
             layout: {
                 hLineWidth: (i: number, node: PdfTableNode) => (i === 0 || i === 1 || i === (node.table?.body?.length || 0) ? 1 : 0.5),
                 vLineWidth: () => 0.5,
@@ -1221,4 +1199,9 @@ export function createParticipantsPdf(
     data: EventDietaryExportData,
 ): TCreatedPdf {
     return pdfmake.createPdf(buildParticipantsPdfDefinition(data));
+}
+
+/** Use the existing PDF/file owner after the caller obtains the normalized export projection. */
+export function createPermissionParticipantsPdf(data: PermissionEventPdfSource): TCreatedPdf {
+    return pdfmake.createPdf(buildPermissionParticipantsPdfDefinition(data));
 }

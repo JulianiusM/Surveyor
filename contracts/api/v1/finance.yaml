@@ -86,7 +86,7 @@ schemas:
   FinanceInvoice:
     type: object
     additionalProperties: false
-    required: [id, poolId, poolName, revision, status, amount, description, correctedAmount, correctedDescription, rejectionReason, createdAt, organizerRecorded, recordedByName, participantName, participantEmail, proofOriginalName, proofUrl, canRetract, canClose]
+    required: [id, poolId, poolName, revision, status, amount, description, correctedAmount, correctedDescription, rejectionReason, createdAt, organizerRecorded, recordedByName, participantName, proofOriginalName, proofUrl, canRetract, canClose]
     properties:
       id: {$ref: "./common.yaml#/schemas/DecimalId"}
       poolId: {type: string, format: uuid}
@@ -102,7 +102,7 @@ schemas:
       organizerRecorded: {type: boolean}
       recordedByName: {type: [string, 'null']}
       participantName: {type: [string, 'null']}
-      participantEmail: {type: [string, 'null']}
+      participantEmail: {type: [string, 'null'], description: Omitted without the actual Event contact-information permission.}
       proofOriginalName: {type: [string, 'null']}
       proofUrl: {type: [string, 'null']}
       canRetract: {type: boolean}
@@ -216,11 +216,11 @@ schemas:
   FinanceParticipant:
     type: object
     additionalProperties: false
-    required: [id, name, email]
+    required: [id, name]
     properties:
       id: {$ref: "./common.yaml#/schemas/DecimalId"}
       name: {type: string}
-      email: {type: [string, 'null']}
+      email: {type: [string, 'null'], description: Omitted without the actual Event contact-information permission.}
   FinancePoolSettings:
     type: object
     additionalProperties: false

@@ -194,7 +194,7 @@ function close(): void {
                                    type="checkbox" :disabled="draft.assignAll" @change="selectRow(row, $event)" />
                             <label :for="`${id}-registration-${row.id}`" class="form-check-label">
                                 <strong class="d-block">{{ row.name }}</strong>
-                                <small class="text-secondary">{{ row.email }}</small>
+                                <small v-if="row.email" class="text-secondary">{{ row.email }}</small>
                             </label>
                         </div>
                         <FormField :id="`${id}-factor-${row.id}`" v-model="row.factor" :name="null" type="number" lexical-number
