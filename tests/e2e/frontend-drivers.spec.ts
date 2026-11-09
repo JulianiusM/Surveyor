@@ -5,13 +5,17 @@ import {expect, test, type APIRequestContext, type Locator, type Page, type Test
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {createE2EDriversList, createE2ELogin} from '../factories/e2eCoreFactory';
-import {createResourceViaForm, loginForE2E, projectCreationPermissionDisclosure, readVisiblePresentation,
-    withProfileWorkflowFixtureForE2E, dismissFrontendSuccessNotifications, expectUsableFrontendLayout} from '../keywords/e2eCoreKeywords';
+import {
+    createResourceViaForm, loginForE2E, projectCreationPermissionDisclosure, readVisiblePresentation,
+    withProfileWorkflowFixtureForE2E, dismissFrontendSuccessNotifications, expectUsableFrontendLayout,
+} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createFrontendEventFixture, frontendEventHeaders as apiHeaders} from '../keywords/frontendEventE2EKeywords';
-import {captureDriversSettingsPresentation, createDriversSettingsFixture, exerciseDriversAdministratorForE2E,
+import {
+    captureDriversSettingsPresentation, createDriversSettingsFixture, exerciseDriversAdministratorForE2E,
     observeDriversSettingsCommand, openDriversSettingsForE2E, readDriversSettingsForE2E,
-    selectDriversSettingsSurface} from '../keywords/frontendDriversE2EKeywords';
+    selectDriversSettingsSurface,
+} from '../keywords/frontendDriversE2EKeywords';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {createTranslator} from '../../src/common/localization/translator';
 
@@ -58,6 +62,7 @@ async function presentation(page: Page, info: TestInfo, name: string, surface: L
     if (focus) await focus.focus();
     await page.mouse.move(0, 0);
     const path = info.outputPath(name + '.png');
+
     // Focusing Take can horizontally scroll a native overflow table. Capture
     // that fixed visible viewport; measuring the full table below still protects
     // every original control, style and relative box for separate inspection.
@@ -209,6 +214,7 @@ test('creates and duplicates Drivers through multipart SPA commands with shared 
     await expect(page.getByRole('heading', {name: `${title} copy`, exact: true})).toBeVisible();
     const documentResponse = await page.request.get(`/drivers/${copyId}`);
     expect(documentResponse.status()).toBe(200);
+
     // Direct arrival sends the progressive shell. The current mounted detail
     // and its admitted API above independently prove the saved copied title.
     expect(await documentResponse.text()).toContain('data-frontend-initial-loading');
@@ -370,6 +376,7 @@ test('opens and creates Drivers from Event children and returns through Overview
     await page.getByRole('link', {name: 'Your overview', exact: true}).click();
     await expect(page).toHaveTitle('My Dashboard | Surveyor');
     const owner = page.locator('[data-collection="owner"][data-region="main"]');
+
     // The shared account can own more than one bounded page of fixtures. Search
     // the exact new child before opening its parent instead of assuming that a
     // randomly named Event sorts onto the first page of the owner collection.
@@ -391,6 +398,7 @@ test('Drivers settings panes remain usable on desktop and mobile with one persis
     const {event, resource} = await createDriversSettingsFixture(page, true);
     for (const width of [1280, 390]) {
         await page.setViewportSize({width, height: 900});
+
         // A fresh dialog resets its presentation state for this viewport while
         // the same read-only persisted predecessor serves every pane.
         const frontend = await openDriversSettingsForE2E(page, resource.path);
@@ -498,6 +506,7 @@ test('Drivers settings UI saves metadata, defaults, administrators, images, even
     expect(inherited.capabilities.restore).toBe(false);
     await dialog.locator('.modal-header .btn-close').click();
     await page.setViewportSize({width: 390, height: 900});
+
     // This public heading action refreshes actual detail. It does not promise
     // to invalidate the separate still-fresh Settings cache in this document.
     const detailRead = page.waitForResponse(response => response.request().method() === 'GET'
@@ -540,6 +549,7 @@ for (const width of [390]) {
         test.setTimeout(90_000);
         const resource = await driversFixture(page.request);
         const original = await readDriversSettingsForE2E(page.request, resource.id);
+
         // Standalone page admission remains broader than assignment authority.
         // Clear only this unique fixture's audience grants, using the real owner.
         const changed = await page.request.put(`/api/v1/drivers-lists/${resource.id}/default-permissions`, {
@@ -568,6 +578,7 @@ for (const width of [390]) {
             await expect(participant.locator('main form:has(input[readonly])')).toHaveCount(0);
             await expect(table.locator('td[data-edit]')).toHaveCount(0);
             await expect(table.getByRole('button', {name: 'Delete item', exact: true})).toHaveCount(0);
+
             // The shared control withholds unavailable personal commands while
             // the server independently rejects a crafted request.
             await expect(table.getByRole('button', {name: 'Take', exact: true})).toHaveCount(0);

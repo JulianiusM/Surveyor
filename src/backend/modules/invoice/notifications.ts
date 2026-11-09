@@ -14,8 +14,12 @@
  * limitations under the License.
  */
 
-import type {SavedPoolNoticeReason, SavedInvoiceChangeAction} from '../../../types/InvoicePoolTypes';
-import type {InvoiceEmailOptions} from '../../../types/InvoicePoolTypes';
+import type {
+    SavedPoolNoticeReason, SavedInvoiceChangeAction, InvoiceEmailOptions, InvoiceTakeoverChanges,
+    InvoiceSettlementNotice, InvoiceSettlementNotificationSelection, InvoicePoolCalculationCommit,
+    InvoiceManagementContext, InvoiceNotificationCount, InvoiceRecipientMessages, InvoiceAdjustmentNotification,
+} from '../../../types/InvoicePoolTypes';
+
 import {invoiceLabels, invoiceText} from './wording';
 import type {Request} from 'express';
 import type {Event} from '../database/entities/event/Event';
@@ -30,24 +34,24 @@ import mailer, {resolveEmailRecipientName} from '../email';
 import type {EmailContent, EmailRecipient} from '../../../types/EmailTypes';
 import {resolveInvoiceAmount, resolveActorLabel, toAmount, projectEventParticipants} from '../lib/util';
 import settings from '../settings';
-import type {InvoiceTakeoverChanges, InvoiceSettlementNotice, InvoiceSettlementNotificationSelection,
-    InvoicePoolCalculationCommit, InvoiceManagementContext} from '../../../types/InvoicePoolTypes';
+
 import * as eventService from '../database/services/EventService';
 import {requireEventPool, withInvoiceManagementEvent} from './state';
 import {assertPoolNotificationAllowed} from './poolOperations';
 import {prepareCalculationOptions} from './requests';
-import type {InvoiceNotificationCount, InvoiceRecipientMessages, InvoiceAdjustmentNotification} from '../../../types/InvoicePoolTypes';
 
 /** Select saved calculation/contact data in the established order, then admit
  * explicit management dispatch before queuing any external delivery. */
 export async function sendSavedPoolShareNotices(event: Event, poolId: string, expectedRevision: number | undefined,
     session?: Request['session'], reason: SavedPoolNoticeReason = 'requested',
     excludedRegistrationIds: readonly number[] = [], management?: InvoiceManagementContext): Promise<InvoiceNotificationCount> {
+
     // Contacts decorate saved shares only; this path never recalculates costs.
     const participants = new Map((await eventService.getEventParticipantRows(event.id).then(projectEventParticipants))
         .map((participant) => [Number(participant.id), participant]));
     const pool = await requireEventPool(event, poolId);
     assertPoolNotificationAllowed(pool, expectedRevision);
+
     // Automatic notices retain their post-commit path. Explicit requests take
     // the existing Event authority fence and release it before SMTP work.
     if (management) await withInvoiceManagementEvent(management);
@@ -60,9 +64,12 @@ function eventPageUrl(event: Event): string {
 }
 
 // Financial mutations must finish before this is called. Delivery never changes their outcome.
+
 /** Queue notification delivery after commit without making SMTP part of mutation success. */
 function queueInvoiceEmail(recipient: EmailRecipient, subject: string, content: EmailContent): void {
+
     // SMTP failures are reported after commit and cannot turn a saved financial change into a failure.
+
     /** Report a post-commit delivery or background failure without changing the saved financial result. */
     function reportFailure(error: unknown): void { console.error(invoiceText('notificationDeliveryFailed'), error); }
     try {
@@ -83,6 +90,7 @@ function invoiceContactProfile(invoice: EventInvoice): Profile | null | undefine
 }
 
 // Send both payer and beneficiary emails when takeover mappings change, including the actor for traceability.
+
 /** Describe a committed coverage diff once per payer and beneficiary recipient. */
 export async function notifyTakeoverChanges(
     event: Event,
@@ -91,11 +99,14 @@ export async function notifyTakeoverChanges(
     actorLabel: string,
     participants: ParticipantRow[],
 ) {
+
     // Empty diffs do not notify. Participant rows are supplied by the controller after commit.
     if ((!changes.added?.length) && (!changes.removed?.length)) return;
     const map = new Map(participants.map((p) => [Number(p.id), p]));
     const queue = new Map<number, InvoiceRecipientMessages>();
+
     // Aggregate all changes per recipient so a coverage edit sends one coherent notification.
+
     /** Accumulate each recipient’s coverage changes for one coherent notification. */
     function enqueue(participant: ParticipantRow | undefined, message: string): void {
         if (!participant?.email || participant.email === '—') return;
@@ -158,10 +169,12 @@ export async function notifyTakeoverChanges(
 /** Explain a committed correction, rejection, or retraction without changing its saved history. */
 export function notifySavedInvoiceChange(event: Event, pool: EventInvoicePool, before: EventInvoice, saved: EventInvoice,
     action: SavedInvoiceChangeAction, session: Request['session']): void {
+
     // Resolve the saved submitter or organizer attribution; an absent address simply suppresses delivery.
     const contact = invoiceContactProfile(before);
     const email = contact?.user?.email || contact?.guest?.email;
     if (!contact || !email) return;
+
     // Status codes select whole messages, never English verbs inserted into translated sentences.
     const messages = {
         corrected: {subject: 'correctedInvoiceSubject', heading: 'correctedInvoiceHeading'},
@@ -198,11 +211,13 @@ export function notifySavedInvoiceChange(event: Event, pool: EventInvoicePool, b
 
 /** Prepare and queue this notification only after persistence has confirmed the change. */
 export function notifyAcceptedInvoice(event: Event, pool: EventInvoicePool, invoice: EventInvoice, correctedAmount: number | null, correctedDescription: string | null, session: Request['session']): void {
+
     // Resolve the saved submitter or organizer attribution; an absent address simply suppresses delivery.
     const contact = invoiceContactProfile(invoice);
     const email = contact?.user?.email || contact?.guest?.email;
     if (email && contact) {
         const actor = resolveActorLabel(session);
+
         // Show the effective accepted amount alongside submitted evidence only when corrections were supplied.
         const acceptedAmount = formatInvoiceMoney(resolveInvoiceAmount(invoice.amount, correctedAmount));
         const correctionDetails = [
@@ -213,6 +228,7 @@ export function notifyAcceptedInvoice(event: Event, pool: EventInvoicePool, invo
                 ? [{label: invoiceText('emailYourOrganizerCorrection'), value: correctedDescription}]
                 : []),
         ];
+
         // Queue the catalog-rendered message after commit; SMTP availability cannot roll back the saved change.
         queueInvoiceEmail(
             invoiceEmailRecipient(contact, email),
@@ -238,11 +254,13 @@ export function notifyAcceptedInvoice(event: Event, pool: EventInvoicePool, invo
 
 /** Prepare and queue this notification only after persistence has confirmed the change. */
 export function notifyClosedInvoice(event: Event, pool: EventInvoicePool, invoice: EventInvoice, session: Request['session']): void {
+
     // Resolve the saved submitter or organizer attribution; an absent address simply suppresses delivery.
     const contact = invoiceContactProfile(invoice);
     const email = contact?.user?.email || contact?.guest?.email;
     if (email) {
         const actor = resolveActorLabel(session);
+
         // Queue the catalog-rendered message after commit; SMTP availability cannot roll back the saved change.
         queueInvoiceEmail(
             invoiceEmailRecipient(contact!, email),
@@ -266,11 +284,13 @@ export function notifyClosedInvoice(event: Event, pool: EventInvoicePool, invoic
 
 /** Prepare and queue this notification only after persistence has confirmed the change. */
 export function notifyRejectedInvoice(event: Event, pool: EventInvoicePool, invoice: EventInvoice, rejectionReason: string, session: Request['session']): void {
+
     // Resolve the saved submitter or organizer attribution; an absent address simply suppresses delivery.
     const contact = invoiceContactProfile(invoice);
     const email = contact?.user?.email || contact?.guest?.email;
     if (email) {
         const actor = resolveActorLabel(session);
+
         // Queue the catalog-rendered message after commit; SMTP availability cannot roll back the saved change.
         queueInvoiceEmail(
             invoiceEmailRecipient(contact!, email),
@@ -296,12 +316,15 @@ export function notifyRejectedInvoice(event: Event, pool: EventInvoicePool, invo
 
 /** Prepare and queue this notification only after persistence has confirmed the change. */
 export function notifyShareSettlement(event: Event, pool: EventInvoicePool, share: EventInvoiceShare, isPaid: boolean, session: Request['session']): void {
+
     // Settlement notices address the actual payer, preserving the signed saved calculated balance.
     const email = share.registration.profile.user?.email || share.registration.profile.guest?.email;
     if (email) {
+
         // Project the confirmed status without mutating the saved entity passed by the controller.
         const settlement = presentInvoiceShare({...share, isPaid});
         const actor = resolveActorLabel(session);
+
         // Queue the catalog-rendered message after commit; SMTP availability cannot roll back the saved change.
         queueInvoiceEmail(
             invoiceEmailRecipient(share.registration.profile, email),
@@ -328,11 +351,13 @@ export function notifyShareSettlement(event: Event, pool: EventInvoicePool, shar
 
 /** Queue the submitter receipt from the saved invoice without holding the upload response for SMTP. */
 export function notifySubmittedInvoice(event: Event, pool: EventInvoicePool, invoice: EventInvoice | null, value: InvoiceAdjustmentNotification): void {
+
     // A missing hydrated record cannot produce a receipt; its successfully saved upload remains authoritative.
     if (!invoice) return;
     const invoiceId = invoice.id;
     const email = invoice?.registration?.profile.user?.email || invoice?.registration?.profile.guest?.email;
     if (email && invoice?.registration) {
+
         // Receipt delivery must not hold the successful upload response open for SMTP.
         // Queue the catalog-rendered message after commit; SMTP availability cannot roll back the saved change.
         queueInvoiceEmail(
@@ -365,8 +390,10 @@ export function notifyPoolShareSettlements(event: Event, pool: EventInvoicePool,
     const included = selection.registrationIds ? new Set(selection.registrationIds) : null;
     const excluded = new Set(selection.excludedRegistrationIds || []);
     const participantRows = [...participants.values()];
+
     // Use saved rows and provenance only, even when newer pool inputs are awaiting recalculation.
     for (const share of pool.shares || []) {
+
         // Explicit responsibility notices select impacted payers; optional bulk mail excludes them to avoid duplicates.
         if (included && !included.has(share.registrationId) || excluded.has(share.registrationId)) continue;
         const participant = participants.get(share.registrationId);
@@ -385,6 +412,7 @@ export function notifyPoolShareSettlements(event: Event, pool: EventInvoicePool,
             settledShareNotice: invoiceSettledShareNotice(pool, share, participantRows, 'participant'),
             share,
         });
+
         // Queue delivery without making SMTP availability part of calculation success.
         const subject = reason === 'responsibility-changed' ? invoiceText('settledShareResponsibilityChanged')
             : reason === 'closed' ? invoiceText('invoicePoolClosed')
@@ -401,10 +429,12 @@ export function notifyPoolShareSettlements(event: Event, pool: EventInvoicePool,
 export async function notifyCommittedPoolCalculation(event: Event, poolId: string, pool: EventInvoicePool,
     participants: ParticipantRow[], committed: InvoicePoolCalculationCommit, sendEmailsOption: InvoiceEmailOptions['sendEmails'],
     session?: Request['session'], recalculate = false): Promise<void> {
+
     // Capture this exact committed calculation for mandatory history notices, even if another request edits the pool afterward.
     const committedPool = {...pool, status: 'CLOSED' as const, needsRecalculation: false,
         shares: committed.shares, calculationSnapshot: committed.calculationSnapshot};
     const affectedRegistrationIds = committed.settledShareImpacts.map(impact => impact.registrationId);
+
     // Coverage notices describe the old-to-new applied snapshot, never the intermediate staged edits.
     // They remain independent of the calculation-email preference, matching immediate planning notices.
     try {
@@ -412,6 +442,7 @@ export async function notifyCommittedPoolCalculation(event: Event, poolId: strin
     } catch (error) {
         console.error(invoiceText('takeoverNotificationFailed'), error);
     }
+
     // Historic payers must hear that exemption or coverage changed their saved responsibility, independently of bulk preferences.
     // Delivery is post-commit and cannot erase their retained payment/refund row or roll back the allocation.
     if (affectedRegistrationIds.length) {
@@ -423,6 +454,7 @@ export async function notifyCommittedPoolCalculation(event: Event, poolId: strin
             console.error(invoiceText('settlementNotificationFailed'), error);
         }
     }
+
     // The settlement preference applies only after commit; delivery failures cannot undo calculation.
     const sendEmails = sendEmailsOption === undefined ? pool.sendCalculationEmails : sendEmailsOption === true || sendEmailsOption === 'on';
     if (sendEmails) {

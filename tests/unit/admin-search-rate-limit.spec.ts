@@ -1,12 +1,13 @@
 import type {TestHttpResponseDefinition} from '../../src/types/TestFrontendTypes';
 import type {NextFunction, Request, Response} from 'express';
 import {describe, expect, it} from 'vitest';
+
 // The imported native middleware uses the application's installed Request.flash
 // declaration; this erased import keeps its standalone test compilation complete.
 import {searchLimiter} from '../../src/backend/middleware/adminApiFactory';
 import {classifyApiError, handleApiProblem} from '../../src/backend/modules/api/problem';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
-import {APIError} from '../../src/backend/modules/lib/errors';
+import {APIError} from '../../src/backend/modules/lib/apiError';
 
 /** Exercise the actual in-memory limiter without HTTP, sessions, an application
  * server or database. Mounted route paths deliberately omit the protocol prefix. */
@@ -39,8 +40,7 @@ function response() {
 
 describe('shared versioned administrator search rate limit', () => {
 
-
-    it('shares that budget across entity families and emits a localized validated Problem', async () => {
+it('shares that budget across entity families and emits a localized validated Problem', async () => {
         const ip = '198.51.100.31';
         await searchLimiter.resetKey(ip);
         const anotherFamily = request(ip, '/api/v1/drivers-lists/selected/profiles?q=Example');

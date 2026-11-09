@@ -12,6 +12,7 @@ export function useAuthorizedImage(id: Ref<string>, version: Ref<string | null |
     read: FrontendImageRead, enabled?: Ref<boolean>): FrontendAuthorizedImage {
     const context = useFrontend();
     const source = ref<string | null>(null);
+
     // A collapsed region can remain mounted. Its feature supplies disclosure,
     // while the shared context remains the single browser-visibility owner.
     const visible = computed(() => context.visible.value && (enabled?.value ?? true));
@@ -80,6 +81,7 @@ export function useAuthorizedImage(id: Ref<string>, version: Ref<string | null |
 
         try {
             const blob = await read(resource, scope, request.signal);
+
             // An endpoint may ignore cancellation. A retired resource/version or
             // actor still cannot install its completed image into this component.
             if (ownsRead()) {
@@ -88,6 +90,7 @@ export function useAuthorizedImage(id: Ref<string>, version: Ref<string | null |
                 failures = 0;
             }
         } catch (failure) {
+
             // An old rejection cannot install backoff over a newer version/actor.
             // Optional images retain the existing silent presentation; recovery
             // restores that presentation without adding another notice or control.
@@ -132,6 +135,7 @@ export function useAuthorizedImage(id: Ref<string>, version: Ref<string | null |
      * slow image read through ordinary bootstrap, and resume a missing image after
      * successful recovery without bypassing its server deadline or retry owner. */
     function receiveReadAdmission(admitted: boolean): void {
+
         // Session success does not regrant this binary endpoint. Terminal failures
         // recover only through a later feature projection's deliberate refresh.
         if (admitted) resumeMissingImage();

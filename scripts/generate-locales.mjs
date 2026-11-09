@@ -77,6 +77,7 @@ async function retireCompiledPermissionSiblings() {
 /** Read keys from the authoritative permission declarations without executing their module or
  * copying a second permission inventory into the frontend. Unsupported registry structure fails visibly. */
 async function permissionRegistryKeys() {
+
     // Parse the authoritative declarations without importing their executable
     // business helpers. Registry bytes also participate in the catalog version.
     const source = await fs.readFile(path.join(root, 'src/backend/modules/lib/permissions.ts'), 'utf8');
@@ -166,6 +167,7 @@ function insertInvoiceMessage(resources, target, text) {
     }
     const name = segments.at(-1);
     if (Object.hasOwn(parent, name)) throw new Error(`Duplicate invoice message target: ${target}`);
+
     // The native formatter's named placeholders are the same scalar values;
     // ordinary catalog validation below still rejects unsupported brace syntax.
     parent[name] = text.replace(/\{([A-Za-z]\w*)\}/g, '{{$1}}');
@@ -206,6 +208,7 @@ async function resolveInvoiceMessages(catalog) {
 
 /** Flatten one namespace without accepting arrays, unsafe names or non-text leaves. */
 function flattenNamespace(value, key, nested, namespace) {
+
     // Leaf values are literal text. An object extends the same dotted logical key;
     // there is no alternate namespace/key interpretation in browser or server.
     if (typeof value === 'string') { nested[key] = value; return; }
@@ -243,6 +246,7 @@ function placeholders(text, key) {
     for (const match of text.matchAll(interpolation)) parameters.add(match[1]);
     const remaining = text.replace(interpolation, '');
     const nodes = [...remaining.matchAll(/{([a-z][a-z0-9-]*)}/g)].map(match => match[1]);
+
     // Fixed node names belong to the catalog contract. Interpolated names,
     // unmatched braces and repeated nodes cannot change the authored Vue tree.
     if (/[{}]/.test(remaining.replace(/{([a-z][a-z0-9-]*)}/g, '')) || new Set(nodes).size !== nodes.length) {
@@ -266,6 +270,7 @@ for (const file of files) {
     const source = await fs.readFile(path.join(sourceDirectory, file), 'utf8');
     JSON.parse(source); // Enforce JSON syntax before the duplicate-key-aware parse below.
     sourceHash.update(file).update('\0').update(source).update('\0');
+
     // YAML's JSON-compatible parser rejects duplicate object keys, unlike JSON.parse.
     const parsed = YAML.parseDocument(source, {uniqueKeys: true});
     if (parsed.errors.length) throw new Error(parsed.errors.map(error => error.message).join('\n'));
@@ -276,10 +281,12 @@ for (const file of files) {
         throw new Error(`Invalid locale metadata: ${file}`);
     }
     if (catalog.locale !== 'en' && catalog.uiContracts) throw new Error('Only English owns UI parameter declarations');
+
     // Only release-owned help directories are selectable. A catalog cannot point the runtime
     // at uploads, an absolute path, or an ancestor outside the release-owned corpus.
     if (!catalog.help || typeof catalog.help.directory !== 'string'
         || catalog.help.directory !== catalog.locale) {
+
         // Every language names its own fixed directory. Localized Help may be absent;
         // the controller then selects reviewed English and exposes that fallback explicitly.
         // Catalog metadata itself may never redirect to another corpus or filesystem root.
@@ -321,6 +328,7 @@ for (const key of keys) {
         throw new Error(`Invalid authored node declaration: ${key}`);
     }
     if (nodes.length && problem) throw new Error(`API messages cannot contain authored nodes: ${key}`);
+
     // API messages inherit their parameter vocabulary from the wire contract;
     // only ordinary UI messages use the English catalog's explicit declarations.
     let properties = ui?.parameters ?? {};

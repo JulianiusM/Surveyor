@@ -2,7 +2,9 @@ import {Router} from 'express';
 import type {components, operations} from '../../../../types/api/v1';
 import {asyncHandler} from '../../../modules/lib/asyncHandler';
 import {requireApiContext} from '../../../modules/api/session';
-import {prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest} from '../../../modules/api/transport';
+import {
+    prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
+} from '../../../modules/api/transport';
 import {readOverview, setOverviewVisibility} from '../../../controller/userController';
 
 const router = Router();
@@ -12,8 +14,10 @@ router.get('/', asyncHandler(async function getOverview(req, res) {
     const query = req.query as operations['getOverview']['parameters']['query'];
     sendValidatedJson(req, res, 'getOverview', 200, await readOverview(query, actor));
 }));
+
 /** Prepare the versioned visibility receipt inside its existing locked write, then deliver committed bytes. */
 router.put('/:entityType/:entityId/visibility', asyncHandler(async function setVisibility(req, res) {
+
     // Admission captures this request's actor before interpreting its command.
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'setOverviewVisibility');

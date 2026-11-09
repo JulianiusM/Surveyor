@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import type {DriversSettingsProps, DriversSettingsEmits} from '../../../types/FrontendListTypes';
+import type {FrontendEditorEmits} from '../../../types/FrontendComponentTypes';
+
+import type {DriversSettingsProps} from '../../../types/FrontendListTypes';
 import type {components} from '../../../types/api/v1';
-import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../../types/FrontendEntityMetadataTypes';
+import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../../types/FrontendEntityTypes';
 import type {FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {computed} from 'vue';
 import {useFrontend} from '../../app/context';
@@ -13,7 +15,7 @@ import EntitySettingsDialog from '../../components/EntitySettingsDialog.vue';
 // The feature supplies generated operation selection, actual metadata fields and
 // scoped cache families. The shared dialog owns all matching root-settings flows.
 const props = defineProps<DriversSettingsProps>();
-const emit = defineEmits<DriversSettingsEmits>();
+const emit = defineEmits<FrontendEditorEmits>();
 const context = useFrontend();
 const api = usePackingApi(context);
 const key = computed(() => packingKeys.settings(context.session.value?.context, props.listId));
@@ -30,6 +32,7 @@ function readMetadata(id: string, scope: FrontendRequestScope, signal?: AbortSig
 function saveMetadata(id: string, patch: EntityMetadataValues, token: string, scope: FrontendRequestScope) {
     return api.saveMetadata(id, patch as components['schemas']['BasicEntityMetadataPatch'], token, scope);
 }
+
 // Bind methods to the feature's existing adapter; no shared control constructs endpoints.
 const operations = {settings: api.settings.bind(api), profiles: api.profiles.bind(api),
     setDefaults: api.setDefaults.bind(api), addAdmin: api.addAdmin.bind(api), updateAdmin: api.updateAdmin.bind(api),

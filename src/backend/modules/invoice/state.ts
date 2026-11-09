@@ -14,15 +14,15 @@
  * limitations under the License.
  */
 
-import type {InvoicePoolStateAction} from '../../../types/InvoicePoolTypes';
+import type {InvoicePoolStateAction, InvoiceManagementContext} from '../../../types/InvoicePoolTypes';
 import type {DatabaseManagerAction} from '../../../types/UtilTypes';
 import {invoiceText, invoiceRejectionCause} from './wording';
 import type {EntityManager} from 'typeorm';
 import type {EventInvoicePool} from '../database/entities/event/EventInvoicePool';
 import * as invoiceService from '../database/services/EventInvoiceService';
-import {APIError} from '../lib/errors';
+import {APIError} from '../lib/apiError';
 import {ApiProblem} from '../api/problem';
-import type {InvoiceManagementContext} from '../../../types/InvoicePoolTypes';
+
 import type {Event} from '../database/entities/event/Event';
 import * as eventService from '../database/services/EventService';
 import {evaluateSubject} from '../permissionEngine';
@@ -49,6 +49,7 @@ export async function requireEventPool(event: Event, poolId: string) {
 /** Retain the request's early membership preflight before the locked adjustment
  * operation repeats its current event and pool membership checks. */
 export async function assertPoolRegistrationAllowed(pool: EventInvoicePool, registrationId: number): Promise<void> {
+
     // The loaded assignment snapshot and all-event membership are deliberately
     // selected here; the write still uses fresh transaction-scoped rows later.
     const assignedIds = pool.assignAll
@@ -63,6 +64,7 @@ export async function assertPoolRegistrationAllowed(pool: EventInvoicePool, regi
 async function requireInvoiceManagement(manager: EntityManager, context: InvoiceManagementContext,
     event: Event | null): Promise<void> {
     if (!event || !sameUuid(event.id, context.eventId)) throw new ApiProblem('NOT_FOUND');
+
     // Event ACL/default writers retain this same root fence, so authority cannot
     // change between this fresh evaluation and the write transaction's commit.
     const permissions = await evaluateSubject({kind: 'entity', entity: {
@@ -77,6 +79,7 @@ async function requireInvoiceManagement(manager: EntityManager, context: Invoice
 export async function withInvoicePoolOperation<Result>(poolId: string,
     operation: InvoicePoolStateAction<Result>,
     management?: InvoiceManagementContext): Promise<Result> {
+
     /** Apply fresh management scope only after the DBAL has retained its locks. */
     async function operateLocked(manager: EntityManager, pool: EventInvoicePool | null, event?: Event | null): Promise<Result> {
         if (management) {
@@ -96,6 +99,7 @@ export function withInvoiceManagementEvent<Result>(management: InvoiceManagement
     operation: DatabaseManagerAction<Result>): Promise<Result>;
 export async function withInvoiceManagementEvent<Result>(management: InvoiceManagementContext,
     operation?: DatabaseManagerAction<Result>): Promise<Result | void> {
+
     /** Event lookup and uncached authority remain on this transaction connection. */
     async function operateLocked(manager: EntityManager, event: Event | null): Promise<Result | void> {
         await requireInvoiceManagement(manager, management, event);
@@ -117,6 +121,7 @@ export function isParticipantSubmissionPool(
     pool: Pick<EventInvoicePool, 'status' | 'assignAll' | 'assignments'>,
     registrationId: number,
 ): boolean {
+
     // Default enrollment is separate from eligibility: only an open pool with
     // all-participant enrollment or this explicit assignment is a current choice.
     return pool.status === 'OPEN' && (Boolean(pool.assignAll)
@@ -125,17 +130,21 @@ export function isParticipantSubmissionPool(
 
 /** Check event and pool membership using the current transaction’s rows. */
 export async function assertLockedParticipant(manager: EntityManager, pool: EventInvoicePool, registrationId: number): Promise<void> {
+
     // Read both event membership and explicit pool membership through the transaction-scoped DBAL.
     const {registration, assignment} = await invoiceService.getPoolMembership(manager, pool, registrationId);
+
     // assignAll broadens pool membership only; it never permits a registration from another event.
     if (!registration || (!pool.assignAll && !assignment)) throw new APIError(invoiceText('participantNotAssignedToThisPool'), {}, 400, {cause: invoiceRejectionCause('participantNotAssignedToThisPool')});
 }
 
 /** Advancing the revision invalidates previews; only changed inputs make a saved calculation stale. */
 export async function savePoolChange(manager: EntityManager, pool: EventInvoicePool, inputsChanged = true): Promise<void> {
+
     // Every mutation invalidates previews, including settlement edits that do not change allocation inputs.
     pool.calculationRevision++;
     if (inputsChanged) pool.needsRecalculation = pool.status === 'CLOSED';
+
     // Save lifecycle flags before refreshing the derived aggregate columns in the same transaction.
     await invoiceService.savePool(pool, manager);
     await invoiceService.refreshPoolTotals(manager, pool.id);

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+
+/** Render release and legal navigation from the admitted shell; this component owns no configuration reads. */
 import {useFrontend} from '../app/context';
 const {messages, session} = useFrontend();
 </script>
@@ -6,6 +8,7 @@ const {messages, session} = useFrontend();
 <template>
     <footer class="bg-dark text-white text-center py-2 mt-auto">
         <small>
+
             <!-- The icon's mx-1 owns its spacing. Keep
                  surrounding text adjacent and retain native nonbreaking bullet gaps. -->
             {{ messages.t('footer.poweredBy') }}<a class="text-white text-decoration-none" href="https://github.com/JulianiusM/Surveyor">

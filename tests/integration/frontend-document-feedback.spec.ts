@@ -1,5 +1,7 @@
 import type {TestVoidCallback} from '../../src/types/TestTypes';
-import type {TestFrontendDocumentFeedbackPhase, FrontendDocumentFeedbackGatesPhaseArrived} from '../../src/types/TestFrontendTypes';
+import type {
+    TestFrontendDocumentFeedbackPhase, FrontendDocumentFeedbackGatesPhaseArrived,
+} from '../../src/types/TestFrontendTypes';
 import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import http from 'node:http';
 import {randomUUID} from 'node:crypto';
@@ -11,7 +13,10 @@ import session from 'express-session';
 import flash from 'express-flash';
 import {afterAll, beforeAll, describe, expect, it, vi, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
-import {initializeIntegrationDatabase, closeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    initializeIntegrationDatabase, closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import * as userController from '../../src/backend/controller/userController';
@@ -21,8 +26,10 @@ import {sendPreparedJson} from '../../src/backend/modules/api/transport';
 import {persistSession, readStoredSession} from '../../src/backend/modules/lib/session';
 import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/frontendSession';
 import {asyncHandler} from '../../src/backend/modules/lib/asyncHandler';
-import {bootstrap, applyPageEntry, flashPageNotice, renderNativeDocument, persistCompletedWorkflowFeedback,
-    admitFrontendDocument} from '../../src/backend/middleware/frontendDocuments';
+import {
+    bootstrap, applyPageEntry, flashPageNotice, renderNativeDocument, persistCompletedWorkflowFeedback,
+    admitFrontendDocument,
+} from '../../src/backend/middleware/frontendDocuments';
 
 /** Actual HTTP milestones establish ordering without pausing a database writer or replacing its store. */
 function deferred() {
@@ -81,6 +88,7 @@ beforeAll(async function startFeedbackFixture() {
             sendPreparedJson(req, res, completed.result);
         }));
         app.post('/seed-feedback', asyncHandler(async function seedFeedbackSession(req, res) {
+
             // These consumption-only cases need a fresh real persisted Session,
             // rather than repeating password validation with an unchanged account.
             const account = (await userService.getUserById(userId))!;
@@ -106,6 +114,7 @@ beforeAll(async function startFeedbackFixture() {
             sendPreparedJson(req, res, completed.result);
         }));
         app.get('/document', asyncHandler(async function document(req, res) {
+
             // Admission freezes the actor before the optional pre-consumption hold.
             // Neither gate mutates Session, persistence, the response or production owners.
             await captureApiActor(req);
@@ -128,6 +137,7 @@ beforeAll(async function startFeedbackFixture() {
             await renderNativeDocument(req, res, 'native', {});
         }));
         app.post('/completed-logout', asyncHandler(async function completedLogout(req, res) {
+
             // Exercise the actual retained ordinary identity boundary separately
             // from its now guarded feedback-only continuation.
             await captureApiActor(req);
@@ -161,6 +171,7 @@ afterAll(async function closeFeedbackFixture() {
     listener?.closeAllConnections();
     if (listener) await new Promise<void>(resolve => listener.close(() => resolve()));
     await closeIntegrationDatabase();
+
     // The temporary directory was created by this fixture and contains only its
     // native Pug view; no configured application storage is selected for removal.
     if (views && path.dirname(views) === os.tmpdir() && path.basename(views).startsWith('surveyor-feedback-views-')) {
@@ -437,6 +448,7 @@ describe('document feedback with real Session persistence', () => {
         const log = vi.spyOn(console, 'error').mockImplementation(() => {});
         let triggerCreated = false;
         try {
+
             // The existing ordinary logout (legacy error flash included) commits
             // first. Only the later bounded expiry notice is refused by real SQL.
             await AppDataSource.query(`CREATE TRIGGER ${trigger} BEFORE UPDATE ON session FOR EACH ROW

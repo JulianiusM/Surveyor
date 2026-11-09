@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist a pool-local agreement assigning one beneficiary's share to a payer registration.
+ * The unique pool/beneficiary relation prevents simultaneous payer definitions; finance operations own eligibility and calculation. */
+
 import {Entity, Index, JoinColumn, ManyToOne, RelationId} from 'typeorm';
-import {NumericBase} from '../abstract/TrackedBase';
+import {NumericBase} from '../abstract/NumericBase';
 import {EventInvoicePool} from './EventInvoicePool';
 import {EventRegistration} from './EventRegistration';
 

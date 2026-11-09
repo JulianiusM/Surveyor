@@ -1,8 +1,11 @@
 import type {TestValueConsumer, TestValueCallback} from '../../src/types/TestTypes';
 import type {PermissionCacheOpenedClose} from '../../src/types/TestPermissionTypes';
-import type {PermissionPolicyCacheOptions, PermissionPolicyCacheSettings} from '../../src/types/PermissionCacheTypes';
+import type {PermissionPolicyCacheOptions, PermissionPolicyCacheSettings} from '../../src/types/PermissionTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {createPermissionPolicyCache, PermissionPolicyCacheCapacityError, readPermissionCache} from '../../src/backend/modules/permissions/cache';
+import {createPermissionPolicyCache, readPermissionCache} from '../../src/backend/modules/permissions/cache';
+import {
+    PermissionPolicyCacheCapacityError,
+} from '../../src/backend/modules/permissions/PermissionPolicyCacheCapacityError';
 
 const opened: PermissionCacheOpenedClose[] = [];
 const limits: PermissionPolicyCacheSettings = {
@@ -83,8 +86,7 @@ describe('ordinary complete policy TTL reuse', () => {
         expect(await f.cache.get('p', null)).toBe(false);
     });
 
-
-    it('does not retain fulfilled failed evidence, including concurrent callers', async () => {
+it('does not retain fulfilled failed evidence, including concurrent callers', async () => {
         let stored = {status: 'failed', allowed: false};
         const f = setup(() => stored, {isCacheable: value => value.status === 'complete'});
         const first = f.cache.get('p', null);
@@ -134,7 +136,6 @@ describe('ordinary complete policy TTL reuse', () => {
         for (const key of keys) expect(await f.cache.get(key, 'different input')).toBe(key);
         expect(f.cache.stats()).toMatchObject({loads: keys.length, hits: keys.length});
     });
-
 
 });
 

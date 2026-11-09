@@ -6,7 +6,9 @@ import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import EventRegistration from '../../src/frontend/features/event/EventRegistration.vue';
 import {useEventApi} from '../../src/frontend/features/event/api';
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';
-import {frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
+import {
+    frontendEventButton as button, frontendEventJson as json, mountFrontendEvent,
+} from '../keywords/frontendUiKeywords';
 
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 beforeEach(() => {vi.stubGlobal('confirm', vi.fn(() => true));});

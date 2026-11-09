@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import type {StatusNoticeProps, StatusNoticeEmits, StatusNoticeReadTimeDatetimeLabel} from '../../types/FrontendFeedbackTypes';
+import type {
+    StatusNoticeProps, StatusNoticeEmits, StatusNoticeReadTimeDatetimeLabel, FrontendNoticeTimeKey,
+} from '../../types/FrontendFeedbackTypes';
 import {computed, inject, ref} from 'vue';
 import {createTranslator, formatReadTime} from '../../common/localization/translator';
 import {frontendContextKey, useClientInitialization, useFrontend} from '../app/context';
-import {isElementVisible, noticeTargetKey, readFailureMessage, useNoticePresentation, useTransientNotice} from '../composables/feedback';
+import {
+    isElementVisible, noticeTargetKey, readFailureMessage, useNoticePresentation, useTransientNotice,
+} from '../composables/feedback';
 import ActionButton from './ActionButton.vue';
-import type {FrontendNoticeTimeKey} from '../../types/FrontendFeedbackTypes';
 
 // Teleport has no DOM element for automatic fallthrough. Preserve the original
 // alert's caller classes, IDs, ARIA attributes and listeners on its actual node.
@@ -14,14 +17,17 @@ defineOptions({inheritAttrs: false});
 const props = withDefaults(defineProps<StatusNoticeProps>(), {kind: 'info', noMargin: false, marginBottom: 3, transient: false, placement: 'content', disabled: false});
 const emit = defineEmits<StatusNoticeEmits>();
 const element = ref<HTMLElement | null>(null);
+
 // The nearest shared dialog overrides the page host. No feature captures DOM
 // invokers or moves focus/scroll when an asynchronous result arrives.
 const notificationTarget = inject(noticeTargetKey, null);
+
 // Standalone flashes do not require an application context. Mounted frontend notices
 // localize Close, read diagnostics and timestamps; standalone callers retain the
 // catalog's English fallback without a second literal owner.
 const context = inject(frontendContextKey, null);
 const initialized = useClientInitialization();
+
 // Contextual notices use the same selected Vue binding as every feature. Its
 // resource-event dependency updates cached labels/diagnostics during catalog HMR;
 // the raw fixed translator would react only to a language change. Standalone
@@ -47,10 +53,12 @@ function readTime(timestamp: number | undefined, key: FrontendNoticeTimeKey):
 // transient success; unknown outcomes and failed follow-up reads remain durable.
 const transientNotice = computed(() => props.transient || props.notice === 'state.saved');
 const noticeKind = computed(() => props.notice === 'state.saved' ? 'success' : props.kind);
+
 // Explicit notification placement selects the shared page/dialog host for every
 // command outcome. Durability still owns expiry and dismissal independently.
 const notification = computed(() => props.placement !== 'content');
 const dismissibleNotification = computed(() => notification.value && transientNotice.value);
+
 // A common command receipt can explain this same GET more accurately than its
 // ordinary stale warning. Match only live presentation and exact Error identity;
 // query state and every independent read/unknown outcome remain untouched.
@@ -61,6 +69,7 @@ const {duplicate, readPresentation} = useNoticePresentation(context, {
     lastUpdatedAt: () => props.lastUpdatedAt,
     retryAt: () => props.retryAt,
 });
+
 // The caller owns the message and clears it on dismissal. Never remove Vue's node
 // directly, and never expire a durable uncertainty/read/update warning by default.
 useTransientNotice(element, () => transientNotice.value, () => props.renewal ?? props.notice, expire);
@@ -68,6 +77,7 @@ useTransientNotice(element, () => transientNotice.value, () => props.renewal ?? 
 function expire(): void { emit('dismiss'); }
 
 function dismiss(): void {
+
     // A pending owner can lock dismissal. Timed expiry remains independent of
     // that interaction guard and never acknowledges command uncertainty.
     if (!props.disabled && initialized.value) emit('dismiss');
@@ -75,6 +85,7 @@ function dismiss(): void {
 </script>
 
 <template>
+
     <!-- Before the scope host mounts, SSR/first hydration reserve notice height
          locally. The shared host retains that natural space after relocation.
          Ordinary durable/content notices keep display:contents at this boundary. -->
@@ -84,16 +95,19 @@ function dismiss(): void {
                  {'frontend-notification': notification, 'alert-dismissible': dismissibleNotification,
                      'frontend-notice-with-action': !!action || !!$slots.actions, fade: dismissibleNotification, show: dismissibleNotification}]"
                  :role="role === null ? undefined : role ?? (transientNotice || noticeKind === 'danger' ? 'alert' : 'status')">
+
                 <!-- Text and diagnostics share one flexible column. The action's
                      own column cannot interrupt wrapping or squeeze a long label. -->
                 <div class="frontend-notice-body">
                     <slot />
                     <div v-if="readIssue" class="mt-2" data-read-issue>{{ readIssue }}</div>
+
                     <!-- This is the last successful read, not the time of the failed retry.
                          Its owner omits it after actor/resource changes or confirmed denial. -->
                     <div v-if="lastRefresh" class="small mt-2" data-last-successful-refresh>
                         <time :datetime="lastRefresh.datetime">{{ lastRefresh.label }}</time>
                     </div>
+
                     <!-- Availability and this deadline share the read owner's single cooldown.
                          Its existing wakeup removes the timing line when retry becomes available. -->
                     <div v-if="retryDeadline" class="small mt-2" data-read-retry-at>
@@ -105,6 +119,7 @@ function dismiss(): void {
                         :state="action.state" @click="emit('action', $event)">{{ action.label }}</ActionButton>
                     <slot name="actions" />
                 </div>
+
                 <!-- Vue owns removal. Bootstrap's data-bs-dismiss would remove the node
                      independently and leave the reactive message/timer state behind. -->
                 <button v-if="dismissibleNotification" type="button" class="btn-close" :disabled="disabled || !initialized"

@@ -7,7 +7,9 @@ afterEach(drainIntegrationDatabaseFixtures);
 import {AddEntityArchival1789862400000} from '../../src/backend/migrations/1789862400000-AddEntityArchival';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
-import {EntityVisibilityPreference} from '../../src/backend/modules/database/entities/archive/EntityVisibilityPreference';
+import {
+    EntityVisibilityPreference,
+} from '../../src/backend/modules/database/entities/archive/EntityVisibilityPreference';
 import {DriversList} from '../../src/backend/modules/database/entities/drivers/DriversList';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
@@ -16,7 +18,10 @@ import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {createPackingItemEntity} from '../factories/integrationEntityFactory';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 // This suite deliberately performs real DDL against the guarded disposable integration
 // schema. It rehearses both a fresh schema bootstrap and an upgrade of populated old tables;
@@ -54,6 +59,7 @@ function describeTable(table: Table, archiveOnly: boolean) {
 
     const indices = [];
     for (const index of table.indices) {
+
         // TypeORM permits unnamed definitions, but these indices come from the
         // persisted schema and need a concrete name for filtering and comparison.
         const name = index.name;
@@ -67,6 +73,7 @@ function describeTable(table: Table, archiveOnly: boolean) {
 
     const foreignKeys = [];
     if (!archiveOnly) {
+
         // Ignore generated constraint names while retaining their referenced columns and
         // actions. A rename is harmless; losing profile ownership or CASCADE is not.
         for (const key of table.foreignKeys) {
@@ -114,16 +121,19 @@ describe('entity archival migration rehearsal', () => {
     beforeAll(async () => {
         await drainIntegrationDatabaseFixtures();
         await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+
             // This initializer checks the dedicated TEST_DB_NAME before rebuilding its schema.
             // Never substitute the application datasource initialization here: the down/up
             // rehearsal below is intentionally destructive to archival schema, even with fixtures.
             await initializeIntegrationDatabase();
             runner = AppDataSource.createQueryRunner();
             await runner.connect();
+
             // Schema synchronization supplies the entity-metadata baseline. Migration-created
             // columns and constraints must match it for existing installations as well as new ones.
             synchronizedSchema = await archiveSchema();
             ownerId = (await persistIntegrationProfile()).id;
+
             // Use a reference string only; this suite never creates, reads or deletes an uploaded
             // image. Preserving the stored path is the migration's file-related responsibility.
             const common = {owner: {id: ownerId}, headerImg: 'uploads/headerImgs/retained.png'};
@@ -131,6 +141,7 @@ describe('entity archival migration rehearsal', () => {
                 ...common, id: randomUUID(), title: 'Migration event', startDate: '2026-06-01', endDate: '2026-06-03',
             });
             eventId = event.id;
+
             // Include both dated and undated children attached to the event, plus an independent
             // survey. This checks every root table and preservation of existing event relations.
             const activity = await AppDataSource.getRepository(ActivityPlan).save({
@@ -145,6 +156,7 @@ describe('entity archival migration rehearsal', () => {
                 ...common, id: randomUUID(), title: 'Migration drivers', event: {id: eventId},
             });
             const survey = await AppDataSource.getRepository(Survey).save({...common, id: randomUUID(), title: 'Migration survey'});
+
             // A nested business record proves that migrating root metadata leaves content intact;
             // merely counting roots would miss accidental loss of their attached item rows.
             const item = await AppDataSource.getRepository(PackingItem).save(createPackingItemEntity({
@@ -159,6 +171,7 @@ describe('entity archival migration rehearsal', () => {
 
     afterAll(async () => {
         await drainIntegrationDatabaseFixtures();
+
         // Release the explicitly acquired query connection before closing the shared test
         // datasource, including when an assertion or migration rehearsal failed.
         if (runner && !runner.isReleased) await runner.release();
@@ -166,18 +179,21 @@ describe('entity archival migration rehearsal', () => {
     });
 
     it('accepts synchronized bootstrap and upgrades the populated preceding schema without changing retained state', withIntegrationDatabaseFixture(async () => {
+
         // New disposable databases are synchronized before migrations are recorded. The
         // migration must accept that already-current schema and safely tolerate another run.
         await migration.up(runner);
         expect(await archiveSchema()).toEqual(synchronizedSchema);
         await expectActiveRootsPreserved();
         try {
+
             // All fixtures are active and have no private preferences, so down is permitted.
             // Remove only this feature's schema, retaining populated business tables to model
             // an existing installation immediately before the archival migration.
             await migration.down(runner);
             expect(await runner.hasTable(preferenceTable)).toBe(false);
             for (const table of rootTables) expect(await runner.hasColumn(table, 'archived_at')).toBe(false);
+
             // Reapply the actual migration, then compare its result with TypeORM's baseline
             // and the original persisted fixtures. Another up checks the upgraded path too.
             await migration.up(runner);
@@ -186,12 +202,14 @@ describe('entity archival migration rehearsal', () => {
             await migration.up(runner);
             expect(await archiveSchema()).toEqual(synchronizedSchema);
         } finally {
+
             // Keep later preflight cases usable if a preservation assertion fails after the rehearsal.
             await migration.up(runner);
         }
     }), 120_000);
 
     it('matches the profile UUID storage and collation and retains the preference uniqueness and cascade contract', withIntegrationDatabaseFixture(async () => {
+
         // MariaDB requires compatible character storage for a string foreign key. Reading
         // information_schema catches collation mismatches that entity metadata alone can miss.
         const columns: Array<EntityArchivalMigrationColumnsTableNameColumnType> = await runner.query(`
@@ -204,6 +222,7 @@ describe('entity archival migration rehearsal', () => {
         const profile = columns.find(column => column.tableName === 'profiles')!;
         const preference = columns.find(column => column.tableName === preferenceTable)!;
         expect(preference).toMatchObject({columnType: profile.columnType, characterSet: profile.characterSet, collation: profile.collation});
+
         // One override may exist per profile/type/ID. Only profile ownership is a real FK:
         // entity_type/entity_id spans several root tables and is intentionally polymorphic.
         const table = (await runner.getTable(preferenceTable))!;
@@ -217,6 +236,7 @@ describe('entity archival migration rehearsal', () => {
     }));
 
     it('refuses rollback before any DDL when an archived root exists, including a later-scanned table', withIntegrationDatabaseFixture(async () => {
+
         // Put state in the final root table to catch partial rollback: checking and dropping
         // each table in one loop would already damage earlier tables before finding this row.
         const survey = refs.find(ref => ref.type === 'survey')!;
@@ -226,12 +246,14 @@ describe('entity archival migration rehearsal', () => {
             expect(await archiveSchema()).toEqual(synchronizedSchema);
             expect((await AppDataSource.getRepository(Survey).findOneByOrFail({id: survey.id})).archivedAt).not.toBeNull();
         } finally {
+
             // Restore only this test's marker so the following preflight cases remain isolated.
             await AppDataSource.getRepository(Survey).update(survey.id, {archivedAt: null});
         }
     }));
 
     it('refuses rollback before any DDL when an automatic archival pause exists', withIntegrationDatabaseFixture(async () => {
+
         // A pause is an organizer decision even on an active root. Rollback must preserve it
         // rather than silently dropping the column merely because no archived timestamp exists.
         await AppDataSource.getRepository(ActivityPlan).update(activityId, {autoArchivePaused: true});
@@ -245,6 +267,7 @@ describe('entity archival migration rehearsal', () => {
     }));
 
     it('refuses rollback before any DDL when personal preferences exist', withIntegrationDatabaseFixture(async () => {
+
         // A private "shown" choice is meaningful even while the entity is active. Removing
         // the table would lose that choice, so the rollback guard must detect preferences too.
         const repo = AppDataSource.getRepository(EntityVisibilityPreference);
@@ -259,6 +282,7 @@ describe('entity archival migration rehearsal', () => {
     }));
 
     it.each(['event', 'activity'] as const)('retains the physical %s eligibility index column order', withIntegrationDatabaseFixture(async type => {
+
         // Check the actual migrated index rather than a test-authored SELECT. The real
         // lifecycle sweep and lock rechecks remain exercised in entity-archival.spec.ts.
         const tableName = type === 'event' ? 'events' : 'activity_plans';

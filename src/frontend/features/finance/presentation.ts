@@ -42,6 +42,7 @@ const settlementMessages = {
  * balance. The server owns its paid marker and financial calculation. */
 export function financeSettlementMessages(share: components['schemas']['FinanceShare']) {
     const refund = Number(share.amount) < 0;
+
     // A nonzero paid share reverses its recorded transfer in the same direction.
     if (share.isPaid) return refund ? settlementMessages.reverseRefund : settlementMessages.reversePayment;
     return refund ? settlementMessages.refund : settlementMessages.payment;

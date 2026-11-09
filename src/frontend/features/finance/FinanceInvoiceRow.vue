@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import type {FinanceInvoiceRowSlots, FinanceInvoiceRowEmits, FinanceInvoiceRowProps, FinanceInvoiceDecision} from '../../../types/FrontendFinanceReviewTypes';
-import {fieldAttributes as acceptanceFields} from '../../../../.generated/api/v1/browser/validateFinanceAcceptanceInput.mjs';
+import type {
+    FinanceInvoiceRowSlots, FinanceInvoiceRowEmits, FinanceInvoiceRowProps, FinanceInvoiceDecision,
+} from '../../../types/FrontendFinanceReviewTypes';
+import {
+    fieldAttributes as acceptanceFields,
+} from '../../../../.generated/api/v1/browser/validateFinanceAcceptanceInput.mjs';
 import {fieldAttributes as declineFields} from '../../../../.generated/api/v1/browser/validateFinanceDeclineInput.mjs';
 import {computed, ref} from 'vue';
 import {useFrontend} from '../../app/context';
@@ -25,8 +29,10 @@ const review = props.admin && !props.readOnly && props.eventId && props.pool && 
         action: 'approve', inline: true, get open() { return confirmationOpen.value; },
         get active() { return !props.disabled; }, refresh: () => props.refreshSaved!(),
     }, {close: () => { confirmationOpen.value = false; }, saved: () => {
+
             // This row remains mounted and renders the command's same receipt.
         }}) : null;
+
 // A saved status can change before the initiating command/read settles. Keep
 // that same row locked across NEW/accepted markup without blocking later edits.
 const rowBlocked = computed(() => !!props.disabled || !!review && (review.command.pending.value
@@ -70,6 +76,7 @@ function beginNew(action: FinanceInvoiceDecision): void {
             </template>
         </td>
         <td class="invoice-cell-wide" :data-label="messages.t(admin ? 'finance.organizerReview' : 'finance.description')">
+
             <!-- NEW inputs stay in this row's one review owner. Buttons alone
                  choose which captured payload enters the final gate. -->
             <div v-if="review && invoice.status === 'NEW' && !readOnly" class="invoice-review-fields" @wheel.capture.passive="protectFinanceNumberFromScroll">
@@ -153,6 +160,7 @@ function beginNew(action: FinanceInvoiceDecision): void {
             <span v-else class="text-secondary small">{{ messages.t('finance.noActions') }}</span>
         </td>
     </tr>
+
     <!-- This same owner survives saved status changes and hidden filter/page
          rows. Source retirement unmounts it and releases the private fields. -->
     <slot v-if="review && pool && eventId && refreshSaved" name="review" :owner="review" :open="confirmationOpen" />

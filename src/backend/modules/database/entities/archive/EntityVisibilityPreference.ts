@@ -8,7 +8,7 @@
 import type {StoredPersonalVisibility} from '../../../../../types/UserTypes';
 import {Column, Entity, Index, Unique} from 'typeorm';
 import type {EntityType} from '../../../../../types/UtilTypes';
-import {NumericProfileBase} from '../abstract/Base';
+import {NumericProfileBase} from '../abstract/NumericProfileBase';
 
 /**
  * One private overview override per profile and root. Absence means follow the
@@ -22,6 +22,7 @@ import {NumericProfileBase} from '../abstract/Base';
 @Unique('uk_entity_visibility_profile_target', ['profile', 'entityType', 'entityId'])
 @Index('idx_entity_visibility_target', ['entityType', 'entityId'])
 export class EntityVisibilityPreference extends NumericProfileBase {
+
     // Together these columns identify a root; the ID alone is not the lookup key.
     @Column('varchar', {name: 'entity_type', length: 32})
     entityType!: EntityType;

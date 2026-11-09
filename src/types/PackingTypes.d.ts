@@ -1,3 +1,5 @@
+import type {ItemAssignmentCount} from './UtilTypes';
+
 /*
  * Copyright 2026 Julian Malovanij
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -34,10 +36,6 @@ export type VersionedPackingAssignment = {
 };
 
 export type PackingManagementAction<T> = (manager: EntityManager, list: PackingList, permissions: PermView) => Promise<T>;
-
-export type PackingAssignedCount = {
-    assignedCount: number;
-};
 
 export type PackingAssignmentAction<T> = (manager: EntityManager, item: PackingItem | null, existing: PackingAssignment | null, count: number) => Promise<T>;
 

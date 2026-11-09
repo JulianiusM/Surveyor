@@ -37,6 +37,7 @@ function ordinaryEnvironment() {
 afterEach(async () => {
     vi.unstubAllEnvs();
     for (const directory of directories.splice(0)) {
+
         // Recursive removal stays confined to the exact temporary targets created above.
         expect(path.dirname(directory)).toBe(path.resolve(os.tmpdir()));
         expect(path.basename(directory)).toMatch(/^surveyor-permission-operational-settings-/);

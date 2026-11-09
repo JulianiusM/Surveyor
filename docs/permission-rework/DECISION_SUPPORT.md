@@ -32,10 +32,8 @@ whole-feature readiness. Current explicit P0/P1 authority is in [authorization](
 ## Earlier D1–D3 proposals and current direction
 
 The original empty optional-inheritance/default/backfill recommendations and notice-exclusion recommendation were
-not accepted. Their exact original text remains in
-[the pre-audit DECISION_SUPPORT snapshot](history/DECISION_SUPPORT_BEFORE_HANDOVER_AUDIT.txt).
-That preserved text also contains the later mistaken R1/R2/R3 representations and invented R4 details.
-It is historical evidence only.
+not accepted. Their original source provenance and the later mistaken R1/R2/R3 representations and invented R4
+details are retained in [consolidated history](history/HISTORY.md#handover-correction-and-p0p1). They grant no authority.
 
 - **D1:** use the maintainer's typical enabled participant/own-action and Event-coordinator inheritance direction.
   Derive finite valid shared pairs and exact host interpretation under IH04–IH07, without module proxies,

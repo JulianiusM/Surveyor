@@ -9,10 +9,12 @@ const lines = computed(() => props.description?.split('\n') ?? []);
 </script>
 
 <template>
+
     <!-- Interpolation keeps authored text escaped. Explicit breaks preserve
          blank lines and paragraph gaps. Normal text whitespace avoids
          pre-wrap's extra spaces/tabs changing the original line wrapping. -->
     <template v-if="description">
+
         <!-- Lists retain their paragraph hook and spacing. Other admitted
              descriptions can supply their own paragraph without copying escaping
              or newline behavior; surrounding labels/columns stay feature-owned. -->

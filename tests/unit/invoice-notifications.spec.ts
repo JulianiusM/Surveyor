@@ -9,8 +9,10 @@ import type {EventInvoiceShare} from '../../src/backend/modules/database/entitie
 import type {Request} from 'express';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import mailer, {renderEmail} from '../../src/backend/modules/email';
-import {notifyAcceptedInvoice, notifyClosedInvoice, notifyPoolShareSettlements, notifyRejectedInvoice,
-    notifySavedInvoiceChange, notifyShareSettlement, notifySubmittedInvoice, notifyTakeoverChanges} from '../../src/backend/modules/invoice/notifications';
+import {
+    notifyAcceptedInvoice, notifyClosedInvoice, notifyPoolShareSettlements, notifyRejectedInvoice,
+    notifySavedInvoiceChange, notifyShareSettlement, notifySubmittedInvoice, notifyTakeoverChanges,
+} from '../../src/backend/modules/invoice/notifications';
 
 const event = {id: 'notification-event', title: 'Shared trip'} as Event;
 const pool = {name: 'Travel'} as EventInvoicePool;
@@ -26,6 +28,7 @@ function savedInvoice(): EventInvoice {
 /** Select the actual public notification workflow so its recipient-facing catalog and renderer remain under test. */
 function notifyInvoice(action: string): void {
     const invoice = savedInvoice();
+
     // Each branch exercises its existing production call; only the final external delivery is replaced below.
     if (action === 'submitted') notifySubmittedInvoice(event, pool, invoice, {amount: 80, description: 'Saved receipt'});
     else if (action === 'accepted') notifyAcceptedInvoice(event, pool, invoice, 70, 'Reviewed receipt', session);
@@ -60,8 +63,10 @@ describe('directly addressed invoice notifications', () => {
             expect(message.details).toContainEqual({label: 'Your event', value: 'Shared trip'});
             expect(message.details).toContainEqual({label: 'Your invoice pool', value: 'Travel'});
             expect(message.action!.label).toBe('View your invoice history');
+
             // Ordinary content never calls the recipient a participant or payer; authored source values remain intact.
             expect(JSON.stringify(message)).not.toMatch(/this participant|the payer|this invoice/u);
+
             // Two MIME representatives cover this shared renderer after every public action checks its own content.
             if (action === 'accepted' || action === 'rejected') {
                 const rendered = renderEmail(subject, message, recipient);

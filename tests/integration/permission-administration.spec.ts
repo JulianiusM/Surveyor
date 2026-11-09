@@ -1,23 +1,31 @@
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
-import type {PermissionCell} from '../../src/types/PermissionDraftTypes';
-import type {PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionPolicyMutation} from '../../src/types/PermissionAdministrationTypes';
+import type {
+    PermissionCell, PermissionResourceReference, PermissionPolicyMutation,
+} from '../../src/types/PermissionTypes';
+
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
+import {
+    PermissionPersonalPolicy,
+} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {readPermissionAccess, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {
+    readPermissionAccess, withLockedPermissionWrite,
+} from '../../src/backend/modules/database/services/EntityAdminService';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/compilation';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
 import {readPermissionGroupEdit, readPermissionPolicyEdit} from '../../src/backend/modules/permissions/administration';
 import {savePermissionAdministration} from '../../src/backend/modules/permissions/commands';
 import {readPermissionAssociation} from '../../src/backend/modules/event/linkage';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 const reading: PermissionCell = {capability: 'resource.read', responsibility: 'use', value: 'allow'};
 const sharing: PermissionCell = {...reading, responsibility: 'share'};
@@ -61,6 +69,7 @@ describe('guarded normalized permission administration', () => {
         const header = await AppDataSource.getRepository(PermissionPersonalPolicy).findOneByOrFail({...resource, profile: {id: subject.id}});
         await grant(resource, manager, [reading, sharing]);
         const partial = await readPermissionPolicyEdit(resource, target, actor(manager));
+
         // A positive basis alone cannot remove an unrelated Deny and widen the subject's authority.
         await expect(save(resource, manager, [{target, entry: 'remove', changes: [], editToken: partial.editToken}])).rejects.toMatchObject({status: 403});
         expect((await readPermissionPolicyEdit(resource, target, actor(owner))).cells).toEqual(partial.cells);
@@ -226,6 +235,7 @@ describe('guarded normalized permission administration', () => {
         const baseline = await readPermissionPolicyEdit(resource, target, actor(manager));
         let pending: Promise<unknown> | undefined;
         await withLockedPermissionWrite(resource, [manager.id], async transaction => {
+
             // The command starts while this real source writer retains identity/root locks.
             pending = save(resource, manager, [{target, changes: [reading], editToken: baseline.editToken}]).catch(error => error);
             await writePermissionDecisions(transaction, resource, {kind: 'personal', profileId: manager.id}, [{...reading, value: 'deny'}]);

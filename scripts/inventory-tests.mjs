@@ -19,6 +19,7 @@ function readHistoricalReview(filename) {
     if (filename === undefined) return [];
     if (!filename.trim()) throw new Error('--historical-review requires a nonempty path');
     let document;
+
     // An explicit unavailable or invalid JSON input must fail, never silently remove its evidence.
     try {
         document = JSON.parse(fs.readFileSync(filename, 'utf8'));
@@ -26,6 +27,7 @@ function readHistoricalReview(filename) {
         throw new Error(`Cannot read --historical-review ${filename}: ${error.message}`, {cause: error});
     }
     if (!Array.isArray(document?.cases)) throw new Error(`Invalid --historical-review ${filename}: expected a cases array`);
+
     // Validate fields consumed by the existing identity/reason mapper before enumerating source.
     for (const [index, row] of document.cases.entries()) {
         if (!row || ['id', 'file', 'reason'].some(field => typeof row[field] !== 'string')
@@ -127,6 +129,7 @@ function assertionKind(node) {
     if (!ts.isCallExpression(node)) return null;
     const names = chain(node.expression);
     const last = names.at(-1);
+
     // The outer matcher is the assertion; expect(value) and poll/soft setup are not extra assertions.
     if (names[0] === 'expect' && (last.startsWith('to') || last === 'fail' || last === 'unreachable'
         || ['assertions', 'hasAssertions'].includes(last))) return 'expect';
@@ -367,6 +370,7 @@ function inventory(sources, historical, decisions) {
             ts.forEachChild(node, registrations);
         }
         registrations(ast);
+
         // Constants must be fully indexed before expanding a registration referring to a later literal.
         for (const [node, row] of caseNodes) row.expansion = expansion(node, ast, constants);
         function assertionsAndCalls(node) {

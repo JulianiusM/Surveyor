@@ -11,7 +11,9 @@ import {createGuestFlowApiRouter, createGuestFlowGuestRouter} from '../../../mid
 import {surveyFlow} from '../../surveyFlow';
 import type {components} from '../../../../types/api/v1';
 import {requireApiContext} from '../../../modules/api/session';
-import {executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest} from '../../../modules/api/transport';
+import {
+    executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
+} from '../../../modules/api/transport';
 import {asyncHandler} from '../../../modules/lib/asyncHandler';
 import {createEntityHeaderUpdateRouter} from '../../../middleware/entityHeaderUpdateHandler';
 import {createEntityArchiveApiRouter, createEntityPropertyApiRouter} from '../../../middleware/adminApiFactory';
@@ -38,6 +40,7 @@ createEntityPropertyApiRouter<'survey'>(router, {
 router.put('/:surveyId/ballot', asyncHandler(async function submitSurveyBallot(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'submitSurveyBallot');
+
     // Preparation precedes the existing delete/save sequence; no replay is added.
     const {prepared} = await executePreparedJson(
         (result: components['schemas']['MutationResult']) => prepareValidatedJson(req, 'submitSurveyBallot', 200, result),
@@ -49,6 +52,7 @@ router.put('/:surveyId/ballot', asyncHandler(async function submitSurveyBallot(r
 router.post('/:surveyId/combinations', asyncHandler(async function addSurveyCombination(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'addSurveyCombination');
+
     // Generated weekday/occurrence decoding precedes the shared insertion.
     const {prepared} = await executePreparedJson(
         (result: components['schemas']['MutationResult']) => prepareValidatedJson(req, 'addSurveyCombination', 200, result),

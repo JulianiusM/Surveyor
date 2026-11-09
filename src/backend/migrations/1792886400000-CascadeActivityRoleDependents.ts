@@ -3,9 +3,8 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import type {ActivityRoleDeletionRule} from '../../types/MigrationTypes';
+import type {ActivityRoleDeletionRule, ActivityRoleConstraintName} from '../../types/MigrationTypes';
 import type {MigrationInterface, QueryRunner} from 'typeorm';
-import type {ActivityRoleConstraintName} from '../../types/MigrationTypes';
 
 // Every row here belongs to its referenced role. RESTRICT can reject an entire
 // plan/event cascade before MariaDB reaches the row's other cascading parent.
@@ -21,6 +20,7 @@ const ROLE_DEPENDENT_TABLES = [
 function reserveConstraintName(base: string, existingNames: Set<string>): string {
     let name = base;
     let suffix = 2;
+
     // Constraint names are case-insensitive and limited to 64 characters. A
     // conflicting custom/install name receives a free deterministic suffix.
     while (existingNames.has(name.toLowerCase())) name = `${base}_${suffix++}`;

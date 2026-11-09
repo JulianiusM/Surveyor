@@ -4,9 +4,13 @@ import type {TestValueFactory} from '../../src/types/TestTypes';
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import settings from '../../src/backend/modules/settings';
 import {AppDataSource, initDataSource} from '../../src/backend/modules/database/dataSource';
-import {PermissionReadAdmissionError, reservePermissionReadBatch, withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionSourceService';
+import {PermissionReadAdmissionError} from '../../src/backend/modules/database/services/PermissionReadAdmissionError';
+import {reservePermissionReadBatch} from '../../src/backend/modules/database/services/PermissionReadSnapshotService';
+import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionReadSnapshotService';
 import {evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture,
+} from '../support/database';
 
 const original = {concurrency: 0, queue: 0, wait: 0, batchSize: 0};
 
@@ -136,6 +140,7 @@ describe('bounded permission snapshot admission', () => {
             await expect(withPermissionReadSnapshot(async () => { invoked = true; }))
                 .rejects.toBeInstanceOf(PermissionReadAdmissionError);
             expect(invoked).toBe(false);
+
             // Capture failure must immediately free this one queue position too.
             const failure = new TypeError('Capture failed');
             await expect(withPermissionReadSnapshot(async () => null, () => { throw failure; })).rejects.toBe(failure);
@@ -154,12 +159,14 @@ describe('bounded permission snapshot admission', () => {
         await withOccupiedPool(async () => {
             await expect(withPermissionReadSnapshot(async () => { invoked = true; }))
                 .rejects.toBeInstanceOf(PermissionReadAdmissionError);
+
             // The timed-out acquisition still owns the single capacity slot
             // until its late connection is returned; repeated timeouts cannot
             // grow mysql2's underlying pending acquisition queue without bound.
             await expect(withPermissionReadSnapshot(async () => { invoked = true; }))
                 .rejects.toBeInstanceOf(PermissionReadAdmissionError);
         });
+
         // Permit the real queued acquisition/release to finish, then prove
         // the gate and the pool are both reusable after that cleanup.
         await new Promise(resolve => setTimeout(resolve, 50));
@@ -186,6 +193,7 @@ describe('bounded permission snapshot admission', () => {
             expect(() => older.include()).toThrow(PermissionReadAdmissionError);
             expect(() => reservePermissionReadBatch()).toThrow(PermissionReadAdmissionError);
             expect(runners).not.toHaveBeenCalled();
+
             // Open formation owns no slot. A fresh operation can overtake it.
             expect(await withPermissionReadSnapshot(async () => 'fresh')).toBe('fresh');
             second = younger.run(async manager => {
@@ -223,6 +231,7 @@ describe('bounded permission snapshot admission', () => {
             const blocked = batch.run(async () => { invoked = true; });
             expect(() => reservePermissionReadBatch()).toThrow(PermissionReadAdmissionError);
             await expect(blocked).rejects.toBeInstanceOf(PermissionReadAdmissionError);
+
             // Timed-out pool acquisition retains its slot until that real connection is released.
             await expect(withPermissionReadSnapshot(async () => { invoked = true; }))
                 .rejects.toBeInstanceOf(PermissionReadAdmissionError);

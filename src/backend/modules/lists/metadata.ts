@@ -1,14 +1,17 @@
+import type {
+    ListType, DirectListMetadataContext, VersionedListMetadataContext, DescriptionListMetadataContext,
+    ListMetadataContext, ListMetadataPatches, ListMetadataResult, ListMetadataViews, ListRoot,
+} from '../../../types/ListTypes';
 import type {EntityManager} from 'typeorm';
 import type {EntityBase} from '../../../types/UserTypes';
-import type {ListPersistenceType} from '../../../types/ListPersistenceTypes';
-import type {BasicEntityPropertyField, BasicEntityPropertyPatch, BasicEntityPropertyValues} from '../../../types/EntityPropertyTypes';
+
+import type {
+    BasicEntityPropertyField, BasicEntityPropertyPatch, BasicEntityPropertyValues,
+} from '../../../types/EntityTypes';
 import type {LockedArchiveContext} from '../../../types/ArchiveTypes';
 import type {PermEngineCaches, PermView, SessionLike} from '../../../types/PermissionTypes';
 import type {components} from '../../../types/api/v1';
-import type {
-    DirectListMetadataContext, VersionedListMetadataContext, DescriptionListMetadataContext, ListMetadataContext,
-    ListMetadataPatches, ListMetadataResult, ListMetadataViews, ListRoot
-} from '../../../types/ListMetadataTypes';
+
 import {comparisonActor, comparisonToken, requireFieldComparison} from '../api/transport';
 import {ApiProblem} from '../api/problem';
 import {sameUuid, uuidKey} from '../lib/util';
@@ -23,15 +26,16 @@ const readRoot = {packing: getPackingSnapshotRoot, drivers: getDriversSnapshotRo
 const writeProperties = {packing: updatePackingListProperties, drivers: updateDriversListProperties};
 
 /** Root fields retain the existing direct property policy, independent of item/method grants. */
-export function mayEditListMetadataField(type: ListPersistenceType, permissions: PermView, field: BasicEntityPropertyField): boolean {
+export function mayEditListMetadataField(type: ListType, permissions: PermView, field: BasicEntityPropertyField): boolean {
     return permissions.has(entityPropertyPermission(type, field)!);
 }
 
 /** Disclose only fields granted by the shared property policy, in their existing order. */
-export function listMetadataProjection<Type extends ListPersistenceType>(type: Type, list: ListRoot,
+export function listMetadataProjection<Type extends ListType>(type: Type, list: ListRoot,
     permissions: PermView): ListMetadataViews[Type] {
     const values: BasicEntityPropertyValues = {};
     const editableFields: BasicEntityPropertyField[] = [];
+
     // The metadata grant controls each value and its edit affordance together.
     for (const field of ['title', 'description'] as const) {
         if (!mayEditListMetadataField(type, permissions, field)) continue;
@@ -39,6 +43,7 @@ export function listMetadataProjection<Type extends ListPersistenceType>(type: T
         if (field === 'title') values.title = list.title;
         else values.description = list.description ?? null;
     }
+
     // Both authored feature projections have this same field shape; the caller's
     // discriminator selects its exact generated result rather than an intersection.
     return {entityType: type, id: list.id, values, editableFields, currentEventId: list.eventId ?? null,
@@ -46,7 +51,7 @@ export function listMetadataProjection<Type extends ListPersistenceType>(type: T
 }
 
 /** Conditional reads hash presentation context; sparse writes compare only submitted fields. */
-export function listMetadataResult<Type extends ListPersistenceType>(type: Type, list: ListRoot,
+export function listMetadataResult<Type extends ListType>(type: Type, list: ListRoot,
     permissions: PermView, session: SessionLike): ListMetadataResult<Type> {
     const data = listMetadataProjection(type, list, permissions);
     const etag = comparisonToken(`${type}-meta`, list.id, session, {...data.values,
@@ -55,7 +60,7 @@ export function listMetadataResult<Type extends ListPersistenceType>(type: Type,
 }
 
 /** Description-only methods expose their own existing token domain and field subset. */
-export function listDescriptionBaseline(type: ListPersistenceType, list: EntityBase,
+export function listDescriptionBaseline(type: ListType, list: EntityBase,
     session: SessionLike): components['schemas']['EntityDescriptionBaseline'] {
     const description = list.description ?? null;
     return {description, editToken: comparisonToken(`${type}-meta`, list.id, session, {description})};
@@ -69,7 +74,7 @@ export function assertListContext(context: LockedArchiveContext): void {
 }
 
 /** Read current grants on this supplied snapshot independently of page/profile admission. */
-export function listPermissions(type: ListPersistenceType, manager: EntityManager, list: EntityBase,
+export function listPermissions(type: ListType, manager: EntityManager, list: EntityBase,
     session: SessionLike, caches?: PermEngineCaches): Promise<PermView> {
     comparisonActor(session);
     return evaluateSubject({kind: 'entity', entity: {entityType: type, entityId: list.id,
@@ -77,18 +82,20 @@ export function listPermissions(type: ListPersistenceType, manager: EntityManage
 }
 
 /** One actual feature operation owns matching metadata decisions for both list domains. */
-export function saveListMetadata<Type extends ListPersistenceType>(type: Type, id: string,
+export function saveListMetadata<Type extends ListType>(type: Type, id: string,
     patch: BasicEntityPropertyPatch, context: DirectListMetadataContext): Promise<void>;
-export function saveListMetadata<Type extends ListPersistenceType>(type: Type, id: string,
+export function saveListMetadata<Type extends ListType>(type: Type, id: string,
     patch: ListMetadataPatches[Type], context: VersionedListMetadataContext<Type>): Promise<ListMetadataResult<Type>>;
-export function saveListMetadata<Type extends ListPersistenceType>(type: Type, id: string,
+export function saveListMetadata<Type extends ListType>(type: Type, id: string,
     patch: components['schemas']['EntityDescriptionPatch'], context: DescriptionListMetadataContext): Promise<components['schemas']['EntityDescriptionBaseline']>;
+
 /** Retain each adapter's admission and completion timing around the original DBAL owners.
  * Direct edits lock the root only. Versioned edits retain parent/root coordination;
  * optional Drivers preparation remains inside the same transaction before commit. */
-export async function saveListMetadata<Type extends ListPersistenceType>(type: Type, id: string,
+export async function saveListMetadata<Type extends ListType>(type: Type, id: string,
     patch: BasicEntityPropertyPatch, context: ListMetadataContext<Type>): Promise<void | ListMetadataResult<Type>
         | components['schemas']['EntityDescriptionBaseline']> {
+
     /** Interpret locked evidence, check exactly the requested fields, then perform sparse persistence. */
     async function persistMetadata(manager: EntityManager, row: EntityBase | null) {
         let permissions: PermView | undefined;
@@ -97,6 +104,7 @@ export async function saveListMetadata<Type extends ListPersistenceType>(type: T
         } else {
             const list = requireRoot(row);
             permissions = await listPermissions(type, manager, list, context.session);
+
             // Independently granted description and mixed property editing retain
             // their separate method/field and disclosure/comparison contracts.
             if (context.kind === 'description') {
@@ -106,6 +114,7 @@ export async function saveListMetadata<Type extends ListPersistenceType>(type: T
                 for (const field of Object.keys(patch) as BasicEntityPropertyField[]) {
                     if (!mayEditListMetadataField(type, permissions, field)) throw new ApiProblem('FORBIDDEN');
                 }
+
                 // Mixed metadata compares and returns inherited archival state;
                 // description-only methods intentionally consume no parent facts.
                 requireFieldComparison(context.ifMatch, listMetadataResult(type, list, permissions, context.session).etag, Object.keys(patch));

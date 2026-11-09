@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import type {EventRegistrationProps, FrontendEventDietary as Dietary, EventRegistrationPendingAction} from '../../../types/FrontendEventTypes';
+import type {
+    EventRegistrationProps, FrontendEventDietary as Dietary, EventRegistrationPendingAction,
+} from '../../../types/FrontendEventTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendCheckboxChoice, FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import {fieldAttributes as registrationFields} from '../../../../.generated/api/v1/browser/validateEventRegistrationInput.mjs';
+import {
+    fieldAttributes as registrationFields,
+} from '../../../../.generated/api/v1/browser/validateEventRegistrationInput.mjs';
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {eventDietaryGroups} from '../../../common/generated/domainChoices';
@@ -36,17 +40,20 @@ function checkboxChoices(choices: readonly Dietary[]): FrontendCheckboxChoice<Di
 const fields = reactive({arrivalDate: '', departureDate: '', dietary: [] as Dietary[], allergyNotes: '', dietComment: ''});
 const baseline = ref('');
 let ownerId: string | null = null;
+
 // Save and Cancel share protection and server refresh, while their initiating
 // buttons retain separate pending/focus and existing spinner presentation.
 const pendingControl = ref<EventRegistrationPendingAction | null>(null);
 const command = useCommand(props.refresh, false, {dirty: isDirty, unknownMessage: 'draft.leaveUnknown'});
-// The page displays a usable form to every admitted profile. The deliberate write
-// owns its current permission rejection; the projection never grants authority.
-const saveAction = useActionState({eligible: () => command.action.isAvailable(),
+
+// Only a produced action context renders the existing registration form.
+// Its deliberate writes still own their current server-side admission checks.
+const saveAction = useActionState({eligible: () => !!props.event.capabilities && command.action.isAvailable(),
     pending: () => command.pending.value && pendingControl.value === 'save'});
+
 // Cancellation follows its own participant admission; losing registration-write
 // permission must not silently remove the participant cancellation action.
-const cancelAction = useActionState({eligible: () => !!props.event.registration && command.action.isAvailable(),
+const cancelAction = useActionState({eligible: () => !!props.event.capabilities && !!props.event.registration && command.action.isAvailable(),
     pending: () => command.pending.value && pendingControl.value === 'cancel'});
 const blocked = computed(() => command.action.disabled.value);
 watch(() => [props.event.id, props.event.registration], receiveRegistration, {immediate: true});
@@ -68,6 +75,7 @@ function retireActor(): void {
  * A background roster/date refresh cannot overwrite an edited registration. */
 function receiveRegistration(): void {
     if (ownerId === props.event.id && isDirty()) return;
+
     // An accepted resource departure releases the previous Event's inputs even
     // if Vue reuses this mounted registration component for the next route.
     if (ownerId !== props.event.id) command.acknowledge();
@@ -92,6 +100,7 @@ function resetFields(registration: components['schemas']['EventRegistration'] | 
 /** Copy the meal interaction: meat and fish can coexist, while selecting
  * vegetarian or vegan clears the other meals. Non-meal requirements remain. */
 function selectDiet(choice: Dietary, checked: boolean): void {
+
     // Remove this choice first so unchecking releases only it. Checking then replaces
     // incompatible meals while retaining independent allergies and comment requirements.
     let selected = fields.dietary.filter(value => value !== choice);
@@ -101,6 +110,7 @@ function selectDiet(choice: Dietary, checked: boolean): void {
         selected.push(choice);
     }
     fields.dietary = selected;
+
     // Correcting the missing meal retires only that local rejection, without
     // erasing a distinct saved/unknown/server receipt from the shared owner.
     if (selected.some(value => meals.includes(value))) command.clearRecoveredError('event.registration.mealRequired');
@@ -112,6 +122,7 @@ function selectDiet(choice: Dietary, checked: boolean): void {
 async function save(): Promise<void> {
     if (!saveAction.isAvailable()) return;
     if (props.event.requireDietaryInfo && !fields.dietary.some(value => meals.includes(value))) {
+
         // Local validation shares the same localized, sticky feedback receipt
         // as generated/server rejections; no request or draft reset occurs.
         command.setError('event.registration.mealRequired');
@@ -125,6 +136,7 @@ async function save(): Promise<void> {
         ...(props.event.requireDietaryInfo ? {allergyNotes: fields.allergyNotes,
             ...(props.event.allowDietComment ? {dietComment: fields.dietComment} : {})} : {}),
         ...(regToken ? {regToken} : {})};
+
     // Confirmation acknowledges these captured values even if the following GET
     // fails. Only a fresh read can supply a changed registration or current grants.
     const submitted = {...fields, dietary: [...fields.dietary]};
@@ -145,6 +157,7 @@ async function save(): Promise<void> {
 async function cancel(): Promise<void> {
     if (!cancelAction.isAvailable() || !window.confirm(messages.value.t('event.registration.cancelConfirm'))) return;
     const eventId = props.event.id;
+
     // Retain the cancellation initiator until its whole confirmed-save/read
     // lifecycle completes; the sibling Save remains blocked without becoming busy.
     pendingControl.value = 'cancel';
@@ -158,17 +171,19 @@ async function cancel(): Promise<void> {
 </script>
 
 <template>
+
     <!-- The feature owns one date/diet draft; reads never submit it or spend a
          token. Deadline exceptions remain independent server-side decisions. -->
 
     <StatusNotice v-if="!event.registration && event.isFull" kind="danger">{{ messages.t('event.full') }}</StatusNotice>
 
-    <section v-else class="card mb-3 bg-dark text-white border-secondary-subtle">
+    <section v-else-if="event.registration || event.capabilities" class="card mb-3 bg-dark text-white border-secondary-subtle">
         <div class="card-header py-2"><i :class="event.registration ? 'bi bi-person-check me-2' : 'bi bi-person-plus me-2'" aria-hidden="true"></i>{{ messages.t(event.registration ? 'event.registration.yours' : 'event.registration.join') }}</div>
         <div class="card-body">
             <CommandFeedback :feedback="command.feedback" :part="command.uncertain.value ? 'error' : 'all'" />
             <CommandFeedback :feedback="command.feedback" part="uncertain"
                 :action="{state: command.recoveryAction, label: messages.t('common.refresh')}" @action="recover" />
+
             <!-- Saved dates remain visible above the independently editable draft. -->
             <div v-if="event.registration" class="row g-3">
                 <div class="col-md-6">
@@ -180,9 +195,9 @@ async function cancel(): Promise<void> {
                     <p id="departure">{{ formatEventCivilDate(event.registration.departureDate, messages.locale) }}</p>
                 </div>
             </div>
-            <hr v-if="event.registration" />
+            <hr v-if="event.registration && event.capabilities" />
 
-            <form id="registrationForm" class="row g-3" @submit.prevent="save">
+            <form v-if="event.capabilities" id="registrationForm" class="row g-3" @submit.prevent="save">
                 <FormField id="arrivalDate" name="arrivalDate" v-model="fields.arrivalDate" class="col-md-6"
                     type="date" required label-class="" :required-marker="!event.registration" :min="event.startDate"
                     :max="event.endDate" :disabled="blocked"

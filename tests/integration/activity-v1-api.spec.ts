@@ -22,17 +22,25 @@ import {prepareValidatedJsonVariants} from '../../src/backend/modules/api/transp
 import {handleApiProblem} from '../../src/backend/modules/api/problem';
 import activityRouter from '../../src/backend/routes/api/v1/activity';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
-import {CascadeActivityRoleDependents1792886400000} from '../../src/backend/migrations/1792886400000-CascadeActivityRoleDependents';
-import {UpdateCheckSlotRoleTrigger1785689525000} from '../../src/backend/migrations/1785689525000-UpdateCheckSlotRoleTrigger';
+import {
+    CascadeActivityRoleDependents1792886400000,
+} from '../../src/backend/migrations/1792886400000-CascadeActivityRoleDependents';
+import {
+    UpdateCheckSlotRoleTrigger1785689525000,
+} from '../../src/backend/migrations/1785689525000-UpdateCheckSlotRoleTrigger';
 import {ActivitySlotRole} from '../../src/backend/modules/database/entities/activity/ActivitySlotRole';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import type {components} from '../../src/types/api/v1';
-import type {ApiActor} from '../../src/types/ApiTypes';
-import type {PreparedApiJsonResponse} from '../../src/types/ApiTransportTypes';
+import type {PreparedApiJsonResponse} from '../../src/types/ApiTypes';
+import type {ApiActor} from '../../src/types/ApiServerTypes';
+
 import type {RecommendationGenerationOutcome} from '../../src/types/ActivityTypes';
 import type {SessionLike} from '../../src/types/PermissionTypes';
 import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let participant: Profile;
@@ -75,6 +83,7 @@ describe('versioned Activity production operations', () => {
         await AppDataSource.getRepository(ActivityPlan).update(id, {id: id.toUpperCase()});
         await AppDataSource.getRepository(ActivitySlot).update(slot.id, {id: slot.id.toUpperCase()});
         await AppDataSource.getRepository(Profile).update(member.id, {id: member.id.toUpperCase()});
+
         // Native UUID columns may normalize persisted spellings. Actual returned
         // references must agree exactly, while commands still use uppercase aliases.
         const storedMember = await AppDataSource.getRepository(Profile).findOneByOrFail({id: member.id});
@@ -136,6 +145,7 @@ describe('versioned Activity production operations', () => {
         await expect(nativeActivity.setActivityOrder(id.toUpperCase(), {order: [{slotId: foreign.slot.id.toUpperCase(), position: 0}]}, actor(owner), current.editToken)).rejects.toMatchObject({status: 404});
         expect((await activityService.getActivitySlotById(foreign.slot.id))?.pos).toBe(0);
         await expect(nativeActivity.setActivityOrder(id, {order: [{slotId: slot.id, position: 10}]}, actor(owner), baseline.editToken)).rejects.toMatchObject({status: 412});
+
         // The current token still belongs to position9: both foreign rejection
         // and the older stale token above must leave it usable for one real save.
         await nativeActivity.setActivityOrder(id, {order: [{slotId: slot.id, position: 10}]}, actor(owner), current.editToken);
@@ -153,6 +163,7 @@ describe('versioned Activity production operations', () => {
         await activityService.addActivitySlotRoles(slot.id, selected);
         const repository = AppDataSource.getRepository(ActivitySlotRole);
         const mappings = await repository.find({where: {item: {id: slot.id}}});
+
         // Make mapping identities observably different from role identities. A
         // comparison against mapping IDs must fail this real-controller journey.
         for (const mapping of mappings) await repository.update(mapping.id, {id: mapping.id + 1_000_000, maxQty: 3});
@@ -171,9 +182,11 @@ describe('versioned Activity production operations', () => {
         await saveRoles([]);
         expect(await repository.find({where: {item: {id: slot.id}}})).toEqual([]);
         expect((await nativeActivity.readActivitySlotBaseline(id, slot.id, actor(owner))).values.roles).toEqual([]);
+
         // Removal is idempotent and does not delete the plan's reusable roles.
         await saveRoles([]);
         expect((await activityService.getAllRoles(id)).filter(role => role.title !== 'default').map(role => role.id)).toEqual(selected);
+
         // Configured role links and existing assignment links have distinct
         // lifecycles; removing every quota must not cascade through signups.
         expect(await activityService.getActivitySlotAssigneeRows(id)).toEqual(assignments);
@@ -189,6 +202,7 @@ describe('versioned Activity production operations', () => {
         await nativeActivity.updateRequirements(id, {assignmentMode: 'REQUIRED', bindingDeadline: '2020-01-01T00:00:00Z',
             stayRequirements: [{stayDays: 1, requiredShifts: 0}, {stayDays: 2, requiredShifts: 0}, {stayDays: 3, requiredShifts: 1}]});
         expect((await nativeActivity.readActivityRecommendations(id, actor(owner))).autoGenerationJob).toBeNull();
+
         // Admission, permission and requirements reads use the real persistence
         // boundary. Hold only scheduled draining so invalidation is deterministic.
         vi.useFakeTimers({toFake: ['setImmediate']});
@@ -206,6 +220,7 @@ describe('versioned Activity production operations', () => {
             await vi.runAllTimersAsync();
             vi.useRealTimers();
         }
+
         // The held stale job has fully drained; a fresh admitted job now exercises
         // the actual worker and the original scoped/schema/COMPLETE observations.
         const queued = await nativeActivity.generateActivityRecommendations(id, actor(owner));
@@ -226,6 +241,7 @@ describe('versioned Activity production operations', () => {
             await expect(nativeActivity.readActivityRecommendationJob(id, queued.job.id, actor(other))).rejects.toMatchObject({status: 403});
             expect((await completion).job.status).toBe('COMPLETE');
         } finally {
+
             // An earlier schema/authority assertion cannot leave this real worker
             // writing while another fixture restores schema or closes its pool.
             await completion.catch(() => undefined);
@@ -298,6 +314,7 @@ describe('versioned Activity production operations', () => {
         const runner = AppDataSource.createQueryRunner();
         await runner.connect();
         try {
+
             // The old constraint reproduces the HAR failure even though every
             // row also has a cascading assignment, slot or plan parent.
             const savedRows = [];
@@ -404,6 +421,7 @@ describe('versioned Activity production operations', () => {
     }));
 
     it('identifies authored participant fallbacks without changing literal names or native payloads', withIntegrationDatabaseFixture(async () => {
+
         // Ordinary user creation normalizes an empty name to its username.
         // Model the legacy stored-profile condition through real ORM persistence;
         // literal identical text must still retain its user-authored origin.
@@ -432,6 +450,7 @@ describe('versioned Activity production operations', () => {
             expect(recommendations.participantOptions).toContainEqual(expect.objectContaining({profileId: profile.id,
                 label: profile.name, nameIsFallback: false}));
         }
+
         // Live coverage retains the raw value; its shared presentation helper
         // can localize an absent name without guessing from an English string.
         expect(requirements.participants).toContainEqual(expect.objectContaining({participantKey: 'profile:' + unnamed.id, name: ''}));
@@ -511,6 +530,7 @@ describe('versioned Activity production operations', () => {
         await recommendationService.saveRecommendations(id, [{itemId: slot.id, profileId: participant.id,
             status: 'APPROVED', operation: 'ASSIGN', manual: true}]);
         const saved = (await recommendationService.getRecommendations(id))[0];
+
         // The disposable schema supplies a real persistence failure only for new
         // generated work. Approved review/application writes still use production DBAL.
         const trigger = 'trg_test_activity_followup_failure';
@@ -586,6 +606,7 @@ describe('versioned Activity production operations', () => {
         const {id} = await fixture();
         await adminService.addAdmin('activity', id, other.id, PERM.MANAGE_ASSIGNMENTS);
         expect((await nativeActivity.readActivityPlan(id, actor(other))).data.capabilities.roleCreationAdmission).toBe(false);
+
         // This direct method retains the existing server grant; the browser has
         // its separate presentation admission, as on the unchanged native page.
         await nativeActivity.createActivityRole(id, {name: 'Server-admitted role'}, actor(other));
@@ -731,6 +752,7 @@ describe('versioned Activity production operations', () => {
         await activityService.addActivitySlotRoles(slot.id, [role.id]);
         await nativeActivity.setActivityAssignment(id, slot.id, {assigned: true, role: 'Coordinator'}, actor(participant));
         await expect(nativeActivity.setActivityAssignment(id, slot.id, {assigned: true, role: 'Coordinator'}, actor(other))).rejects.toMatchObject({status: 409});
+
         // Releasing a sole named role ends membership. An ordinary signup plus a
         // named role retains the signup when only that named role is released.
         await nativeActivity.setActivityAssignment(id, slot.id, {assigned: false, role: 'Coordinator'}, actor(participant));

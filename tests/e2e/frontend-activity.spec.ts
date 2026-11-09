@@ -10,9 +10,11 @@ import {createE2ELogin} from '../factories/e2eCoreFactory';
 import {loginForE2E} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
-import {assignActivityForE2E, captureActivityCreationPresentation, captureActivityPresentation, captureActivitySchedulePresentation, createActivityForE2E, createActivityOverlapForE2E,
-    expectActivityTabKeyboard,
-    observeActivityCommand, readActivityForE2E, readActivitySettingsForE2E} from '../keywords/frontendActivityE2EKeywords';
+import {
+    assignActivityForE2E, captureActivityCreationPresentation, captureActivityPresentation,
+    captureActivitySchedulePresentation, createActivityForE2E, createActivityOverlapForE2E,
+    expectActivityTabKeyboard, observeActivityCommand, readActivityForE2E, readActivitySettingsForE2E,
+} from '../keywords/frontendActivityE2EKeywords';
 
 /** Change the real header preference through its visible controls. A narrow
  * viewport starts with collapsed navigation; restore that original menu state
@@ -48,6 +50,7 @@ for (const width of [390]) {
         const plan = await createActivityForE2E(page.request);
         const first = plan.view.slots[0]!;
         const roleId = await createActivityRoleForE2E(page.request, plan.id, 'Kitchen lead');
+
         // The existing scalar writer requires a slot field alongside roles.
         // Prepare the unchanged title as the complete editor does.
         await patchActivitySlotForE2E(page.request, plan.id, first.id, {title: first.title, roles: [roleId]});
@@ -55,8 +58,7 @@ for (const width of [390]) {
         expect((await page.request.post(`/api/v1/activity-plans/${plan.id}/text-fields`, {headers: await commandHeadersForE2E(page.request), data: {title: 'Kitchen notes', text: 'Bring clean towels.\nCheck the cupboard.'}})).status()).toBe(200);
         await page.request.get('/users/profile');
 
-
-        {
+{
             const label = 'vue';
             await page.goto('/activity/create?locale=en', {waitUntil: 'domcontentloaded'});
             {
@@ -76,6 +78,7 @@ for (const width of [390]) {
             await captureActivityCreationPresentation(page, info, `${label}-activity-create`,
                 page.locator('main form').first());
             {
+
                 // Review translated label fit on the same dirty controls, then
                 // restore English without losing their identity or values.
                 const initialFields = await creationSlot.evaluateHandle(slot => Array.from(slot.querySelectorAll('input')));
@@ -253,6 +256,7 @@ test('retains schedule filters across assignments, edits shared text and slot de
     await slotDialog.locator('#slotEditorDescription').fill('Set up the buffet');
     await slotDialog.locator('#slotEditorCapacity').fill('003');
     await slotDialog.locator('#slotEditorDescription').focus();
+
     // Slot editing shares lexical number presentation with Event and finance;
     // the eventual numeric persistence remains the existing Activity operation.
     await expect(slotDialog.locator('#slotEditorCapacity')).toHaveValue('003');
@@ -309,6 +313,7 @@ test('recovers a cold Activity detail failure through manual Refresh in the same
     await page.goto(`/users/dashboard?locale=en&owner_main_q=${encodeURIComponent(plan.title)}`, {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
     const owner = page.locator('[data-collection="owner"][data-region="main"]');
+
     // The actual card link includes its description in its accessible name.
     // Identify the visible title heading within that navigation control.
     const activityLink = owner.getByRole('link').filter({has: page.getByRole('heading', {name: plan.title, exact: true})});
@@ -429,6 +434,7 @@ test('restores Schedule after a refreshed participant roster disappears without 
     await expect(page.locator('#tab-participants')).toBeVisible();
     await expect(page.locator('[data-participant-row]')).toHaveCount(1);
     expect((await readActivityForE2E(page.request, plan.id)).slots.find(value => value.id === first.id)!.assignedCount).toBe(1);
+
     // Deliberate Join first reads warnings with POST, then writes once. Refresh
     // must add neither another preview nor a replayed assignment command.
     expect(mutations).toEqual([
@@ -441,10 +447,12 @@ test('restores Schedule after a refreshed participant roster disappears without 
     /** The public Refresh control must dispatch a real detail read. Its fresh
      * receipt, rather than cached state, drives each selection assertion above. */
     async function refreshPlan(): Promise<void> {
+
         // Observe before the click so a quick local response cannot be missed.
         const response = page.waitForResponse(result => result.request().method() === 'GET'
             && new URL(result.url()).pathname === `/api/v1/activity-plans/${plan.id}`);
         await page.getByRole('button', {name: 'Refresh', exact: true}).click();
+
         // A real conditional GET may confirm an unchanged projection with 304;
         // the browser then supplies its admitted cached body to the application.
         expect([200, 304]).toContain((await response).status());
@@ -472,6 +480,7 @@ test('requires a fresh overlap review after cancellation or changed sibling comm
     expect((await readActivityForE2E(page.request, target.id)).slots[0]!.assignedCount).toBe(0);
     await join.click();
     await expect(warnings).toContainText(sibling.title);
+
     // Add a genuine second commitment while the first preview is being reviewed.
     // Neither a changed server state nor a rejected digest may replay the write.
     expect((await page.request.post(`/api/v1/activity-plans/${sibling.id}/slots`, {headers: await commandHeadersForE2E(page.request), data: {description: '', day: '2030-06-01', title: 'New overlapping commitment', startTime: '09:15:00',
@@ -495,6 +504,7 @@ test('keeps named roles distinct from slot membership and persists organizer rol
     const plan = await createActivityForE2E(page.request);
     const first = plan.view.slots[0]!;
     const second = plan.view.slots[1]!;
+
     // Native schedule order prioritizes start time, using position only for
     // ties. Equal timeboxes make this real drag exercise its visible ordering
     // contract without expecting reordering to override the native time order.
@@ -516,6 +526,7 @@ test('keeps named roles distinct from slot membership and persists organizer rol
     expect((await readActivityForE2E(page.request, plan.id)).slots[0]).toMatchObject({
         assignedCount: 0, selfAssigned: false, selfRoles: [],
     });
+
     // Taking a role from an unassigned state supplies the only membership role;
     // leaving removes that commitment. A separate ordinary signup remains when
     // its subsequently added named role is released.
@@ -529,7 +540,10 @@ test('keeps named roles distinct from slot membership and persists organizer rol
     expect(withoutRole.slots[0]).toMatchObject({assignedCount: 1, selfAssigned: true, selfRoles: ['default']});
     await card.locator('[data-slot-role-admin]').click();
     const admin = page.getByRole('dialog', {name: /Manage role assignments/u});
-    await admin.locator('[data-slot-role-admin-select]').first().selectOption(withoutRole.slots[0]!.assignees[0]!.assignmentId);
+    const assignmentId = withoutRole.slots[0]!.assignees[0]!.assignmentId;
+    expect(assignmentId).toBeDefined();
+    if (!assignmentId) throw new Error('The admitted organizer fixture must expose its selected assignment handle.');
+    await admin.locator('[data-slot-role-admin-select]').first().selectOption(assignmentId);
     await observeActivityCommand(page, plan.id, `/slots/${first.id}/role-assignments`, 'PUT',
         () => admin.getByRole('button', {name: 'Save changes', exact: true}).click());
     await expect(admin).not.toBeVisible();
@@ -556,6 +570,7 @@ test('keeps named roles distinct from slot membership and persists organizer rol
     await editor.locator('#slotEditorStartTime').fill('15:00');
     await editor.locator('#slotEditorEndTime').fill('16:00');
     await editor.locator('#slotEditorCapacity').fill('4');
+
     // Create and select a role through the actual editor as well as consuming
     // pre-existing role fixtures above. The refresh must deliver its saved ID
     // without dropping this slot draft or requiring a second creation attempt.
@@ -587,7 +602,7 @@ test('keeps named roles distinct from slot membership and persists organizer rol
         assignedCount: 0, selfAssigned: false, selfRoles: [],
     });
 
-    // R9's total follows actual saved-slot receipts through the empty plan,
+    // The total follows actual saved-slot receipts through the empty plan,
     // independently of assignment totals or whichever filter is selected.
     for (const slot of [second, first]) {
         await observeActivityCommand(page, plan.id, `/slots/${slot.id}`, 'DELETE',
@@ -621,6 +636,7 @@ test('redacts the unauthorized participant projection and never offers a printab
         expect(view.participants).toEqual([]);
         expect(view.slots.every(slot => slot.assignees.length === 0)).toBe(true);
         expect(view.capabilities.exportSchedule).toBe(false);
+
         // A guest identity admits the public schedule, not protected participant
         // details or a printable export whose separate method grant is absent.
         await expect(visitor.getByRole('tab', {name: 'Participants', exact: true})).toHaveCount(0);
@@ -687,6 +703,7 @@ test('adopts shared Activity settings for metadata, image, archive and permanent
     await observeActivityCommand(page, plan.id, '/automatic-archive', 'PUT',
         () => settings.getByRole('button', {name: 'Resume automatic archival', exact: true}).click());
     expect((await readActivitySettingsForE2E(page.request, plan.id)).archive.autoArchivePaused).toBe(false);
+
     // The schedule journey opens this exact authorized output once. Settings
     // retain their independent link binding without a second popup lifecycle.
     const printLink = settings.getByRole('link', {name: 'Export schedule', exact: true});
@@ -723,6 +740,7 @@ test('adopts shared Activity settings for metadata, image, archive and permanent
         && new URL(response.url()).pathname === `/api/v1/activity-plans/${plan.id}/recommendations/entry`);
     await observeActivityCommand(page, plan.id, '/event', 'PUT',
         () => settings.getByRole('button', {name: 'Save event link', exact: true}).click());
+
     // Relinking admits the hidden Rules workspace. Its protected entry command
     // must settle before a later destructive action can leave the document.
     const enteredRecommendations = await recommendationEntry;

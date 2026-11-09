@@ -1,6 +1,10 @@
-import type {PackingApiList as List, PackingApiMetadata as Metadata, PackingApiAssignment as Assignment} from '../../../types/FrontendListTypes';
+import type {
+    PackingApiList as List, PackingApiMetadata as Metadata, PackingApiAssignment as Assignment,
+} from '../../../types/FrontendListTypes';
 import type {components} from '../../../types/api/v1';
-import type {FrontendEventPickerQuery, FrontendEventPickerSource, FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import type {
+    FrontendEventPickerQuery, FrontendEventPickerSource, FrontendRead, FrontendRequestScope,
+} from '../../../types/FrontendUiTypes';
 import type {FrontendApi} from '../../app/api';
 import type {FrontendInputField} from '../../../types/FrontendFeedbackTypes';
 import {createFeatureApiResolver} from '../../app/api';
@@ -8,7 +12,9 @@ import {packingKeys} from '../../app/queryKeys';
 import {createMultipartForm, generatedInputError} from '../../app/transport';
 import {validatePackingListView} from '../../../../.generated/api/v1/browser/validatePackingListView.mjs';
 import {validatePackingMetadata} from '../../../../.generated/api/v1/browser/validatePackingMetadata.mjs';
-import {validateBasicEntityMetadataPatch} from '../../../../.generated/api/v1/browser/validateBasicEntityMetadataPatch.mjs';
+import {
+    validateBasicEntityMetadataPatch,
+} from '../../../../.generated/api/v1/browser/validateBasicEntityMetadataPatch.mjs';
 import {validateListAssignmentResult} from '../../../../.generated/api/v1/browser/validateListAssignmentResult.mjs';
 import {validateListSettings} from '../../../../.generated/api/v1/browser/validateListSettings.mjs';
 import {validatePackingDuplicate} from '../../../../.generated/api/v1/browser/validatePackingDuplicate.mjs';
@@ -18,12 +24,16 @@ import {validatePackingNewItem} from '../../../../.generated/api/v1/browser/vali
 import {validatePackingItemPatch} from '../../../../.generated/api/v1/browser/validatePackingItemPatch.mjs';
 import {validateMutationResult} from '../../../../.generated/api/v1/browser/validateMutationResult.mjs';
 import {validateEventPickerOptions} from '../../../../.generated/api/v1/browser/validateEventPickerOptions.mjs';
-import {validateEntityEventChangeResult} from '../../../../.generated/api/v1/browser/validateEntityEventChangeResult.mjs';
-import {validateEntityAdministratorProfileOptions} from '../../../../.generated/api/v1/browser/validateEntityAdministratorProfileOptions.mjs';
+import {
+    validateEntityEventChangeResult,
+} from '../../../../.generated/api/v1/browser/validateEntityEventChangeResult.mjs';
+import {
+    validateEntityAdministratorProfileOptions,
+} from '../../../../.generated/api/v1/browser/validateEntityAdministratorProfileOptions.mjs';
 import {validateGuestEntry} from '../../../../.generated/api/v1/browser/validateGuestEntry.mjs';
 import {validateEntityCreationEntry} from '../../../../.generated/api/v1/browser/validateEntityCreationEntry.mjs';
 import {validateEntityResourceEntry} from '../../../../.generated/api/v1/browser/validateEntityResourceEntry.mjs';
-import type {EntityEntryRetirementSource} from '../../../types/FrontendEntityEntryTypes';
+import type {EntityEntryRetirementSource} from '../../../types/FrontendEntityTypes';
 
 /** Feature operations own their generated validators; transport and actor admission are shared. */
 export class PackingApi {
@@ -72,12 +82,14 @@ export class PackingApi {
      * valid field data; neither the previous token nor saved values renew authority. */
     async saveMetadata(listId: string, patch: components['schemas']['BasicEntityMetadataPatch'], etag: string,
         scope: FrontendRequestScope): Promise<FrontendRead<Metadata>> {
+
         // Structural validation precedes transport; business/field checks remain server-owned.
         if (!validateBasicEntityMetadataPatch(patch)) throw generatedInputError(validateBasicEntityMetadataPatch.errors, path => packingInputField(path));
 
         const result = this.transport.read('updatePackingMetadata', await this.transport.client.PATCH('/packing-lists/{listId}/metadata', {
             params: {path: {listId}, header: {...this.transport.headers(scope), 'If-Match': etag}}, body: patch, cache: 'no-store',
         }), validatePackingMetadata, scope);
+
         // Response headers use the same generated bound as every field-token body.
         this.transport.requireComparison(result.etag);
         return result;
@@ -150,6 +162,7 @@ export class PackingApi {
      * the shared command owner without replaying this non-idempotent request. */
     async createPacking(input: components['schemas']['PackingCreateInput'], image: File | null,
         scope: FrontendRequestScope, itemRows?: readonly number[]): Promise<components['schemas']['EntityCreationResult']> {
+
         // Validate machine data before adapting it to the established multipart envelope.
         // The image is a separate part rather than a second handwritten creation schema.
         if (!validatePackingCreateInput(input)) {
@@ -280,6 +293,7 @@ export class PackingApi {
      * identifies the request. The controller owns image admission, locked comparison and
      * committed cleanup; this adapter confirms only a validated mutation receipt. */
     async uploadHeader(listId: string, image: File, token: string, scope: FrontendRequestScope) {
+
         // Keep the chosen bytes separate from their generated filename placeholder.
         // The serializer supplies the actual multipart body without copying upload policy.
         const form = createMultipartForm(null, image);
@@ -309,8 +323,7 @@ export class PackingApi {
         }), validateMutationResult, scope).data;
     }
 
-
-    /** Read the public guest-entry surface without fetching private detail/setup.
+/** Read the public guest-entry surface without fetching private detail/setup.
      * This operation supplies entry presentation only; registering a guest is a
      * separate identity command with its own confirmed context and destination. */
     async guestEntry(listId: string, scope: FrontendRequestScope, signal?: AbortSignal) {

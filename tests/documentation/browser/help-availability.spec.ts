@@ -25,6 +25,7 @@ const helpAvailabilityCases = [
 // Canary: groups related smoke checks so a maintainer can understand the protected workflow quickly.
 test.describe('maintained help availability (advisory)', () => {
     for (const pageCase of helpAvailabilityCases) {
+
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         test(pageCase.description, async ({request}) => {
             const response = await request.get(pageCase.path);

@@ -2,6 +2,7 @@ import type {Request} from 'express';
 import type {FrontendBootstrap, FrontendRenderResult} from './FrontendTypes';
 
 /** Private frontend server contracts, kept separate from runtime implementations. */
+
 /** Shared Vite manifest metadata; each reader consumes only its required optional fields. */
 export interface FrontendManifestEntry {
     file: string;

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type {EventEntryDeniedQueriesEntryStatus} from '../../../types/FrontendEventTypes';
+import type {FrontendResponseStatus} from '../../../types/FrontendTypes';
+
 import type {components} from '../../../types/api/v1';
 import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {EntityEntryRetirement} from '../../../types/FrontendEntityEntryTypes';
+import type {EntityEntryRetirement} from '../../../types/FrontendEntityTypes';
 import {computed, ref, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useFrontend} from '../../app/context';
@@ -21,6 +22,7 @@ const eventId = computed(() => String(route.params.eventId).toLowerCase());
 const guestRoute = computed(() => resourceRouteIntent(route) === 'guest');
 const intent = computed(() => resourceRouteIntent(route));
 const regToken = computed(() => typeof route.query.regToken === 'string' ? route.query.regToken : undefined);
+
 // A token-changing visit obtains its own canonical admission. This feature
 // family uses an ordinal; shared page entry also binds the exact document URL.
 const tokenVisit = ref(0);
@@ -33,12 +35,11 @@ const destination = computed(() => '/event/' + eventId.value
 const initialDocument = context.initialDocumentFor(route.fullPath);
 const initialEntry = initialDocument?.eventEntry;
 
-
 /** Admission and detail reads are independent. A typed entry denial must retire private
  * projections even when it unmounts the detail before that read can report its own failure.
  * Public guest admission has its own policy; a participant denial does not revoke it.
  * Copied duplicate drafts also remain independent of their source Event's read authority. */
-function deniedQueries(entry: EventEntryDeniedQueriesEntryStatus, scope: FrontendRequestScope): EntityEntryRetirement {
+function deniedQueries(entry: FrontendResponseStatus, scope: FrontendRequestScope): EntityEntryRetirement {
     return eventDeniedQueries(scope.context, eventId.value, intent.value, entry.status);
 }
 

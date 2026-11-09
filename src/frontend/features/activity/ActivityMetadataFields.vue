@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import type {ActivityMetadataFieldsProps, ActivityMetadataFieldsEmits} from '../../../types/FrontendActivityTypes';
+import type {FrontendEditorEmits} from '../../../types/FrontendComponentTypes';
+
+import type {ActivityMetadataFieldsProps} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
-import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../../types/FrontendEntityMetadataTypes';
+import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../../types/FrontendEntityTypes';
 import type {FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {fieldAttributes as activityFields} from '../../../../.generated/api/v1/browser/validateActivityCreateInput.mjs';
 import {computed, ref} from 'vue';
@@ -17,7 +19,7 @@ import FormField from '../../components/FormField.vue';
 // Activity supplies dated root fields; admitted reads, sparse values, comparison
 // review and departure protection remain with the shared metadata editor.
 const props = withDefaults(defineProps<ActivityMetadataFieldsProps>(), {active: true});
-const emit = defineEmits<ActivityMetadataFieldsEmits>();
+const emit = defineEmits<FrontendEditorEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useActivityApi(context);
@@ -70,6 +72,7 @@ defineExpose(useMetadataEditorHandle(editor));
                 class="entity-property-group mb-3"
                 :open="index === 0">
                 <summary class="fw-semibold">{{ messages.t(group.label) }}</summary>
+
                 <!-- Details and Dates are separate disclosures in one save.
                 Every field still follows its own controller grant. -->
                 <div class="row g-3 pt-3">

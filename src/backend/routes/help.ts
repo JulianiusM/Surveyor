@@ -4,7 +4,7 @@ import {requestLocale} from '../modules/lib/http';
 import {createTranslator} from '../../common/localization/translator';
 import {renderFrontend} from '../modules/frontendRenderer';
 import {fetchHelpDoc, fetchHelpIndex, fetchHelpSearch, resolveHelpAssetSource} from '../controller/helpController';
-import {ExpectedError} from '../modules/lib/errors';
+import {ExpectedError} from '../modules/lib/expectedError';
 import {resolveFrontendHelpQuery} from '../../common/lib/helpNavigation';
 import {bootstrap} from '../middleware/frontendDocuments';
 
@@ -14,6 +14,7 @@ const router = Router();
 async function renderHelpFrontend(req: Request, res: Response): Promise<void> {
     const query = resolveFrontendHelpQuery(req.params.doc, req.query);
     const state = await bootstrap(req);
+
     // The browser uses this exact path/query selection. In particular, existing search
     // without q is its prompt, and article aliases ignore conflicting query selectors.
     const data = query.q !== undefined ? fetchHelpSearch(query.q, state.session.locale)
@@ -29,6 +30,7 @@ router.get('/assets/:assetName', asyncHandler(async function readFrontendHelpAss
     const locale = requestLocale(req);
     const source = resolveHelpAssetSource(String(req.params.assetName), locale);
     if (!source) throw new ExpectedError(createTranslator(locale).t('help.notFound'), 'error', 404, {}, {messageKey: 'help.notFound'});
+
     // The article has already selected one complete language bundle. Asset requests
     // stay in that exact corpus; an absent file is 404 rather than an English figure
     // substituted into translated text. Whole-article fallback emits English URLs.

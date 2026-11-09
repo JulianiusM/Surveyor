@@ -3,11 +3,12 @@ import type {ComputedRef} from 'vue';
 import {hashKey, useQuery} from '@tanstack/vue-query';
 import type {Query, QueryFunctionContext} from '@tanstack/vue-query';
 import type {FrontendQueryRefreshInterval} from '../../../types/FrontendUiTypes';
-import type {EntityEntryRetirement, EntityRouteIntent} from '../../../types/FrontendEntityEntryTypes';
+import type {EntityEntryRetirement, EntityRouteIntent} from '../../../types/FrontendEntityTypes';
 import {eventKeys, overviewKeys} from '../../app/queryKeys';
 import {refreshInterval, useActionState, useFrontend} from '../../app/context';
 import {refetchFreshQuery, retireQueryFamily, useQueryAdmission, useQuerySnapshotRetention} from '../../app/queryCache';
-import {isReadDenial, ObsoleteRequestError} from '../../app/transport';
+import {isReadDenial} from '../../app/transport';
+import {ObsoleteRequestError} from '../../app/obsoleteRequestError';
 import {readFailureMessage, useReadRetry, useReadRetryAt} from '../../composables/feedback';
 import type {FrontendEventSectionRead, FrontendEventSectionRetention} from '../../../types/FrontendEventTypes';
 
@@ -20,6 +21,7 @@ export function eventDeniedQueries(actor: string | null | undefined, resource: s
         : [eventKeys.detail(actor, resource, intent === 'admin'), eventKeys.things(actor, resource, intent === 'admin'),
         eventKeys.finance(actor, resource, intent === 'admin')];
     if (status === 404) {
+
         // Other intents and token visits cannot retain a missing Event. The
         // producing owner separately preserves its live denial/recovery query.
         for (const view of ['detail', 'guest', 'admin'] as const) {
@@ -31,6 +33,7 @@ export function eventDeniedQueries(actor: string | null | undefined, resource: s
             eventKeys.things(actor, resource, true), eventKeys.editors(actor, resource), eventKeys.financeFamily(actor, resource),
             overviewKeys.all(actor));
     }
+
     // A mounted creation draft remains independent of its source's read authority.
     return {families, inactiveFamilies: status === 404
             ? [eventKeys.entry(actor, resource, intent), eventKeys.duplicate(actor, resource)] : []};
@@ -48,6 +51,7 @@ export function useEventSection<T>(key: ComputedRef<readonly unknown[]>,
     retainPrevious?: FrontendEventSectionRetention) {
     const context = useFrontend();
     const revoked = ref(false);
+
     // The shared cache owner retains a registered locale Query without copying
     // its DTO or granting this visit current-language command authority.
     const previous = useQuerySnapshotRetention<T>(context.queryClient, mayRetain);
@@ -57,9 +61,11 @@ export function useEventSection<T>(key: ComputedRef<readonly unknown[]>,
         computed(() => eligible.value && context.hydrated.value && context.visible.value && !revoked.value));
     const jitter = context.browser ? Math.round(Math.random() * 3000) : 0;
     const query = useQuery({queryKey: key, ...admission, queryFn: readSection,
+
         /** Retain a feature-selected registered locale Query while its new read
          * waits; every other source keeps the existing cold-read behavior. */
         placeholderData(value, previousQuery) {
+
             // Check the complete caller scope before pinning the prior Query.
             if (!previousQuery || !previous.retain(previousQuery)) {
                 previous.release();
@@ -67,6 +73,7 @@ export function useEventSection<T>(key: ComputedRef<readonly unknown[]>,
             }
             return value;
         },
+
         // The option itself must react to disclosure; reading it only inside the
         // interval callback leaves an existing timer running after a collapse.
         refetchInterval: computed(() => polling.value ? refreshSectionInterval : false),
@@ -76,6 +83,7 @@ export function useEventSection<T>(key: ComputedRef<readonly unknown[]>,
     const denied = computed(() => revoked.value || isReadDenial(query.error.value));
     const data = computed(() => {
         if (denied.value || !eligible.value) return null;
+
         // TanStack drops placeholder data after a failed new-language read. Keep
         // that same admitted cache reference mounted until recovery or denial.
         if (query.data.value && !query.isPlaceholderData.value) return query.data.value;
@@ -85,6 +93,7 @@ export function useEventSection<T>(key: ComputedRef<readonly unknown[]>,
         && (!retainPrevious || confirmedKey.value === hashKey(key.value)));
     const updatedAt = computed(() => {
         if (!data.value) return undefined;
+
         // A failed cold locale key has no successful timestamp of its own. The
         // displayed cache Query supplies its existing receipt without a mirror.
         return query.data.value && !query.isPlaceholderData.value ? query.dataUpdatedAt.value
@@ -123,10 +132,12 @@ export function useEventSection<T>(key: ComputedRef<readonly unknown[]>,
     async function readSection({signal, queryKey}: QueryFunctionContext<readonly unknown[]>): Promise<T> {
         const scope = context.capture();
         const result = await read(scope, signal);
+
         // Keep cancellation and component/key retirement distinct from rejection.
         if (!mounted || !eligible.value || signal.aborted || !context.isCurrent(scope) || hashKey(queryKey) !== hashKey(key.value))
             throw new ObsoleteRequestError();
         revoked.value = false;
+
         // A warm locale alias may retain display but cannot enable commands until
         // this visit's read has positively confirmed its current representation.
         confirmedKey.value = hashKey(queryKey);
@@ -139,10 +150,12 @@ export function useEventSection<T>(key: ComputedRef<readonly unknown[]>,
     }
     function retire(): void { mounted = false; }
     function mayRefresh(): boolean { return mounted && eligible.value && context.mayRead() && retryAvailable.value; }
+
     /** Lost eligibility releases fallback authority and cancels this section's
      * read; ordinary disclosure changes only affect its polling option. */
     function retireHiddenRead(visible: boolean): void {
         if (!visible) {
+
             // Release the cache lease before a canceled read can notify observers.
             previous.release();
             void context.queryClient.cancelQueries({queryKey: key.value, exact: true});
@@ -153,6 +166,7 @@ export function useEventSection<T>(key: ComputedRef<readonly unknown[]>,
      * surface. A new successful GET is the only source of restored authority. */
     function retireDenied(error: Error | null): void {
         if (!isReadDenial(error)) return;
+
         // Mark display/read authority before cancellation yields to another read.
         revoked.value = true;
         previous.release();
@@ -165,6 +179,7 @@ export function useEventSection<T>(key: ComputedRef<readonly unknown[]>,
         if (!mayRefresh()) throw new ObsoleteRequestError();
         const scope = context.capture();
         const admittedKey = hashKey(key.value);
+
         // Select this observer after cancellation so a sibling cannot supply its read.
         await refetchFreshQuery<T>(context.queryClient, key.value, refetch, isCurrent);
         function refetch(): Promise<unknown> { return query.refetch({throwOnError: true}); }

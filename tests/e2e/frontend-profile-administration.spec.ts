@@ -35,6 +35,7 @@ function profilePresentation() {
             name: name.value, placeholder: name.placeholder, required: name.required,
             checked: checkbox.checked, nameDisabled: name.disabled, checkboxDisabled: checkbox.disabled},
         footer: {...presentation(footer, footerBounds), links, x: footerBounds.x,
+
             // scrollHeight is an integer CSS-pixel measurement; keep its derived
             // gap at that precision rather than compare fractional rounding noise.
             pageBottomGap: Math.round(document.documentElement.scrollHeight - footerBounds.bottom - window.scrollY)},
@@ -42,6 +43,7 @@ function profilePresentation() {
 
     /** Normalize template whitespace without discarding visible wording. */
     function text(element: HTMLElement): string {
+
         // innerText preserves rendered block boundaries. textContent would join
         // a following block label onto the preceding sentence in native Pug.
         return element.innerText.replace(/\s+/gu, ' ').trim();

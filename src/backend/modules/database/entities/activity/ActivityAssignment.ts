@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist a Profile's committed assignment to an Activity slot and its assigned role links.
+ * Actual slot and plan relations support containment and lifecycle cleanup; allocation rules remain feature owned. */
+
 import {Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import {DefaultNumericEntityItemAssignment} from '../abstract/ProfileEntityItemAssignment';
+import {DefaultNumericEntityItemAssignment} from '../abstract/DefaultNumericEntityItemAssignment';
 import {ActivityAssignmentRole} from './ActivityAssignmentRole';
 import {ActivityPlan} from './ActivityPlan';
 import {ActivitySlot} from './ActivitySlot';

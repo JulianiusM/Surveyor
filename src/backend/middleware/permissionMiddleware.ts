@@ -14,14 +14,12 @@
  * limitations under the License.
  */
 
-import type {PermissionSubjectGetter} from '../../types/PermissionTypes';
+import type {PermissionSubjectGetter, EntityGetter, Subject, ErrorAdapter} from '../../types/PermissionTypes';
 import {NextFunction, Request, Response} from 'express';
-import {ExpectedError} from '../modules/lib/errors';
+import {ExpectedError} from '../modules/lib/expectedError';
 import {normalizeToArray} from '../modules/lib/util';
 import {can} from '../modules/permissionEngine';
 import {captureApiActor} from '../modules/api/session';
-import type {EntityGetter, Subject} from '../../types/PermissionTypes';
-import type {ErrorAdapter} from '../../types/PermissionTypes';
 
 const expectedErrors: ErrorAdapter = {
     forbidden: () => {
@@ -31,6 +29,7 @@ const expectedErrors: ErrorAdapter = {
 
 /** Retained print/download routes use the existing account-or-guest redirect. */
 export async function isLoggedIn(req: Request, res: Response, next: NextFunction) {
+
     // Document admission already captured this actor. Reuse it without treating
     // optional ORM relations serialized in the Session as current authority.
     const actor = await captureApiActor(req);
@@ -56,6 +55,7 @@ function requirePermInternal(
     return /** Admit one independent subject; partial grants never combine. */ async (req: Request, _res: Response, next: NextFunction) => {
         const actor = await captureApiActor(req);
         let ok = false;
+
         // Keep alternative roots independent: combining their masks here could
         // admit a document even when no individual subject grants its operation.
         for (const getSubject of getSubjects) {
@@ -73,6 +73,7 @@ function requirePermInternal(
 /** Keep each route's existing root loader as an entity subject for engine.can. */
 function transformEntityGetter(getEntity: EntityGetter[]) {
     const getters: (PermissionSubjectGetter)[] = [];
+
     // Resolve the matched request's loaded resource when admission runs; never
     // cache an entity or its authority across requests and actors.
     for (const getter of getEntity) {

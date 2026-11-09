@@ -1,5 +1,7 @@
-import type {ActivityParticipantRoleIds, ActivityParticipantSummary, ParticipantStatusAccumulator,
-    RequirementConfiguration, SlotAssignmentMap} from '../../../types/ActivityTypes';
+import type {
+    ActivityParticipantRoleIds, ActivityParticipantSummary, ParticipantStatusAccumulator, RequirementConfiguration,
+    SlotAssignmentMap,
+} from '../../../types/ActivityTypes';
 import type {ParticipantRow} from '../../../types/EventTypes';
 import type {ActivityRole} from '../database/entities/activity/ActivityRole';
 import {calculateParticipantRequirement, toParticipantKey} from '../../../common/activity/requirements';
@@ -11,9 +13,11 @@ import {uuidKey} from '../lib/util';
 export function summarizeActivityParticipants(requirementConfig: RequirementConfiguration,
     eventParticipants: readonly ParticipantRow[], assigneeLists: SlotAssignmentMap, allRoles: readonly ActivityRole[],
     participantRoles: readonly ActivityParticipantRoleIds[], includeNameProvenance = false): ActivityParticipantSummary[] {
+
     // Record whether a display name was manufactured before its origin is lost.
     // A later genuine assignee name replaces both the text and that provenance.
     const participantStatusMap = new Map<string, ParticipantStatusAccumulator>();
+
     /** Reuse one accumulator across registration and assignment sources. A real
      * later name replaces a fallback without losing the collected status. */
     const ensureParticipantStatus = (
@@ -23,6 +27,7 @@ export function summarizeActivityParticipants(requirementConfig: RequirementConf
     ): ParticipantStatusAccumulator => {
         const existing = participantStatusMap.get(participantKey);
         if (existing) {
+
             // Empty source values cannot erase an already known person's name.
             if (name) {
                 existing.name = name;
@@ -55,6 +60,7 @@ export function summarizeActivityParticipants(requirementConfig: RequirementConf
     });
 
     Object.values(assigneeLists).flat().forEach((assignee) => {
+
         // Accumulate recorded work by profile while keeping the default role out of visible named roles.
         const participantKey = toParticipantKey({profileId: uuidKey(assignee.profileId)});
         const status = ensureParticipantStatus(participantKey, uuidKey(assignee.profileId), assignee.name);
@@ -66,6 +72,7 @@ export function summarizeActivityParticipants(requirementConfig: RequirementConf
 
     const roleTitles = new Map(allRoles.map((role) => [Number(role.id), role.title]));
     participantRoles.forEach(({participantKey, roleIds}) => {
+
         // Enrich existing participants only; a role record never creates another participant.
         const status = participantStatusMap.get(participantKey);
         if (!status) return;
@@ -94,6 +101,7 @@ export function summarizeActivityParticipants(requirementConfig: RequirementConf
             return {
                 participantKey: status.participantKey,
                 name: status.name,
+
                 // Only the new transport needs the origin of this presentation.
                 // Standard projections retain their exact established shape.
                 ...(includeNameProvenance ? {nameIsFallback: status.nameIsFallback} : {}),
@@ -113,7 +121,6 @@ export function summarizeActivityParticipants(requirementConfig: RequirementConf
         })
         .sort((a, b) => a.name.localeCompare(b.name));
 
-
-    return participantList;
+return participantList;
 }
 

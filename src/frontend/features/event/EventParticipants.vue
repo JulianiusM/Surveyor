@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import type {EventParticipantsProps, EventParticipantsCurrentDetailsAllergiesComments, FrontendEventParticipant as Participant, FrontendEventDetailsSelection as DetailsSelection, FrontendEventNoteChoice} from '../../../types/FrontendEventTypes';
+import type {
+    EventParticipantsProps, EventParticipantsCurrentDetailsAllergiesComments,
+    FrontendEventParticipant as Participant, FrontendEventDetailsSelection as DetailsSelection,
+    FrontendEventNoteChoice,
+} from '../../../types/FrontendEventTypes';
 import {computed, reactive, ref, useId, watch} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
 import {eventKeys} from '../../app/queryKeys';
@@ -26,9 +30,11 @@ const api = useEventApi(context);
 const id = useId();
 const open = ref(false);
 const filter = ref('');
+
 // Removal uses a saved row; the separate date dialog and other roster controls
 // retain their existing availability without inheriting its pending focus claim.
 const removingId = ref<string | null>(null);
+
 // Read-only notes retain selection only. Their displayed values always come
 // from the current admitted roster, independently of the local search filter.
 const detailsSelection = ref<DetailsSelection | null>(null);
@@ -56,6 +62,7 @@ const details = computed(currentDetails);
 function filteredRows(): Participant[] {
     const needle = filter.value.trim().toLowerCase();
     const matches: Participant[] = [];
+
     // Keep machine tokens searchable alongside their localized badges.
     // Filtering never requests another projection or recomputes server totals.
     for (const row of section.data.value?.participants ?? []) {
@@ -80,6 +87,7 @@ function mayUseSection(): boolean { return props.active !== false && !!section.d
 /** Retire all participant-owned values when the admitted Event or actor leaves.
  * A normal successful refresh preserves search and unsaved attendance dates. */
 function retireLocalState(): void {
+
     // No retained row or modal value may cross a denial or identity transition.
     closeDetails();
     resetDates();
@@ -122,6 +130,7 @@ function currentDetails(): EventParticipantsCurrentDetailsAllergiesComments | nu
  * a second copy of the participant projection behind the selected dialog. */
 function participantNotes(row: Participant, choice: FrontendEventNoteChoice): string[] {
     const notes: string[] = [];
+
     // Individual dietary records can contain several notes; blank fragments
     // remain absent and Vue renders every retained value as escaped text.
     for (const entry of row.dietary ?? []) {
@@ -149,8 +158,10 @@ function showDetails(row?: Participant): void {
     if (!available.isAvailable()) return;
     detailsSelection.value = row ? {kind: 'participant', id: row.id} : {kind: 'summary'};
 }
+
 /** A Details control requires a nonempty allergy/comment note on this admitted row. */
 function hasDetails(row: Participant): boolean {
+
     // Meal-only choices do not disclose a meaningless empty notes dialog.
     return row.dietary?.some(value => (value.choice === 'ALLERGIES' || value.choice === 'COMMENT') && !!value.additionalInfo) ?? false;
 }
@@ -159,6 +170,7 @@ function hasDetails(row: Participant): boolean {
  * replace its values; only successful submission or approved dismissal releases it. */
 function editDates(row: Participant): void {
     if (!management.isAvailable() || row.arrivalDate === undefined || row.departureDate === undefined) return;
+
     // The registration ID scopes the subsequent operation to this Event server-side.
     Object.assign(edit, {id: row.id, arrivalDate: row.arrivalDate ?? '', departureDate: row.departureDate ?? '',
         originalArrival: row.arrivalDate ?? '', originalDeparture: row.departureDate ?? ''});
@@ -171,6 +183,7 @@ async function saveDates(event: Event): Promise<void> {
     if (!management.isAvailable() || !currentDatesAvailable()) return;
     const form = event.target as HTMLFormElement;
     if (!form.reportValidity()) return;
+
     // Date controls constrain each bound; the shared server checks their order.
     const registrationId = edit.id;
     const dates = {arrivalDate: edit.arrivalDate, departureDate: edit.departureDate};
@@ -184,6 +197,7 @@ async function saveDates(event: Event): Promise<void> {
 async function removeRegistration(row: Participant): Promise<void> {
     if (!management.isAvailable()) return;
     if (!window.confirm(messages.value.t('event.organizer.deleteRegistrationConfirm'))) return;
+
     // Freeze this row's identity before I/O, independently of later query updates.
     removingId.value = row.id;
     try {
@@ -204,11 +218,13 @@ async function refresh(): Promise<void> {
 </script>
 
 <template>
+
     <!-- This section owns only the separately authorized roster. Administration
          callers explicitly opt into management; participant-page rows stay read-only. -->
 
     <section class="event-participants text-bg-dark border border-secondary-subtile rounded-2 py-1 mb-3"
         data-entity-section>
+
         <!-- Durable recovery follows its active controls. One persistent receipt
              renderer below moves between date-dialog and page presentation. -->
         <div v-if="!edit.id">
@@ -234,6 +250,7 @@ async function refresh(): Promise<void> {
                         </StatusNotice>
 
                         <template v-if="section.data.value">
+
                             <!-- Totals describe the full admitted roster. Search only
                                  filters table rows and never hides summary notes. -->
                             <div v-if="section.data.value.dateTotals !== undefined" class="mb-2">

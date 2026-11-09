@@ -1,6 +1,10 @@
-import type {MetadataDraftDataEtag} from '../../types/FrontendEntityMetadataTypes';
-import type {FrontendMetadataField, FrontendMetadataFieldPolicy, FrontendMetadataSnapshot} from '../../types/FrontendUiTypes';
-import type {EntityMetadataEditorHandle, FrontendMetadataChoice} from '../../types/FrontendEntityMetadataTypes';
+import type {
+    MetadataDraftDataEtag, EntityMetadataEditorHandle, FrontendMetadataChoice,
+} from '../../types/FrontendEntityTypes';
+import type {
+    FrontendMetadataField, FrontendMetadataFieldPolicy, FrontendMetadataSnapshot,
+} from '../../types/FrontendUiTypes';
+
 import {computed, type Ref} from 'vue';
 
 /** Nullable text fields share empty-string comparison and sparse submission.
@@ -10,6 +14,7 @@ export function normalizeNullableMetadataText<T>(value: T): T | null {
 }
 
 function copyMetadata<TValues extends object, TMetadata extends FrontendMetadataSnapshot<TValues>>(data: TMetadata): TMetadata {
+
     // Query results may be Vue readonly proxies; copy the known wire containers without structuredClone.
     return {...data, values: {...data.values}, editableFields: [...data.editableFields]};
 }
@@ -47,6 +52,7 @@ export class MetadataDraft<TValues extends object, TMetadata extends FrontendMet
     /** Compare only authorized, explicitly present fields; untouched values never become PATCH defaults. */
     get patch(): Partial<TValues> {
         const patch: Partial<TValues> = {};
+
         // Confirmed values are presentation, not another editable baseline. Only a
         // subsequent authoritative read can supply permission/token for a new PATCH.
         if (this.awaitingAuthority) return patch;
@@ -112,6 +118,7 @@ export class MetadataDraft<TValues extends object, TMetadata extends FrontendMet
                 || !this.sameValue(field, data.values[field], this.baseline.values[field]));
             if (overlap) this.offerReview(data, etag);
             else {
+
                 // Another client changed only untouched fields. Adopt those current values and
                 // their token while preserving this sparse draft; no conflict ceremony is needed.
                 const mine = {...this.values};
@@ -178,6 +185,7 @@ export class MetadataDraft<TValues extends object, TMetadata extends FrontendMet
 
     /** An unknown write needs deliberate review even when the authoritative token has not changed. */
     offerReview(data: TMetadata, etag: string): void {
+
         // Repeated reads of the same snapshot must not erase choices made in the open review.
         if (this.remote?.etag !== etag) this.choices = {};
         this.remote = {data: copyMetadata<TValues, TMetadata>(data), etag};
@@ -224,6 +232,7 @@ export class MetadataDraft<TValues extends object, TMetadata extends FrontendMet
  * Both Packing and Event retain one underlying draft/command owner. These
  * derived flags follow ref replacement and create no second state or cache. */
 export function useMetadataEditorHandle(editor: Readonly<Ref<EntityMetadataEditorHandle | null>>) {
+
     // A field adapter can exist before its editor mounts or after it retires.
     // Preserve the established absent-editor defaults without inventing authority.
     const pending = computed(() => editor.value?.pending ?? false);

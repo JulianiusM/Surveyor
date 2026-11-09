@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import type {EventPickerProps, EventPickerEmits} from '../../types/FrontendComponentTypes';
-import type {EventPickerHistoryCursorNumber, EventPickerPendingActionKindGeneration, EventPickerCompletedReadGenerationDirection, EventPickerConfirmedPageFamilyResult, EventPickerOptions as Options, FrontendEventPickerOption, FrontendEventPickerQuery, FrontendEventPickerSelection, FrontendEventPickerNavigation, FrontendEventPickerPageDirection} from '../../types/FrontendUiTypes';
+import type {
+    EventPickerHistoryCursorNumber, EventPickerPendingActionKindGeneration,
+    EventPickerCompletedReadGenerationDirection, EventPickerConfirmedPageFamilyResult,
+    EventPickerOptions as Options, FrontendEventPickerOption, FrontendEventPickerQuery,
+    FrontendEventPickerSelection, FrontendEventPickerNavigation, FrontendEventPickerPageDirection,
+} from '../../types/FrontendUiTypes';
 import type {QueryFunctionContext} from '@tanstack/vue-query';
 import {computed, onBeforeUnmount, reactive, ref, shallowRef, watch} from 'vue';
 import {useQuery} from '@tanstack/vue-query';
 import {useActionState, useFrontend, refreshInterval} from '../app/context';
-import {isReadDenial, ObsoleteRequestError} from '../app/transport';
+import {isReadDenial} from '../app/transport';
+import {ObsoleteRequestError} from '../app/obsoleteRequestError';
 import {retireQueryFamily, useQueryAdmission} from '../app/queryCache';
 import {useDebouncedValue} from '../composables/debounced';
 import {useReadRetry, useReadRetryAt} from '../composables/feedback';
@@ -19,6 +25,7 @@ const emit = defineEmits<EventPickerEmits>();
 const context = useFrontend();
 const {messages} = context;
 const open = ref(false);
+
 // Cursor history describes confirmed visits only. A failed Next/Previous request keeps
 // this page and its history intact; Retry repeats the requested read, never a selection.
 const history = ref<EventPickerHistoryCursorNumber[]>([]);
@@ -27,6 +34,7 @@ const requestedPage = ref(1);
 const direction = ref<FrontendEventPickerNavigation>('reset');
 const shownPage = computed(() => history.value.at(-1)?.number ?? 1);
 const filters = reactive({q: '', from: '', to: '', period: 'all', archive: 'all', deadline: 'all'});
+const supportsDetailFilters = ref(true);
 const searchPending = ref(false);
 const search = useDebouncedValue(computed(() => filters.q), 200, finishTypedSearch);
 const jitter = context.browser ? Math.round(Math.random() * 3000) : 0;
@@ -35,6 +43,7 @@ const selected = ref<FrontendEventPickerSelection | null>(
 );
 const resolvedSelection = ref(props.current?.id === props.modelValue ? props.modelValue : null);
 let readGeneration = 0;
+
 // Admission still blocks every paging action during discovery. Only an explicit
 // initiating control owns its spinner/focus; filters and polling claim none.
 const pendingAction = ref<EventPickerPendingActionKindGeneration | null>(null);
@@ -59,9 +68,11 @@ const key = computed(() => props.source.pageKey(context.session.value?.context, 
 const disclosed = computed(() => props.active !== false && (!!props.inline || open.value));
 const readEligible = computed(() => context.hydrated.value && context.ready.value && context.visible.value
     && props.active !== false && !props.disabled && !invalidDates.value && !searchPending.value
+
     // A closed picker resolves an unknown selected ID once, including authoritative null.
     // Its current parent projection can retire that resolution; hidden tabs never search.
     && (disclosed.value || (!!props.modelValue && resolvedSelection.value !== props.modelValue)));
+
 // Automatic terminal-denial suppression must not hide explicit recovery controls.
 // Read completion uses feature eligibility, independently of the observer's old error.
 const readAdmission = useQueryAdmission(context, key, readEligible);
@@ -90,12 +101,14 @@ watch([options.isFetching, pendingAction], finishPendingAction, {flush: 'post'})
 /** Query settlement releases only this generation's presentation marker. Actual
  * admission, retry state, result publication and cancellation stay query-owned. */
 function finishPendingAction(): void {
+
     // A canceled old query cannot release a replacement visit. A fresh cached
     // target may dispatch no request at all, so observe the marker itself too.
     if (!options.isFetching.value && pendingAction.value?.generation === readGeneration) pendingAction.value = null;
 }
 
 function mayRequestOptions(): boolean { return mayReadOptions() && retryAvailable.value; }
+
 // TanStack placeholder data disappears on terminal pagination errors. Retain one confirmed
 // presentation explicitly, scoped to this actor/epoch/filter/locale; it is never edit authority.
 const displayed = computed(() => context.ready.value && !isReadDenial(options.error.value)
@@ -110,6 +123,7 @@ watch(options.error, retireDeniedOptions, {flush: 'sync'});
  * readable title independently of discovery permission and remains authoritative. */
 function retireDeniedOptions(failure: Error | null): void {
     if (!isReadDenial(failure)) return;
+
     // Retire the outstanding visit before clearing its observed cache family.
     // gcTime only removes unused queries; a mounted picker must also release
     // its previously readable protected response while keeping Retry attached.
@@ -183,6 +197,7 @@ watch(family, resetBrowsing, {flush: 'sync'});
 watch(readEligible, pauseDiscovery, {flush: 'sync'});
 watch(() => props.modelValue, retireReads, {flush: 'sync'});
 watch([() => context.session.value?.context, context.epoch], retireIdentity, {flush: 'sync'});
+watch(() => props.source, resetSourceFilters, {flush: 'sync'});
 onBeforeUnmount(retireReads);
 
 function pauseDiscovery(value: boolean): void {
@@ -194,6 +209,13 @@ function pauseDiscovery(value: boolean): void {
 function retireIdentity(): void {
     selected.value = null;
     resolvedSelection.value = null;
+    resetSourceFilters();
+}
+
+/** Source query presentation resets for a new producer or actor; it grants no
+ * record access and preserves the existing full-detail producer default. */
+function resetSourceFilters(): void {
+    supportsDetailFilters.value = true;
 }
 
 /** Discovery reauthorizes the selected ID independently of its result page. An explicit
@@ -209,11 +231,17 @@ function receiveOptions(): void {
         history.value = [...history.value, {cursor: visit.cursor, number: visit.page}].slice(-100);
     }
     direction.value = 'current';
+
     // The settled query supplies its actual successful receipt, including equal
     // responses. Failed/pending pages never manufacture a new freshness timestamp.
     confirmedPage.value = {family: family.value, result, updatedAt: options.dataUpdatedAt.value};
     selected.value = result.selected;
     resolvedSelection.value = props.modelValue;
+
+    // A title-only producer cannot evaluate protected detail predicates. Release
+    // those filter values together; ordinary text search retains its own draft.
+    supportsDetailFilters.value = result.supportsDetailFilters !== false;
+    if (!supportsDetailFilters.value) Object.assign(filters, {from: '', to: '', period: 'all', archive: 'all', deadline: 'all'});
 }
 watch([options.data, options.dataUpdatedAt, options.isFetching], receiveOptions, {immediate: true});
 watch(
@@ -223,6 +251,7 @@ watch(
             selected.value = value;
             resolvedSelection.value = props.modelValue;
         } else if (previous?.id === props.modelValue && selected.value?.id === previous.id) {
+
             // A closed picker consumes its owner's refreshed authority. Resolve this
             // still-selected draft once through discovery instead of retaining an old label.
             selected.value = null;
@@ -264,6 +293,7 @@ function requestPage(nextDirection: FrontendEventPickerPageDirection, cursor: st
     direction.value = nextDirection;
     requestedCursor.value = cursor;
     requestedPage.value = number;
+
     // Retrying Next/Previous can reuse the failed query key. Keep query-owned automatic
     // delivery and this explicit retry on the same in-flight read rather than issuing twice.
     if (mayReadOptions() && JSON.stringify(key.value) === previousKey) void options.refetch({cancelRefetch: false});
@@ -274,12 +304,14 @@ function retry(): void {
     pendingAction.value = {kind: 'retry', generation: readGeneration};
     void options.refetch();
 }
+
 /** Clear this browsing draft immediately without changing the selected event.
  * Reset the cursor/search generation together so delayed typing cannot restore
  * the old filters or dispatch another page after this explicit reset. */
 function reset(): void {
     if (props.disabled) return;
     Object.assign(filters, {q: '', from: '', to: '', period: 'all', archive: 'all', deadline: 'all'});
+
     // Clear filters is immediate. A queued typing timer may settle later, but cannot start
     // another search once this explicit reset has consumed the pending input.
     search.value = '';
@@ -293,17 +325,18 @@ function reset(): void {
  * event eligibility, archival authority or whether a relationship can be saved. */
 function details(event: FrontendEventPickerOption): string {
     const today = new Date().toISOString().slice(0, 10);
-    const period =
-        event.startDate > today
+    const period = event.startDate && event.endDate
+        ? event.startDate > today
             ? 'eventPicker.upcoming'
             : event.endDate < today
                 ? 'eventPicker.ended'
-                : 'eventPicker.ongoing';
+                : 'eventPicker.ongoing'
+        : undefined;
 
     return [
         event.startDate && event.endDate ? event.startDate + ' – ' + event.endDate : '',
-        event.startDate && event.endDate ? messages.value.t(period) : '',
-        messages.value.t(event.archived ? 'common.archived' : 'common.active'),
+        period ? messages.value.t(period) : '',
+        event.archived === undefined ? '' : messages.value.t(event.archived ? 'common.archived' : 'common.active'),
         event.deadlinePassed ? messages.value.t('eventPicker.deadlinePassed') : '',
         event.description,
     ]
@@ -365,7 +398,7 @@ function details(event: FrontendEventPickerOption): string {
                         >
                     </div>
                 </div>
-                <details class="border border-secondary rounded p-2 mb-2">
+                <details v-if="supportsDetailFilters" class="border border-secondary rounded p-2 mb-2">
                     <summary class="small">{{ messages.t('eventPicker.advancedFilters') }}</summary>
                     <div class="row g-2 mt-1">
                         <div class="col-sm-6">
@@ -459,6 +492,7 @@ function details(event: FrontendEventPickerOption): string {
                 <p v-if="invalidDates" class="small text-danger" role="alert">
                     {{ messages.t('eventPicker.invalidEventDates') }}
                 </p>
+
                 <!-- Retain only this admitted family's successful page/time after
                      a temporary read failure; confirmed denial hides old choices. -->
                 <StatusNotice v-else-if="options.error.value" kind="warning" class="small"
@@ -466,6 +500,7 @@ function details(event: FrontendEventPickerOption): string {
                     :retry-at="retryAt" :read-error="options.error.value">{{
                     messages.t(displayed ? 'state.stale' : 'state.loadFailed')
                 }}</StatusNotice>
+
                 <!-- Search/filter controls stay usable while the independently authorized
                      options load. Background reads retain the known choices and selection. -->
                 <LoadingSkeleton v-if="!invalidDates && !displayed && !options.error.value" :rows="4" />
@@ -539,6 +574,7 @@ function details(event: FrontendEventPickerOption): string {
                         :pending="pendingAction?.kind === 'next' && options.isFetching.value"
                         @click="next"
                         >{{ messages.t('eventPicker.nextPage') }}</ActionButton>
+
                     <!-- Query clears its prior error when Retry starts. Retain
                          that initiating control until its own delivery settles. -->
                     <ActionButton

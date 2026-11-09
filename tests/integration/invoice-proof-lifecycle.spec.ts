@@ -19,8 +19,10 @@ import {AddInvoiceProofFiles1793059200000} from '../../src/backend/migrations/17
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as invoiceOperations from '../../src/backend/modules/invoice/invoiceOperations';
-import {allocateInvoiceProofUpload, cleanupInvoiceProofs, createInvoiceProofManifest, finishInvoiceProofRequest,
-    reconcileInvoiceProofs, rememberInvoiceProofs} from '../../src/backend/modules/invoice/proofs';
+import {
+    allocateInvoiceProofUpload, cleanupInvoiceProofs, createInvoiceProofManifest, finishInvoiceProofRequest,
+    reconcileInvoiceProofs, rememberInvoiceProofs,
+} from '../../src/backend/modules/invoice/proofs';
 import {purgeExpiredInvoices} from '../../src/backend/modules/invoice/retention';
 import {prepareFileUploader} from '../../src/backend/modules/lib/fileCommons';
 import * as eventPoolController from '../../src/backend/controller/eventPoolController';
@@ -29,7 +31,9 @@ import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
 } from '../support/database';
-import {createIntegrationEvent, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
+import {
+    createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
+} from '../keywords/coreDomainKeywords';
 
 let owner: Profile;
 let participant: Profile;
@@ -54,11 +58,13 @@ beforeEach(async () => {
     await drainIntegrationDatabaseFixtures();
     await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
         await drainIntegrationDatabaseFixtures();
+
         // No other suite owns this serialized schema. Remove prior fixture references
         // so each test can assert exact ownership counts without hiding a production read.
         await AppDataSource.getRepository(EventInvoice).clear();
         await AppDataSource.getRepository(InvoiceProofFile).clear();
         directory = await fs.promises.mkdtemp(path.join(temporary, 'case-'));
+
         // The established uploader accepts application-relative storage settings.
         // Keep its real configuration form while targeting only this owned temp tree.
         settings.value.invoiceDir = path.relative(process.cwd(), directory);
@@ -164,6 +170,7 @@ describe('durable invoice proof ownership', () => {
         const abortFinished = deferred();
         let prewriteChecks = 0;
         let uploadError: unknown;
+
         /** Observe allocation at the actual generic-storage callback, before disk bytes. */
         async function allocate(request: Request, file: string): Promise<void> {
             await allocateInvoiceProofUpload(request, file);
@@ -310,6 +317,7 @@ describe('durable invoice proof ownership', () => {
         const runner = AppDataSource.createQueryRunner();
         let triggerCreated = false;
         try {
+
             // Creation itself can fail (including fixture-account admission).
             // Only retire the trigger after this fixture proved it created it.
             await runner.query("CREATE TRIGGER test_proof_retention_rollback BEFORE DELETE ON event_invoices FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Synthetic retention rollback'");
@@ -449,6 +457,7 @@ describe('offline historical proof reconciliation', () => {
         await reconcileInvoiceProofs(manifest, 'quarantine', now);
         await expect(reconcileInvoiceProofs(manifest, 'purge', now)).rejects.toThrow('window');
         const row = await AppDataSource.getRepository(InvoiceProofFile).findOneByOrFail({manifestId: manifest.id});
+
         // Reproduce a crash after authorized unlink but before deleting durable evidence.
         row.state = 'DELETING';
         await AppDataSource.getRepository(InvoiceProofFile).save(row);

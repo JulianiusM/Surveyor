@@ -1,4 +1,7 @@
-import type {InvoiceSharesPdfVisiblePdfTextTextStack, InvoiceSharesPdfFormulaRowsStackColumns, InvoiceSharesPdfIsInlineMetricText, InvoiceSharesPdfLayoutPaddingLeftPaddingRight} from '../../src/types/TestInvoiceTypes';
+import type {
+    InvoiceSharesPdfVisiblePdfTextTextStack, InvoiceSharesPdfFormulaRowsStackColumns,
+    InvoiceSharesPdfIsInlineMetricText, InvoiceSharesPdfLayoutPaddingLeftPaddingRight,
+} from '../../src/types/TestInvoiceTypes';
 import type {TestIdentifierRow} from '../../src/types/TestTypes';
 import type {ContentTable, Node, NodeQueries, TableCell, TDocumentDefinitions} from 'pdfmake/interfaces';
 import type {InvoiceSharesPdfData} from '../../src/types/InvoicePoolTypes';
@@ -47,6 +50,7 @@ function fixture(): InvoiceSharesPdfData {
 function poolCostFixture(redistributed: boolean): InvoiceSharesPdfData {
     const data = fixture();
     const baseShareAmount = redistributed ? 195 : 200;
+
     // Keep the frozen aggregate, contribution, and saved balance in agreement for both cost modes.
     data.explanation = {...data.explanation!, invoiceAmount: 200, distributableAmount: baseShareAmount,
         redistributedAmount: redistributed ? 5 : 0, assignedParticipants: 1,
@@ -54,6 +58,7 @@ function poolCostFixture(redistributed: boolean): InvoiceSharesPdfData {
         adjustmentTotals: {redistributedSurcharges: redistributed ? 10 : 0, redistributedRebates: redistributed ? -5 : 0,
             additionalSurcharges: 0, additionalRebates: 0},
         contributions: [{...data.explanation!.contributions[0], baseShareAmount}]};
+
     // An explicitly saved empty list certifies that this plain pool has no on-top adjustment features.
     data.savedAdjustments = redistributed ? [{registrationId: 1, amount: 10, subtractFromPool: true},
     {registrationId: 1, amount: -5, subtractFromPool: true}] : [];
@@ -97,6 +102,7 @@ function visiblePdfText(content: unknown): string {
     if (Array.isArray(content)) return content.map(visiblePdfText).join(' ');
     if (!content || typeof content !== 'object') return '';
     const node = content as InvoiceSharesPdfVisiblePdfTextTextStack;
+
     // Ignore styling and pagination metadata; the assertions protect what a reader actually sees.
     return [node.text, node.stack, node.columns, node.table?.body].map(visiblePdfText).filter(Boolean).join(' ');
 }
@@ -106,6 +112,7 @@ function standaloneTextBlocks(content: unknown): string[] {
     if (Array.isArray(content)) return content.flatMap(standaloneTextBlocks);
     if (!content || typeof content !== 'object') return [];
     const node = content as InvoiceSharesPdfVisiblePdfTextTextStack;
+
     // Inline labels and values are composite text. Separate paragraph nodes would expose explanation
     // outside the optional example, so the factual displays may contain only their standalone heading.
     const ownText = typeof node.text === 'string' ? [node.text] : [];
@@ -127,6 +134,7 @@ function metricRows(content: unknown): unknown[][] {
     if (Array.isArray(content)) return content.flatMap(metricRows);
     if (!content || typeof content !== 'object') return [];
     const node = content as InvoiceSharesPdfFormulaRowsStackColumns;
+
     // Inline metrics have a colon-prefixed value; formula terms place their value and label in a stack.
     const metrics = node.columns?.every(isInlineMetric) ? [node.columns] : [];
     return [...metrics, ...metricRows(node.stack), ...metricRows(node.columns), ...metricRows(node.table?.body)];
@@ -150,6 +158,7 @@ function pdfNode(id: string, pages: number[]): Node {
 
 describe('saved invoice shares PDF', () => {
     it('renders saved balances with portrait geometry, anonymous explanations, ordered sections, and safe pagination', () => {
+
         // These independent oracles consume the same deterministic default export.
         // Keep its definition local to this test; altered-data variants render separately.
         const definition = buildInvoiceSharesPdfDefinition(fixture());
@@ -203,6 +212,7 @@ describe('saved invoice shares PDF', () => {
             expect(example).toContain('(-5.00) On-top rebates');
             expect(example).toContain('50.00 Previously settled');
             expect(example).toContain('20.00 Calculated balance');
+
             // The factual breakdown names pool amounts and attendance. Their formulas and explanations
             // belong to the worked example alongside the selected payer's saved arithmetic.
             expect(breakdown).toContain('On-top surcharges : 25.00');
@@ -222,6 +232,7 @@ describe('saved invoice shares PDF', () => {
         // Section order and separate formula rows keep the figures and explanations readable.
         {
             const rows = formulaRows(definition.content);
+
             // All three genuine equations belong to the optional example. The global breakdown is
             // figures-only even when adjustment modes make pool-cost relationships nontrivial.
             expect(rows).toHaveLength(3);
@@ -235,6 +246,7 @@ describe('saved invoice shares PDF', () => {
             expect(headings.findIndex(text => text.startsWith('Example calculation'))).toBeLessThan(headings.findIndex(text => text.startsWith('Saved settlement totals')));
             const sharesHeading = headings.findIndex(text => text === 'Calculated shares');
             expect(sharesHeading).toBeGreaterThan(headings.findIndex(text => text.startsWith('Saved settlement totals')));
+
             // Main sections follow the participants export's plain text heading convention, not decorated table bands.
             expect(content[sharesHeading]).toMatchObject({text: 'Calculated shares', style: 'sectionTitle'});
             expect(JSON.stringify(definition.content)).not.toContain('#eff3f8');
@@ -258,6 +270,7 @@ describe('saved invoice shares PDF', () => {
                 expect(definition.pageBreakBefore!(financial, queries)).toBe(false);
                 note.pageNumbers = [1, 2];
             }
+
             // Header and note nodes must retain normal rendering instead of triggering recursive breaks.
             expect(definition.pageBreakBefore!(note, queries)).toBe(false);
             expect(JSON.stringify(definition)).not.toContain('"dontBreakRows":true');
@@ -268,6 +281,7 @@ describe('saved invoice shares PDF', () => {
     it('omits unused component columns without removing the saved balance or payment status', () => {
         const data = fixture();
         data.shares = [{...data.shares[0], extraAmount: 0, paymentCreditAmount: 0, shareAmount: 75, note: undefined}];
+
         // Keep this first-calculation snapshot coherent: one participant, one invoice, no optional adjustments.
         data.savedAdjustments = [];
         data.explanation = {...data.explanation!, invoiceAmount: 75, distributableAmount: 75,
@@ -310,6 +324,7 @@ describe('saved invoice shares PDF', () => {
         const data = fixture();
         const label = 'Covered by Alice · settlement retained';
         const description = 'Previously recorded payments or refunds stay with this participant in the saved shares.';
+
         // Responsibility is already classified by the presenter before export. The PDF adapter only renders its text.
         // A retained row has a real carried credit. Fully squared former-payer rows are removed before export.
         data.shares = [{...data.shares[1], note: 'Saved coverage note.',
@@ -317,6 +332,7 @@ describe('saved invoice shares PDF', () => {
         const before = structuredClone(data);
         const definition = buildInvoiceSharesPdfDefinition(data, {includeExampleCalculation});
         const rows = table(definition).table.body.map(cellTexts);
+
         // The compact classification preserves the saved note without repeating the longer ownership explanation.
         expect(rows[0]).toEqual(['Payer', 'Previously settled', 'Calculated balance', 'Status']);
         expect(rows[1]).toEqual(['Former payer', '50.00', '-50.00', 'Refund due']);
@@ -329,11 +345,13 @@ describe('saved invoice shares PDF', () => {
 
     it.each([true])('keeps an allocated exempt zero share ordinary when includeExampleCalculation=%s', (includeExampleCalculation) => {
         const data = poolCostFixture(false);
+
         // This saved allocation has one exempt attendee and no costs or carried settlements.
         data.explanation = {...data.explanation!, invoiceAmount: 0, distributableAmount: 0, exemptParticipants: 1,
             eligibleAttendanceUnits: 0, effectiveWeight: 0, weightDenominator: '0',
             contributions: [{...data.explanation!.contributions[0], isExempt: true, effectiveWeight: 0,
                 weightNumerator: '0', baseShareAmount: 0}]};
+
         // Allocation still includes this exempt participant after transfers are squared, without a retained-history badge.
         data.shares = [{...data.shares[0], baseShareAmount: 0, extraAmount: 0, invoiceCreditAmount: 0,
             paymentCreditAmount: 0, shareAmount: 0, isPaid: true, paidAt: null,
@@ -344,6 +362,7 @@ describe('saved invoice shares PDF', () => {
         expect(rows[2][0]).toBe('Exempt from automatic share');
         expect(rows).toHaveLength(3);
         expect(visiblePdfText(rows)).not.toContain('settlement retained');
+
         // All participants are exempt. Global figures still apply; the optional example may explain
         // the pool's costs, but must never invent a participant's arithmetic for this saved allocation.
         expect(breakdownText(definition)).toContain('Calculation breakdown');
@@ -371,6 +390,7 @@ describe('saved invoice shares PDF', () => {
 
     it.each([true])('keeps all weighted distribution facts readable outside the example when includeExampleCalculation=%s', (includeExampleCalculation) => {
         const data = poolCostFixture(false);
+
         // Two saved participants attended five nights; the exempt attendee's two nights do not enter
         // the divisor. The eligible attendee's factor of 0.5 makes the actual divisor 1.5, not three.
         const own = data.explanation!.contributions[0];
@@ -384,18 +404,21 @@ describe('saved invoice shares PDF', () => {
         const definition = buildInvoiceSharesPdfDefinition(data, {includeExampleCalculation});
         const breakdown = breakdownText(definition);
         const example = exampleText(definition);
+
         // The global breakdown owns all five applicable facts regardless of the example preference.
         expect(breakdown).toContain('Participants : 2');
         expect(breakdown).toContain('Total nights : 5');
         expect(breakdown).toContain('Eligible nights : 3');
         expect(breakdown).toContain('Exempt participants : 1');
         expect(breakdown).toContain('Total weight : 1.5');
+
         // The example may explain the weighting rule, but the pool's static counts stay in the
         // factual breakdown instead of becoming repeated example metrics.
         expect(example).not.toContain('Participants : 2');
         expect(example).not.toContain('Total nights : 5');
         expect(example).not.toContain('Total weight : 1.5');
         if (includeExampleCalculation) expect(example).toContain(invoiceText('nightsWeightExplanation'));
+
         // Compact rows wrap the facts in groups of three so labels keep enough width on portrait A4.
         const rows = metricRows(definition.content);
         expect(rows.length).toBeGreaterThanOrEqual(2);
@@ -424,6 +447,7 @@ describe('saved invoice shares PDF', () => {
         expect(omittedText).toContain('Saved settlement totals');
         expect(omittedText).toMatch(/Refunds due\s*:\s*-75\.00/u);
         expect(omittedText).toContain('Calculated shares');
+
         // Compact exports contain no generated explanatory prose or formulas. Saved row notes,
         // payment dates, factual totals, and the short stale-state marker are preserved independently.
         expect(formulaRows(omitted.content)).toHaveLength(0);
@@ -448,6 +472,7 @@ describe('saved invoice shares PDF', () => {
         ]) {
             const definition = buildInvoiceSharesPdfDefinition(poolCostFixture(redistributed), {includeExampleCalculation});
             const text = breakdownText(definition);
+
             // The global overview records actual costs and used adjustment categories without
             // constructing an equation or teaching their relationship outside the optional example.
             expect(text).toContain('Invoice costs : 200.00');
@@ -459,6 +484,7 @@ describe('saved invoice shares PDF', () => {
                 expect(text).toContain('Redistributed surcharges : 10.00');
                 expect(text).toContain('Redistributed rebates : -5.00');
             } else {
+
                 // Equal amounts need only one fact in the global breakdown; the explanation may
                 // state that invoice costs serve both scopes without an unnecessary identity equation.
                 expect(text.split('200.00')).toHaveLength(2);
@@ -480,6 +506,7 @@ describe('saved invoice shares PDF', () => {
         const data = fixture();
         data.explanation!.contributions[1].payerRegistrationId = 1;
         data.shares[0] = {...data.shares[0], baseShareAmount: 100, invoiceCreditAmount: 100, shareAmount: -55};
+
         // The example now prefers a typical positive standalone payer. Keep only this covering payer in the
         // authorized candidate set and give it a positive calculated balance so this test exercises coverage.
         data.shares = [{...data.shares[0], invoiceCreditAmount: 0, shareAmount: 45}];
@@ -497,6 +524,7 @@ describe('saved invoice shares PDF', () => {
         const data = fixture();
         data.explanation!.roundUpShares = false;
         data.shares[0] = {...data.shares[0], extraAmount: 0, paymentCreditAmount: 0, shareAmount: 75};
+
         // Restrict the worked candidate to the ordinary base-only payer instead of another component-rich payer.
         data.shares = [data.shares[0]];
         const example = exampleText(buildInvoiceSharesPdfDefinition(data));
@@ -513,6 +541,7 @@ describe('saved invoice shares PDF', () => {
         const definition = buildInvoiceSharesPdfDefinition(data, {includeExampleCalculation});
         const breakdown = breakdownText(definition);
         expect(exampleText(definition)).toBe('');
+
         // Unknown older inputs remain visible as availability data. Even the explanatory export
         // cannot reconstruct attendance, total costs, or a worked payer formula from saved balances.
         expect(breakdown).toContain('Saved calculation inputs : Not saved');
@@ -531,6 +560,7 @@ describe('saved invoice shares PDF', () => {
         data.shares = [];
         const definition = buildInvoiceSharesPdfDefinition(data, {includeExampleCalculation});
         const example = exampleText(definition);
+
         // The saved cost inputs still explain the shared base. A missing payer candidate suppresses
         // only that person's worked arithmetic, rather than leaking formulas into the factual overview.
         expect(breakdownText(definition)).toContain('Base to distribute : 195.00');

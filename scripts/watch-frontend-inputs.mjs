@@ -19,6 +19,7 @@ let child;
 /** Run one existing generator to completion before its dependent generator can start. */
 function generate(script) {
     return new Promise(function startGenerator(resolve, reject) {
+
         // Use the installed Node and existing script owner; the watcher does not copy
         // generation logic or add a network/package-runner fallback.
         const generation = spawn(process.execPath, [path.join(root, 'scripts', script)], {cwd: root, stdio: 'inherit'});
@@ -42,6 +43,7 @@ async function regenerate() {
     running = true;
 
     try {
+
         // Locale generation consumes API problem contracts and the authored permission
         // registry, so its dependent outputs must never race API regeneration.
         await generate('generate-api.mjs');
@@ -55,6 +57,7 @@ async function regenerate() {
         if (stopping || queued) return;
         await publishReadiness();
     } catch (error) {
+
         // Keep watching after a malformed intermediate edit; the next saved correction recovers.
         if (!stopping) console.error(error.message);
     } finally {
@@ -71,10 +74,12 @@ async function publishReadiness() {
     const marker = path.join(directory, 'frontend-ready.json');
     const pending = path.join(directory, `frontend-ready-${process.pid}.tmp`);
     try {
+
         // This process owns one serialized batch and one ignored sibling. Writing
         // it can yield to input callbacks without touching Express's restart marker.
         await fs.writeFile(pending, JSON.stringify({completed: Date.now()}));
         for (let attempt = 1; attempt <= readinessPublicationAttempts; attempt++) {
+
             // A known newer save or shutdown retires this batch even if it arrived
             // during a retry delay. Never yield between this check and rename.
             if (stopping || queued) return;
@@ -82,6 +87,7 @@ async function publishReadiness() {
                 renameSync(pending, marker);
                 return;
             } catch (error) {
+
                 // Windows file handles can briefly block atomic replacement. Retain
                 // both files and retry only publication; other/exhausted failures
                 // still reach the existing regeneration error owner immediately.
@@ -91,6 +97,7 @@ async function publishReadiness() {
             await delay(readinessPublicationRetryDelay);
         }
     } finally {
+
         // Remove only this process's exact staging file. A successful rename has
         // already consumed it; a queued/stopped/failed batch leaves no false marker.
         await fs.unlink(pending).catch(ignoreConsumedMarker);
@@ -104,6 +111,7 @@ function ignoreConsumedMarker(error) {
 
 /** Coalesce idle saves and immediately remember saves that arrive during generation. */
 function schedule() {
+
     // Mark a running batch before the debounce delay: otherwise a late save could
     // publish readiness for that batch before its delayed callback noticed the edit.
     if (running) { queued = true; return; }

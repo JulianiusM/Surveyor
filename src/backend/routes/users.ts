@@ -8,11 +8,15 @@ import {renderFrontend} from '../modules/frontendRenderer';
 import type {FrontendBootstrap, FrontendIdentityRedirect} from '../../types/FrontendTypes';
 import type {IdentityCompletionReceipt} from '../../types/IdentityTypes';
 import * as userController from '../controller/userController';
-import {frontendIdentityPageEntry, frontendOverviewPageEntry, safeFrontendReturn} from '../../common/lib/frontendIdentity';
+import {
+    frontendIdentityPageEntry, frontendOverviewPageEntry, safeFrontendReturn,
+} from '../../common/lib/frontendIdentity';
 import {persistSession} from '../modules/lib/session';
-import {ExpectedError} from '../modules/lib/errors';
+import {ExpectedError} from '../modules/lib/expectedError';
 import settings from '../modules/settings';
-import {bootstrap, applyPageEntry, applyPresentationLocale, documentErrorStatus, persistCompletedWorkflowFeedback} from '../middleware/frontendDocuments';
+import {
+    bootstrap, applyPageEntry, applyPresentationLocale, documentErrorStatus, persistCompletedWorkflowFeedback,
+} from '../middleware/frontendDocuments';
 
 const router = Router();
 
@@ -20,10 +24,12 @@ router.get('/', function redirectUserHome(_req, res) {res.redirect('/users/dashb
 
 router.get('/dashboard', asyncHandler(async function renderOverviewFrontend(req, res) {
     const state = await bootstrap(req);
+
     // Match existing Dashboard admission before emitting a personal-page shell.
     // Existing redirect feedback owns its intentional anonymous-session save.
     const entry = frontendOverviewPageEntry(state.session, typeof req.query.next === 'string' ? req.query.next : req.originalUrl);
     if (await applyPageEntry(req, res, state, entry)) return;
+
     // Interactive Overview sends its authoritative session and shared shell first.
     // Mounted regions read their existing URL state independently through the same
     // authorized API/controller; a slow region cannot delay its siblings or this HTML.
@@ -34,11 +40,13 @@ router.get('/dashboard', asyncHandler(async function renderOverviewFrontend(req,
 
 /** Preserve existing account/guest admission before sending administration's progressive shell. */
 for (const [path, view] of [['/profile', 'edit'], ['/profile/manage', 'manage'], ['/profile/create', 'create']] as const) {
+
     // Capture the declaration's intent. Express can match different case or a
     // trailing slash without changing account-only versus guest admission.
     router.get(path, asyncHandler(async function renderProfileAdministration(req, res) {
         const state = await bootstrap(req);
         const actor = await captureApiActor(req);
+
         // Guests edit their active profile, while creating/managing profiles is
         // the established full-account workflow. Login retains this exact return.
         const entry = userController.getProfileAdministrationEntry(actor, view, req.originalUrl);
@@ -74,6 +82,7 @@ router.get('/profile/migrate/show', asyncHandler(async function renderMigrationE
 
 /** Admit account-only deactivation or account/guest deletion with an initially empty confirmation. */
 for (const [path, kind] of [['/profile/delete', 'deactivate'], ['/account/delete', 'delete-account']] as const) {
+
     // The registered operation owns its confirmation and admission; visitor
     // spelling must never select the sibling destructive workflow.
     router.get(path, asyncHandler(async function renderIdentityDeletion(req, res) {
@@ -87,6 +96,7 @@ for (const [path, kind] of [['/profile/delete', 'deactivate'], ['/account/delete
 /** Use existing account/guest admission for private documents without a second business rule. */
 async function admitProfileWorkflow(req: Request, res: Response, accountOnly: boolean): Promise<FrontendBootstrap | null> {
     const state = await bootstrap(req);
+
     // The existing administration entry already shares existing full-account versus
     // account/guest distinctions. A redirect never receives the private projection.
     const entry = userController.getProfileAdministrationEntry(await captureApiActor(req), accountOnly ? 'manage' : 'edit', req.originalUrl);
@@ -103,6 +113,7 @@ router.get('/oidc/login', asyncHandler(/** Apply configured provider admission,
             await applyPageEntry(req, res, state, entry);
             return renderFrontend(res, req.originalUrl, state);
         }
+
         // Preserve the configured callback and PKCE/state handling; only the final application
         // destination differs. It belongs to the session and is never supplied by the provider.
         const session = req.session;
@@ -116,6 +127,7 @@ router.get('/oidc/login', asyncHandler(/** Apply configured provider admission,
  * The stored return destination is bounded before delivering the current page. */
 router.get('/oidc/callback', asyncHandler(async function completeOidc(req, res) {
     if (!settings.value.oidcEnabled) throw new ExpectedError('OIDC provider is not enabled!', 'error', 500);
+
     // Consume the application-owned return once; provider parameters never select
     // a destination. The identity controller still owns state/PKCE validation.
     const destination = safeFrontendReturn(req.session.frontendAuthReturn);
@@ -127,11 +139,13 @@ router.get('/oidc/callback', asyncHandler(async function completeOidc(req, res) 
 /** Existing logout bookmarks keep their explicit identity transition. */
 router.get('/logout', addNextQuery('/users/logout', '/users'), asyncHandler(async function logoutDocument(req, res) {
     const result = await userController.logoutUserOidc(req.session, 'outcome');
+
     // Saved logout bookmarks keep the existing confirmation in the current
     // catalog-backed flash channel after the identity owner has completed.
     await persistCompletedWorkflowFeedback(req, result.providerLogout === 'unconfirmed'
         ? {kind: 'info', messageKey: 'auth.providerLogoutUnconfirmed'}
         : {kind: 'success', messageKey: 'auth.logoutDone'});
+
     // Provider logout may leave the application; an explicit application return
     // still passes through the same bounded destination owner as SPA logout.
     res.redirect(typeof req.query.next === 'string' ? safeFrontendReturn(req.query.next) : result.redirect);
@@ -146,6 +160,7 @@ router.get('/reset-password/:token', asyncHandler(/** Read reset-token admission
         if (await applyPageEntry(req, res, state, entry)) return;
         if (entry.kind === 'denied') return renderFrontend(res, req.originalUrl, state);
         try {
+
             // Initial requests and SPA navigation use the same existing controller admission.
             // Render a truthful localized denial before hydration, with no password form; the
             // later API command independently checks expiry/consumption rather than trusting this read.
@@ -166,6 +181,7 @@ router.get('/activate/:token', asyncHandler(/** Apply local-login admission befo
  * the identity owner's staged token/notice transaction. Failures rebootstrap the
  * current actor; success adopts the committed session before redirect delivery. */
     async function activateIdentity(req, res) {
+
         // Resolve the request's presentation and local-login configuration before
         // attempting token activation, matching the existing document-entry owner.
         applyPresentationLocale(req);
@@ -180,6 +196,7 @@ router.get('/activate/:token', asyncHandler(/** Apply local-login admission befo
         try {
             const actor = await captureApiActor(req);
             const destination = `/users/login?next=${encodeURIComponent(safeFrontendReturn(req.query.next))}&locale=${requestLocale(req)}`;
+
             /** Stage existing public activation feedback inside its token/session transaction. */
             function prepareActivationRedirect(staged: Request['session']) {
                 req.flash.call({session: staged} as Request, 'frontend', 'auth.activated');
@@ -188,6 +205,7 @@ router.get('/activate/:token', asyncHandler(/** Apply local-login admission befo
             committed = await userController.activateAccountWithSession(String(req.params.token), req,
                 {context: actor.context, persistCompletion: true, prepareResult: prepareActivationRedirect});
         } catch (error) {
+
             // Rebootstrap the current identity before projecting a safe typed problem;
             // the document status still follows the shared error contract.
             req.apiActor = undefined;
@@ -198,6 +216,7 @@ router.get('/activate/:token', asyncHandler(/** Apply local-login admission befo
             await renderFrontend(res, req.originalUrl, state);
             return;
         }
+
         // The token write and existing flash are already durable. Adopt their
         // acknowledgement session; redirect delivery cannot trigger another save.
         req.session = committed.session;
@@ -205,6 +224,7 @@ router.get('/activate/:token', asyncHandler(/** Apply local-login admission befo
     }));
 
 for (const [path, operation] of [['/login', 'login'], ['/register', 'register'], ['/forgot-password', 'forgot']] as const) {
+
     // Configuration follows the registered operation, including Express's
     // equivalent case/trailing-slash matches; return destinations stay exact.
     router.get(path, ...(operation === 'forgot' ? [] : [addNextQuery(`/users${path}`, '/users')]), asyncHandler(async function renderIdentityFrontend(req, res) {

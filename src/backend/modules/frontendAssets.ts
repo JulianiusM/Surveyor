@@ -8,6 +8,7 @@ import type {FrontendManifestEntry} from '../../types/FrontendServerTypes';
  * weighted parameters. Express remains the owner of all weighted negotiation. */
 function hasUnweightedBrotliAndGzip(header: string | undefined): boolean {
     const declarations = (header ?? '').split(',').map(value => value.trim().toLowerCase());
+
     // Both bare tokens mean q=1. Leave weighted or duplicated declarations to
     // Express rather than reinterpret a client's explicit encoding preferences.
     for (const encoding of ['br', 'gzip']) {
@@ -25,6 +26,7 @@ export function createFrontendAssets(directory: string): RequestHandler {
     const original = createPublicAssets(root);
     const authored = new Set<string>();
     const manifestPath = path.join(root, '.vite/manifest.json');
+
     // Development may start before an installed build exists. Its Vite middleware
     // remains the source owner, while absent built files retain normal fallthrough.
     if (fs.existsSync(manifestPath)) {
@@ -32,6 +34,7 @@ export function createFrontendAssets(directory: string): RequestHandler {
             FrontendManifestEntry>;
         for (const chunk of Object.values(manifest)) {
             for (const filename of [chunk.file, ...chunk.css ?? [], ...chunk.assets ?? []]) {
+
                 // Vite owns these relative paths. Reject an unexpected escaping
                 // manifest rather than permitting it to widen the static root.
                 const normalized = path.posix.normalize(filename);
@@ -46,6 +49,7 @@ export function createFrontendAssets(directory: string): RequestHandler {
      * or delegate to the original static owner with its existing range semantics. */
     return /** Deliver contained negotiated assets; preserve ordinary static fallthrough. */ function serveFrontendAsset(req, res, next): void {
         const pathname = req.url.split('?', 1)[0]!;
+
         // Encoded spellings and Range requests keep Express's original parser and
         // byte-range contract. No request path is decoded into a second file owner.
         if (!['GET', 'HEAD'].includes(req.method) || !authored.has(pathname)) {
@@ -66,12 +70,14 @@ export function createFrontendAssets(directory: string): RequestHandler {
         if (isPublicFile(root, filename + '.br')) available.unshift('br');
         let accepted = req.acceptsEncodings(...available);
         if (!accepted) { res.status(406).end(); return; }
+
         // Chromium lists gzip before br without weighting either. Prefer the
         // smaller build-prepared Brotli representation for that explicit tie;
         // higher client weights, exclusions and wildcard negotiation stay intact.
         if (accepted === 'gzip' && available.includes('br')
             && hasUnweightedBrotliAndGzip(req.headers['accept-encoding'])) accepted = 'br';
         const extension = accepted === 'br' ? '.br' : accepted === 'gzip' ? '.gz' : '';
+
         // A build may omit a sidecar when encoding adds bytes. Keep original files
         // usable without precompression and verify the current original still exists.
         if (!extension) {
@@ -80,6 +86,7 @@ export function createFrontendAssets(directory: string): RequestHandler {
         }
 
         res.type(path.extname(filename)).set('Content-Encoding', accepted);
+
         // sendFile preserves HEAD/conditional delivery without rewriting req.url.
         // A client forbidding identity receives the full negotiated encoding;
         // its Range is ignored rather than applied to a different byte sequence.
@@ -88,6 +95,7 @@ export function createFrontendAssets(directory: string): RequestHandler {
          * headers; already-started failures propagate and forbidden identity stays 406. */
             function sentFrontendAsset(error) {
                 if (!error) return;
+
                 // A release can remove an asset between selection and streaming. Let
                 // the existing static/missing-asset owner report that delivery failure.
                 if (!res.headersSent) {

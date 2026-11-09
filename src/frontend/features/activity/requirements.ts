@@ -1,5 +1,7 @@
 import type {components} from '../../../types/api/v1';
-import type {ActivityRequirementConfiguration, ActivityRequirementCoverage, ActivityRequirementDraft} from '../../../types/FrontendActivityRequirementTypes';
+import type {
+    ActivityRequirementConfiguration, ActivityRequirementCoverage, ActivityRequirementDraft,
+} from '../../../types/FrontendActivityTypes';
 import type {Translator} from '../../../types/LocalizationTypes';
 import {applyRounding, calculateRequirementAnalysis, countInclusiveDays} from '../../../common/activity/requirements';
 import type {RequirementAnalysisInput} from '../../../types/ActivityRequirementTypes';
@@ -19,6 +21,7 @@ export function createRequirementDraft(config: ActivityRequirementConfiguration)
     const days = countInclusiveDays(config.plan.startDate, config.plan.endDate);
     const stays = new Map(config.stayRequirements.map(row => [row.stayDays, row.requiredShifts]));
     const roles = new Map(config.roleRequirements.map(row => [row.roleId, row.requiredShifts]));
+
     // Saved duration rows take precedence. Only absent rows inherit the configured
     // rounded proportional suggestion; this does not persist a calculation.
     return {
@@ -45,6 +48,7 @@ export function createRequirementDraft(config: ActivityRequirementConfiguration)
  * values remain subject to generated validation and the existing controller. */
 export function requirementInput(draft: ActivityRequirementDraft): components['schemas']['ActivityRequirementsInput'] {
     const deadline = draft.bindingDeadline ? new Date(draft.bindingDeadline) : null;
+
     // Empty role rows are absent, while empty override counts retain zero.
     // Negative/NaN role rows are omitted exactly as in the collector.
     return {
@@ -66,6 +70,7 @@ export function requirementInput(draft: ActivityRequirementDraft): components['s
  * domain contract, shared by ordinary coverage and the explicit Calculate action. */
 export function requirementAnalysisInput(config: ActivityRequirementConfiguration, draft: ActivityRequirementDraft) {
     const input = requirementInput(draft);
+
     // Wire data and drafts keep canonical string identities. Convert only at
     // this shared domain-engine boundary: Analyze and Calculate must see the
     // same numeric role membership and override ordering as the engine.
@@ -85,6 +90,7 @@ export function requirementAnalysisInput(config: ActivityRequirementConfiguratio
 export function analyzeRequirementDraft(config: ActivityRequirementConfiguration, draft: ActivityRequirementDraft) {
     const analysis = calculateRequirementAnalysis(requirementAnalysisInput(config, draft));
     const saved = new Map(config.participants.map(person => [person.participantKey, person]));
+
     // Keep absent raw names distinguishable from user text. The shared participant
     // renderer localizes its generic fallback without deriving a name from an ID.
     return {...analysis, participants: analysis.participants.map(person => ({...person, name: person.name ?? '', nameIsFallback: !person.name,
@@ -100,6 +106,7 @@ export function requirementCoverage(config: ReturnType<typeof analyzeRequirement
     let status: ActivityRequirementCoverage;
     const difference = config.requiredSlots - config.availableSlots;
     const amount = Math.abs(difference);
+
     // Incomplete duration configuration and role quota conflicts override totals,
     // because an apparently exact count cannot make either configuration valid.
     if (draft.assignmentMode !== 'REQUIRED') status = {state: 'inactive', variant: 'secondary', icon: 'bi-sliders',

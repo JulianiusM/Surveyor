@@ -232,10 +232,10 @@ schemas:
       self:
         type: "boolean"
   ActivityAssignee:
+    description: An admitted participant name and roles; a removable assignment handle requires separate action context.
     type: "object"
     additionalProperties: false
     required:
-      - "assignmentId"
       - "name"
       - "roles"
     properties:
@@ -248,6 +248,7 @@ schemas:
         items:
           type: "string"
   ActivitySlotView:
+    description: Ordinary saved slot content, with optional independently admitted editing and assignment-action context.
     type: "object"
     additionalProperties: false
     required:
@@ -264,8 +265,6 @@ schemas:
       - "selfRoles"
       - "roles"
       - "assignees"
-      - "editToken"
-      - "capabilities"
     properties:
       id:
         "$ref": "./common.yaml#/schemas/Uuid"
@@ -438,14 +437,13 @@ schemas:
           - "FREE"
           - "REQUIRED"
   ActivityTextField:
+    description: Admitted shared text. Reading the field does not supply an editing capability or comparison token.
     type: "object"
     additionalProperties: false
     required:
       - "id"
       - "title"
       - "text"
-      - "editToken"
-      - "capabilities"
     properties:
       id:
         "$ref": "./common.yaml#/schemas/Uuid"
@@ -470,6 +468,7 @@ schemas:
           delete:
             type: "boolean"
   ActivityView:
+    description: Ordinary schedule content. The full role selector, action capabilities and comparison tokens are optional independent projections.
     type: "object"
     additionalProperties: false
     required:
@@ -481,17 +480,12 @@ schemas:
       - "headerUrl"
       - "headerVersion"
       - "archived"
-      - "inheritedArchived"
       - "assignmentMode"
-      - "canSelfAssign"
       - "allowOverfillAfterFull"
       - "bindingDeadline"
       - "slots"
       - "weeks"
-      - "allRoles"
       - "counters"
-      - "orderToken"
-      - "capabilities"
     properties:
       entityType:
         type: "string"

@@ -7,21 +7,23 @@ import * as controller from '../controller/packingController';
 import * as service from '../modules/database/services/PackingService';
 import type {PackingList} from '../modules/database/entities/packing/PackingList';
 import {ApiProblem} from '../modules/api/problem';
-import {ExpectedError} from '../modules/lib/errors';
+import {ExpectedError} from '../modules/lib/expectedError';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
 
 /** One configuration binds Packing's existing controller/DBAL hooks to both HTTP surfaces. */
 export const packingFlow = createGuestFlow<'packing', PackingList>({
     entityType: 'packing', parameter: 'listId', apiPath: '/api/v1/packing-lists',
     loadRoot: service.getPackingListById,
+
     /** Keep root, Event membership and grants in Packing's existing read snapshot. */
     withRoot(id, operation) {
+
         // Adapt DBAL argument order without opening another transaction or losing its manager.
         return service.withPackingReadSnapshot(id, (manager, root) => operation(root, manager));
     },
     pageAdmission(root, actor, manager) { return getEntityViewAdmission('packing', root, actor, manager); },
     detailAddress: 'stored', guestAddress: 'stored',
-    profiles: {duplicate: false, header: true},
+    profiles: {detail: true, duplicate: false, header: true},
     formContext: controller.packingFormContext,
     readCreateContext: controller.readPackingCreateContext,
     requireCreation: controller.requirePackingCreation,
@@ -54,6 +56,7 @@ export const packingFlow = createGuestFlow<'packing', PackingList>({
         },
         seedDuplicate(state, result) { state.packingDuplicate = result; },
         duplicateError(error) {
+
             // Packing historically translates these duplicate denials into its
             // known localized HTML boundary rather than the generic API boundary.
             if (error instanceof ApiProblem && ['NOT_FOUND', 'FORBIDDEN'].includes(error.code)) {

@@ -34,6 +34,7 @@ function synchronizeDates(): void {
     const invalid = endDate.value < startDate.value;
     const oversized = !invalid && countInclusiveDays(startDate.value, endDate.value) > maxDurationDays.value;
     if (typeof document !== 'undefined') {
+
         // The field keeps its native HTML validity hook without another value
         // mirror. This message is cleared as soon as the range becomes valid.
         const input = document.getElementById('endDate') as HTMLInputElement | null;
@@ -60,6 +61,7 @@ function reset(): void {
     calendarEnd.value = '';
     slots.value = [];
 }
+
 /** Select a day's existing draft objects without cloning their input models. */
 function daySlots(day: string): ActivitySlotDraft[] {
     return slots.value.filter(slot => slot.day === day);
@@ -67,6 +69,7 @@ function daySlots(day: string): ActivitySlotDraft[] {
 function addSlot(day: string): void {
     slots.value.push({id: crypto.randomUUID(), day, title: '', description: '', startTime: '', endTime: '', maxAssignees: '1', roles: []});
 }
+
 /** Removing one local creation row releases that row's unsaved input only. */
 function removeSlot(id: string): void {
     slots.value = slots.value.filter(slot => slot.id !== id);
@@ -78,6 +81,7 @@ const source: FrontendListCreationSource<components['schemas']['ActivityDuplicat
     initialDuplicate: context.bootstrap.activityDuplicate,
     async createEntry(scope, signal, returnTo, eventId) {
         const entry = await api.createEntry(scope, signal, returnTo, eventId);
+
         // The shared creation query still owns admission and lifetime. Retain
         // only its public display limit; server admission always reads settings.
         if (entry.context?.maxDurationDays) maxDurationDays.value = entry.context.maxDurationDays;
@@ -86,9 +90,11 @@ const source: FrontendListCreationSource<components['schemas']['ActivityDuplicat
     duplicate: api.duplicate.bind(api), initialize, reset,
     draft: () => ({startDate: startDate.value, endDate: endDate.value, slots: slots.value}),
     destination: result => '/activity/' + result.id,
+
     /** Capture only in-range slots in stable per-day order for this submission.
      * Scalar/time normalization never rewrites excluded mounted draft rows. */
     prepare(values, image) {
+
         // Standalone creation keeps removed-range inputs in memory, submitting only
         // the current date interval. Normalization happens at this one boundary.
         const positions = new Map<string, number>();
@@ -101,6 +107,7 @@ const source: FrontendListCreationSource<components['schemas']['ActivityDuplicat
                     startTime: slot.startTime ? slot.startTime + ':00' : null, endTime: slot.endTime ? slot.endTime + ':00' : null,
                     maxAssignees: Number.parseInt(slot.maxAssignees, 10)};
             })};
+
         // The submitted snapshot and original selected image are now fixed;
         // later input edits cannot replace this admitted creation's payload.
         return {operation: scope => api.createActivity(input, image, scope)};
@@ -125,6 +132,7 @@ const source: FrontendListCreationSource<components['schemas']['ActivityDuplicat
         description-name="description"
         header-name="headerImg">
         <template #root-fields="{title, updateTitle, disabled, pending, context: formContext}">
+
             <!-- The shared fieldset contains the row's negative gutter margin.
             Keep form-relative top spacing without moving other consumers. -->
             <div class="row g-3 mb-3 mt-0">
@@ -180,6 +188,7 @@ const source: FrontendListCreationSource<components['schemas']['ActivityDuplicat
                                     <div class="slot-container">
                                         <span v-if="!daySlots(day).length" class="badge d-block w-100 text-center mb-2">
                                             <i class="bi bi-info-circle me-2" aria-hidden="true"></i> {{ messages.t('activity.noSlots') }}</span>
+
                                         <!-- Every initial slot field needs a visible name, including
                                         time/number controls whose placeholders may not display.
                                         Shared controls retain each slot's lexical draft and original

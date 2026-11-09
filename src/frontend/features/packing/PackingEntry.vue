@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type {DriversEntryDeniedQueriesEntryStatus} from '../../../types/FrontendListTypes';
+import type {FrontendResponseStatus} from '../../../types/FrontendTypes';
+
 import type {components} from '../../../types/api/v1';
 import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {EntityEntryRetirement} from '../../../types/FrontendEntityEntryTypes';
+import type {EntityEntryRetirement} from '../../../types/FrontendEntityTypes';
 import {computed} from 'vue';
 import {useRoute} from 'vue-router';
 import {useFrontend} from '../../app/context';
@@ -28,12 +29,11 @@ const initialEntry: components['schemas']['EntityResourceEntry'] | undefined = i
         guest: initialDocument.guestEntry ?? null}
     : undefined;
 
-
 /** Admission and detail reads are independent. A typed entry denial must retire private
  * projections even when it unmounts the detail before that read can report its own failure.
  * Public guest admission has its own policy; a participant denial does not revoke it.
  * Copied duplicate drafts also remain independent of their source list's read authority. */
-function deniedQueries(entry: DriversEntryDeniedQueriesEntryStatus, scope: FrontendRequestScope): EntityEntryRetirement {
+function deniedQueries(entry: FrontendResponseStatus, scope: FrontendRequestScope): EntityEntryRetirement {
     return entityEntryRetirement({status: entry.status, actor: scope.context, resource: listId.value,
         intent: guestRoute.value ? 'guest' : 'detail', keys: packingKeys, additionalFamilies: [packingKeys.events(scope.context), overviewKeys.all(scope.context)]});
 }

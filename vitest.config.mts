@@ -6,6 +6,7 @@ import suitePolicy from './tests/suites.json';
 import {fileURLToPath} from 'node:url';
 
 const ipcForksName = 'forks-ipc';
+
 // Only this checkout's already compiled browser validators bypass another Vite
 // transform. Policy/index loaders, authored sources and temporary generator
 // trees retain ordinary transformation, mocking and file isolation.
@@ -17,9 +18,11 @@ const compiledBrowserModule = new RegExp('^(?:/@fs/)?' + compiledBrowserDirector
  * through its existing IPC instead of optional temporary module-file copies.
  * The exported worker extension is experimental; review it on Vitest upgrades. */
 class IpcForksWorker extends ForksPoolWorker {
+
     // Match the public factory identity so explicit non-isolated runs can reuse
     // workers through Vitest's ordinary equality check as well.
     override readonly name = ipcForksName;
+
     // Atomic file publication is valid for file transport, but each rename is
     // costly on the measured Windows host. IPC removes that transport entirely.
     override readonly cacheFs = false;
@@ -44,32 +47,39 @@ process.env.TZ = 'UTC';
 const databaseFreeIntegrationFiles = suitePolicy.databaseFreeIntegration;
 const tier = process.env.SURVEYOR_TEST_TIER ?? 'full';
 if (!['ci', 'full'].includes(tier)) throw new Error('SURVEYOR_TEST_TIER must be ci or full');
+
 // Only reviewed expensive historical/compiler files leave routine CI; full discovery stays complete.
 const nightlyFiles = tier === 'ci' ? Object.keys(suitePolicy.nightlyVitest) : [];
 
 export default defineConfig({
+
     // Concurrent complete-run parents own separate result and optimizer caches.
     cacheDir: process.env.SURVEYOR_VITEST_CACHE_DIR,
     plugins: [vue()],
     test: {
         globals: false,
+
         // Vitest 5 defaults to clearing history before each test. Preserve the
         // existing suites' explicitly managed mocks, including beforeAll reads.
         clearMocks: false,
         environment: 'node',
+
         // Installed SSR artifacts already contain the release's compiled graph.
         // Load them through Node as production does; re-transforming that graph
         // delays real integration setup and changes its module-loading boundary.
         // Authored application sources keep ordinary Vitest transformation/isolation.
         server: {deps: {external: [/[\\/]dist[\\/]frontend-server[\\/]/, compiledBrowserModule]}},
+
         // Date fixtures and the database contract use UTC, as CI already does.
         // Apply that contract in each worker so a developer's local zone cannot
         // turn an unchanged serializer into a misleading regression failure.
         env: {TZ: 'UTC'},
+
         // Database-free files have isolated workers and restore their own globals.
         // Bound concurrency for ordinary two-core CI runners instead of serializing
         // those files behind a restriction required only by the shared test schema.
         isolate: true,
+
         // Full threaded runs on Windows have exited inside the native runtime
         // without a test result (0xC0000409). Separate processes contain each
         // worker's native state there; Linux CI retains its measured thread
@@ -86,6 +96,7 @@ export default defineConfig({
                     name: 'database-free',
                     include: ['tests/unit/**/*.spec.ts', 'tests/frontend/**/*.spec.ts',
                         ...databaseFreeIntegrationFiles],
+
                     // Real-browser client fixtures share this layer's directory but
                     // run through their own Playwright configuration and built assets.
                     exclude: ['tests/frontend/browser/**', ...nightlyFiles],
@@ -98,11 +109,13 @@ export default defineConfig({
                 test: {
                     name: 'integration',
                     include: ['tests/integration/**/*.spec.ts'],
+
                     // The explicitly selected source-runtime browser integration
                     // uses its existing owned server/schema, rather than this resetter.
                     // These server-infrastructure fixtures need no ORM schema.
                     // Their exact files stay in the database-free project above.
                     exclude: ['tests/integration/browser/**', ...databaseFreeIntegrationFiles, ...nightlyFiles],
+
                     // Schema-rebuilding files share this disposable database with
                     // connection-only fixtures that do not reset it. This project
                     // must own a single worker, after the independent files finish;

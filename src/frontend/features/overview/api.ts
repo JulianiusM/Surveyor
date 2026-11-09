@@ -4,7 +4,9 @@ import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import type {FrontendApi} from '../../app/api';
 import type {LocationQuery} from 'vue-router';
 import {validateOverviewRegion} from '../../../../.generated/api/v1/browser/validateOverviewRegion.mjs';
-import {validateOverviewVisibilityResult} from '../../../../.generated/api/v1/browser/validateOverviewVisibilityResult.mjs';
+import {
+    validateOverviewVisibilityResult,
+} from '../../../../.generated/api/v1/browser/validateOverviewVisibilityResult.mjs';
 
 /** Decode one region's durable URL into its generated read parameters. SSR seeds
  * and mounted navigation must use the exact same key, including omitted fields;
@@ -49,5 +51,6 @@ export class OverviewApi {
 }
 
 // The transport is application/request-local and survives each component's useFrontend wrapper.
+
 /** Reuse this feature adapter for its application-local transport. */
 export const useOverviewApi = createFeatureApiResolver(OverviewApi);

@@ -1,21 +1,19 @@
-import type {PermissionCacheLoadResolution, PermissionCacheLoadRejection} from '../../../types/PermissionCacheTypes';
+/** Retain immutable ordinary permission masks in bounded RAM; fresh transaction and inspection reads bypass retention. */
+
+import {PermissionPolicyCacheCapacityError} from './PermissionPolicyCacheCapacityError';
+import type {
+    PermissionCacheLoadResolution, PermissionCacheLoadRejection, PermissionCacheRead, PermissionPolicyCache,
+    PermissionPolicyCacheEntry, PermissionPolicyCacheOptions, PermissionPolicyCacheSettings,
+} from '../../../types/PermissionTypes';
 import {performance} from 'node:perf_hooks';
-import type {PermissionCacheRead, PermissionPolicyCache, PermissionPolicyCacheEntry, PermissionPolicyCacheOptions, PermissionPolicyCacheSettings} from '../../../types/PermissionCacheTypes';
 
 /** Execute every permission read through one RAM boundary, preserving fresh loader capture and errors.
  * Fresh work has no cache identity or coalescing. Ordinary work must have one tracked cache identity. */
 export async function readPermissionCache<Input, Value>(read: PermissionCacheRead<Input, Value>): Promise<Value> {
+
     // Invoke directly before any await: admission and detached input capture belong to the normal loader.
     if (read.mode === 'fresh') return read.load();
     return read.cache().get(read.key, read.input);
-}
-
-/** A new distinct miss cannot bypass the configured pending-key bound or duplicate untracked work. */
-export class PermissionPolicyCacheCapacityError extends Error {
-    constructor() {
-        super('The policy cache pending capacity is unavailable');
-        this.name = 'PermissionPolicyCacheCapacityError';
-    }
 }
 
 /** Reuse complete immutable getter values for a fixed residence TTL after successful return.
@@ -28,6 +26,7 @@ export function createPermissionPolicyCache<Input, Value>(options: PermissionPol
         || typeof now !== 'function') {
         throw new TypeError('A policy cache requires a loader, cacheability, weight and clock contract');
     }
+
     // Capture only owned thresholds. Configuration changes take effect after the documented process restart.
     const settings: PermissionPolicyCacheSettings = Object.freeze({
         permissionPolicyCacheTtlMs: options.settings.permissionPolicyCacheTtlMs,
@@ -54,6 +53,7 @@ export function createPermissionPolicyCache<Input, Value>(options: PermissionPol
             const value = now();
             if (Number.isFinite(value)) return value;
         } catch {
+
             // A cache metadata failure must not turn a successful service result into unavailable.
         }
         counts.accountingErrors++;
@@ -109,6 +109,7 @@ export function createPermissionPolicyCache<Input, Value>(options: PermissionPol
         }
         const current = readTime();
         if (closed || current === undefined || current - loadedAt >= settings.permissionPolicyCacheTtlMs) return;
+
         // The row/key is pending, so there is no competing retained value under this key.
         while (entries.size >= settings.permissionPolicyCacheMaxEntries || bytes + cost > settings.permissionPolicyCacheMaxBytes) {
             remove(entries.keys().next().value!);
@@ -126,6 +127,7 @@ export function createPermissionPolicyCache<Input, Value>(options: PermissionPol
         const promise = new Promise<Value>((accept, refuse) => { resolve = accept; reject = refuse; });
         pending.set(key, promise);
         counts.loads++;
+
         // Invoke now, not in a deferred .then that could observe a changed request under an old key.
         let loaded: Value | PromiseLike<Value>;
         try {
@@ -185,11 +187,14 @@ export function createPermissionPolicyCache<Input, Value>(options: PermissionPol
 
     return Object.freeze({get, purgeExpired, settings,
         stats: () => ({...counts, entries: entries.size, bytes, pendingLoads: pending.size, closed}),
+
+        /** Release retained masks once; already pending callers still settle through their original loader. */
         close() {
             if (closed) return;
             closed = true;
             entries.clear();
             bytes = 0;
+
             // Pending callers still receive the normal result/error; retain() prevents repopulation.
         }});
 }

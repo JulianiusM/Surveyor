@@ -15,8 +15,12 @@
  */
 
 // src/backend/modules/database/entities/event/EventRegBypassLink.ts
+
+/** Persist Event registration bypass credentials with their own use, expiry and revocation state.
+ * These Event-specific links retain their existing Profile/Event lifetime and are separate from generic permission offers. */
+
 import {Column, Entity, Index, JoinColumn, ManyToOne, RelationId} from 'typeorm';
-import {UuidProfileBase} from '../abstract/Base';
+import {UuidProfileBase} from '../abstract/UuidProfileBase';
 import {Event} from './Event';
 
 @Entity('event_reg_links')

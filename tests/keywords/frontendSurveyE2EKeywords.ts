@@ -1,11 +1,12 @@
 import type {TestValueFactory} from '../../src/types/TestTypes';
-import type {FrontendSurveyE2EKeywordsCreateFrontendSurveyFixtureOptionsWide} from '../../src/types/TestFrontendTypes';
+import type {FrontendSurveyE2EKeywordsCreateFrontendSurveyFixtureOptionsWide, TestSurveyActionView} from '../../src/types/TestFrontendTypes';
 import type {SurveyStickyParticipantExpectation} from '../../src/types/TestDomainTypes';
-import type {components} from '../../src/types/api/v1';
 import {expect, type APIRequestContext, type Locator, type Page, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createE2ELogin, createE2ESurvey} from '../factories/e2eCoreFactory';
-import {createResourceViaForm, loginForE2E, readVisiblePresentation, expectUsableFrontendLayout} from './e2eCoreKeywords';
+import {
+    createResourceViaForm, loginForE2E, readVisiblePresentation, expectUsableFrontendLayout,
+} from './e2eCoreKeywords';
 import {frontendEventHeaders} from './frontendEventE2EKeywords';
 
 /** Seed the shared controller through current built HTTP commands without intercepted delivery. */
@@ -15,6 +16,7 @@ export async function createFrontendSurveyFixture(request: APIRequestContext, de
     input.title = input.form.title = `P4 monthly survey ${randomUUID().slice(0, 8)}`;
     input.form.description = description;
     if (options.wide) {
+
         // Enough real recurring columns force both tables to overflow even at
         // desktop width. The versioned creation command persists all choices.
         const weekdays = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
@@ -31,10 +33,15 @@ export async function createFrontendSurveyFixture(request: APIRequestContext, de
 }
 
 /** Read the generated public projection through real admission and persistence. */
-export async function readSurveyForE2E(request: APIRequestContext, id: string): Promise<components['schemas']['SurveyView']> {
+export async function readSurveyForE2E(request: APIRequestContext, id: string): Promise<TestSurveyActionView> {
     const response = await request.get(`/api/v1/surveys/${id}`, {headers: await frontendEventHeaders(request)});
     expect(response.status()).toBe(200);
-    return response.json() as Promise<components['schemas']['SurveyView']>;
+    const view: TestSurveyActionView = await response.json();
+    expect(view.responses).toBeDefined();
+    expect(view.ownAnswers).toBeDefined();
+    expect(typeof view.profileName).toBe('string');
+    expect(view.capabilities).toBeDefined();
+    return view;
 }
 
 /** Observe exactly one integrated command; a visible change alone cannot prove
@@ -154,6 +161,7 @@ export async function expectSurveyPageContained(page: Page, info: TestInfo, name
 export async function scrollSurveyTable(table: Locator) {
     const viewport = table.locator('..');
     await viewport.scrollIntoViewIfNeeded();
+
     // A viewport resize reuses the actual already-scrolled table. Establish the
     // real left edge before measuring another native scroll movement.
     await viewport.evaluate(function resetInitialScroll(element) { (element as HTMLElement).scrollLeft = 0; });
@@ -214,6 +222,7 @@ export async function expectSurveyStickyParticipantVisible(table: Locator): Prom
                     range.setEnd(node, index + 1);
                     const glyph = range.getBoundingClientRect();
                     if (!glyph.width || !glyph.height) continue;
+
                     // Measure the rendered glyph, not a fixed coordinate, column
                     // width or z-index value that could reproduce the defect.
                     const top = document.elementFromPoint(glyph.x + glyph.width / 2, glyph.y + glyph.height / 2);

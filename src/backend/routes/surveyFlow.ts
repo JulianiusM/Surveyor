@@ -10,7 +10,7 @@ export const surveyFlow = createGuestFlow<'survey', Survey>({
     async withRoot(id, operation) { return operation(await service.getSurveyById(id)); },
     async pageAdmission(_root, actor) { return actor.profile ? 'render' : 'guest'; },
     detailAddress: 'requested', guestAddress: 'stored',
-    profiles: {duplicate: true, header: true},
+    profiles: {detail: true, duplicate: true, header: true},
     formContext() { return {}; },
     requireCreation: controller.requireSurveyCreation,
     create: controller.createSurvey,

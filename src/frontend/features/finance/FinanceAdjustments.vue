@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import type {FinanceAdjustmentsProps, FinanceAdjustmentsEmits, FinanceAdjustmentRemovalReview} from '../../../types/FrontendFinanceReviewTypes';
+import type {FrontendCloseEmits} from '../../../types/FrontendComponentTypes';
+
+import type {FinanceAdjustmentsProps, FinanceAdjustmentRemovalReview} from '../../../types/FrontendFinanceReviewTypes';
 import type {components} from '../../../types/api/v1';
-import {fieldAttributes as adjustmentFields} from '../../../../.generated/api/v1/browser/validateFinanceAdjustmentInput.mjs';
+import {
+    fieldAttributes as adjustmentFields,
+} from '../../../../.generated/api/v1/browser/validateFinanceAdjustmentInput.mjs';
 import {computed, nextTick, reactive, shallowRef, useId} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand, useCommandReview} from '../../composables/command';
@@ -17,12 +21,13 @@ import FormField from '../../components/FormField.vue';
 // The additive adjustment draft and saved removal commands have independent
 // receipts. A removal never submits or clears an unfinished adjustment.
 const props = defineProps<FinanceAdjustmentsProps>();
-const emit = defineEmits<FinanceAdjustmentsEmits>();
+const emit = defineEmits<FrontendCloseEmits>();
 const context = useFrontend();
 const {messages, locale} = context;
 const api = useFinanceApi(context);
 const id = useId();
 const draft = reactive({registrationId: '', amount: '', note: '', subtractFromPool: true});
+
 // The same dialog temporarily reviews one saved-row command. Its additive form
 // stays mounted, and the independent removal owner retains delivery/receipts.
 const removalReview = shallowRef<FinanceAdjustmentRemovalReview | null>(null);
@@ -30,6 +35,7 @@ let removalOpener: HTMLElement | null = null;
 const dirty = computed(() => !!draft.registrationId || !!draft.amount || !!draft.note || !draft.subtractFromPool);
 const command = useCommand(props.refresh, true, {dirty: () => dirty.value, unknownMessage: 'draft.leaveUnknown', recoveryEligible: () => props.active});
 const removal = useCommand(props.refresh, false, {dirty: () => false, unknownMessage: 'draft.leaveUnknown', recoveryEligible: () => props.active});
+
 // Both receipts consume the same saved read; neither can infer which ambiguous
 // creation persisted. Acknowledgement releases only the additive lexical draft.
 const {inspected, inspectWith, acknowledge} = useCommandReview(command, () => props.refresh(), {
@@ -44,6 +50,7 @@ const removalAction = useActionState({eligible: ownsRemovalReview,
     blocked: () => command.action.disabled.value || removal.action.disabled.value, pending: () => removal.pending.value});
 const eligible = computed(() => props.participants.filter(person => props.pool.assignAll || props.pool.assignments?.some(row => row.registrationId === person.id)));
 function personName(registrationId: string): string {
+
     // Removed registrations keep their saved identity instead of borrowing a
     // different current participant's name for an old adjustment.
     return props.participants.find(person => person.id === registrationId)?.name ?? messages.value.t('finance.participant', {id: Number(registrationId)});
@@ -59,6 +66,7 @@ function discard(): void {
  * share in place. Only confirmed creation releases these completed fields. */
 async function save(event: Event): Promise<void> {
     if (!action.isAvailable() || !(event.target as HTMLFormElement).reportValidity()) return;
+
     // Zero is a valid native number-field value, but cannot create a surcharge
     // or rebate. Explain the rejection through the common feedback owner.
     if (Number(draft.amount) === 0) {
@@ -67,6 +75,7 @@ async function save(event: Event): Promise<void> {
     }
     const input = {registrationId: draft.registrationId, amount: financeDecimal(draft.amount), note: draft.note, subtractFromPool: draft.subtractFromPool};
     inspected.value = false;
+
     // A new row has no safe replay identity. Unknown delivery needs an admitted
     // list inspection and human acknowledgement before another creation.
     const saved = await command.run(scope => api.addAdjustment(props.eventId, props.pool.id, input, scope), true, true,
@@ -77,6 +86,7 @@ async function save(event: Event): Promise<void> {
 /** Review a saved removal without submitting or replacing the additive form. */
 function remove(adjustment: NonNullable<components['schemas']['FinancePool']['surcharges']>[number], event: Event): void {
     if (!action.isAvailable()) return;
+
     // Capture the operation's identity and visible aria description only. Saved
     // rows remain authoritative in props; no copied list or second draft is made.
     removalReview.value = {eventId: props.eventId, poolId: props.pool.id, adjustmentId: adjustment.id,
@@ -95,6 +105,7 @@ function ownsRemovalReview(): boolean {
 /** Confirmation starts on Cancel, within the existing dialog focus trap. */
 async function focusRemovalReview(): Promise<void> {
     await nextTick();
+
     // Waiting for the visible stage must not focus a later actor's dialog.
     if (!ownsRemovalReview()) return;
     document.getElementById(`${id}-cancel-removal`)?.focus({preventScroll: true});
@@ -103,11 +114,13 @@ async function focusRemovalReview(): Promise<void> {
 /** Cancel returns to the same connected control and preserves every lexical field. */
 async function cancelRemoval(): Promise<void> {
     if (removal.pending.value || removal.recovering.value) return;
+
     // Local cancellation neither leaves the editor nor acknowledges an unknown
     // write. Its existing receipt keeps every command locked until saved review.
     const selected = removalReview.value;
     removalReview.value = null;
     await nextTick();
+
     // A disappeared row or retired actor has no valid focus target to restore.
     if (props.open && selected && context.isCurrent(selected.scope) && removalOpener?.isConnected)
         removalOpener.focus({preventScroll: true});
@@ -120,14 +133,17 @@ async function confirmRemoval(): Promise<void> {
     const selected = removalReview.value;
     const saved = await removal.run(scope => api.removeAdjustment(selected.eventId, selected.poolId, selected.adjustmentId, scope),
         true, false, {success: 'finance.adjustmentRemovedClosedPoolsRequireRecalculation'});
+
     // Confirmation releases only this review. The additive form and the same
     // success/read-warning receipt survive a failed following saved-data read.
     if (saved && removalReview.value === selected) removalReview.value = null;
 }
+
 /** One deliberate saved-list read reconciles both independent receipts without
  * issuing a second request or replaying either financial command. */
 async function refresh(): Promise<void> {
     if (!props.active || !command.recoveryAction.isAvailable() || !removal.recoveryAction.isAvailable()) return;
+
     // Both histories consume one admitted read. Start with the owner whose
     // outcome is unknown so its protected recovery spans the actual GET; a
     // healthy sibling's ordinary reconciliation supplies no pending lease.
@@ -143,8 +159,10 @@ async function refresh(): Promise<void> {
 
     await inspectWith(readSaved);
 }
+
 /** Pending work blocks dismissal; accepted departure releases only this draft. */
 function close(): void {
+
     // Header, Escape and backdrop cancel only the current review stage. The
     // enclosing unfinished form still owns its later independent Close decision.
     if (removalReview.value) {
@@ -152,6 +170,7 @@ function close(): void {
         return;
     }
     if (!command.mayLeave() || !removal.mayLeave()) return;
+
     // Both independently owned receipts must finish or receive acknowledgement.
     command.acknowledge(); removal.acknowledge(); reset(); emit('close');
 }
@@ -162,6 +181,7 @@ function close(): void {
         :title="removalReview ? messages.t('finance.confirmInvoiceAction') : messages.t('finance.poolDialogTitle', {title: messages.t('finance.surchargesRebates'), name: pool.name})"
                :pending="command.pending.value || command.recovering.value || removal.pending.value || removal.recovering.value" @close="close">
         <template #feedback>
+
             <!-- Feedback instances remain mounted when the body changes review stage. -->
             <CommandFeedback :feedback="command.feedback" :part="command.uncertain.value ? 'error' : 'all'" />
             <CommandFeedback :feedback="command.feedback" part="uncertain" :action="{state: command.recoveryAction, label: messages.t('common.refresh')}" @action="refresh">
@@ -179,6 +199,7 @@ function close(): void {
             <p class="fw-semibold">{{ messages.t('finance.removeAdjustment') }}</p>
             <p>{{ messages.t('finance.removeFor', {kind: messages.t(removalReview.rebate ? 'finance.rebate' : 'finance.surcharge'), name: removalReview.name}) }}</p>
         </div>
+
         <!-- Hiding this stage retains the exact saved rows, draft fields and models. -->
         <div v-show="!removalReview">
             <p v-if="pool.status === 'CLOSED'" class="small text-warning">{{ messages.t('finance.saveYourChangesHereThenPreviewRecalculatePoolExisting') }}</p>

@@ -10,7 +10,7 @@ export const frontendBrowserDependencies = ['vue', 'vue-router', '@tanstack/vue-
 
 const sharedFiles = new Set(['src/common/lib/frontendIdentity.ts', 'src/common/lib/helpNavigation.ts',
     'src/common/lib/fileMedia.ts', 'src/common/lib/utf8.ts',
-    'src/common/lib/civilDate.ts', 'src/common/activity/requirements.ts',
+    'src/common/lib/civilDate.ts', 'src/common/lib/listCapacity.ts', 'src/common/activity/requirements.ts',
     'src/common/generated/domainChoices.ts', 'src/common/generated/passwordPolicy.ts',
     'src/common/localization/translator.ts', 'src/common/localization/inputValidation.ts',
     'src/common/localization/permissionLabels.ts', 'src/common/localization/generated/resources.json',
@@ -41,6 +41,7 @@ function isPublicSource(relative: string): boolean {
  * Optimized JS is restricted to the actual compiler metadata, not a directory or
  * caller-supplied module identifier; only the icon fonts and Vite runtime bypass it. */
 export function isFrontendDevelopmentRequest(server: ViteDevServer, url: string): boolean {
+
     // Decode ordinary spaces/Unicode once for filesystem paths. Encoded URL
     // separators stay escaped under decodeURI and are rejected below, as are
     // double encodings; no later decoder can reveal another owner or query.
@@ -52,10 +53,12 @@ export function isFrontendDevelopmentRequest(server: ViteDevServer, url: string)
     const source = pathname.slice(server.config.base.length);
     if (source.split('/').some(segment => segment === '.' || segment === '..' || segment === '')) return false;
     if (source === '@vite/client' || source === '@vite/env') return true;
+
     // Vue's compiler imports this fixed virtual helper from transformed SFCs.
     // Its plugin supplies code directly; it cannot resolve a requested file or
     // package. Keep this exact exception separate from arbitrary module aliases.
     if (source === '@id/__x00__plugin-vue:export-helper') return true;
+
     // Arbitrary @id aliases can ask Vite to resolve an otherwise private module.
     // Filesystem aliases still use the exact same resolved ownership check below.
     if (source.startsWith('@id/')) return false;
@@ -67,6 +70,7 @@ export function isFrontendDevelopmentRequest(server: ViteDevServer, url: string)
     if (isPublicSource(relative) || publicDependencyFiles.has(relative)) return true;
     const metadata = server.environments.client.depsOptimizer?.metadata;
     if (!metadata) return false;
+
     // Entries may be requested while Vite finishes their initial optimization.
     // noDiscovery confines this inventory to the configured browser entry points.
     for (const dependency of Object.values({...metadata.optimized, ...metadata.chunks})) {
@@ -84,12 +88,14 @@ export function frontendBoundary(projectRoot: string): Plugin {
         name: 'surveyor-frontend-boundary',
         enforce: 'pre',
         configureServer(server) {
+
             // This also protects direct Vite launches; Express adds its own base
             // admission and preserves ordinary application-route fallthrough.
             server.middlewares.use(/** Preserve missing ordinary-route fallthrough
              * while source files and aliases require the reviewed public inventory;
              * denied source requests receive an uncached 404. */
                 function guardFrontendSource(req, res, next) {
+
                     // Nonexistent extensionless paths retain Vite's ordinary route
                     // fallthrough. Existing files and all source/alias namespaces
                     // still require the inventory even without an extension.
@@ -108,6 +114,7 @@ export function frontendBoundary(projectRoot: string): Plugin {
                     next();
                 });
         },
+
         /** Enforce reviewed package-entry resolution for public client importers.
          * Other environments retain their normal resolution and no private file
          * becomes public merely through a relative dependency path. */
@@ -115,6 +122,7 @@ export function frontendBoundary(projectRoot: string): Plugin {
             if (this.environment.name !== 'client' || !importer || importer.startsWith('\0')) return null;
             const owner = relativeFile(root, importer.split('?', 1)[0]!);
             if (!isPublicSource(owner)) return null;
+
             // Application code selects only reviewed browser package entries.
             // Resolving a relative/absolute dependency path cannot bypass that grant.
             const resolved = await this.resolve(source, importer, {skipSelf: true});
@@ -128,6 +136,7 @@ export function frontendBoundary(projectRoot: string): Plugin {
         },
         load(id) {
             if (this.environment.name !== 'client' || id.startsWith('\0')) return null;
+
             // Dependency internals are reached only through the admitted package
             // graph. HTTP cannot select arbitrary files from this directory.
             const relative = relativeFile(root, id.split('?', 1)[0]!);

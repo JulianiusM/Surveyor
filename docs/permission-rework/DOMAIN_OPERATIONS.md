@@ -117,7 +117,7 @@ duplicate own relationships through the correct DBAL. `lists/metadata` checks fi
 same supplied manager; permission work must not turn DBAL into a second interpreter.
 
 Packing/Drivers item records inherit saved `profileId` through
-[ProfileEntityItem](../../src/backend/modules/database/entities/abstract/ProfileEntityItem.ts). Initial Packing items
+[UuidProfileEntityItem](../../src/backend/modules/database/entities/abstract/UuidProfileEntityItem.ts). Initial Packing items
 can have no stored owner: `createPackingListTx` does not set a Profile for those rows. The target must use actual saved
 relationships and must not infer ownership from parent creator, assignment or policy header. Drivers participation
 query deliberately includes both providers and passengers; provider ownership consumes no passenger capacity.

@@ -1,10 +1,7 @@
 import path from 'node:path';
 import {describe, expect, it} from 'vitest';
 import {
-    fetchHelpDoc,
-    getHelpDocsBasePath,
-    renderTrustedHelpMarkdown,
-    resolveHelpAssetPath,
+    fetchHelpDoc, getHelpDocsBasePath, renderTrustedHelpMarkdown, resolveHelpAssetPath,
     validateTrustedHelpMarkdown,
 } from '../../src/backend/controller/helpController';
 import {frontendHelpUrl, resolveContextualHelpUrl, resolveFrontendHelpQuery} from '../../src/common/lib/helpNavigation';

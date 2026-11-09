@@ -1,4 +1,4 @@
-import type {PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
+import type {PermissionResourceReference} from '../../src/types/PermissionTypes';
 import {describe, expect, it} from 'vitest';
 import {normalizePermissionResource} from '../../src/backend/modules/database/services/PermissionStorageService';
 

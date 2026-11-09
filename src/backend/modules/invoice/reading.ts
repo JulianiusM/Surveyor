@@ -1,19 +1,50 @@
+/** Prepare retained-own invoice/proof reads and independently protected finance information on source-owned snapshots.
+ * These staged adapters preserve finance admission/calculation ownership and do not activate ordinary permission cutover. */
+
 import type {EntityManager} from 'typeorm';
-import type {PermissionFinanceInformation, PermissionFinanceParticipant, PermissionOwnInvoiceContent,
-    PermissionOwnInvoiceSource} from '../../../types/PermissionInformationTypes';
+import type {
+    PermissionOwnInvoiceContent,
+    PermissionOwnInvoiceSource, PermissionRecipient, SessionLike,
+} from '../../../types/PermissionTypes';
 import type {components} from '../../../types/api/v1';
-import type {PermissionRecipient} from '../../../types/PermissionPolicyTypes';
-import type {SessionLike} from '../../../types/PermissionTypes';
+
 import type {Event} from '../database/entities/event/Event';
 import type {EventInvoicePool} from '../database/entities/event/EventInvoicePool';
-import {getInvoiceWithRegistration, getPoolInformationReferences, getShareWithRegistration} from '../database/services/EventInvoiceService';
+import {
+    getInvoiceWithRegistration, getPoolInformationReferences, getShareWithRegistration,
+} from '../database/services/EventInvoiceService';
 import {getEventById} from '../database/services/EventService';
 import {resolveRootIdentityIds} from '../database/services/EntityLifecycleService';
 import {loadPermissionEventInformationSource} from '../event/reading';
-import {APIError} from '../lib/errors';
+import {APIError} from '../lib/apiError';
 import {isUuidIdentity, projectEventParticipants, sameUuid} from '../lib/util';
 import {withPermissionActorRead} from '../permissions/reading';
 import {getInvoiceProofPath} from './proofs';
+import {readAdmittedFinanceView} from './financeReading';
+import {capturePermissionAdministrationSession} from '../permissions/administration';
+import {requireApiProfileId} from '../api/session';
+
+/** Prepare the actual finance response after its independent audience admission,
+ * then protect Event contact fields on that same source snapshot. Event page Read
+ * is not an additional prerequisite and the live route remains on its current owner. */
+export function readPermissionEventFinance(eventId: string, session: SessionLike,
+    audience: components['schemas']['FinanceView']['audience'] = 'participant', locale?: string): Promise<components['schemas']['FinanceView']> {
+    requireApiProfileId(session);
+    const actor = capturePermissionAdministrationSession(session);
+
+    // Capture identity before waiting, then reuse one held manager for audience,
+    // complete accounting inputs and the independently evaluated contact projection.
+    return withPermissionActorRead(actor, async (manager, recipient) => {
+
+        // Resolve the stored root key before the finance DBAL uses indexed physical equality.
+        let actualId: string | undefined;
+        try { [actualId] = await resolveRootIdentityIds(manager, 'event', [eventId]); }
+        catch (error) { throw new APIError('Finance source identity unavailable', {}, 503, {cause: error}); }
+        if (!actualId) throw new APIError('Event not found', {}, 404);
+        const view = await readAdmittedFinanceView(manager, actualId, actor, audience, locale);
+        return projectPermissionInvoiceFinanceInformation(manager, actualId, recipient, view);
+    });
+}
 
 /** Prove current financial ownership from the saved invoice, pool, Event and registration graph.
  * Recorder attribution grants no own-invoice right; ordinary Event Read is not a retained-own prerequisite. */
@@ -23,6 +54,7 @@ async function ownInvoiceSource(manager: EntityManager, recipient: PermissionRec
     if (!isUuidIdentity(eventId) || !isUuidIdentity(poolId) || !Number.isSafeInteger(invoiceId) || invoiceId < 1) {
         throw new APIError('Invalid invoice reference', {}, 400);
     }
+
     // Parent containment is established before loading the named invoice. It supplies no general Event entry.
     let event: Event | null;
     let pools: readonly Pick<EventInvoicePool, 'id' | 'eventId'>[];
@@ -54,6 +86,7 @@ export function readPermissionOwnInvoice(eventId: string, poolId: string, invoic
         const information = await loadPermissionEventInformationSource(manager, source.event.id, recipient);
         const participant = projectEventParticipants([source.registration])[0]!;
         const invoice = source.invoice;
+
         // Whitelist the existing retained-own record. Neither raw proof path nor other pool/participant data is sent.
         return {id: invoice.id, amount: invoice.amount, description: invoice.description ?? null,
             correctedAmount: invoice.correctedAmount ?? null, correctedDescription: invoice.correctedDescription ?? null,
@@ -71,13 +104,14 @@ export function readPermissionOwnInvoiceProof(eventId: string, poolId: string, i
     session: SessionLike): Promise<string> {
     return withPermissionActorRead(session, async (manager, recipient) => {
         const source = await ownInvoiceSource(manager, recipient, eventId, poolId, invoiceId);
+
         // The source owner still enforces the existing readable-file confinement and actual submitter relationship.
         return getInvoiceProofPath(source.invoice, source.registration.id, false);
     });
 }
 
 /** Omit denied contact values from one already admitted finance participant projection. */
-function financeContact(participant: components['schemas']['FinanceParticipant'], mayReadContacts: boolean): PermissionFinanceParticipant {
+function financeContact(participant: components['schemas']['FinanceParticipant'], mayReadContacts: boolean): components['schemas']['FinanceParticipant'] {
     const {email, ...identity} = participant;
     return {...identity, ...(mayReadContacts && Object.hasOwn(participant, 'email') ? {email} : {})};
 }
@@ -87,10 +121,11 @@ function financeContact(participant: components['schemas']['FinanceParticipant']
  * this internal projection neither admits an organizer nor bridges a view from another snapshot. Financial
  * action authority, notification delivery, calculation inputs and saved accounting values remain finance-owned. */
 export async function projectPermissionInvoiceFinanceInformation(manager: EntityManager, eventId: string,
-    recipient: PermissionRecipient, view: components['schemas']['FinanceView']): Promise<PermissionFinanceInformation> {
+    recipient: PermissionRecipient, view: components['schemas']['FinanceView']): Promise<components['schemas']['FinanceView']> {
     const information = await loadPermissionEventInformationSource(manager, eventId, recipient);
     const registrations = new Set(information.registrations.map(registration => String(registration.id)));
     const poolKeys = new Map<string, string>();
+
     // Confirm every represented live pool/invoice/share belongs to this actual Event before projecting anything.
     // Frozen calculation/coverage evidence is deliberately not reinterpreted as current registration membership.
     for (const poolId of new Set([...view.pools.map(pool => pool.id), ...view.invoices.map(invoice => invoice.poolId),
@@ -121,6 +156,7 @@ export async function projectPermissionInvoiceFinanceInformation(manager: Entity
         || liveParticipants.some(participant => !registrations.has(participant.id))) {
         throw new APIError('Finance participant source unavailable', {}, 503);
     }
+
     // Contact denial removes every supported family before browser/search/document delivery. Preserve admitted
     // nulls and untouched complete financial output; no filtered roster is reused for accounting calculations.
     const mayReadContacts = information.access.contacts;

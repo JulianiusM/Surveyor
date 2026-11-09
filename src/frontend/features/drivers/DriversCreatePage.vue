@@ -24,6 +24,7 @@ const source: FrontendListCreationSource<components['schemas']['DriversDuplicate
 <template>
     <EntityListCreation icon="bi-car-front" heading="drivers.create" document-title="drivers.createDocumentTitle" header-label="drivers.headerOptional" not-found="drivers.notFound"
         created="drivers.created" leave-unknown="drivers.leaveUnknown" creation-unknown="drivers.creationUnknown" :source="source">
+
         <!-- The form renders its empty table without ride-creation controls. -->
         <div class="mb-3"><table class="table table-dark"><tbody></tbody></table></div>
     </EntityListCreation>

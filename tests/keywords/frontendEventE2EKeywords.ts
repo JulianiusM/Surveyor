@@ -23,6 +23,7 @@ export async function createFrontendEventFixture(request: APIRequestContext, dea
     Object.assign(input.form, {startDate: '2030-06-01', endDate: '2030-06-04',
         bindingDeadline: deadline ? '2000-01-01T00:00' : '',
         allowRegDateUpdatesAfterDeadline: 'on', allowRegDietUpdateAfterDeadline: 'on', allowRegCancelationAfterDeadline: 'on',
+
         // Indexed names encode the same permission arrays as the native form's
         // repeated checkboxes; omitted fields would deliberately create no grants.
         'defaultPerms[public][0]': 'ACCESS_REGISTRATION', 'defaultPerms[public][1]': 'ACCESS_VIEW',

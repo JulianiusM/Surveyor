@@ -41,11 +41,13 @@ export const E2EDataSource = new DataSource({
     password: process.env.E2E_DB_PASSWORD,
     database: DB_NAME,
     timezone: 'Z' as any,
+
     // @ts-ignore common driver option
     dateStrings: ['DATE'],
     entities: ['src/backend/modules/database/entities/**/*.ts'],
     migrations: ['src/backend/migrations/*.ts'],
     subscribers: ['src/backend/modules/database/subscribers/**/*.ts'],
+
     // Disable implicit synchronization; the guarded reset below explicitly
     // prepares the disposable entity schema before optional historical migrations.
     synchronize: false,
@@ -99,6 +101,7 @@ async function main() {
     console.log("Users created...")
 
     await E2EDataSource.destroy();
+
     // eslint-disable-next-line no-console
     console.log('E2E database re-initialized.');
 }

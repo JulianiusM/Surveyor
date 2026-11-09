@@ -1,14 +1,15 @@
-import type {TestAuthenticationWorkflowsMethod, AuthenticationWorkflowsCode, AuthenticationWorkflowsDeactivationValueError, AuthenticationWorkflowsCreationValueError, AuthenticationWorkflowsOrdinaryIdentityKind as OrdinaryIdentityKind} from '../../src/types/TestIdentityTypes';
+import type {
+    TestAuthenticationWorkflowsMethod, AuthenticationWorkflowsCode, AuthenticationWorkflowsDeactivationValueError,
+    AuthenticationWorkflowsCreationValueError, AuthenticationWorkflowsOrdinaryIdentityKind as OrdinaryIdentityKind,
+} from '../../src/types/TestIdentityTypes';
 import type {TestVoidCallback} from '../../src/types/TestTypes';
 import type {Request, Response} from 'express';
 import type {SessionData} from 'express-session';
 import type {QueryRunner} from 'typeorm';
 import type {Transporter} from 'nodemailer';
-import type {PreparedApiJsonResponse} from '../../src/types/ApiTransportTypes';
+import type {PreparedApiJsonResponse} from '../../src/types/ApiTypes';
 import type {
-    AccountRegistrationTransactionOptions,
-    GuestRegistrationTransactionOptions,
-    IdentityCompletionOptions
+    AccountRegistrationTransactionOptions, GuestRegistrationTransactionOptions, IdentityCompletionOptions,
 } from '../../src/types/IdentityTypes';
 import type {components} from '../../src/types/api/v1';
 import {findOrCreateUserFromOidc} from '../../src/backend/modules/identity';
@@ -27,12 +28,19 @@ import email from '../../src/backend/modules/email';
 import * as emailOwner from '../../src/backend/modules/email';
 import {persistSession, readStoredSession} from '../../src/backend/modules/lib/session';
 import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/frontendSession';
-import {captureApiActor, prepareAccountRegistrationReplies, prepareGuestIdentityReplies, prepareIdentityReply, sessionView} from '../../src/backend/modules/api/session';
+import {
+    captureApiActor, prepareAccountRegistrationReplies, prepareGuestIdentityReplies, prepareIdentityReply,
+    sessionView,
+} from '../../src/backend/modules/api/session';
 import {prepareValidatedJson, sendPreparedJson} from '../../src/backend/modules/api/transport';
 import {ApiProblem} from '../../src/backend/modules/api/problem';
-import {createPackingListWithItem, persistIntegrationProfile, registerLocalAccount,} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    createPackingListWithItem, persistIntegrationProfile, registerLocalAccount,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 import * as identity from '../../src/backend/modules/identity';
 import * as oidc from '../../src/backend/modules/oidc';
 import * as openid from 'openid-client';
@@ -153,6 +161,7 @@ describe('atomic current-profile editing', () => {
         // rejection alone cannot hide profile writes or restored authentication.
         const stored = (await readStoredSession(req.sessionStore, req.sessionID))!;
         const saved = (await userService.getProfileById(profile.id))!;
+
         // Exact serialized equality is reported as a boolean so a failure never
         // prints authentication, CSRF or private capability fields into test logs.
         expect({code: (rejected as AuthenticationWorkflowsCode | undefined)?.code,
@@ -180,6 +189,7 @@ describe('atomic current-profile editing', () => {
             triggerCreated = true;
             expect(await AppDataSource.getRepository(Session).existsBy({id: req.sessionID})).toBe(true);
             expect(await AppDataSource.query("SHOW TRIGGERS WHERE `Trigger` = 'reject_profile_edit_session'")).toHaveLength(1);
+
             // Installed connect-typeorm catches the rejected UPDATE and tries
             // INSERT for this existing SID, exposing the real duplicate-key error.
             await expect(userController.updateProfileWithSession({name: 'Uncommitted profile name', isDefault: true}, req, profileEditOptions(req)))
@@ -332,6 +342,7 @@ describe('exact provider identity and bounded display provisioning', () => {
                 expect(full!.password).toEqual(expect.any(String));
                 expect(projected).toMatchObject({id: full!.id, name: full!.name, username: full!.username,
                     email: full!.email, isActive: full!.isActive});
+
                 // TypeORM constructs User class fields even when SQL did not select them.
                 // Undefined credentials must stay absent from the serialized private projection.
                 expect(projected!.password).toBeUndefined();
@@ -433,6 +444,7 @@ describe('approved new-password admission through committed completion', () => {
         const userCount = await AppDataSource.getRepository(User).count();
         const profileCount = await AppDataSource.getRepository(Profile).count();
         const {prepared, deliver} = preparedMailDelivery(true);
+
         // The shared primitive/generated validators own the complete byte and
         // code-point corpus. This real caller proves validation precedes writes.
         const rejected = ['😀'.repeat(14)];
@@ -453,6 +465,7 @@ describe('approved new-password admission through committed completion', () => {
     }));
 
     it('rejects invalid replacement passwords without changing the hash, reset capability or stored session', withIntegrationDatabaseFixture(async () => {
+
         // Pure DBAL intentionally seeds an existing short credential; creation
         // policy must not move into persistence or invalidate existing login.
         const account = await registerLocalAccount('password-policy-reset');
@@ -493,6 +506,7 @@ describe('approved new-password admission through committed completion', () => {
         const registered = await AppDataSource.getRepository(User).findOneByOrFail({username});
         expect(registered.password).not.toBe(password);
         expect(await userService.verifyPassword(registered.id, password)).toBe(true);
+
         // Byte admission does not authorize trimming or NFC conversion. Compare
         // through the real hash owner before and after reset, using distinct inputs.
         const changedInputs = [...new Set([password.trim(), password.normalize('NFC')])]
@@ -544,6 +558,7 @@ describe('approved profile migration locking and completion', () => {
         });
         await entered.promise;
         const second = identity.migrateProfile(contender.id, token, cleanup => cleanup);
+
         // Both actual database operations are entered before releasing the first
         // transaction; the capability check must be repeated after any lock wait.
         release.resolve();
@@ -593,6 +608,7 @@ describe('approved profile migration locking and completion', () => {
         const guest = await userService.createGuest(`Cleanup failure ${randomUUID().slice(0, 8)}`);
         const recipient = await registerLocalAccount('cleanup-recipient');
         const {token} = await userController.requestProfileMigrationToken({auth: {guest}, profile: guest.profile});
+
         // Only this guarded disposable suite schema receives the temporary failure
         // trigger. Persistence and the complete production workflow stay real.
 
@@ -701,6 +717,7 @@ async function preserveZeroAccountFixture(seedUserId: number): Promise<User> {
     const mode = [...new Set([...originalMode.split(','), 'NO_AUTO_VALUE_ON_ZERO'])].filter(Boolean).join(',');
     const username = 'zero-' + randomUUID();
     try {
+
         // Only fixture INSERT needs this mode. Restore the exact connection
         // setting before returning it to the pool; no global setting changes.
         await runner.query('SET SESSION sql_mode = ?', [mode]);
@@ -927,6 +944,7 @@ describe('read-only frontend session admission', () => {
         const {req} = await compatibleLegacyFixture(kind);
         const stored = await readStoredSession(req.sessionStore, req.sessionID);
         req.sessionStore.createSession(req, stored!);
+
         // Keep a real stored context while removing only CSRF. This forces the
         // read-only fallback to differ from the raw partial generation; missing
         // both fields would accidentally exercise a default-argument shortcut.
@@ -1106,6 +1124,7 @@ describe('atomic versioned guest registration', () => {
         const options = atomicGuestOptions(req);
         function prepareUnserializableSession(staged: Request['session'], personalLink: string) {
             const replies = prepareGuestIdentityReplies(req, staged, personalLink);
+
             // The actual store's JSON writer rejects this cycle after the valid
             // wire replies exist, exercising rollback at persistence preparation.
             Object.defineProperty(staged, 'serializationCycle', {value: staged, enumerable: true});
@@ -1214,6 +1233,7 @@ describe('atomic versioned guest registration', () => {
         const render = emailOwner.prepareGuestLinkEmail;
         const deliver = vi.fn().mockResolvedValue(accepted);
         const prepared = vi.spyOn(emailOwner, 'prepareGuestLinkEmail').mockImplementation(function prepareMail(recipient, link) {
+
             // Keep actual recipient/template preparation; replace only the opaque
             // external SMTP delivery boundary after the transaction has committed.
             render(recipient, link);
@@ -1270,6 +1290,7 @@ describe('atomic versioned account registration', () => {
             const committed = await userController.registerUserWithSession(accountRegistrationInput(username), req, atomicAccountOptions(req));
             const result = JSON.parse(committed.result.json) as components['schemas']['RegistrationResult'];
             const account = await AppDataSource.getRepository(User).findOneOrFail({where: {username}, relations: {profiles: true}});
+
             // This established tinyint column hydrates as 0/1 in the MariaDB
             // driver; test its business meaning without changing native metadata.
             expect(Boolean(account.isActive)).toBe(false);
@@ -1295,6 +1316,7 @@ describe('atomic versioned account registration', () => {
         const {prepared, deliver} = preparedMailDelivery(true);
         const options = atomicAccountOptions(req);
         function prepareInvalidResult() {
+
             // Exercise the production generated validator after record/token
             // preparation, without substituting DBAL or transaction behavior.
             const replies = prepareAccountRegistrationReplies(req);
@@ -1351,6 +1373,7 @@ describe('atomic frontend activation completion', () => {
         const original = req.session;
         const options = activationOptions(req, true);
         function prepareDocumentCompletion(staged: Request['session']) {
+
             // The document adapter writes this same connect-flash shape only on
             // isolated staging; private activation tokens never enter feedback.
             Object.defineProperty(staged, 'flash', {value: {'frontend': ['auth.activated']}, enumerable: true});
@@ -1464,6 +1487,7 @@ describe('atomic ordinary frontend identity completion', () => {
         const original = req.session;
         const originalJson = JSON.stringify(original);
         function rejectGeneratedCompletion(staged: Request['session']) {
+
             // Existing controller logic has already called persistSession on
             // isolated staging. That inner save must not write before validation.
             staged.frontendCsrfToken = '';
@@ -1505,6 +1529,7 @@ describe('atomic ordinary frontend identity completion', () => {
         const originalJson = JSON.stringify(req.session);
         const prepareResult = vi.fn();
         const sent = vi.spyOn(email, 'sendActivationEmail').mockImplementation(async function acceptPreparedNativeMail(recipient, link) {
+
             // Keep actual template/recipient preparation; suppress only external
             // delivery so this known native rejection sends no real email.
             emailOwner.prepareActivationEmail(recipient, link);
@@ -1555,6 +1580,7 @@ describe('atomic ordinary frontend logout completion', () => {
         const original = req.session;
         const originalJson = JSON.stringify(original);
         function rejectCompletion(staged: Request['session']) {
+
             // The retained API requires a complete anonymous projection before
             // the stored actor changes; the retired document adapter is not exercised.
             staged.frontendCsrfToken = '';
@@ -1600,6 +1626,7 @@ describe('atomic ordinary frontend logout completion', () => {
         const {req, options} = await ordinaryLogoutFixture(fixture.kind);
         const originalJson = JSON.stringify(req.session);
         const storedProvider = {...JSON.parse(originalJson), tokens: fixture.tokens};
+
         // The earlier request remains token-free. This actual stored evidence
         // proves the wrapper repeats classification under its Session lock.
         await AppDataSource.getRepository(Session).update({id: req.sessionID}, {json: JSON.stringify(storedProvider)});
@@ -1655,6 +1682,7 @@ describe('atomic frontend password-reset consumption', () => {
         const response = preparedResponse();
         function prepareInvalidReply() {
             const result: components['schemas']['MutationResult'] = {changed: true};
+
             // The real generated validator admits the ordinary wire fields. A
             // non-enumerable serializer fault then proves output preparation still
             // precedes password/token commit without mocking persistence or locks.
@@ -1663,12 +1691,14 @@ describe('atomic frontend password-reset consumption', () => {
                 }});
             return prepareValidatedJson(req, 'resetAccountPassword', 200, result);
         }
+
         // Capture only the error so an unexpected fulfilled receipt cannot print
         // its private capability URL in the assertion output.
         let preparationFailure: unknown;
         try {
             const completed = await userController.resetPasswordWithSession(token, {password: 'uncommitted-secret', confirmPassword: 'uncommitted-secret'}, req,
                 {context: req.apiActor!.context, prepareResult: prepareInvalidReply});
+
             // Use the route's actual delivery boundary if an unexpected receipt
             // escapes. The no-response assertion must observe this operation.
             sendPreparedJson(req, response.res, completed.result);
@@ -1813,6 +1843,7 @@ describe('authentication user stories', () => {
         const req = await atomicGuestRequest();
         req.apiActor = undefined;
         await captureApiActor(req);
+
         /** Prepare the real account result, then fail only the staged store JSON write. */
         function prepareFailingSave(staged: Request['session']): PreparedApiJsonResponse {
             const result = prepareIdentityReply(req, staged, 'loginIdentity');
@@ -1843,6 +1874,7 @@ describe('authentication user stories', () => {
         await userService.activateUser(id);
         const req = await atomicGuestRequest();
         const original = JSON.stringify(req.session);
+
         // Another tab changes the actual stored generation. Credential success
         // cannot replace that newer authority through a stale request snapshot.
         const later = {...JSON.parse(original), frontendContext: 'later-login-context'};
@@ -1970,6 +2002,7 @@ describe('authentication user stories', () => {
     }));
 
     it('logs in an active local account with its username and email in independent sessions', withIntegrationDatabaseFixture(async () => {
+
         // This existing 14-character credential is intentionally below the new
         // registration/reset minimum. Login must keep accepting its saved hash.
         const {id: userId, username, email: accountEmail} = await registerLocalAccount('local-login');
@@ -1982,6 +2015,7 @@ describe('authentication user stories', () => {
         // Canary: the existing username credential must continue to establish the user and default-profile session.
         expect(session.auth?.user?.id).toBe(userId);
         expect(session.profile?.id).toBe(session.auth?.user?.profiles[0].id);
+
         // A fresh session proves email login establishes its own identity rather
         // than accidentally retaining the preceding username login's state.
         const emailReq = await initialIdentityRequest();
@@ -2001,6 +2035,7 @@ describe('authentication user stories', () => {
         const token = await userService.generatePasswordResetToken(username);
         await AppDataSource.getRepository(User).update(id, {resetTokenExpiration: new Date('2000-01-01T00:00:00Z')});
         await expect(userController.checkPasswordForgotToken(token)).rejects.toMatchObject({status: 401, cause: 'TOKEN_INVALID'});
+
         // Rejection leaves the existing password unchanged; only a successful reset consumes it.
         await expect(userService.verifyPassword(id, 'initial-secret')).resolves.toBe(true);
     }));
@@ -2055,6 +2090,7 @@ describe('authentication user stories', () => {
             oidcLinkByEmail: true, oidcAllowEmailRebinding: false});
         let account: User;
         try {
+
             // Explicit provider trust does not require its optional verification claim.
             account = await findOrCreateUserFromOidc('https://identity.example', {
                 sub: 'email-policy-subject', email, email_verified: false,
@@ -2086,6 +2122,7 @@ describe('authentication user stories', () => {
             expect(account.oidcSub).toBe(sub);
             expect(Boolean(account.isActive)).toBe(true);
             expect(account.profiles).toHaveLength(1);
+
             // Preserve the inherited disabled-linking branch even without a
             // collision: only an enabled, unclaimed email retains its claim.
             expect(account.email).toBe(linkByEmail ? email : `${sub}@no-email.local`);
@@ -2220,6 +2257,7 @@ describe('approved local identity deletion and provider outcome', () => {
         await holder.connect();
         await contender.connect();
         try {
+
             // This request used normal credential verification and stored Session
             // admission. The zero key never came from a submitted actor claim.
             expect((await captureApiActor(req)).auth?.user?.id).toBe(0);
@@ -2279,6 +2317,7 @@ describe('approved local identity deletion and provider outcome', () => {
         let creation: Promise<AuthenticationWorkflowsCreationValueError> | undefined;
         let triggerCreated = false;
         try {
+
             // Install scheduling before taking a table transaction: trigger DDL
             // must never wait for this fixture's own metadata lock.
             await barrier.query('SELECT GET_LOCK(?, 0)', [lock]);
@@ -2332,6 +2371,7 @@ describe('approved local identity deletion and provider outcome', () => {
         const lock = 'deactivation-account-delete-' + userId;
         const observed = observeDeactivationCleanup(userId, profile.id, barrier);
         const smtp = vi.spyOn(email, 'sendDeletionEmail').mockImplementation(async () => {
+
             // Mail remains after the cleanup commit, never inside its rollback scope.
             expect(await userService.getUserById(userId)).toBeNull();
         });
@@ -2437,6 +2477,7 @@ describe('approved local identity deletion and provider outcome', () => {
         const {req} = await ordinaryLogoutFixture('account');
         const user = req.session.auth!.user!;
         const profile = req.session.profile!;
+
         // Only SMTP delivery is replaced. A later error cannot borrow the
         // earlier ownership guard's provenance merely by sharing its API code.
         const failure = kind === 'same-code' ? new ApiProblem('SESSION_CONTEXT_CHANGED')
@@ -2509,6 +2550,7 @@ describe('approved local identity deletion and provider outcome', () => {
             storeFailures.push((error as AuthenticationWorkflowsCode)?.code ?? 'unclassified');
         }
         req.sessionStore.on('disconnect', observeStoreFailure);
+
         // The real store must fail after the approved short detach transaction
         // and existing account cleanup; this remains an unknown partial outcome.
 
@@ -2522,6 +2564,7 @@ describe('approved local identity deletion and provider outcome', () => {
             req.sessionStore.off('disconnect', observeStoreFailure);
             if (triggerCreated) await AppDataSource.query('DROP TRIGGER reject_deactivation_save');
         }
+
         // The installed store reports the failed UPDATE's duplicate INSERT
         // fallback. This proves the test reached local save, rather than failing
         // earlier during optional mail delivery or completion preparation.
@@ -2575,6 +2618,7 @@ describe('approved local identity deletion and provider outcome', () => {
         }
         const original = req.session;
         const user = original.auth!.user!;
+
         // Inject a storage failure only in this suite's disposable schema. The
         // transaction-bound TypeORM store still performs its actual SQL write.
 
@@ -2620,6 +2664,7 @@ describe('approved local identity deletion and provider outcome', () => {
         const configuration = vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value, initialized: true,
             oidcIssuerBaseUrl: 'https://identity.example.test', rootUrl: 'https://surveyor.example.test'});
         const discovery = vi.spyOn(openid, 'discovery').mockImplementation(async () => {
+
             // This is the first external boundary; the real store must already be anonymous.
             const stored = await readStoredSession(req.sessionStore, req.sessionID);
             expect(stored?.auth).toBeUndefined();
@@ -2645,6 +2690,7 @@ describe('approved local identity deletion and provider outcome', () => {
         try {
             await AppDataSource.query("CREATE TRIGGER reject_provider_local_session BEFORE UPDATE ON `session` FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Controlled provider local save failure'");
             triggerCreated = true;
+
             // The store may attempt its existing insert fallback after UPDATE
             // rejection; either SQL error must remain an unconfirmed local failure.
             await expect(userController.logoutUserOidc(req.session, 'outcome')).rejects.toBeInstanceOf(Error);

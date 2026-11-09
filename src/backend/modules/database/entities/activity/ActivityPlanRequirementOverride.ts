@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
-import type {ParentEntityRelation} from '../../../../../types/EntityRelationTypes';
+/** Persist a Profile-specific requirement override, optionally qualified by an Activity role.
+ * The null-role case is distinct from a role-specific rule; role deletion cascades only the related stored overrides. */
 
+import type {ParentEntityRelation} from '../../../../../types/EntityTypes';
 
 import {Column, Entity, Index, JoinColumn, ManyToOne, RelationId,} from 'typeorm';
-import {NumericProfileBase} from '../abstract/Base';
+import {NumericProfileBase} from '../abstract/NumericProfileBase';
 
 import {ActivityPlan} from './ActivityPlan';
 import {ActivityRole} from './ActivityRole';
@@ -43,6 +45,7 @@ export class ActivityPlanRequirementOverride extends NumericProfileBase implemen
     roleId?: number | null;
 
     @ManyToOne(() => ActivityRole, {
+
         // Remove only role-specific overrides when that role is removed.
         onDelete: "CASCADE",
         onUpdate: "CASCADE",

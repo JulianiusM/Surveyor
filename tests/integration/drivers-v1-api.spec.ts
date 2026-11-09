@@ -13,11 +13,14 @@ import * as eventService from '../../src/backend/modules/database/services/Event
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import type {components} from '../../src/types/api/v1';
-import type {ApiActor} from '../../src/types/ApiTypes';
+import type {ApiActor} from '../../src/types/ApiServerTypes';
 import type {SessionLike} from '../../src/types/PermissionTypes';
 import {createApiRequest} from '../factories/apiActionFactory';
 import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let passenger: Profile;
@@ -68,6 +71,7 @@ describe('versioned Drivers production operations', () => {
         const session = actor(owner);
         const metadata = await drivers.readDriversMetadata(id, session);
         const failure = new Error('Controlled metadata preparation failure');
+
         // The real callback observes the saved readback before throwing. The
         // surrounding production transaction must still roll back that write.
         await expect(drivers.patchDriversMetadata(id, {title: 'Uncommitted title'}, metadata.etag, session, result => {
@@ -102,6 +106,7 @@ describe('versioned Drivers production operations', () => {
         const before = await AppDataSource.getRepository(DriversList).count();
         let createdId: string | undefined;
         await expect(drivers.createDriversList(creation(), undefined, actor(owner), result => {
+
             // This is the adapter's real completion seam. A failed generated
             // response check must still be able to roll back its shared writes.
             createdId = result.id;
@@ -248,7 +253,8 @@ describe('versioned Drivers production operations', () => {
         await drivers.setDriversSelfAssignment(id, itemId, true, actor(passenger));
         await drivers.setDriversSelfAssignment(id, itemId, true, actor(other));
         const item = (await drivers.readDriversList(id, actor(owner))).data.items[0];
-        // IMP-026 remains excluded: the adapter must neither silently discard
+
+        // Lowering capacity must neither silently discard
         // passengers nor introduce an unauthorized legacy capacity repair.
         await drivers.updateDriversItem(id, itemId, {maxAssignees: 1}, item.editToken, actor(owner));
         expect((await drivers.readDriversList(id, actor(owner))).data.items[0]).toMatchObject({maxAssignees: 1, assignedCount: 2});

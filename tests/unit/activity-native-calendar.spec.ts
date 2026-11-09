@@ -33,6 +33,7 @@ function calendarComparisons() {
         }
         process.stdout.write(JSON.stringify(results));
     `;
+
     // The child loads normal production modules without opening a database or
     // HTTP application. Synthetic civil dates exercise actual presentation logic.
     const result = spawnSync(process.execPath, ['--require', 'ts-node/register/transpile-only', '-e', script], {
@@ -72,12 +73,15 @@ describe('civil calendar and timestamp presentation', () => {
             expect(result.eventFull).toBe('Saturday, June 1, 2030');
             expect(result.eventDate).toBe('1.6.2030');
         }
+
         // Distinct effective offsets establish that this compares real local
         // Date behavior, rather than repeated executions in one UTC zone.
         expect(new Set(results.map(result => result.offset)).size).toBe(3);
+
         // The civil week begins Monday independently of the viewer timezone.
         const negative = results.find(result => result.zone === 'America/Los_Angeles' && result.startDate === '2030-06-01')!;
         expect(negative.projection).toEqual([{start: '2030-05-27', days: ['2030-06-01', '2030-06-02']}]);
+
         // Timestamp presentation remains an instant in the viewer's real zone.
         expect(negative.timestamp).toContain('5/31/2030');
         expect(results.find(result => result.zone === 'Europe/Berlin')!.timestamp).toContain('6/1/2030');

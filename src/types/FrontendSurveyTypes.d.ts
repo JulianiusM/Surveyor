@@ -59,7 +59,7 @@ export interface SurveyCreationRow extends SurveyCombinationDraft {
 
 export type SurveyResultsProps = {
     combinations: components['schemas']['SurveyCombination'][];
-    responses: components['schemas']['SurveyView']['responses'];
+    responses: NonNullable<components['schemas']['SurveyView']['responses']>;
 };
 
 export type SurveySettingsProps = {

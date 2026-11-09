@@ -1,9 +1,14 @@
 import {describe, expect, it} from 'vitest';
-import {decodePermissionIdentifier, decodePermissionWords, encodePermissionIdentifier, encodePermissionWords,
-    permissionIdentifierTransformer, readStoredPermissionCanonical, storePermissionCanonical}
+import {
+    decodePermissionIdentifier, decodePermissionWords, encodePermissionIdentifier, encodePermissionWords,
+    permissionIdentifierTransformer, readStoredPermissionCanonical, storePermissionCanonical,
+}
     from '../../src/backend/modules/database/utils/permissionPolicyEncoding';
-import type {CanonicalPolicyDocument} from '../../src/types/PermissionCompiledTypes';
-import {permissionCompiledFrame, PermissionCompiledStorageError} from '../../src/backend/modules/database/services/PermissionStorageService';
+import type {CanonicalPolicyDocument} from '../../src/types/PermissionTypes';
+import {permissionCompiledFrame} from '../../src/backend/modules/database/services/PermissionStorageService';
+import {
+    PermissionCompiledStorageError,
+} from '../../src/backend/modules/database/services/PermissionCompiledStorageError';
 
 describe('catalogue-independent permission storage codec', () => {
     it('keeps every nullable raw field unavailable despite required storage fields', () => {
@@ -44,6 +49,7 @@ describe('catalogue-independent permission storage codec', () => {
         ('refuses malformed UTF-8 rather than manufacturing an identity: %j', bytes => {
             expect(() => decodePermissionIdentifier(bytes, kind)).toThrow(TypeError);
             expect(() => permissionIdentifierTransformer(kind).from(bytes)).toThrow(TypeError);
+
             // A failed decode cannot leave stream state attached to the next row.
             expect(decodePermissionIdentifier(Buffer.from('valid'), kind)).toBe('valid');
         });

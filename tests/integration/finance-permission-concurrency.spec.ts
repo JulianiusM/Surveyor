@@ -13,8 +13,13 @@ import * as eventPoolController from '../../src/backend/controller/eventPoolCont
 
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import mailer from '../../src/backend/modules/email';
-import {createIntegrationEvent, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let sharedOwner: Profile;
 let sharedAdministrator: Profile;
@@ -92,6 +97,7 @@ describe('Finance management authorization under the Event fence', () => {
         const outcome = pending.then(value => ({value}), error => ({error}));
         try {
             await observed.event(1);
+
             // The pending command has passed initial admission and is now waiting
             // for this real Event fence. Revoke on its owning transaction first.
             await adminService.updateAdminPerms('event', eventId, administrator.id, 0, blocker.manager);
@@ -118,6 +124,7 @@ describe('Finance management authorization under the Event fence', () => {
         let revocation: Promise<void> | undefined;
         try {
             await observed.pool();
+
             // Finance owns Event and now waits for pool. A matching grant writer
             // must wait for that Event even when it already owns a transaction.
             revocation = mode === 'standalone' ? adminService.removeAdmin('event', eventId, administrator.id)

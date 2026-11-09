@@ -10,20 +10,34 @@ import {validateFinanceInvoiceInput} from '../../../../.generated/api/v1/browser
 import {validateFinanceRetractionInput} from '../../../../.generated/api/v1/browser/validateFinanceRetractionInput.mjs';
 import {validateFinanceMutationResult} from '../../../../.generated/api/v1/browser/validateFinanceMutationResult.mjs';
 import {validateFinancePoolCreateInput} from '../../../../.generated/api/v1/browser/validateFinancePoolCreateInput.mjs';
-import {validateFinancePoolSettingsInput} from '../../../../.generated/api/v1/browser/validateFinancePoolSettingsInput.mjs';
-import {validateFinanceSubmissionStateInput} from '../../../../.generated/api/v1/browser/validateFinanceSubmissionStateInput.mjs';
-import {validateFinanceOrganizerInvoiceInput} from '../../../../.generated/api/v1/browser/validateFinanceOrganizerInvoiceInput.mjs';
+import {
+    validateFinancePoolSettingsInput,
+} from '../../../../.generated/api/v1/browser/validateFinancePoolSettingsInput.mjs';
+import {
+    validateFinanceSubmissionStateInput,
+} from '../../../../.generated/api/v1/browser/validateFinanceSubmissionStateInput.mjs';
+import {
+    validateFinanceOrganizerInvoiceInput,
+} from '../../../../.generated/api/v1/browser/validateFinanceOrganizerInvoiceInput.mjs';
 import {validateFinanceAcceptanceInput} from '../../../../.generated/api/v1/browser/validateFinanceAcceptanceInput.mjs';
 import {validateFinanceDeclineInput} from '../../../../.generated/api/v1/browser/validateFinanceDeclineInput.mjs';
 import {validateFinanceRevisionInput} from '../../../../.generated/api/v1/browser/validateFinanceRevisionInput.mjs';
-import {validateFinanceAcceptedRejectionInput} from '../../../../.generated/api/v1/browser/validateFinanceAcceptedRejectionInput.mjs';
-import {validateFinanceAssignmentsInput} from '../../../../.generated/api/v1/browser/validateFinanceAssignmentsInput.mjs';
+import {
+    validateFinanceAcceptedRejectionInput,
+} from '../../../../.generated/api/v1/browser/validateFinanceAcceptedRejectionInput.mjs';
+import {
+    validateFinanceAssignmentsInput,
+} from '../../../../.generated/api/v1/browser/validateFinanceAssignmentsInput.mjs';
 import {validateFinanceAdjustmentInput} from '../../../../.generated/api/v1/browser/validateFinanceAdjustmentInput.mjs';
 import {validateFinanceTakeoverInput} from '../../../../.generated/api/v1/browser/validateFinanceTakeoverInput.mjs';
 import {validateFinancePreview} from '../../../../.generated/api/v1/browser/validateFinancePreview.mjs';
-import {validateFinanceCalculationInput} from '../../../../.generated/api/v1/browser/validateFinanceCalculationInput.mjs';
+import {
+    validateFinanceCalculationInput,
+} from '../../../../.generated/api/v1/browser/validateFinanceCalculationInput.mjs';
 import {validateFinanceRollbackResult} from '../../../../.generated/api/v1/browser/validateFinanceRollbackResult.mjs';
-import {validateFinanceNotificationResult} from '../../../../.generated/api/v1/browser/validateFinanceNotificationResult.mjs';
+import {
+    validateFinanceNotificationResult,
+} from '../../../../.generated/api/v1/browser/validateFinanceNotificationResult.mjs';
 import {validateFinanceSettlementInput} from '../../../../.generated/api/v1/browser/validateFinanceSettlementInput.mjs';
 
 /** Finance selects authored operations; shared transport owns actor admission,
@@ -40,6 +54,7 @@ export class FinanceApi {
                 params: {path: {eventId, poolId}, header: transport.headers(scope)}, signal, cache: 'no-store',
             });
         }
+
         // Cancellation/locale fencing belongs inside transport too: a retired
         // response cannot publish identity/cooldown effects while decoding.
         return (await transport.readJson(`event/${eventId}/finance/${poolId}/preview/${scope.locale}`, scope, readPreview, 'previewEventFinancePool', validateFinancePreview, signal, undefined, true)).data;
@@ -50,6 +65,7 @@ export class FinanceApi {
     async calculate(eventId: string, poolId: string, input: components['schemas']['FinanceCalculationInput'], recalculate: boolean, scope: FrontendRequestScope) {
         if (!validateFinanceCalculationInput(input)) throw generatedInputError(validateFinanceCalculationInput.errors, financeInputField);
         const options = {params: {path: {eventId, poolId}, header: this.transport.headers(scope)}, body: input, cache: 'no-store' as const};
+
         // Explicit generated operations preserve the distinct close/recalculate
         // lifecycle while sharing transport and the backend calculation owner.
         const result = recalculate ? await this.transport.client.POST('/events/{eventId}/finance/pools/{poolId}/recalculate', options)
@@ -111,6 +127,7 @@ export class FinanceApi {
     async record(eventId: string, poolId: string, input: components['schemas']['FinanceOrganizerInvoiceInput'], proof: File | null,
         scope: FrontendRequestScope, progress: FrontendUploadProgress) {
         if (!validateFinanceOrganizerInvoiceInput(input)) throw generatedInputError(validateFinanceOrganizerInvoiceInput.errors, financeInputField);
+
         // Share serialization with participant invoices and image consumers;
         // this operation alone decides that its proof is optional.
         const form = createMultipartForm(input, proof, 'proof');
@@ -185,6 +202,7 @@ export class FinanceApi {
     /** Select the distinct self-payer or organizer coverage operation without inferring authority in the shared chooser. */
     async takeovers(eventId: string, poolId: string, input: components['schemas']['FinanceTakeoverInput'], organizer: boolean, scope: FrontendRequestScope) {
         if (!validateFinanceTakeoverInput(input)) throw generatedInputError(validateFinanceTakeoverInput.errors, financeInputField);
+
         // The generated paths remain explicit; the backend independently enforces the selected operation's method grant.
         const options = {params: {path: {eventId, poolId}, header: this.transport.headers(scope)}, body: input, cache: 'no-store' as const};
         const result = organizer
@@ -199,6 +217,7 @@ export class FinanceApi {
         const transport = this.transport;
         async function readFinance() {
             const options = {params: {path: {eventId}, header: transport.headers(scope)}, signal, cache: 'no-store' as const};
+
             // Never request the organizer representation on a participant page.
             const result = admin ? await transport.client.GET('/events/{eventId}/finance/organizer', options)
                 : await transport.client.GET('/events/{eventId}/finance', options);
@@ -223,6 +242,7 @@ export class FinanceApi {
     async submit(eventId: string, poolId: string, input: components['schemas']['FinanceInvoiceInput'], proof: File,
         scope: FrontendRequestScope, progress: FrontendUploadProgress) {
         if (!validateFinanceInvoiceInput(input)) throw generatedInputError(validateFinanceInvoiceInput.errors, financeInputField);
+
         // Required participant proof retains its generated validation and draft
         // lifetime while sharing the existing multipart serialization owner.
         const form = createMultipartForm(input, proof, 'proof');

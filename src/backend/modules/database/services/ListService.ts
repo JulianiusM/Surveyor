@@ -1,3 +1,7 @@
+import type {
+    ListType, ListRootAction, ListRootRows, ListItemRows, ListAssignmentRows, ListItemRootReference,
+} from '../../../../types/ListTypes';
+
 /*
  * Copyright 2026 Julian Malovanij
  *
@@ -14,10 +18,9 @@
  * limitations under the License.
  */
 
-import type {ListRootAction} from '../../../../types/ListPersistenceTypes';
 import type {EventStorageAction} from '../../../../types/EventTypes';
 import type {EntityManager} from 'typeorm';
-import type {ListPersistenceType, ListRootRows, ListItemRows, ListAssignmentRows} from '../../../../types/ListPersistenceTypes';
+
 import {AppDataSource} from '../dataSource';
 import {PackingList} from '../entities/packing/PackingList';
 import {PackingItem} from '../entities/packing/PackingItem';
@@ -29,7 +32,6 @@ import {Event} from '../entities/event/Event';
 import { preparedRootReference, RootIdentityScopeError } from './EntityLifecycleService';
 import { profileReference } from './UserService';
 import {sameUuid} from '../../lib/util';
-import type {ListItemRootReference} from '../../../../types/ListPersistenceTypes';
 
 const rootTargets = {packing: PackingList, drivers: DriversList};
 const itemTargets = {packing: PackingItem, drivers: DriversItem};
@@ -37,15 +39,17 @@ const assignmentTargets = {packing: PackingAssignment, drivers: DriversAssignmen
 
 /** Refuse a selected membership whose raw Root FK disagrees with its already-loaded item. */
 export function assertListAssignmentRoot(row: PackingAssignment | DriversAssignment | null): void {
+
     // The item supplies the existing removal scope; trusting only its hydrated
     // relation would allow a malformed membership Root FK into that mutation.
     if (row?.item && (!row.entityId || !sameUuid(row.entityId, row.item.entityId))) throw new RootIdentityScopeError();
 }
 
 /** Keep the original root-only lock and READ COMMITTED transaction around the caller's operation. */
-export async function withListRootLock<Type extends ListPersistenceType, Result>(type: Type, id: string,
+export async function withListRootLock<Type extends ListType, Result>(type: Type, id: string,
     operation: ListRootAction<Type, Result>): Promise<Result> {
     async function readLocked(manager: EntityManager): Promise<Result> {
+
         // This lock covers only the selected root; the caller decides absence and writes.
         const root = await manager.getRepository<PackingList | DriversList>(rootTargets[type])
             .findOne({where: {id: preparedRootReference(id)}, lock: {mode: 'pessimistic_write'}});
@@ -55,12 +59,14 @@ export async function withListRootLock<Type extends ListPersistenceType, Result>
 }
 
 /** Read capacity and personal membership under the existing exclusive item lock without deciding policy. */
-export async function getLockedListAssignment<Type extends ListPersistenceType>(type: Type,
+export async function getLockedListAssignment<Type extends ListType>(type: Type,
     manager: EntityManager, itemId: string, profileId?: string) {
+
     // Outer Packing/Drivers wrappers retain their different parent lock coordination.
     const item = await manager.getRepository<PackingItem | DriversItem>(itemTargets[type])
         .findOne({where: {id: itemId}, lock: {mode: 'pessimistic_write'}});
     const repository = manager.getRepository<PackingAssignment | DriversAssignment>(assignmentTargets[type]);
+
     // Capacity and idempotency use the selected item's actual stored parent.
     // Collation-expanded assignment FKs cannot consume capacity or authorize a retry.
     const scope = item ? {item: {id: item.id}, entity: preparedRootReference(item.entityId)} : null;
@@ -70,9 +76,10 @@ export async function getLockedListAssignment<Type extends ListPersistenceType>(
 }
 
 /** Remove the selected actor's memberships with the original unlocked DELETE and prepared raw item scope. */
-export async function deleteListMemberships(type: ListPersistenceType, itemId: string, profileId: string,
+export async function deleteListMemberships(type: ListType, itemId: string, profileId: string,
     manager: EntityManager = AppDataSource.manager, heldItem?: Pick<PackingItem, 'id' | 'entityId'>): Promise<number> {
     if (!profileId) return 0;
+
     // Items are never reparented by these owners. Reuse a versioned caller's
     // locked item; direct removal prepares only its existing raw FK with a plain
     // read, without requiring a Root/Profile owner or starting a transaction.
@@ -93,8 +100,9 @@ export async function deleteListMemberships(type: ListPersistenceType, itemId: s
 }
 
 /** Insert the controller-approved relationship and retain native missing-row/constraint diagnostics. */
-export async function insertListAssignment(type: ListPersistenceType, itemId: string, profileId: string,
+export async function insertListAssignment(type: ListType, itemId: string, profileId: string,
     manager: EntityManager = AppDataSource.manager): Promise<void> {
+
     // Resolve the original parent FK before creating this assignment's unchanged tuple.
     const item = await manager.getRepository<PackingItem | DriversItem>(itemTargets[type]).findOneByOrFail({id: itemId});
     const repository = manager.getRepository<PackingAssignment | DriversAssignment>(assignmentTargets[type]);
@@ -105,6 +113,7 @@ export async function insertListAssignment(type: ListPersistenceType, itemId: st
 export async function withListCreationTransaction<Result>(eventId: string | null,
     operation: EventStorageAction<Result>): Promise<Result> {
     async function createLocked(manager: EntityManager): Promise<Result> {
+
         // Take the same optional parent lock before invoking any caller-owned creation.
         const event = eventId ? await manager.getRepository(Event)
             .findOne({where: {id: preparedRootReference(eventId)}, lock: {mode: 'pessimistic_write'}}) : null;

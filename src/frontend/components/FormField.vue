@@ -15,6 +15,7 @@ const control = ref<HTMLInputElement | HTMLTextAreaElement | null>(null);
 const controlSlot: FrontendFormFieldControlSlot = {controlRef: receiveControl};
 const initialized = useClientInitialization();
 const pending = computed(isPending);
+
 // Enter submission can natively disable a still-focused field. Share the same
 // transient focus owner as actions and inline editors; the feature retains its
 // actual pending/disabled policies, model and any secret-clearing behavior.
@@ -38,6 +39,7 @@ function receiveControl(element: Element | ComponentPublicInstance | null): void
  * Feature constraints and data hooks remain explicit inputs, so one branch
  * cannot silently omit accessible naming or the original submitted field name. */
 function readControlAttributes() {
+
     // Data hooks identify existing feature controls without exposing another
     // mutable model, event policy or general attribute override to callers.
     return {
@@ -62,6 +64,7 @@ function readControlAttributes() {
 
 /** Preserve text/number attributes and the checkbox's independent submitted value. */
 function readInputAttributes() {
+
     // Native boolean flags submit "on" only while checked. Choice lists supply
     // their own spelling; neither checkbox path uses the string model channel.
     if (props.type === 'checkbox') return {...controlAttributes.value, type: props.type, value: props.checkboxValue ?? 'on'};
@@ -77,6 +80,7 @@ function updateChecked(event: Event): void {
  * controls use Vue's composition/caret handling; opted-in number controls read
  * the native DOM directly so blur cannot rewrite an unfinished lexical draft. */
 function updateValue(): void {
+
     // A supplied control slot owns its own input and never calls this setter.
     // No local value mirror competes with the feature's draft or restored model.
     if (control.value) emit('update:modelValue', control.value.value);
@@ -85,11 +89,13 @@ function updateValue(): void {
 
 <template>
     <div :class="{'form-check': type === 'checkbox'}">
+
         <!-- Checkbox placement and native submission belong to this same field
              owner. Features retain boolean maps or selected-choice arrays, and
              supply their existing disabled policy without a second local model. -->
         <input v-if="type === 'checkbox'" ref="control" v-bind="inputAttributes" :checked="checked"
             @change="updateChecked" @focus="emit('focus')" @blur="emit('blur')" />
+
         <!-- Label, native field name and accessible feedback remain one shared form contract.
              Labels put text immediately after the icon: me-1 owns that gap.
              Extra template whitespace would widen it and change narrow-screen wrapping. -->
@@ -101,6 +107,7 @@ function updateValue(): void {
             <span v-if="inputIcon" class="input-group-text">
                 <i class="bi" :class="inputIcon" aria-hidden="true"></i>
             </span>
+
             <!-- Distinct controls can replace this slot. Matching lexical numbers
                  use the same native input below; intentional numeric directives
                  remain available without changing their established lifecycle. -->
@@ -113,6 +120,7 @@ function updateValue(): void {
                     @focus="emit('focus')"
                     @blur="emit('blur')"
                 ></textarea>
+
                 <!-- Vue normalizes number inputs on change even when its setter
                      returns a string. The explicit lexical branch retains entered
                      spelling and validity without replacing text composition. -->
@@ -132,6 +140,7 @@ function updateValue(): void {
                     @blur="emit('blur')"
                 />
             </slot>
+
             <!-- Adjacent actions share the existing input group. Their feature
                  owns eligibility and commands, such as requirement calculation. -->
             <slot name="append" />

@@ -1,9 +1,13 @@
-import {normalizeListMetadataPatch as normalizePackingMetadataPatch} from '../../src/backend/controller/entityAdminController';
+import {
+    normalizeListMetadataPatch as normalizePackingMetadataPatch,
+} from '../../src/backend/controller/entityAdminController';
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import * as packingController from '../../src/backend/controller/packingController';
 import {changeEntityEvent} from '../../src/backend/modules/event/linkage';
-import {archiveEntity, archiveExpiredEntities, restoreEntity, setAutomaticArchival} from '../../src/backend/modules/entityArchival';
+import {
+    archiveEntity, archiveExpiredEntities, restoreEntity, setAutomaticArchival,
+} from '../../src/backend/modules/entityArchival';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
@@ -16,8 +20,13 @@ import {PERM} from '../../src/backend/modules/lib/permissions';
 
 import type {components} from '../../src/types/api/v1';
 import type {SessionLike} from '../../src/types/PermissionTypes';
-import {createIntegrationEvent, createPackingListWithItem as createPackingFixture, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    createIntegrationEvent, createPackingListWithItem as createPackingFixture, persistIntegrationProfile,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let editor: Profile;
@@ -36,6 +45,7 @@ async function patchPackingMetadata(id: string, body: components['schemas']['Bas
 /** Reproduce the submitted permission fields as well as createEntity's persistence hook. */
 async function createPackingListWithItem(ownerId: string) {
     const fixture = await createPackingFixture(ownerId);
+
     // The general fixture omits afterCreateItems because older controller tests exercise the
     // assignment operation directly. API admission needs the real persisted audience grant.
     await packingController.afterCreateItems(fixture[0], {_body: {defaultPerms: {public: ['ACCESS_VIEW']}}});
@@ -118,6 +128,7 @@ describe('versioned packing projections and metadata preconditions', () => {
         expect((await packingController.readPackingList(id, sessionFor(owner))).data.currentEventUrl).toBe(`/event/${eventId}`);
         const childOnly = await packingController.readPackingList(id, guestSession);
         expect(childOnly.data).toMatchObject({currentEventId: eventId, currentEventUrl: null});
+
         // Assignment-management metadata exposure remains distinct from page-navigation authority.
         await adminService.addAdmin('event', eventId, guest.profile.id, PERM.MANAGE_ASSIGNMENTS);
         expect((await packingController.readPackingList(id, guestSession)).data.currentEventUrl).toBeNull();
@@ -137,6 +148,7 @@ describe('versioned packing projections and metadata preconditions', () => {
         const saved = await patchPackingMetadata(id, {title: '  Trimmed title  '}, baseline.etag, sessionFor(owner));
         expect(saved.data.values).toEqual({title: 'Trimmed title', description: 'Shared equipment'});
         expect(saved.etag).not.toBe(baseline.etag);
+
         // Title and description have independent baselines. A title edit must not reject an
         // untouched description, but a second edit to that same title remains a real conflict.
         await expect(patchPackingMetadata(id, {title: 'Lost update'}, baseline.etag, sessionFor(owner))).rejects.toMatchObject({status: 412});
@@ -230,12 +242,14 @@ describe('versioned packing self-assignment commands', () => {
                 expect.objectContaining({reason: expect.objectContaining({status: 409})}),
             ]);
             expect(await packingService.getPackingAssignmentCounts(id)).toEqual({[item.id]: 1});
+
             // End this actual race before the historical duplicate-row state.
             for (const profile of [editor, participant]) await packingController.setPackingSelfAssignment(id, item.id, false, sessionFor(profile));
         }
         {
             await packingController.updateRequired(item.id, {flag: true});
             expect(Boolean((await packingService.getPackingItemById(item.id))!.requiredByAll)).toBe(true);
+
             // Old installations can contain duplicate assignments; the current command removes all
             // matching rows and must report the actual resulting count rather than subtracting one.
             await AppDataSource.getRepository(PackingAssignment).save([1, 2].map(() => ({

@@ -1,23 +1,16 @@
 import {describe, expect, it} from 'vitest';
 import {
-    buildProportionalStayRequirements,
-    calculateBaselineRequirementForPlan,
-    calculateParticipantRequirement,
-    calculateHypotheticalRoleCoverage,
-    calculateRequirementCapacitySummary,
-    summarizeParticipantRequirements,
+    buildProportionalStayRequirements, calculateBaselineRequirementForPlan, calculateParticipantRequirement,
+    calculateHypotheticalRoleCoverage, calculateRequirementCapacitySummary, summarizeParticipantRequirements,
 } from '../../src/common/activity/requirements';
 import {
-    createParticipantAttendance,
-    createParticipantRequirementOverride,
-    createRequirementCapacitySlots,
-    createRequirementPlan,
-    createRoleRequirement,
-    createStayRequirement,
+    createParticipantAttendance, createParticipantRequirementOverride, createRequirementCapacitySlots,
+    createRequirementPlan, createRoleRequirement, createStayRequirement,
 } from '../factories/unitEntityFactory';
 
 describe('activity plan stay-duration requirements', () => {
     it('builds one rounded proportional default for every stay length', () => {
+
         // Protects baseline calculation for multi-week plans without requiring one-off UI defaults.
         const requirements = buildProportionalStayRequirements(21, 7, 'CEIL');
 
@@ -27,6 +20,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('uses the saved stay-duration value instead of the rounded proportional share', () => {
+
         // Protects the admin-edited value as the authoritative general requirement.
         const result = calculateParticipantRequirement(
             createRequirementPlan(),
@@ -42,6 +36,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('does not invent a rounded runtime value when the saved duration is missing', () => {
+
         // Protects exact requirements from silently falling back to a second rounding calculation.
         const result = calculateParticipantRequirement(
             createRequirementPlan(),
@@ -54,6 +49,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('honors a zero-shift role override instead of falling back to the stay requirement', () => {
+
         // Protects an explicit role exemption as a real requirement value rather than a missing rule.
         const result = calculateParticipantRequirement(
             createRequirementPlan(),
@@ -67,6 +63,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('compares whole slot capacity with attendance, role-scoped, and participant-specific demand', () => {
+
         // Protects the total from omitting stay-duration, single-role, role-scoped, or participant override requirements.
         const plan = createRequirementPlan();
         const overriddenProfileId = '00000000-0000-4000-8000-000000000003';
@@ -112,6 +109,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('uses a role requirement verbatim regardless of attendance duration', () => {
+
         // Protects manually configured role demand from runtime proportional scaling.
         const result = calculateParticipantRequirement(
             createRequirementPlan(),
@@ -125,6 +123,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('chooses the minimum matching role-scoped override before the participant-wide override', () => {
+
         // Protects exact override precedence when one participant holds several configured roles.
         const profileId = '00000000-0000-4000-8000-000000000001';
         const result = calculateParticipantRequirement(
@@ -143,6 +142,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('globally matches open roles instead of losing coverage to a greedy first choice', () => {
+
         // Protects the hypothetical worst case where the flexible participant must cover the constrained role.
         const plan = createRequirementPlan({startDate: '2027-06-01', endDate: '2027-06-02'});
         const flexibleId = '00000000-0000-4000-8000-000000000001';
@@ -176,6 +176,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('removes the maximum exact demand from capacity for a hypothetically filled open role', () => {
+
         // Protects open role capacity from being omitted from the overall requirement total.
         const plan = createRequirementPlan({startDate: '2027-06-01', endDate: '2027-06-02'});
         const longStayId = '00000000-0000-4000-8000-000000000001';
@@ -212,6 +213,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('removes a matched configured role from the general baseline pool', () => {
+
         // Protects baseline generation from counting one participant as both a hypothetical role holder and general labor.
         const plan = createRequirementPlan({startDate: '2027-06-01', endDate: '2027-06-02'});
         const result = calculateBaselineRequirementForPlan({
@@ -242,6 +244,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('does not use participants with personal overrides as hypothetical role fillers', () => {
+
         // Protects verbatim personal overrides from being replaced by a hypothetical role requirement.
         const overriddenProfileId = '00000000-0000-4000-8000-000000000001';
         const generalProfileId = '00000000-0000-4000-8000-000000000002';
@@ -273,6 +276,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('finds a nonzero integer baseline by evaluating the generated stay table', () => {
+
         // Protects baseline calculation from collapsing to zero when attendance-based demand can fill capacity.
         const result = calculateBaselineRequirementForPlan({
             plan: createRequirementPlan({endDate: '2027-06-03'}),
@@ -294,6 +298,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('explains zero when fixed requirements already consume capacity', () => {
+
         // Protects a mathematically correct zero from being presented as an unexplained successful baseline.
         const fixedProfileId = '00000000-0000-4000-8000-000000000001';
         const result = calculateBaselineRequirementForPlan({
@@ -320,6 +325,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('reports when every participant is fixed by hypothetical open roles', () => {
+
         // Protects fixed-only plans from pretending that a positive stay baseline could change their total.
         const result = calculateBaselineRequirementForPlan({
             plan: createRequirementPlan(),
@@ -351,6 +357,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('chooses the lower baseline and reports an integer rounding gap on an equal tie', () => {
+
         // Protects discrete baseline selection when no rounded duration table can hit odd capacity exactly.
         const result = calculateBaselineRequirementForPlan({
             plan: createRequirementPlan({endDate: '2027-06-03'}),
@@ -372,6 +379,7 @@ describe('activity plan stay-duration requirements', () => {
     });
 
     it('includes the clamped stay length in each participant summary', () => {
+
         // Protects the attendance column's explicit day-count display.
         const [summary] = summarizeParticipantRequirements(
             createRequirementPlan(),

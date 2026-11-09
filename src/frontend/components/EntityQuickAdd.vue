@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type {EntityQuickAddProps, EntityQuickAddEmits} from '../../types/FrontendListTypes';
-import type {FrontendListQuickAddValues} from '../../types/FrontendListTypes';
+import type {EntityQuickAddProps, EntityQuickAddEmits, FrontendListQuickAddValues} from '../../types/FrontendListTypes';
+
 import {computed} from 'vue';
 import {useFrontend} from '../app/context';
 import ActionButton from './ActionButton.vue';
@@ -14,7 +14,10 @@ const emit = defineEmits<EntityQuickAddEmits>();
 const {messages} = useFrontend();
 const capacityDraft = computed({get: readCapacity, set: updateCapacity});
 
+/** Render the parent's capacity draft without keeping a second editable copy. */
 function readCapacity(): FrontendListQuickAddValues['maxAssignees'] { return props.capacity; }
+
+/** Return native number/empty decoding to the feature which owns the unsaved item. */
 function updateCapacity(value: FrontendListQuickAddValues['maxAssignees']): void { emit('update:capacity', value); }
 </script>
 
@@ -26,6 +29,7 @@ function updateCapacity(value: FrontendListQuickAddValues['maxAssignees']): void
             <small class="fst-italic ms-2" :class="hintClass">{{ messages.t('packing.fillAllFields') }}</small>
         </div>
         <form class="card-body row gy-2 gx-2 align-items-end" @submit.prevent="emit('submit')">
+
             <!-- Packing's editable required title and Drivers' readonly actor
                  name remain distinct controls, with their column width. -->
             <slot />
@@ -35,6 +39,7 @@ function updateCapacity(value: FrontendListQuickAddValues['maxAssignees']): void
                 @update:model-value="emit('update:description', $event)" />
             <FormField id="quick-max" class="col-md-2" :label="messages.t('packing.maxNumber')" :pending="pending">
                 <template #control="{controlRef}">
+
                     <!-- Use Vue's actual native number directive for its
                          number/empty decoding and DOM update lifecycle. The
                          installed Vue normalizes leading zeros on change or

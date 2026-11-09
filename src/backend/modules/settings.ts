@@ -14,9 +14,7 @@
  * limitations under the License.
  */
 
-import type {SettingCoercion, SettingEnvironmentEntry} from '../../types/SettingsTypes';
-import type {Settings} from '../../types/SettingsTypes';
-
+import type {SettingCoercion, SettingEnvironmentEntry, Settings} from '../../types/SettingsTypes';
 
 // src/settings-csv.ts
 import * as dotenv from 'dotenv';
@@ -51,6 +49,7 @@ const defaults: Settings = {
     permissionReadBatchSize: 128,
     permissionReadQueueLimit: 4096,
     permissionReadWaitMs: 2000,
+
     // Ordinary complete prepared policies reuse one return-stamped lease, without writer invalidation.
     permissionPolicyCacheTtlMs: 1000,
     permissionPolicyCacheCleanupIntervalMs: 5000,
@@ -59,6 +58,7 @@ const defaults: Settings = {
     permissionPolicyCacheMaxPendingLoads: 4096,
     permissionPolicyCacheEntryOverheadBytes: 128,
     permissionPolicyCachePreparedOverheadBytes: 256,
+
     // Transport and maintenance sizing affect work per statement, never policy meaning.
     permissionStorageBatchSize: 100,
     permissionSourceBatchSize: 100,
@@ -81,6 +81,7 @@ const defaults: Settings = {
     oidcClientSecret: "CLIENT_SECRET",
     oidcIssuerBaseUrl: "http://example.com",
     oidcRedirectUrl: "http://localhost:3000/users/oidc/callback",
+
     // Email claims acquire local identity only when the operator explicitly trusts
     // that provider's policy. Replacing an existing binding requires its own opt-in.
     oidcLinkByEmail: false,
@@ -96,6 +97,7 @@ const defaults: Settings = {
 
     invoiceDir: "uploads/invoices/",
     invoiceRetentionMonths: 6,
+
     // A fresh installation archives expired dated roots after the waiting period.
     // Deployments may disable the job or choose a different delay through the normal
     // settings-file/environment precedence below; feature code uses this store only.
@@ -178,6 +180,7 @@ const keyMap: Record<string, keyof Settings> = {
     APP_PORT: "appPort",
     INVOICE_DIR: "invoiceDir",
     INVOICE_RETENTION_MONTHS: "invoiceRetentionMonths",
+
     // Keep archival on the existing settings path instead of reading process.env in the job.
     AUTO_ARCHIVE_ENABLED: "autoArchiveEnabled",
     AUTO_ARCHIVE_AFTER_DAYS: "autoArchiveAfterDays",
@@ -237,6 +240,7 @@ const coerce: Partial<Record<keyof Settings, SettingCoercion>> = {
     activitySwapOptimizationIterations: Number,
     activityArrivalDeparturePenalty: Number,
     invoiceRetentionMonths: Number,
+
     // Match the existing boolean setting convention. Number conversion is followed by
     // stricter integer/range validation in the archival policy before any database write.
     autoArchiveEnabled: (v) => /^(1|true|yes|on)$/i.test(v),
@@ -262,6 +266,7 @@ const coerce: Partial<Record<keyof Settings, SettingCoercion>> = {
  * Invalid budgets must fail before admission starts, rather than expire immediately
  * through a truncated timer or silently stop protecting an identity operation. */
 function validateProductionBounds(target: Settings): void {
+
     // The existing settings map owns names and coercion; select these numeric
     // policies without another loader or a duplicate source of default values.
     for (const [environmentKey, settingsKey] of Object.entries(keyMap)) {
@@ -301,6 +306,7 @@ function validateProductionBounds(target: Settings): void {
         if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
             throw new Error(`${environmentKey} must be a positive safe integer`);
         }
+
         // Node's interval implementation cannot represent a longer millisecond
         // window. Reject it rather than let a large operator value wrap to 1ms.
         if (environmentKey.endsWith('_WINDOW_MINUTES') && value * 60_000 > 2_147_483_647) {
@@ -315,6 +321,7 @@ function validateProductionBounds(target: Settings): void {
 // Apply environment variable overrides AFTER reading CSV.
 // In E2E: E2E_* vars override; otherwise plain vars override.
 // Example: E2E_DB_HOST > DB_HOST > CSV value.
+
 /** Overlay nonempty environment values using each setting's declared coercion.
  * E2E values take precedence in that mode; the dedicated-database notice remains
  * advisory and never changes the selected database or supplied credentials. */
@@ -322,6 +329,7 @@ function applyEnvOverrides(target: Settings): void {
     const entries = Object.entries(keyMap) as SettingEnvironmentEntry[];
 
     for (const [csvKey, settingsKey] of entries) {
+
         // Prefer E2E_ prefixed variables when running in E2E mode
         let raw;
         if (process.env.NODE_ENV === 'e2e') {
@@ -364,6 +372,7 @@ export class SettingsStore {
      * existing defaults when absent. E2E skips default-file creation; forceCsv
      * retains its existing file-selection and final-overlay exceptions. */
     async read(file = this._settings.file, forceCsv: boolean = false): Promise<void> {
+
         // If an env override for the file is present, prefer it.
         if (!forceCsv && process.env.SETTINGS_FILE) {
             file = process.env.SETTINGS_FILE;

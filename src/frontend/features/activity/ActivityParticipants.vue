@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type {ActivityParticipantsProps, ActivityParticipantsFiltersValueLabel} from '../../../types/FrontendActivityTypes';
+import type {
+    ActivityParticipantsProps, ActivityParticipantsFiltersValueLabel,
+} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
 import {computed, ref} from 'vue';
 import {useFrontend} from '../../app/context';
@@ -24,34 +26,40 @@ function state(person: components['schemas']['ActivityParticipant']): string {
     return person.requiredShifts <= 0 ? 'no-requirement' : person.remainingShifts <= 0 ? 'complete'
         : person.assignedShifts <= 0 ? 'unstarted' : 'needs-more';
 }
+
 /** Whole-roster summaries are shown only when the source admitted the complete roster. */
 function countState(value: string): number {
     return props.participants.filter(person => state(person) === value).length;
 }
 const assigned = computed(() => props.participants.filter(person => person.assignedShifts > 0).length);
 const hasAttendance = computed(() => props.participants.some(person => person.attendance !== undefined || person.attendanceDays !== undefined));
+
 // Requirement provenance is a machine value. Its label belongs to the same
 // catalog as the surrounding progress in both saved and unsaved consumers.
 const sourceLabels = {
     general: 'activity.requirementSource.general', role: 'activity.requirementSource.role', override: 'activity.requirementSource.override',
     none: 'activity.noMinimum', unconfigured: 'activity.missingDurationRule',
 } as const;
+
 /** The older participant DTO admits strings; unknown provenance must not become
  * an untranslated UI label or an object-property lookup outside this map. */
 function sourceLabel(source: string): string {
     return messages.value.t(Object.hasOwn(sourceLabels, source) ? sourceLabels[source as keyof typeof sourceLabels] : 'activity.requirement');
 }
 const visible = computed(() => props.participants.filter(person => {
+
     // Names remain unmodified data; normalization affects matching only.
     if (!activityParticipantName(person.name, messages.value.t, person.nameIsFallback ?? !person.name).toLowerCase()
         .includes(search.value.trim().toLowerCase())) return false;
     return filter.value === 'all' || filter.value === 'assigned' && person.assignedShifts > 0
         || filter.value === 'unassigned' && person.assignedShifts === 0 || state(person) === filter.value;
 }));
+
 /** Saved participant overviews keep their ISO dates; the live Rules
  * coverage consumer opts into the approved shared civil-day presentation. */
 function attendance(person: components['schemas']['ActivityParticipant']): string {
     if (!person.attendance?.arrivalDate && !person.attendance?.departureDate) return messages.value.t('activity.fullPlan');
+
     // Presentation never changes the admitted civil dates or attendance count.
     // Both paths retain the same missing-boundary wording.
     const arrival = person.attendance?.arrivalDate;
@@ -70,6 +78,7 @@ function attendance(person: components['schemas']['ActivityParticipant']): strin
         :class="{'participant-status-without-attendance': !hasAttendance}"
         data-participant-status
         :data-assignment-mode="assignmentMode">
+
         <!-- The Rules coverage step supplies its own heading. Both views
         retain one participant/filter presentation and their independent search. -->
         <h4 v-if="heading" class="mb-2">{{ messages.t('activity.participants') }}</h4>

@@ -1,18 +1,18 @@
 import type {
-    FrontendNoticeLifetime as NoticeLifetime,
-    FrontendNoticePresentationSource,
-    FrontendReadFailureDescriptor,
-    FrontendFeedbackKind,
-    FrontendFeedbackLifetime,
-    FrontendReadErrorGetter
+    FrontendNoticeLifetime as NoticeLifetime, FrontendNoticePresentationSource, FrontendReadFailureDescriptor,
+    FrontendFeedbackKind, FrontendFeedbackLifetime, FrontendReadErrorGetter,
 } from '../../types/FrontendFeedbackTypes';
 import type {ComputedRef, InjectionKey, Ref} from 'vue';
 import type {LocalizationContext, MessageKey} from '../../types/LocalizationTypes';
 import type {components} from '../../types/api/v1';
-import type {FrontendContext, FrontendPlainMessageKey, FrontendProblemPresentation, FrontendValueGetter, FrontendVoidCallback} from '../../types/FrontendUiTypes';
+import type {
+    FrontendContext, FrontendPlainMessageKey, FrontendProblemPresentation, FrontendValueGetter,
+    FrontendVoidCallback,
+} from '../../types/FrontendUiTypes';
 import {computed, onBeforeUnmount, onMounted, onUpdated, ref, shallowReactive, shallowRef, toRaw, watch} from 'vue';
 import {useFrontend, canRetryRead} from '../app/context';
-import {ApiFailure, InvalidInputError} from '../app/transport';
+import {ApiFailure} from '../app/apiFailure';
+import {InvalidInputError} from '../app/invalidInputError';
 import {validateProblem} from '../../../.generated/api/v1/browser/validateProblem.mjs';
 import {formatFieldDiagnostic, formatInputDiagnostic} from '../../common/localization/inputValidation';
 
@@ -36,9 +36,11 @@ export function useReadRetry(error: FrontendReadErrorGetter) {
         clearDeadline();
         const failure = error();
         deadlineReady.value = canRetryRead(failure);
+
         // SSR never creates timers. Mounted clients wake once at the server deadline,
         // without starting a GET or inventing a different backoff policy.
         if (mounted && !deadlineReady.value && failure instanceof ApiFailure && failure.retryAt !== null) {
+
             // Browser timers use a signed 32-bit delay. A long server deadline must
             // remain closed and wake in bounded steps instead of overflowing into a loop.
             const delay = Math.min(2_147_483_647, Math.max(0, failure.retryAt - Date.now()) + 1);
@@ -91,6 +93,7 @@ export function useTransientNotice(element: Ref<HTMLElement | null>, transient: 
     }
 
     function cancelLifetime(): void {
+
         // This receipt owns its timer directly. Retiring it cannot cancel another
         // notice's interval or depend on a DOM observer's global registry.
         if (lifetime?.timer !== undefined) clearTimeout(lifetime.timer);
@@ -103,6 +106,7 @@ export function useTransientNotice(element: Ref<HTMLElement | null>, transient: 
     function observeNotice(): void {
         stopObservation();
         setLifecycleListeners(mounted && transient());
+
         // SSR and durable progress/warnings never schedule transient dismissals.
         if (!mounted || paused || !transient() || !element.value) {
             cancelLifetime();
@@ -112,6 +116,7 @@ export function useTransientNotice(element: Ref<HTMLElement | null>, transient: 
         // Reactive translation and movement into the shared host belong to the
         // same outcome. Only a new semantic receipt may renew its deadline.
         if (lifetime && (lifetime.element !== element.value || !Object.is(lifetime.renewal, renewal()))) cancelLifetime();
+
         // Vue owns this node and its ancestors, including disclosure, relocation
         // and the receipt's timer. No other feedback owner can remove or renew it.
         observer = new MutationObserver(refreshVisibility);
@@ -133,6 +138,7 @@ export function useTransientNotice(element: Ref<HTMLElement | null>, transient: 
             started.timer = setTimeout(expireReceipt, transientNoticeLifetimeMs);
 
             function expireReceipt(): void {
+
                 // Retain the expired receipt until renewal/retirement, so a later
                 // DOM change cannot schedule the same completed outcome again.
                 started.timer = undefined;
@@ -190,12 +196,14 @@ export function problemMessage(messages: LocalizationContext,
     problem: components['schemas']['Problem'] | components['schemas']['SafeProblemDetails'],
     presentation?: FrontendProblemPresentation): string {
     if (!validateProblem(problem)) return problem.detail;
+
     // Known structural failures retain safe field/rule identities. Reformat at
     // display time so an existing rejected draft follows a later locale change.
     if (problem.code === 'VALIDATION_FAILED') {
         const diagnostic = problem.fieldErrors?.find(error => error.diagnostic)?.diagnostic;
         if (diagnostic) return formatFieldDiagnostic(messages, diagnostic);
     }
+
     // Structural validation precedes operation-specific selection. A future problem
     // must never acquire known behavior just because its unvalidated code resembles one.
     const key = presentation?.(problem);
@@ -234,10 +242,12 @@ export function useFeedbackError(presentation?: FrontendProblemPresentation) {
         if (value instanceof InvalidInputError) return inputFailureMessage(messages.value, value);
         return value.problem ? problemMessage(messages.value, value.problem, presentation) : value.message;
     });
+
     /** The operation owns error lifetime; read/uncertainty failures are durable,
      * while known command rejection remains transient. Placement belongs to the renderer. */
     function setError(value: MessageKey | ApiFailure | InvalidInputError | null, lifetime: FrontendFeedbackLifetime = 'transient'): void {
         descriptor.value = value;
+
         // Repeated validation/no-op feedback can have identical text. Its new
         // receipt still starts a complete dismissal interval.
         errorRenewal.value++;
@@ -249,6 +259,7 @@ export function useFeedbackError(presentation?: FrontendProblemPresentation) {
      * No query contents or server deadline are copied into this error receipt. */
     function setReadError(messageKey: FrontendPlainMessageKey, failure: unknown): void {
         setError(messageKey, 'durable');
+
         // Non-Error rejections keep the safe warning but cannot claim another
         // read notice merely because its error is also absent or malformed.
         if (failure instanceof Error) descriptor.value = {messageKey, readError: failure};
@@ -269,6 +280,7 @@ export function useFeedbackError(presentation?: FrontendProblemPresentation) {
     }
 
     function clearRecoveredError(value: MessageKey | ApiFailure): void {
+
         // A successful read must not erase another operation's validation or conflict.
         const current = descriptor.value;
         if (current === value || current && typeof current === 'object'
@@ -305,6 +317,7 @@ export function useNoticePresentation(context: FrontendContext | null, source: F
     let observer: MutationObserver | undefined;
     let mounted = false;
     const presentation: FrontendNoticePresentationSource = {...source, presented: () => visible.value};
+
     /** Observe geometry/disclosure only; no visibility event initiates a read. */
     function refreshVisibility(): void {
         visible.value = source.common() && source.readError() instanceof Error && source.presented();
@@ -314,11 +327,13 @@ export function useNoticePresentation(context: FrontendContext | null, source: F
         observer = undefined;
         if (typeof window !== 'undefined') window.removeEventListener('resize', refreshVisibility);
     }
+
     /** Hidden ancestors and closed disclosures can change outside Vue props. */
     function observeVisibility(): void {
         stopObservation();
         refreshVisibility();
         if (!mounted || !source.common() || !(source.readError() instanceof Error)) return;
+
         // Scope this bounded observer to this mounted common presentation. It
         // retains only DOM visibility, and retires with the notice component.
         observer = new MutationObserver(refreshVisibility);
@@ -326,6 +341,7 @@ export function useNoticePresentation(context: FrontendContext | null, source: F
             attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'open']});
         window.addEventListener('resize', refreshVisibility);
     }
+
     // SSR does not publish mounted UI readers or cross a request boundary. The
     // initial common node reserves its own space before hydration registers it.
     onMounted(() => { mounted = true; readers?.add(presentation); observeVisibility(); });

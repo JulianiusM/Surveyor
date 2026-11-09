@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import type {TestFrontendEditorRepresentation} from '../../src/types/TestFrontendTypes';
+import type {ListViewWithActions} from '../../src/types/ListTypes';
 import type {TestValueCallback, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
 import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
 import type {components} from '../../src/types/api/v1';
@@ -23,7 +24,7 @@ import EntityHeaderEditor from '../../src/frontend/components/EntityHeaderEditor
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import {packingKeys} from '../../src/frontend/app/queryKeys';
 import {useAuthorizedImage} from '../../src/frontend/composables/authorizedImage';
-import {ApiFailure} from '../../src/frontend/app/transport';
+import {ApiFailure} from '../../src/frontend/app/apiFailure';
 
 const listId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
@@ -32,7 +33,7 @@ const session: components['schemas']['SessionView'] & TestSessionProof = {kind: 
     profiles: [{id: profileId, name: 'Owner'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
     shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true,
         oidcEnabled: false, oidcName: 'Single sign-on'}};
-const list: components['schemas']['PackingListView'] = {entityType: 'packing', id: listId, title: 'A shared list',
+const list: ListViewWithActions<'packing'> = {entityType: 'packing', id: listId, title: 'A shared list',
     description: 'Shared equipment', headerUrl: null, headerVersion: null, orderToken: '"order"', currentEventId: null, currentEventUrl: null,
     archived: false, inheritedArchived: false,
     capabilities: {editTitle: true, editDescription: true, selfAssign: true, addItem: false, reorder: false, manageSettings: true},
@@ -73,6 +74,7 @@ afterEach(() => {
 
 describe('shared inline input constraints', () => {
     it.each((['title', 'description'] as const).filter(field => field === 'title'))('preserves the native initial caret for an existing %s', async field => {
+
         // Focusing an existing value keeps the caret at its end without selecting all text.
         const context = createFrontendContext({session}, true);
         const router = createRouter({history: createMemoryHistory(), routes: [
@@ -96,6 +98,7 @@ describe('shared inline input constraints', () => {
     });
 
     it('delivers every native raw capacity through one public editor without implicit form validation', async () => {
+
         // Delivery retains the lexical value; server business validation owns acceptance.
         const save = vi.fn(async () => true);
         const context = createFrontendContext({session}, true);
@@ -171,6 +174,7 @@ describe('shared dialog focus', () => {
                 expect(document.activeElement).toBe(document.querySelector('#event-search'));
                 await wrapper.setProps({open: false});
                 await flushPromises();
+
                 // Reka releases the focus scope on the next event-loop turn.
                 await new Promise(resolve => setTimeout(resolve, 0));
                 expect(document.activeElement).toBe(trigger);
@@ -232,6 +236,7 @@ describe('mounted Packing Quick Add confirmation', () => {
             await mounted.context.queryClient.refetchQueries({queryKey: packingKeys.detail(session.context, listId), exact: true});
             await flushPromises();
             expect(mounted.wrapper.get('#quick-max').element).toBe(original);
+
             // Baseline Vue number inputs normalize a leading zero on change
             // or rerender while retaining their numeric model and focused node.
             expect(original.value).toBe('1');
@@ -295,6 +300,7 @@ describe('mounted Packing Quick Add confirmation', () => {
                 await flushPromises();
 
                 if (bootstrapState === 'pending') {
+
                     // A still-running session check is progress, not failure.
                     // Keep submission blocked until it admits the causal detail
                     // read; completed fields release when that lifetime settles.
@@ -336,6 +342,7 @@ describe('mounted Packing Quick Add confirmation', () => {
             }
 
             function ignoreBootstrapFailure(): void {
+
                 // The production session owner retains its read-only recovery notice.
             }
         },
@@ -374,6 +381,7 @@ describe('mounted Packing creation file selection', () => {
         const consent = vi.fn(() => true);
         vi.stubGlobal('confirm', consent);
         try {
+
             // A cached target initializes in the same render turn, retaining the
             // form node. A cold target is the control: its pending form unmounts.
             if (state === 'warm') {
@@ -457,6 +465,7 @@ describe('mounted Packing lifecycle actions', () => {
         try {
             await mounted.wrapper.findAll('button').find(button => button.text() === 'Entity settings')!.trigger('click');
             await flushPromises();
+
             // Wording follows the selected language at invocation, without
             // recreating the existing lifecycle, command or API owner.
             mounted.context.locale.value = 'de';
@@ -527,6 +536,7 @@ describe('mounted Packing header upload selection', () => {
                 await upload.trigger('click');
                 await flushPromises();
                 await vi.waitFor(() => expect(writes).toBe(1));
+
                 // The same upload command owns disabled state and visible
                 // progress until its confirmed write and following read settle.
                 expect(upload.element.disabled).toBe(true);
@@ -543,6 +553,7 @@ describe('mounted Packing header upload selection', () => {
                 expect(input.value).toBe('');
 
                 if (followUp === 'healthy') {
+
                     // A cleared chooser and its feature draft agree: another
                     // Upload explains the missing choice without sending bytes.
                     await editor.findAll('button').find(button => button.text() === 'Upload')!.trigger('click');
@@ -951,6 +962,7 @@ describe('mounted Packing checklist persistence', () => {
         let unavailable = false;
         const mounted = await mountPackingView({...list, items: [item]}, async function readRetainedChecklist() {
             if (!unavailable) return json({...list, items: [item]});
+
             // Valid safe 503 plus a server cooldown supplies a temporary read
             // failure without arbitrary timers or authorization-loss inference.
             return new Response(JSON.stringify({type: 'about:blank', title: 'Temporarily unavailable', status: 503,
@@ -979,6 +991,7 @@ describe('mounted Packing checklist persistence', () => {
 
 describe('packing presentation compatibility', () => {
     it('uses shared dialog feedback for metadata no-op and rejected-save results without moving focus', async () => {
+
         // A global host cannot obscure the active modal's shared notices.
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
         const globalAlerts = document.createElement('div');
@@ -1068,6 +1081,7 @@ describe('packing presentation compatibility', () => {
                     : input.element;
                 focused.focus();
                 unusable = true;
+
                 // Replace only the HTTP boundary. The real query, nested editor, page
                 // access-loss handler and root command/draft lifetime remain mounted.
                 const queryKey = resource === 'metadata' ? packingKeys.metadata(session.context, listId)
@@ -1085,6 +1099,7 @@ describe('packing presentation compatibility', () => {
                 expect(mounted.context.session.value?.context).toBe(session.context);
                 expect(mounted.context.queryClient.getQueryState(queryKey)?.error).toMatchObject({confirmedRejection: false});
                 expect(mounted.wrapper.find('h1').exists()).toBe(true);
+
                 // The real dialog uses a portal outside RouterView's root. Inspect
                 // the displayed document for its warning/receipt, keeping portals
                 // and focus management active instead of substituting a dialog stub.
@@ -1170,6 +1185,7 @@ describe('packing presentation compatibility', () => {
         });
 
     it('shares image lifetime with an injected reader and retires held versions, actor changes and disposal', async () => {
+
         // Actor invalidation asks the session owner to recover. Keep that real
         // production transition, but replace its external HTTP boundary too: this
         // fixture intentionally leaves the invalidated actor unavailable.
@@ -1313,6 +1329,7 @@ describe('packing presentation compatibility', () => {
                 await flushPromises();
                 expect(read).toHaveBeenCalledOnce();
                 expect(wrapper.find('img').exists()).toBe(false);
+
                 // Revealing the same mounted owner supplies no new projection or
                 // binary grant. Its prior terminal failure still suspends automatic reads.
                 disclosed.value = false;

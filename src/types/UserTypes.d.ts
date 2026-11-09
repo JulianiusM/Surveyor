@@ -1,3 +1,5 @@
+import type {UtilityIdentityRow, EntityType} from './UtilTypes';
+
 /*
  * Copyright 2026 Julian Malovanij
  *
@@ -15,7 +17,7 @@
  */
 
 import type {SelectQueryBuilder, ObjectLiteral, QueryRunner, EntityManager} from 'typeorm';
-import type {EntityType} from './UtilTypes';
+
 import type {RegistrationEmailDelivery} from './IdentityTypes';
 import type {PreparedIdentityEmail} from './EmailTypes';
 import type {PersonalVisibility, ArchivePresentation, ArchiveSnapshotEntry} from './ArchiveTypes';
@@ -29,6 +31,24 @@ import type {Event} from '../backend/modules/database/entities/event/Event';
 import type {Guest} from '../backend/modules/database/entities/user/Guest';
 import type {Session} from '../backend/modules/database/entities/session/Session';
 import type {Profile} from '../backend/modules/database/entities/user/Profile';
+
+/** Card appearance cannot infer private parent archival or lifecycle authority. */
+export type EntityCardAppearance = Partial<Pick<components['schemas']['EntityCard'], 'archived' | 'inheritedArchived' | 'automation'>>;
+
+export interface EntityCardActions {
+    capabilities: NonNullable<components['schemas']['EntityCard']['capabilities']>;
+}
+
+/** The existing live card producer supplies complete archive and command context. */
+export type EntityCardWithActions = components['schemas']['EntityCard']
+    & Required<Pick<components['schemas']['EntityCard'], 'archived' | 'inheritedArchived' | 'capabilities'>>;
+
+/** Actual wire card selection belongs to the source/admission owner. */
+export type OverviewWirePresentation = Pick<components['schemas']['OverviewRegion'], 'parent' | 'items'>;
+
+/** Preserve the actual supplied card context without intersecting two array method signatures. */
+export type OverviewRegionWithCards<Cards extends OverviewWirePresentation> =
+    Omit<components['schemas']['OverviewRegion'], 'parent' | 'items'> & Cards;
 
 /** Flat CTE ownership stays private: TypeORM does not support a builder containing nested CTEs. */
 export interface OverviewSource {
@@ -68,10 +88,6 @@ export interface OverviewChildCount {
     total: number | string;
     matching: number | string;
 }
-
-export type ProfileIdentityRow = {
-    id: string;
-};
 
 export type OverviewPageCounts = {
     matchingTotal: number | string;
@@ -117,6 +133,7 @@ export type OidcClaims = {
     email_verified?: boolean;
     preferred_username?: string;
     name?: string;
+
     // add whatever custom claims you mapped in authentik (e.g., groups)
     groups?: string[];
 };
@@ -149,27 +166,33 @@ export type Entity = EntityBase & {
     url: string;
     type: EntityType;
     imageUrl?: string | null;
+
     /** Opaque image identity for clients that refresh an unchanged image URL. */
     imageVersion?: string | null;
+
     /**
      * Shared server-derived lifecycle and permitted actions for an entity card.
      * Optional because the card contract is also used on pages without archival controls;
      * those callers do not need to load feature state merely to render a normal link.
      */
     archive?: ArchivePresentation;
+
     /**
      * Present only in the acting profile's overview, never in shared event cards.
      * The controller reads one preference for all appearances of this type/ID pair.
      */
     visibility?: PersonalVisibility;
+
     /**
      * Final overview placement computed from authoritative archival and the private preference.
      * Overview projections consume this result rather than reproducing visibility rules. An omitted value
      * leaves ordinary card collections unpartitioned instead of inferring user preferences.
      */
     overviewHidden?: boolean;
+
     /** Eligible linked-card counts belong to this collection/region, never all event attachments. */
     overview?: {total: number; matching: number; url?: string};
+
     /** Optional parent context is supplied only after checking the event's ACCESS_VIEW permission. */
     eventContext?: {title: string; url: string};
 }

@@ -6,9 +6,13 @@ import * as eventApi from '../../../controller/eventController';
 import {createGuestFlowApiRouter, createGuestFlowGuestRouter} from '../../../middleware/guestFlowFactory';
 import {eventFlow} from '../../eventFlow';
 import {requireApiContext} from '../../../modules/api/session';
-import {prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest} from '../../../modules/api/transport';
+import {
+    prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
+} from '../../../modules/api/transport';
 import {asyncHandler} from '../../../modules/lib/asyncHandler';
-import {createEntityAdminApiRouter, createEntityArchiveApiRouter, createUserSearchApiRouter} from '../../../middleware/adminApiFactory';
+import {
+    createEntityAdminApiRouter, createEntityArchiveApiRouter, createUserSearchApiRouter,
+} from '../../../middleware/adminApiFactory';
 import {createEntityHeaderUpdateRouter} from '../../../middleware/entityHeaderUpdateHandler';
 import financeRouter from './finance';
 
@@ -37,6 +41,7 @@ router.get('/:eventId/metadata', asyncHandler(async function getEventMetadata(re
 router.patch('/:eventId/metadata', asyncHandler(async function updateEventMetadata(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'updateEventMetadata', eventApi.normalizeEventMetadataPatch);
+
     /** Capture the generated wire shape and edit header before its transaction commits. */
     function prepareMetadata(result: components['schemas']['EventMetadata']) {
         return {reply: prepareValidatedJson(req, 'updateEventMetadata', 200, result), etag: result.editToken};

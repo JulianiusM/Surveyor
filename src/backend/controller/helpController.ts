@@ -14,16 +14,19 @@
  * limitations under the License.
  */
 
-import type {HelpTokenVisitor} from '../../types/HelpTypes';
+import type {
+    HelpTokenVisitor, HelpAssetSource, HelpDocumentSummary, HelpNavigationGroup, HelpSearchResult, HelpPageData,
+    ParsedHelpDocument, HelpFileSource, HeadingInfo, HelpDocumentPath, HelpDocumentNavigation, HelpSearchScore,
+} from '../../types/HelpTypes';
 import {marked} from 'marked';
 import fs from 'node:fs';
 import path from 'node:path';
-import {ExpectedError} from '../modules/lib/errors';
-import {createTranslator, helpSourceDirectory, resolveLocale, resolveSupportedLocale} from '../../common/localization/translator';
+import {ExpectedError} from '../modules/lib/expectedError';
+import {
+    createTranslator, helpSourceDirectory, resolveLocale, resolveSupportedLocale,
+} from '../../common/localization/translator';
 import {localizedHelpUrl} from '../../common/lib/helpNavigation';
 import {classifyHelpUri, hasSafeHelpScheme, isHelpRasterExtension} from '../../common/lib/helpPolicy';
-import type {HelpAssetSource, HelpDocumentSummary, HelpNavigationGroup, HelpSearchResult, HelpPageData} from '../../types/HelpTypes';
-import type {ParsedHelpDocument, HelpFileSource, HeadingInfo, HelpDocumentPath, HelpDocumentNavigation, HelpSearchScore} from '../../types/HelpTypes';
 
 const DOCUMENTATION_METADATA_RE = /<!--\s*documentation-metadata\s*\r?\n[\s\S]*?-->\s*/iu;
 const HELP_DOC_SLUG_RE = /^[a-z0-9_-]+$/iu;
@@ -46,6 +49,7 @@ class MissingLocalizedHelpAssetsError extends Error {}
  * settings, a database, or a remote source.
  */
 export function getHelpDocsBasePath(requestedLocale?: string): string {
+
     // Every reader uses the reviewed language corpora. An omitted or unsupported
     // selection resolves to English; requests never supply a filesystem root.
     const docsRoot = path.join(__dirname, '..', '..', '..', 'docs', 'user-guide');
@@ -65,12 +69,14 @@ function isPathInside(basePath: string, candidatePath: string): boolean {
  * Strict lookup distinguishes actual absence from malformed release entries;
  * source selection alone decides whether a complete English article may be used. */
 function resolveRegularFile(basePath: string, relativePath: string): string | null {
+
     // Reject lexical traversal before probing the filesystem, then validate the
     // actual entry and resolved target inside this same reviewed corpus.
     const resolvedPath = path.resolve(basePath, relativePath);
     if (!isPathInside(basePath, resolvedPath)) {
         return null;
     }
+
     // A malformed release entry is not a missing translation. Refuse directories,
     // symlinks and real paths outside the reviewed corpus instead of hiding them
     // behind English fallback.
@@ -121,6 +127,7 @@ function isHelpAssetName(assetName: string): boolean {
 /** Asset responses use only the requested reviewed language. A complete English
  * article supplies its own English URLs; an asset request never borrows another corpus. */
 export function resolveHelpAssetSource(assetName: string, locale = 'en'): HelpAssetSource | null {
+
     // Reject unsafe names before deriving a path. Existing malformed release
     // files still fail their strict lookup; only actual absence returns null.
     if (!isHelpAssetName(assetName)) return null;
@@ -136,6 +143,7 @@ function stripDocumentationMetadata(markdown: string): string {
 /** Reject unsafe authored Help destinations under DEC-004's trusted-content contract. */
 function assertSafeHelpUri(href: string, sourceName: string): void {
     const issue = classifyHelpUri(href);
+
     // Runtime retains source-specific rejection; the shared owner selects policy.
     if (issue?.kind === 'control') throw new Error(`${sourceName} contains a URI with control characters`);
     if (issue?.kind === 'protocol-relative') throw new Error(`${sourceName} contains a protocol-relative URI: ${href}`);
@@ -144,6 +152,7 @@ function assertSafeHelpUri(href: string, sourceName: string): void {
 
 /** Separate the earliest query/fragment suffix while retaining its original spelling. */
 function splitUriSuffix(href: string): HelpDocumentPath {
+
     // Filesystem lookup receives only the base; route rewriting keeps the whole suffix.
     const queryIndex = href.indexOf('?');
     const fragmentIndex = href.indexOf('#');
@@ -158,6 +167,7 @@ function splitUriSuffix(href: string): HelpDocumentPath {
  * Source lookup is separate so an absent valid figure is distinct from an unsafe reference. */
 function managedAssetBasename(href: string): string | null {
     const {base} = splitUriSuffix(href);
+
     // Canonical assets remain within the selected article's fixed corpus.
     const normalized = base.replaceAll('\\', '/').replace(/^\/help\//u, '');
     if (!normalized.startsWith('assets/') || normalized.slice('assets/'.length).includes('/')) {
@@ -183,6 +193,7 @@ function isHelpAssetReference(href: string): boolean {
 /** Reject another language in authored Help links instead of silently rewriting its choice. */
 function assertAuthoredHelpLocale(href: string, sourceName: string, locale = 'en'): void {
     const {base, suffix} = splitUriSuffix(href);
+
     // External links retain their ordinary URI contract. Only Help topic/asset
     // references belong to this article's release language. Regional hints use
     // the shared matcher; an unsupported hint cannot pass through its English default.
@@ -211,6 +222,7 @@ function managedHelpDocName(href: string, locale = 'en'): string | null {
 
 /** Visit each object/token once across Marked's nested token representation. */
 function visitTokenTree(value: unknown, visitor: HelpTokenVisitor, seen = new WeakSet<object>()): void {
+
     // Ignore primitive leaves and already-seen objects before descending into children.
     if (!value || typeof value !== 'object') {
         return;
@@ -242,6 +254,7 @@ function visitTokenTree(value: unknown, visitor: HelpTokenVisitor, seen = new We
  * that arbitrary Markdown has been sanitized.
  */
 export function validateTrustedHelpMarkdown(markdown: string, sourceName = 'Help document', locale = 'en'): void {
+
     // Remove only the permitted maintainer metadata before inspecting authored
     // tokens. Nested validation still examines every link/image before rendering.
     const authoredMarkdown = stripDocumentationMetadata(markdown);
@@ -252,6 +265,7 @@ export function validateTrustedHelpMarkdown(markdown: string, sourceName = 'Help
      * Defer only valid absent figures
      * until all tokens have passed; a later unsafe token must prevent fallback. */
     function validateHelpToken(token: Record<string, any>): void {
+
         // Raw markup and unsafe/cross-language destinations are hard failures;
         // neither may be disguised as an unavailable translated illustration.
         if (token.type === 'html') {
@@ -272,6 +286,7 @@ export function validateTrustedHelpMarkdown(markdown: string, sourceName = 'Help
             if ((token.type === 'image' || assetLink) && !managedAssetName(token.href, locale)) {
                 const message = assetLink ? `${sourceName} asset links must reference a packaged file in the selected help language`
                     : `${sourceName} images must reference a packaged file in the selected help language's assets directory`;
+
                 // Only a closed, safe basename with an absent own-language file
                 // qualifies. Invalid paths/formats and malformed existing files reject.
                 if (locale !== 'en' && managedAssetBasename(token.href)) missingAssetMessage ??= message;
@@ -279,6 +294,7 @@ export function validateTrustedHelpMarkdown(markdown: string, sourceName = 'Help
             }
         }
     }
+
     // Finish the complete traversal before reporting an otherwise valid missing
     // figure, so a later unsafe token cannot cause whole-article fallback.
     visitTokenTree(tokens, validateHelpToken);
@@ -293,9 +309,11 @@ export function rewriteDocHrefToHelpRoute(href: string, locale = 'en', interface
         return href;
     }
     const {base, suffix} = splitUriSuffix(href);
+
     // Authored article links belong to their selected corpus. An explicit query in the
     // source must not send a reader to another language; UI language selection is separate.
     if (base === '/help' || base.startsWith('/help/')) {
+
         // Figures keep the selected article language while topic navigation
         // retains the requested interface language.
         if (base.startsWith('/help/assets/')) {
@@ -335,6 +353,7 @@ export function rewriteDocHrefToHelpRoute(href: string, locale = 'en', interface
 /** Route a validated local figure to its own corpus's asset endpoint, preserving
  * query/fragment suffixes and the selected content language. */
 function rewriteHelpAssetHref(href: string, locale = 'en'): string {
+
     // Resolve only the article's raster; an absent or unsupported reference never
     // acquires another language's image through URL rewriting.
     const {suffix} = splitUriSuffix(href);
@@ -347,6 +366,7 @@ function rewriteHelpAssetHref(href: string, locale = 'en'): string {
 
 /** Derive heading/search text from nested inline tokens without interpreting HTML. */
 function tokenPlainText(token: any): string {
+
     // Nested tokens take precedence; a simple text leaf retains its authored content.
     if (Array.isArray(token?.tokens)) {
         return token.tokens.map((child: any) => tokenPlainText(child)).join('');
@@ -370,6 +390,7 @@ function slugifyHeading(title: string): string {
 
 /** Build heading order and stable duplicate-aware IDs from this selected article. */
 function extractHeadings(markdown: string): HeadingInfo[] {
+
     // Count slugs per article so repeated headings acquire deterministic suffixes.
     const tokens = marked.lexer(markdown, {gfm: true});
     const counts = new Map<string, number>();
@@ -400,6 +421,7 @@ function extractHeadings(markdown: string): HeadingInfo[] {
  * Levels and unique safe IDs protect against silently assigning a link to the wrong heading.
  */
 function applyAuthoredHeadingAnchors(markdown: string, headings: HeadingInfo[], sourceName: string): void {
+
     // Only the permitted article metadata can declare anchors. Articles without
     // that declaration retain the ordinary generated heading IDs.
     const metadata = DOCUMENTATION_METADATA_RE.exec(markdown)?.[0];
@@ -417,6 +439,7 @@ function applyAuthoredHeadingAnchors(markdown: string, headings: HeadingInfo[], 
     }
 
     for (let index = 0; index < entries.length; index += 1) {
+
         // Reject unsafe IDs, mismatched levels and duplicates at the same point
         // as the original traversal, then apply this article's stable anchor.
         const match = /^([1-6]):([a-z0-9][a-z0-9_-]*)$/u.exec(entries[index]);
@@ -430,9 +453,11 @@ function applyAuthoredHeadingAnchors(markdown: string, headings: HeadingInfo[], 
 
 /** Attach the previously selected IDs only to the corresponding rendered headings. */
 function addHeadingIds(html: string, headings: HeadingInfo[]): string {
+
     // Keep the authored heading sequence; unexpected renderer levels retain their HTML.
     let headingIndex = 0;
     return html.replace(/<h([1-6])>([\s\S]*?)<\/h\1>/gu, (match, level: string, body: string) => {
+
         // Advance once per rendered heading, even if its expected level is absent.
         const heading = headings[headingIndex];
         headingIndex += 1;
@@ -448,12 +473,14 @@ function addHeadingIds(html: string, headings: HeadingInfo[]): string {
  * content and interface languages stay separate. Input must remain trusted content. */
 export function renderTrustedHelpMarkdown(markdown: string, sourceName = 'Help document', locale = 'en',
     interfaceLocale = locale): ParsedHelpDocument {
+
     // Validate the authored source before rewriting tokens or emitting HTML. The
     // article's metadata may supply stable translated anchors, but stays invisible.
     validateTrustedHelpMarkdown(markdown, sourceName, locale);
     const authoredMarkdown = stripDocumentationMetadata(markdown);
     const headings = extractHeadings(authoredMarkdown);
     applyAuthoredHeadingAnchors(markdown, headings, sourceName);
+
     // A selected article and all its figures share one content language. The
     // caller decides complete-article fallback; navigation retains the UI locale.
     const fallbackToEnglish = interfaceLocale !== 'en' && locale === 'en';
@@ -490,6 +517,7 @@ export function renderTrustedHelpMarkdown(markdown: string, sourceName = 'Help d
 /** Read and validate the source already chosen by the resolver. A failed read or
  * authored-content check becomes a load failure; it never requests another translation. */
 function readMarkdownFile(filePath: string, locale = 'en', interfaceLocale = locale): ParsedHelpDocument | null {
+
     // Read and render one captured source. Preserve this caller's null/error
     // convention without retrying against a different language on failure.
     try {
@@ -508,12 +536,14 @@ function readMarkdownFile(filePath: string, locale = 'en', interfaceLocale = loc
  * Existing unrelated read/validation failures stay with each caller's prior error boundary.
  */
 function resolveCompleteDocSource(fileName: string, locale = 'en'): HelpFileSource | null {
+
     // English and absent-article selection already belongs to the basic
     // resolver. Only an existing translated article needs figure-completeness review.
     const source = resolveDocSource(fileName, locale);
     if (!source || source.locale === 'en') return source;
 
     try {
+
         // Retain ordinary malformed/unreadable-source handling. Only the specific
         // missing-figure outcome permits consideration of a complete English bundle.
         const markdown = fs.readFileSync(source.filePath, 'utf-8');
@@ -524,6 +554,7 @@ function resolveCompleteDocSource(fileName: string, locale = 'en'): HelpFileSour
             if (!(error instanceof MissingLocalizedHelpAssetsError)) return source;
             missingFigures = true;
         }
+
         // Missing figures cannot conceal mismatched anchors. Both checks belong
         // to the original translated article before any English selection occurs.
         applyAuthoredHeadingAnchors(markdown, extractHeadings(stripDocumentationMetadata(markdown)), path.basename(source.filePath));
@@ -538,6 +569,7 @@ function resolveCompleteDocSource(fileName: string, locale = 'en'): HelpFileSour
         applyAuthoredHeadingAnchors(english, extractHeadings(stripDocumentationMetadata(english)), path.basename(englishPath));
         return {filePath: englishPath, locale: 'en'};
     } catch {
+
         // Do not add a general navigation/search hardening change. Their existing
         // summary/reader still handles the invalid source, without hiding it by fallback.
         return source;
@@ -552,6 +584,7 @@ function helpDocUrl(docPath: string, locale = 'en'): string {
 /** One title/path projection serves every reviewed catalog and includes the
  * selected article language independently of the interface language. */
 function summarizeHelpDoc(filePath: string, name: string, locale = 'en', contentLocale = locale): HelpDocumentSummary {
+
     // Titles come from the selected article, while its URL keeps the interface
     // language. Content-language metadata lets localized consumers disclose fallback.
     const markdown = fs.readFileSync(filePath, 'utf-8');
@@ -566,6 +599,7 @@ function summarizeHelpDoc(filePath: string, name: string, locale = 'en', content
 /** Missing corpus directories are expected for catalog-only languages. Other filesystem
  * failures remain release errors rather than silently disguising a broken translation. */
 function localizedDocNames(locale: string): string[] {
+
     // Adjacent locale directories/assets are not topics. Only a missing corpus
     // is an expected empty result; other directory failures remain visible.
     try {
@@ -582,12 +616,14 @@ function localizedDocNames(locale: string): string[] {
  * English adds absent topics; a localized topic replaces its English counterpart.
  * URLs retain the requested interface language, while each title declares its source. */
 function getDocsCatalog(locale: string): HelpDocumentSummary[] {
+
     // Union topic names before resolving each source once, preventing an English
     // fallback topic from appearing beside a second translated entry for that topic.
     const names = new Set(localizedDocNames(locale));
     if (locale !== 'en') {
         for (const name of localizedDocNames('en')) names.add(name);
     }
+
     // The common resolver selects the same complete article used by direct reads
     // and search, so titles and fallback disclosure cannot choose a separate source.
     const catalog: HelpDocumentSummary[] = [];
@@ -603,6 +639,7 @@ function getDocsCatalog(locale: string): HelpDocumentSummary[] {
  * Localize group labels through the shared translator and include
  * ungrouped topics once in the final alphabetized group. */
 function buildNavigation(catalog: HelpDocumentSummary[], locale = 'en'): HelpDocumentNavigation {
+
     // Known groups retain their authored order, but unavailable topics contribute
     // no placeholder link. Track included paths separately from displayed titles.
     const byPath = new Map(catalog.map(doc => [doc.path, doc]));
@@ -636,6 +673,7 @@ function buildNavigation(catalog: HelpDocumentSummary[], locale = 'en'): HelpDoc
  * require disclosure even when the current body is translated. */
 function commonPageData(currentDoc: string, locale = 'en'): Pick<HelpPageData,
     'locale' | 'docsList' | 'docsGroups' | 'currentDoc' | 'fallbackToEnglish'> {
+
     // One navigation snapshot supplies both grouped and flat consumers. Localized
     // disclosure includes borrowed titles even when this page's own body is translated.
     const {docsList, docsGroups} = buildNavigation(getDocsCatalog(locale), locale);
@@ -646,6 +684,7 @@ function commonPageData(currentDoc: string, locale = 'en'): Pick<HelpPageData,
 /** Produce searchable text without metadata, fenced code or Markdown destinations.
  * Preserve hyphens inside visible control labels while removing line decoration. */
 function markdownSearchText(markdown: string): string {
+
     // Search the visible label spelling, including intraword hyphens such as
     // "Auto-generate". Line-level list, rule and table delimiters are Markdown
     // decoration; stripping every dash makes that exact control query miss.
@@ -653,6 +692,7 @@ function markdownSearchText(markdown: string): string {
         .replace(/```[\s\S]*?```/gu, ' ')
         .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
         .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1');
+
     // Remove structural rules, table separators and list markers before generic
     // formatting marks, leaving intraword hyphens available for exact label searches.
     return plain
@@ -677,6 +717,7 @@ function createSearchExcerpt(text: string, firstMatch: number): string {
  * uses the same complete source as its reader; rank title/heading matches and return
  * at most twenty excerpts with actual content language for localized consumers. */
 export function searchHelpDocuments(rawQuery: string, requestedLocale?: string): HelpSearchResult[] {
+
     // Normalize interface selection and bound input before reading any articles.
     // An empty query produces no result set rather than matching every topic.
     const locale = resolveLocale(requestedLocale);
@@ -693,6 +734,7 @@ export function searchHelpDocuments(rawQuery: string, requestedLocale?: string):
         if (!source) {
             continue;
         }
+
         // Case folding follows the actual article language. Every term must occur;
         // the first text match anchors the excerpt even when ranking favors a heading.
         const terms = query.toLocaleLowerCase(source.locale).split(' ').filter(Boolean);
@@ -706,9 +748,11 @@ export function searchHelpDocuments(rawQuery: string, requestedLocale?: string):
         const lowerTitle = doc.title.toLocaleLowerCase(source.locale);
         const matchIndexes = terms.map(term => lowerText.indexOf(term)).filter(index => index >= 0);
         const firstMatch = matchIndexes.length > 0 ? Math.min(...matchIndexes) : 0;
+
         // Search uses the same validated stable headings as the displayed article.
         const headings = readMarkdownFile(source.filePath, source.locale, locale)?.headings;
         if (!headings) continue;
+
         // Favor title matches, then a useful section link, and disclose the
         // source language independently of the result navigation language.
         const matchingHeading = headings.find(heading => terms.some(term => heading.title.toLocaleLowerCase(source.locale).includes(term)));
@@ -735,12 +779,14 @@ export function searchHelpDocuments(rawQuery: string, requestedLocale?: string):
 /** Render the selected Help home with its actual content language and requested UI
  * language. The resolver alone decides missing-translation fallback before parsing. */
 export function fetchHelpIndex(requestedLocale?: string): HelpPageData {
+
     // Navigation and body resolve through the same corpus policy; retain separate
     // interface/content languages when the complete English article is selected.
     const locale = resolveLocale(requestedLocale);
     const common = commonPageData('readme', locale);
     const source = resolveCompleteDocSource('README.md', locale);
     const parsed = source ? readMarkdownFile(source.filePath, source.locale, locale) : null;
+
     // A broken existing article must surface a load error rather than look like
     // a missing translation; genuine absence retains the existing empty home.
     if (source && !parsed) {
@@ -760,6 +806,7 @@ export function fetchHelpIndex(requestedLocale?: string): HelpPageData {
  * The query and page labels use the interface locale; individual results disclose
  * their own selected source language without rendering an article body. */
 export function fetchHelpSearch(rawQuery: string, requestedLocale?: string): HelpPageData {
+
     // Use the same bounded query for redisplay and search. Shared navigation
     // continues disclosing fallback independently of any matching result.
     const locale = resolveLocale(requestedLocale);
@@ -780,6 +827,7 @@ export function fetchHelpSearch(rawQuery: string, requestedLocale?: string): Hel
 export function fetchHelpDoc(docName: string, requestedLocale?: string): HelpPageData {
     const locale = resolveLocale(requestedLocale);
     const {t} = createTranslator(locale);
+
     // Reject route input before deriving any filename or reading either reviewed corpus.
     if (!HELP_DOC_SLUG_RE.test(docName)) {
         throw new ExpectedError(t('help.notFound'), 'error', 404, {}, {messageKey: 'help.notFound'});

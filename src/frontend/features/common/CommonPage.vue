@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type {CommonPageProps, CommonPageResolvePresentationPageRenewal} from '../../../types/FrontendEntityEntryTypes';
+import type {CommonPageProps, CommonPageResolvePresentationPageRenewal} from '../../../types/FrontendEntityTypes';
 import {computed} from 'vue';
 import {useRoute} from 'vue-router';
 import {frontendDocumentUrl} from '../../../common/lib/frontendIdentity';
@@ -13,6 +13,7 @@ const props = defineProps<CommonPageProps>();
 const context = useFrontend();
 const {messages} = context;
 const route = useRoute();
+
 // The translated projection and its source receipt have different lifetimes.
 // A locale change updates text without renewing an expired message alert.
 const presentation = computed(resolvePresentation);
@@ -20,6 +21,7 @@ const page = computed(() => presentation.value.page);
 const localizedMessage = computed(() => page.value.messageKey && isPlainMessageKey(page.value.messageKey)
     ? messages.value.t(page.value.messageKey) : page.value.message);
 const messageTitleKeys = {info: 'common.infoTitle', success: 'common.successTitle', warning: 'common.warningTitle', error: 'common.errorTitle'} as const;
+
 // Message and error documents use their respective complete branding and title.
 const title = computed(() => page.value.kind === 'message'
     ? `${messages.value.t(messageTitleKeys[page.value.severity])} | ControlPanel`
@@ -30,6 +32,7 @@ usePageTitle(title, true);
  * Warm visits cannot reconstruct success, error text or stack traces from URL data;
  * an unsupported route remains a safe localized not-found presentation. */
 function resolvePresentation(): CommonPageResolvePresentationPageRenewal {
+
     // Explicit App outcomes and eligible initial documents already crossed their
     // server/browser boundary. Retired bootstrap data cannot authorize a later visit.
     if (props.page) return {page: props.page, renewal: props.page};
@@ -37,6 +40,7 @@ function resolvePresentation(): CommonPageResolvePresentationPageRenewal {
     if (initial) return {page: initial, renewal: initial};
 
     if (route.matched.some(record => record.path === '/message')) {
+
         // Completion receipts bind the current actor and exact canonical destination.
         // Context-owned notices also retire on identity changes; neither source is URL text.
         const completion = context.pageCompletion.value;
@@ -57,6 +61,7 @@ function resolvePresentation(): CommonPageResolvePresentationPageRenewal {
 </script>
 
 <template>
+
     <!-- The server supplies an admitted outcome, never query-string message text.
          Ordinary full messages reuse their existing expiry and Home presentation. -->
     <PageMessage v-if="page.kind === 'message'" :kind="page.severity" :message="localizedMessage"
@@ -74,6 +79,7 @@ function resolvePresentation(): CommonPageResolvePresentationPageRenewal {
                     <template v-if="page.status">{{ ' ' + messages.t('common.errorStatus', {code: page.status}) }}</template>
                 </div>
             </StatusNotice>
+
             <!-- Development stack admission belongs to Express. Vue only escapes the
                  explicitly supplied text; no error object or production stack is inferred. -->
             <details v-if="page.stack" class="mb-0">

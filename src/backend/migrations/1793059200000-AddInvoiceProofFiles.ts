@@ -4,8 +4,10 @@ import {dropMigrationTable} from '../modules/database/utils/migration-helper';
 
 /** Add durable file ownership without touching uploads or changing invoice wire data. */
 export class AddInvoiceProofFiles1793059200000 implements MigrationInterface {
+
     /** Accept synchronized empty schemas and resume safely after independently committed DDL. */
     async up(queryRunner: QueryRunner): Promise<void> {
+
         // No invoice foreign key is intentional: cascade deletion must preserve cleanup evidence.
         if (!await queryRunner.hasTable('invoice_proof_files')) {
             await queryRunner.query(`CREATE TABLE \`invoice_proof_files\` (
@@ -24,6 +26,7 @@ export class AddInvoiceProofFiles1793059200000 implements MigrationInterface {
                 PRIMARY KEY (\`id\`)
             ) ENGINE=InnoDB`);
         }
+
         // Backfill each stored spelling, including shared legacy paths. Runtime compares
         // resolved references as well, so aliases can never justify deleting a live file.
         if (await queryRunner.hasTable('event_invoices')) {
@@ -35,6 +38,7 @@ export class AddInvoiceProofFiles1793059200000 implements MigrationInterface {
 
     /** Refuse to discard any outstanding ownership or recovery evidence on rollback. */
     async down(queryRunner: QueryRunner): Promise<void> {
+
         // DDL commits independently in MariaDB; complete the preflight before any drop.
         if (!await queryRunner.hasTable('invoice_proof_files')) return;
         const [row] = await queryRunner.query('SELECT COUNT(*) AS count FROM invoice_proof_files');

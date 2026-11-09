@@ -8,6 +8,7 @@ test.describe('public application availability', () => {
     });
 
     test('redirects the users index toward the dashboard flow', async ({request}) => {
+
         // Observe the actual redirect rather than accepting any final page that
         // happens to contain Login after an arbitrary redirect chain.
         const response = await request.get('/users', {maxRedirects: 0});

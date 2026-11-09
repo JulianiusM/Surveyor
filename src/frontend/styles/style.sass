@@ -30,6 +30,7 @@
   .sticky-col
     position: sticky
     left: 0
+
     // Checked and focused button-group labels paint at level one. Both Survey
     // tables keep participant names above those scrolling answer controls.
     z-index: 2
@@ -139,6 +140,7 @@
     position: relative
     isolation: isolate
     min-height: 0
+
     // Clip all nested scrolling and sticky tables to the body below the modal header.
     contain: paint
     overscroll-behavior: contain
@@ -201,6 +203,7 @@
     display: none !important
 
 .takeover-overview-controls
+
   // Vue's FormField owns a wrapper; the wrapper is the flex item, while its
   // input keeps Bootstrap's full width inside that allotted search track.
   > .form-control, > .finance-filter-search

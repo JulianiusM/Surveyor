@@ -1,7 +1,13 @@
+/** Verify real API/catalog compiler and watcher outputs in detached trees.
+ * Dependency junctions remain read-only, and child completion precedes owned-link and directory cleanup. */
+
 import type {TestVoidCallback, TestValueConsumer} from '../../src/types/TestTypes';
-import type {TestLocaleProjection} from '../../src/types/TestFrontendTypes';
-import type {FrontendGenerationInputInputOperationId, FrontendGenerationTraceElapsedMsEvent, FrontendGenerationReceiveWatcherGateMessageKindScript} from '../../src/types/TestFrontendTypes';
-import type {ApiContractManifest} from '../../src/types/ApiTransportTypes';
+import type {
+    TestLocaleProjection, FrontendGenerationInputInputOperationId, FrontendGenerationTraceElapsedMsEvent,
+    FrontendGenerationReceiveWatcherGateMessageKindScript,
+} from '../../src/types/TestFrontendTypes';
+
+import type {ApiContractManifest} from '../../src/types/ApiTypes';
 import {afterAll, describe, expect, it} from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -33,6 +39,7 @@ function completeGenerationBaseline(): Promise<string> {
     return baselinePreparation;
 }
 
+/** Generate the complete authored API and locale outputs once for read-only comparisons; suite teardown owns the tree. */
 async function prepareCompleteBaseline(): Promise<string> {
     baselineDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-generation-baseline-'));
     generate('generate-api.mjs', ['--output-root', baselineDirectory]);
@@ -63,6 +70,7 @@ async function retainWatcherApiBaseline(source: string): Promise<void> {
 }
 
 afterAll(async () => {
+
     // Synchronous generators have closed before fixture retirement. Preserve a
     // failed preparation verdict while still retiring its exact owned directory.
     if (baselinePreparation) await baselinePreparation.catch(() => undefined);
@@ -81,6 +89,7 @@ function generate(script: string, arguments_: string[], sourceRoot = root): void
         execFileSync(process.execPath, [path.join(sourceRoot, 'scripts', script), ...arguments_], {cwd: sourceRoot, stdio: 'pipe'});
         completed = true;
     } finally {
+
         // Record the actual child lifetime, including expected refusal cases,
         // without publishing temporary paths, arguments or captured output.
         console.info('[test-performance]', JSON.stringify({suite: 'frontend-generation', operation: script,
@@ -91,6 +100,7 @@ function generate(script: string, arguments_: string[], sourceRoot = root): void
 /** Copy the real generation inputs into one owned tree. Both watcher and
  * contract-authoring fixtures share this setup without changing authored sources. */
 async function prepareGenerationTree(directory: string): Promise<void> {
+
     // Installed dependencies remain read-only behind the one explicit junction.
     // Remove that link separately after child processes close, before tree cleanup.
     await fs.mkdir(path.join(directory, 'scripts'), {recursive: true});
@@ -148,6 +158,7 @@ async function prepareSelectedGenerationTree(directory: string, paths: readonly 
             if (!visited.has(identity)) {
                 visited.add(identity);
                 const members = fragment.split('/').slice(1).map(member => member.replace(/~1/g, '/').replace(/~0/g, '~'));
+
                 // Keep a complete root alias even when a consumer references one
                 // nested property. Sibling dependencies still need their real owner.
                 if (source === entryFile && members[0] === 'components' && members[1] && members[2]) {
@@ -170,6 +181,7 @@ async function prepareSelectedGenerationTree(directory: string, paths: readonly 
         selectedPaths.set(selected, value);
         visitReferences(value, entryFile);
     }
+
     // The real generator always derives its problem metadata, including in a
     // single-operation fixture. Keep that whole authoritative union explicit.
     retainComponent('schemas', 'Problem');
@@ -200,6 +212,7 @@ async function removeTemporary(directory: string): Promise<void> {
     if (path.dirname(resolved) !== path.resolve(os.tmpdir()) || !path.basename(resolved).startsWith('surveyor-generation-')) {
         throw new Error('Refusing unexpected generation test cleanup path');
     }
+
     // Callers have already settled their generator processes and released links.
     // Bound Windows filesystem-release retries rather than hiding a live child.
     await fs.rm(resolved, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
@@ -213,6 +226,7 @@ async function stopWatcher(watcher: ReturnType<typeof spawn>): Promise<void> {
     await new Promise<void>(requestWatcherStop);
 
     function requestWatcherStop(resolve: TestVoidCallback, reject: TestValueConsumer<Error>): void {
+
         // Generators finish their own synchronous subprocesses before the preload
         // emits the production stop event. Parent close then settles streams/cwd.
         const timer = setTimeout(stopExpired, 30_000);
@@ -389,10 +403,12 @@ process.once('SIGINT', stopGate);
 }
 
 describe('contract and catalog generation', () => {
+
     // This inventory inspects authored composition; standalone runtime adoption
     // shares the complete clean-generation fixture below.
     it('keeps contract composition directed toward actual owners and preserves public profile aliases', async function verifiesOwnedContracts() {
         const directory = path.join(root, 'contracts/api/v1');
+
         // Inspect the authored reference graph, including parsed YAML aliases.
         // Root exports remain public; feature documents cannot depend back on it.
         function inspect(value: unknown): void {
@@ -419,6 +435,7 @@ describe('contract and catalog generation', () => {
                 'GuestRegistrationInput', 'ProfileCreateInput', 'ProfileUpdateInput']);
             const source = path.join(temporary, 'contracts/api/v1/auth.yaml');
             const auth = YAML.parseDocument(await fs.readFile(source, 'utf8'));
+
             // Change only the detached authored policy, proving neither generator
             // nor runtime metadata has independent copied acceptance thresholds.
             auth.setIn(['schemas', 'NewPassword', 'minLength'], 16);
@@ -518,6 +535,7 @@ describe('contract and catalog generation', () => {
             await fs.mkdir(path.dirname(output), {recursive: true});
             await fs.writeFile(output, 'Unchanged previous successful choices');
             const metadata = ['schemas', 'EventDietaryChoice', 'x-surveyor-runtime-choices'];
+
             // Missing membership, duplicate membership, foreign values and invalid
             // export spelling are source defects, never a reason to weaken Ajv.
             for (const [suffix, value] of [
@@ -562,6 +580,7 @@ describe('contract and catalog generation', () => {
                             }},
                         NestedCommand: {type: 'object', additionalProperties: false, required: ['value'], properties: {value: shared}},
                     }}));
+
                 // A disconnected same-name declaration is genuinely used by a
                 // parameter. It must not alter the exported response alias.
                 await fs.writeFile(path.join(temporary, 'contracts/api/v1/role-shadow.yaml'), YAML.stringify({schemas: {
@@ -686,6 +705,7 @@ describe('contract and catalog generation', () => {
             const browser = await import(pathToFileURL(path.join(temporary, '.generated/api/v1/browser/validateFinanceAcceptanceInput.mjs')).href);
             expect(browser.fieldAttributes.correctedDescription).toEqual({maxLength: 12});
             expect(browser.validateFinanceAcceptanceInput({correctedDescription: 'a'.repeat(13)})).toBe(false);
+
             // Native maxlength keeps UTF-16 semantics; projecting its numeric
             // bound must not change JSON Schema's existing code-point validation.
             expect(browser.validateFinanceAcceptanceInput({correctedDescription: '😀'.repeat(7)})).toBe(true);
@@ -734,12 +754,14 @@ describe('contract and catalog generation', () => {
 
         test.onTestFailed(reportWatcherFailure);
         try {
+
             // The actual Express watcher must wait for the completion marker;
             // observing this same source directly would restart before derived
             // interface messages and their version had finished regenerating.
             const scripts = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')).scripts;
             expect(scripts['server:dev']).toContain('--ignore src/backend/modules/invoice/locales/en.ts');
             expect(scripts['server:dev']).toContain('--watch .generated/frontend-ready.json');
+
             // Run copies of the actual watcher/generators against a detached authored
             // tree. Installed dependencies are read through one junction; no maintained
             // source, application server, environment or database is changed.
@@ -815,6 +837,7 @@ describe('contract and catalog generation', () => {
                 .not.toBeNull();
 
             const firstMarker = await fs.readFile(markerPath, 'utf8');
+
             // This is a real generated session contract, not a substituted restart
             // signal. Comprehensive full-API artifacts are exercised independently.
             const generatedApi = JSON.parse(await fs.readFile(path.join(temporary, '.generated/api/v1/operations.json'), 'utf8')) as ApiContractManifest;
@@ -841,11 +864,36 @@ describe('contract and catalog generation', () => {
             await expect.poll(function invalidRegistryReported() { return output.slice(outputBeforeInvalidSave); }, {timeout: 30_000})
                 .toContain('Missing permission message: WATCHER_MISSING');
             expect(await fs.readFile(markerPath, 'utf8')).toBe(firstMarker);
+
+            // Recover the original registry and adopt both other dependency families in one coherent pass.
+            // Hold real callbacks until all three atomic replacements are available to the same watcher batch.
+            const beforeUtf8 = JSON.parse(await fs.readFile(path.join(temporary, '.generated/api/v1/operations.json'), 'utf8'));
+            const dependencyBatchStart = trace.length;
+            watcher.send({kind: 'hold-inputs'});
+            await expect.poll(function inputDeliveryHeld() { return trace.some(entry => entry.event === 'inputs-held'); }, {timeout: 10_000}).toBe(true);
             await fs.writeFile(replacement, originalPermissions);
             await fs.rename(replacement, permissionsPath);
-            enterPhase('restore original registry and publish the next coherent batch');
-            await expect.poll(async function recoveredReadyMarker() { return readOptionalFile(markerPath); }, {timeout: 30_000})
-                .not.toBe(firstMarker);
+
+            const invoicePath = path.join(temporary, 'src/backend/modules/invoice/locales/en.ts');
+            const invoiceSource = await fs.readFile(invoicePath, 'utf8');
+            const invoiceReplacement = invoiceSource.replace('base: "Base share"', 'base: "Watched shared invoice base"');
+            expect(invoiceReplacement).not.toBe(invoiceSource);
+            await fs.writeFile(`${invoicePath}.next`, invoiceReplacement);
+            await fs.rename(`${invoicePath}.next`, invoicePath);
+            const utf8Path = path.join(temporary, 'src/common/lib/utf8.ts');
+            await fs.writeFile(`${utf8Path}.next`, await fs.readFile(utf8Path, 'utf8') + '\n// Watched measurement input.\n');
+            await fs.rename(`${utf8Path}.next`, utf8Path);
+            await expect.poll(function allDependencySavesHeld() {
+                const events = trace.slice(dependencyBatchStart).map(entry => entry.event);
+                return events.includes('input-held permissions.ts') && events.includes('input-held en.ts')
+                    && events.includes('input-held utf8.ts');
+            }, {timeout: 10_000}).toBe(true);
+            watcher.send({kind: 'release-inputs'});
+            enterPhase('recover original registry with invoice and UTF-8 dependency edits');
+            await expect.poll(async function recoveredReadyMarker() {
+                const marker = await readOptionalFile(markerPath);
+                return marker !== null && marker !== firstMarker;
+            }, {timeout: 30_000}).toBe(true);
 
             // The same successful dependency batch replaces an existing marker
             // despite one transient sharing failure. Recovery cannot replay
@@ -865,34 +913,10 @@ describe('contract and catalog generation', () => {
             const recoveredManifest = JSON.parse(await fs.readFile(path.join(generatedDirectory, 'manifest.json'), 'utf8'));
             expect(recoveredManifest.version).not.toBe(firstManifest.version);
 
-            // Queue both real dependency families before delivering their native
-            // callbacks. One coherent batch must adopt both atomic replacements.
-            const recoveredMarker = await fs.readFile(markerPath, 'utf8');
-            const beforeUtf8 = JSON.parse(await fs.readFile(path.join(temporary, '.generated/api/v1/operations.json'), 'utf8'));
-            const dependencyBatchStart = trace.length;
-            watcher.send({kind: 'hold-inputs'});
-            await expect.poll(function inputDeliveryHeld() { return trace.some(entry => entry.event === 'inputs-held'); }, {timeout: 10_000}).toBe(true);
-            const invoicePath = path.join(temporary, 'src/backend/modules/invoice/locales/en.ts');
-            const invoiceSource = await fs.readFile(invoicePath, 'utf8');
-            const invoiceReplacement = invoiceSource.replace('base: "Base share"', 'base: "Watched shared invoice base"');
-            expect(invoiceReplacement).not.toBe(invoiceSource);
-            await fs.writeFile(`${invoicePath}.next`, invoiceReplacement);
-            await fs.rename(`${invoicePath}.next`, invoicePath);
-            const utf8Path = path.join(temporary, 'src/common/lib/utf8.ts');
-            await fs.writeFile(`${utf8Path}.next`, await fs.readFile(utf8Path, 'utf8') + '\n// Watched measurement input.\n');
-            await fs.rename(`${utf8Path}.next`, utf8Path);
-            await expect.poll(function bothDependencySavesHeld() {
-                const events = trace.slice(dependencyBatchStart).map(entry => entry.event);
-                return events.includes('input-held en.ts') && events.includes('input-held utf8.ts');
-            }, {timeout: 10_000}).toBe(true);
-            watcher.send({kind: 'release-inputs'});
-            enterPhase('regenerate invoice and UTF-8 dependency edits together');
-            await expect.poll(async function sharedDependencyReadyMarker() { return readOptionalFile(markerPath); }, {timeout: 30_000})
-                .not.toBe(recoveredMarker);
+            // Each source's actual output proves adoption; the one changed version now describes their shared recovery.
+            expect(recoveredManifest.messages['permissions.EDIT_TITLE']).toBeDefined();
             const invoiceResources = JSON.parse(await fs.readFile(path.join(generatedDirectory, 'resources.json'), 'utf8'));
             expect(invoiceResources.en.ui.finance.base).toBe('Watched shared invoice base');
-            const invoiceManifest = JSON.parse(await fs.readFile(path.join(generatedDirectory, 'manifest.json'), 'utf8'));
-            expect(invoiceManifest.version).not.toBe(recoveredManifest.version);
             const afterUtf8 = JSON.parse(await fs.readFile(path.join(temporary, '.generated/api/v1/operations.json'), 'utf8'));
             expect(afterUtf8.sourceHash).not.toBe(beforeUtf8.sourceHash);
             expect(trace.slice(dependencyBatchStart).filter(entry => entry.event.startsWith('generator-started'))
@@ -902,6 +926,7 @@ describe('contract and catalog generation', () => {
             assertionFailed = true;
             throw error;
         } finally {
+
             // A close receipt proves this fixture's generator children settled.
             // Failed shutdown leaves the tree intact rather than racing its removal.
             try {
@@ -915,11 +940,13 @@ describe('contract and catalog generation', () => {
                 await removeTemporary(temporary);
                 enterPhase('fixture cleanup complete');
             } catch (error) {
+
                 // Keep the original assertion as the test failure. Cleanup remains
                 // visible in diagnostics instead of replacing the evidence with EBUSY.
                 if (!assertionFailed) throw error;
                 console.error('Generation fixture cleanup also failed; the original assertion remains primary.', error);
             } finally {
+
                 // Successful runs need the same phase evidence as failures;
                 // generator lifecycle events are already captured by the fixture.
                 console.info('[test-performance]', JSON.stringify({suite: 'frontend-generation', operation: 'watcher',
@@ -927,8 +954,6 @@ describe('contract and catalog generation', () => {
             }
         }
     }, 90_000);
-
-
 
     it('reports compiled permission siblings without mutation and retires only those known outputs during generation', async function retiresCompiledPermissionSiblings() {
         const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-generation-'));
@@ -964,6 +989,7 @@ describe('contract and catalog generation', () => {
             expect(await fs.readFile(sourcePath, 'utf8')).toBe(sourceBefore);
             generate('generate-locales.mjs', ['--output-root', destination, '--check']);
         } finally {
+
             // The established guard verifies the mkdtemp root before recursive fixture cleanup.
             await removeTemporary(temporary);
         }
@@ -1020,6 +1046,7 @@ describe('contract and catalog generation', () => {
             const input = {path: {}, query: {repeated: ['one', 'two'], structured: {label: 'Selection'},
                     choice: {kind: 'multiple', ids: [1, 2]}}, header: {'X-Future-Values': ['first', 'second']}};
             for (const validators of [generatedServer, generatedBrowser]) {
+
                 // Shape freedom preserves validation: wrong members and invalid
                 // union variants must fail in both actual standalone runtimes.
                 expect(validators.validateGetPackingCreateEntryParameters(input)).toBe(true);
@@ -1035,6 +1062,7 @@ describe('contract and catalog generation', () => {
                 expect(validators.validatePlainTextFixture(3)).toBe(false);
             }
         } finally {
+
             // Every synchronous child has closed before its link and named tree retire.
             await removeDependencyLink(temporary);
             await removeTemporary(temporary);
@@ -1043,6 +1071,7 @@ describe('contract and catalog generation', () => {
 
     /** Exercise real compiler output ownership, read-only rejection and redirected
      * directory safety inside one detached tree with explicitly released links. */
+
     // Real compiler processes and junction/case cleanup need their own
     // offline batch budget; this case does not measure application latency.
     it('retires only obsolete owned browser validators and reports them without mutation in check mode', async function retiresBrowserArtifacts() {
@@ -1054,9 +1083,11 @@ describe('contract and catalog generation', () => {
         let redirected = false;
         let redirectedAncestor = false;
         try {
+
             // Use the actual bounded session contract and compiler. This lifecycle
             // check stays separate from the existing full-contract comparison.
             await prepareWatcherTree(temporary);
+
             // Reuse the already required watcher's successful compiler output.
             // The real --check below compares every current artifact, including
             // its sourceHash, before reporting obsolete outputs. A standalone
@@ -1098,6 +1129,7 @@ describe('contract and catalog generation', () => {
             await fs.rename(path.join(browser, 'validateSessionView.d.mts'), path.join(browser, 'validateSessionVIEW.d.mts'));
             await fs.writeFile(path.join(browser, 'validateSessionView.mjs'), module);
             await fs.writeFile(path.join(browser, 'validateSessionView.d.mts'), declaration);
+
             // On a case-sensitive filesystem these writes create distinct current
             // siblings, so the old spelling really is obsolete and must disappear.
             const names = await fs.readdir(browser);
@@ -1175,6 +1207,7 @@ describe('contract and catalog generation', () => {
             const metadata = JSON.parse(await fs.readFile(path.join(first, '.generated/api/v1/operations.json'), 'utf8')) as ApiContractManifest;
             expect(metadata.operations.some(operation => operation.requestMediaType === 'multipart/form-data')).toBe(true);
             expect(metadata.operations.some(operation => Object.values(operation.responseMediaTypes).includes('application/octet-stream'))).toBe(true);
+
             // Load copied build output outside the repository, with runtime compilation disabled.
             // Unicode length exercises a helper that standalone Ajv output otherwise imports.
             const browserUrl = pathToFileURL(path.join(first, '.generated/api/v1/browser.mjs')).href;
@@ -1234,6 +1267,7 @@ describe('contract and catalog generation', () => {
                 await removeTemporary(temporary);
                 trace.push({event: 'fixture cleanup complete', elapsedMs: performance.now() - started});
             } finally {
+
                 // Preserve the original assertion/cleanup result while exposing
                 // preparation, generation, validation and retirement separately.
                 console.info('[test-performance]', JSON.stringify({suite: 'frontend-generation', operation: 'determinism',
@@ -1245,15 +1279,11 @@ describe('contract and catalog generation', () => {
     it('derives selected invoice text from its literal owner and tracks source changes without executing catalog code', async () => {
         const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-generation-invoice-'));
         try {
-            await prepareGenerationTree(temporary);
-            // Locale generation consumes the actual existing API metadata. This
-            // fixture changes neither the contract compiler nor its wire shapes.
-            const apiDirectory = path.join(temporary, '.generated/api/v1');
-            await fs.mkdir(apiDirectory, {recursive: true});
-            const baseline = await completeGenerationBaseline();
-            for (const filename of ['operations.json', 'openapi.json']) {
-                await fs.copyFile(path.join(baseline, '.generated/api/v1', filename), path.join(apiDirectory, filename));
-            }
+            await prepareWatcherTree(temporary);
+
+            // Compile the actual Session operation and complete Problem metadata needed by the locale generator.
+            // Full application contract compilation belongs to the independent determinism fixture.
+            generate('generate-api.mjs', [], temporary);
             const destination = path.join(temporary, 'output');
             const localePath = path.join(temporary, 'src/common/locales/en.json');
             const english = JSON.parse(await fs.readFile(localePath, 'utf8'));
@@ -1329,6 +1359,7 @@ describe('contract and catalog generation', () => {
             const destination = path.join(temporary, 'output');
             await fs.cp(path.join(root, 'src/common/locales'), source, {recursive: true});
             const english = JSON.parse(await fs.readFile(path.join(source, 'en.json'), 'utf8'));
+
             // Synthetic fixture: tests discovery and applicable plural categories, not translation quality.
             generate('generate-locales.mjs', ['--source', source, '--output-root', destination]);
             const resolved = JSON.parse(await fs.readFile(path.join(destination, 'src/common/localization/generated/resources.json'), 'utf8'));
@@ -1357,6 +1388,7 @@ describe('contract and catalog generation', () => {
                 expect(() => generate('generate-locales.mjs', ['--source', source, '--output-root', destination])).toThrow();
                 expect(await fs.readFile(manifestPath, 'utf8')).toBe(publishedManifest);
             }
+
             // All node-class deltas start from the same untouched authored
             // catalogue, rather than inheriting an earlier rejected mutation.
             for (const text of ['Ohne Platzhalter', 'Mit {unknown}', 'Mit {add} und {add}', '<b>{add}</b>']) {
@@ -1375,7 +1407,5 @@ describe('contract and catalog generation', () => {
             await removeTemporary(temporary);
         }
     }, 40_000);
-
-
 
 });

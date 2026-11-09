@@ -23,6 +23,7 @@ export class IncreaseFreeTextLimits1789776000000 implements MigrationInterface {
 
     /** Widen only the listed existing free-text columns, retaining nullable values. */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
         // Absent feature tables/columns are left alone; the inventory owns which
         // historical varchar fields receive the wider storage type.
         for (const {table, column, type} of columns) {
@@ -34,6 +35,7 @@ export class IncreaseFreeTextLimits1789776000000 implements MigrationInterface {
     /** Preflight every affected column for long content before any implicitly
      * committed narrowing DDL; refuse rather than truncate existing text. */
     public async down(queryRunner: QueryRunner): Promise<void> {
+
         // MariaDB DDL commits implicitly. Check every column before narrowing any of them.
         for (const {table, column} of columns) {
             if (!await columnExists(queryRunner, table, column)) continue;

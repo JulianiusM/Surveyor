@@ -1,11 +1,21 @@
+import {expectApiProblem as identityProblem} from '../keywords/e2eCoreKeywords';
+import {frontendDocumentState as documentBootstrap} from '../keywords/e2eCoreKeywords';
 import type {TestVoidCallback} from '../../src/types/TestTypes';
-import type {FrontendIdentityApiCasesPathApiPath, FrontendIdentityApiPresentationsSurfaceSize, FrontendIdentityApiAssetsSurfaceUrl, TestSessionView as SessionView} from '../../src/types/TestIdentityTypes';
+import type {
+    FrontendIdentityApiCasesPathApiPath, FrontendIdentityApiPresentationsSurfaceSize,
+    FrontendIdentityApiAssetsSurfaceUrl, TestSessionView as SessionView,
+} from '../../src/types/TestIdentityTypes';
 import type {components} from '../../src/types/api/v1';
 import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
-import {test, expect, type APIRequestContext, type APIResponse, type Response, type Request, type Route} from '@playwright/test';
+import {
+    test, expect, type APIRequestContext, type APIResponse, type Response, type Request, type Route,
+} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
-import {createProfileForE2E, createResourceViaForm, loginForE2E, readAccountRegistrationCountsForE2E, readGuestRegistrationCountsForE2E, readIdentityRegistrationCountsForE2E, withPasswordResetAccountForE2E} from '../keywords/e2eCoreKeywords';
+import {
+    createProfileForE2E, createResourceViaForm, loginForE2E, readAccountRegistrationCountsForE2E,
+    readGuestRegistrationCountsForE2E, readIdentityRegistrationCountsForE2E, withPasswordResetAccountForE2E,
+} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 
@@ -41,17 +51,11 @@ async function createGuestEntryList(request: APIRequestContext) {
     return createResourceViaForm(request, input);
 }
 
-/** Select the actual rendered document's bootstrap, without a synthetic success fixture. */
-function documentBootstrap(html: string): FrontendBootstrap {
-    const serialized = html.match(/<script id="surveyor-frontend-state" type="application\/json">([^<]+)<\/script>/u)?.[1];
-    expect(serialized).toBeTruthy();
-    return JSON.parse(serialized!) as FrontendBootstrap;
-}
-
 /** Reproduce browser mutation protections while preserving absent initial session evidence. */
 function headers(view: SessionView): Record<string, string> {
     const baseUrl = test.info().project.use.baseURL;
     if (!baseUrl) throw new Error('The built identity fixture requires its configured application origin.');
+
     // These are actual browser request protections, not invented anonymous
     // evidence. Established sessions still submit their exact stored pair.
     return {Origin: new URL(baseUrl).origin, 'X-Surveyor-Api-Compatibility': apiCompatibility,
@@ -153,7 +157,6 @@ test('mounted identity constraints retain the shared typed API problems', async 
         }
     }
 
-
 });
 
 /** Cross the actual built browser, API and ORM boundary with one isolated signup.
@@ -218,6 +221,7 @@ test('local registration preserves fifty Unicode code points through native cont
         }
 
         try {
+
             // Distinct field diagnostics prove each local rejection settled;
             // native validity must not truncate supplementary characters first.
             for (const {field, label} of [{field: 'username', label: 'Username'}, {field: 'displayname', label: 'Display name'}]) {
@@ -334,15 +338,6 @@ async function identity(response: APIResponse | Response, previous: SessionView)
     return result;
 }
 
-/** Keep stale-context and expired-cookie evidence at the real identity transition. */
-async function identityProblem(response: APIResponse, status: number, code: string): Promise<void> {
-    expect(response.status()).toBe(status);
-    expect(response.headers()['content-type']).toContain('application/problem+json');
-    expect(response.headers().location).toBeUndefined();
-    expect(response.headers()['cache-control']).toContain('no-store');
-    expect(await response.json()).toMatchObject({status, code, requestId: expect.any(String), messageKey: expect.any(String)});
-}
-
 /** Read the actual styled completion, after fonts have loaded in the browser. */
 function resetPresentation() {
     const message = document.querySelector<HTMLElement>('main .alert-success')!;
@@ -388,6 +383,7 @@ test('identity commands bind old admission and new results while retaining local
     Object.assign(input.form, {'defaultPerms[public][0]': 'ACCESS_VIEW'});
     const list = await createResourceViaForm(request, input);
     const obsolete = await request.post('/api/v1/auth/logout', {headers: headers(anonymous)});
+
     // Initial null evidence is omitted. Once login establishes a session, this
     // old caller lacks its required context rather than supplying a false token.
     expect(obsolete.status()).toBe(anonymous.context === null ? 400 : 409);
@@ -406,6 +402,7 @@ test('identity commands bind old admission and new results while retaining local
     await identityProblem(await request.patch(`/api/v1/packing-lists/${list.id}/metadata`, {
         headers: {...headers(login.session), 'If-Match': '"old"'}, data: {title: 'Old profile command'},
     }), 409, 'SESSION_CONTEXT_CHANGED');
+
     // Returning to the original profile uses the same declared command and
     // receives a new admitted context, without a separate document transition.
     const originalProfile = switched.session.profiles.find(profile => profile.id === login.session.activeProfile!.id)!;
@@ -455,6 +452,7 @@ test('guest creation and emailed personal URLs stay in the frontend and authenti
         const recovered = await browser.newContext({baseURL});
         try {
             const before = await session(recovered.request);
+
             // Request the link path against the guarded server rather than its configured
             // deployment origin. No extra JavaScript, login button or confirmation is required.
             const landing = await recovered.request.get(link.pathname + link.search + '&locale=de', {maxRedirects: 0});
@@ -476,6 +474,7 @@ test('parallel guest registrations commit exactly one identity and restore its p
         const usernames = [`Final guest A ${suffix}`, `Final guest B ${suffix}`];
         try {
             const initial = await session(guest.request);
+
             // This race concerns two writes in one existing session. Ordinary
             // browsing stays stateless; an explicit logout establishes the shared
             // anonymous row and rotated evidence before concurrent submissions.
@@ -619,6 +618,7 @@ test('invalid password-reset links are denied before rendering a form, with scop
         expect(response?.status()).toBe(401);
         expect(response?.headers()['content-language']).toBe('de');
         expect(response?.headers()['cache-control']).toContain('no-store');
+
         // API detail remains the stable transport message. The identity page
         // presents the native operation's localized invalid-token wording.
         await expect(resetPage.getByText('Ungültiger oder abgelaufener Token', {exact: true})).toBeVisible();
@@ -647,6 +647,7 @@ for (const surface of ['api'] as const) {
             expect(admission.status()).toBe(200);
             const admissionHtml = await admission.text();
             {
+
                 // GET still admits the token before the skeleton boot. Form constraints
                 // are exercised through the real mounted browser in the next cases.
                 expect(documentBootstrap(admissionHtml).passwordReset).toEqual({valid: true});

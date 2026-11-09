@@ -14,12 +14,14 @@
  * limitations under the License.
  */
 
-import type {ParentEntityRelation} from '../../../../../types/EntityRelationTypes';
+/** Persist a plan's required-shift rule for one stay length.
+ * Plan/stay uniqueness supplies calculation inputs; the requirement algorithm selects and combines them with actual attendance. */
 
+import type {ParentEntityRelation} from '../../../../../types/EntityTypes';
 
 import {Column, Entity, Index, JoinColumn, ManyToOne, RelationId} from 'typeorm';
 
-import {NumericBase} from '../abstract/TrackedBase';
+import {NumericBase} from '../abstract/NumericBase';
 import {ActivityPlan} from './ActivityPlan';
 
 @Entity("activity_plan_stay_requirements", {schema: "surveyor"})

@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import type {FinancePoolEditorProps, FinancePoolEditorEmits, FinanceSubmissionAccessReview} from '../../../types/FrontendFinanceReviewTypes';
-import {fieldAttributes as creationFields} from '../../../../.generated/api/v1/browser/validateFinancePoolCreateInput.mjs';
+import type {
+    FinancePoolEditorProps, FinancePoolEditorEmits, FinanceSubmissionAccessReview,
+} from '../../../types/FrontendFinanceReviewTypes';
+import {
+    fieldAttributes as creationFields,
+} from '../../../../.generated/api/v1/browser/validateFinancePoolCreateInput.mjs';
 import {computed, reactive, ref, useId, watch} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand, useCommandReview} from '../../composables/command';
@@ -41,12 +45,11 @@ watch(() => props.pool, updateSavedBaseline);
 watch([() => props.participants, command.pending, command.uncertain], synchronizeParticipants);
 watch([() => props.eventId, context.epoch, () => context.session.value?.context], resetDraft);
 
-
-
 /** Seed one admitted form from saved settings. The creation defaults match the
  * form, including initial participant selection and rounded shares. */
 function initialDraft() {
     const settings = props.pool?.settings;
+
     // Existing pool names and allocation flags are not part of a settings save.
     return {name: '', status: 'OPEN' as FinanceSubmissionAccessReview['status'], description: props.pool?.description ?? '',
         distribution: settings?.distribution ?? 'TIME_BASED', roundUpShares: settings?.roundUpShares ?? true,
@@ -60,6 +63,7 @@ function updateSavedBaseline(): void {
     if (command.pending.value || command.uncertain.value) return;
     const retainDraft = dirty.value;
     const saved = initialDraft();
+
     // The last admitted source becomes the discard baseline even when a local
     // draft must remain visible. It never replaces pending/unknown submitted work.
     baseline.value = JSON.stringify(saved);
@@ -71,6 +75,7 @@ function resetDraft(): void { Object.assign(draft, initialDraft()); baseline.val
  * can leave props older than a completed settings save; Close and Discard must
  * not silently offer those old settings again when the dialog is reopened. */
 function restoreDraft(): void {
+
     // Creation has no saved pool and retains its independent default/reset
     // lifecycle, including the latest automatically enrolled participant choices.
     if (!props.pool) { resetDraft(); return; }
@@ -85,6 +90,7 @@ function synchronizeParticipants(): void {
     if (props.pool || command.pending.value || command.uncertain.value) return;
     const registrations = props.participants.map(participant => participant.id);
     const admitted = new Set(registrations);
+
     // Pending/unknown submission owns its captured values. Otherwise release
     // retired IDs from both the visible draft and its clean comparison baseline.
     draft.registrations = draft.assignAll ? registrations : draft.registrations.filter(id => admitted.has(id));
@@ -98,9 +104,11 @@ function synchronizeParticipants(): void {
 function updateDefault(value: boolean): void {
     draft.isDefault = value;
 }
+
 /** Assign-all controls only the current chooser and its automatic selections. */
 function updateAssignAll(value: boolean): void {
     draft.assignAll = value;
+
     // Checking All restores the current participant selection without saving
     // anything or changing the independent future-enrollment default.
     if (draft.assignAll) draft.registrations = props.participants.map(participant => participant.id);
@@ -120,6 +128,7 @@ async function save(): Promise<void> {
         roundUpShares: draft.roundUpShares, sendCalculationEmails: draft.sendCalculationEmails};
     const pool = props.pool;
     inspected.value = false;
+
     // Capture this independent save before disabling its mounted controls.
     const creation = {...settings, name: draft.name, status: draft.status, assignAll: draft.assignAll,
         isDefault: draft.isDefault, subtractPersonalInvoices: draft.subtractPersonalInvoices,
@@ -128,9 +137,11 @@ async function save(): Promise<void> {
         : api.createPool(props.eventId, creation, scope), true, true, {success: pool
                 ? pool.status === 'CLOSED' ? 'finance.poolSettingsSavedClosed' : 'finance.poolSettingsSaved' : 'finance.poolCreated'});
     if (!result) return;
+
     // A settings confirmation adopts the submitted values, never a stale read.
     if (pool) baseline.value = JSON.stringify(draft); else resetDraft();
     emit('saved');
+
     // Creation is complete once its write is confirmed. A failed following GET
     // must not keep a blank creation form open or invite another submission.
     if (!pool) emit('close');
@@ -141,6 +152,7 @@ async function save(): Promise<void> {
     <AppDialog content-class="text-white finance-dialog" :open="open"
         :title="pool ? messages.t('finance.poolDialogTitle', {title: messages.t('finance.poolSettings'), name: pool.name}) : messages.t('finance.createANewPool')"
         :pending="command.pending.value || command.recovering.value" @close="close">
+
         <!-- The shared dialog keeps this receipt renderer mounted across Close,
              moving confirmed feedback to the page host without copying it. -->
         <template #feedback>
@@ -149,6 +161,7 @@ async function save(): Promise<void> {
         <CommandFeedback :feedback="command.feedback" part="uncertain"
             :action="{state: recovery, label: messages.t('common.refresh')}" @action="inspectSaved">
             <template #uncertainActions>
+
                 <!-- Acknowledgement changes local review only. Another saved
                      read blocks it without assigning that read's pending focus. -->
                 <ActionButton v-if="inspected" variant="outline-warning" :disabled="recovery.disabled.value" @click="acknowledge">
@@ -189,6 +202,7 @@ async function save(): Promise<void> {
                             <p class="text-secondary small mt-2 mb-0">{{ messages.t('finance.poolSubmissionStateHelp') }}</p>
                         </FormField>
                     </template>
+
                     <!-- One base-settings group serves both dialogs. Creation
                          places allocation beside it, with the same controls and
                          draft ownership retained at every responsive width. -->

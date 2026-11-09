@@ -77,13 +77,13 @@ export const DEFAULT_PERM = (() => {
 
 /** Supply creation defaults; Event additionally grants its participant roster bit. */
 export function getInitialPerms(entityType: CombEntityType): PermData {
+
     // Preserve the Event exception without inferring that its children inherit it.
     if (entityType == "event") {
         return {public: DEFAULT_PERM.DEFAULT_ENTITY, participant: PERM.ACCESS_PARTICIPANTS}
     }
     return {public: DEFAULT_PERM.DEFAULT_ENTITY};
 }
-
 
 export const ALL_MASK = Object.values(PERM).reduce((m, v) => m | (v as number), 0);
 
@@ -100,6 +100,7 @@ export function getPermMeta(): PermMeta[] {
         key,
         bit,
         label: labelFromKey(key),
+
         // Optional: add desc for tooltips/help if you want
         // desc: ...
     }));
@@ -116,6 +117,7 @@ export function getPresets(): PermPreset[] {
 
 /** Combine recognized named grants; absent/invalid key collections contribute no bits. */
 export function toMask(keys: string[] | undefined, perms: Record<string, number> = PERM) {
+
     // Unknown keys are zero, so this collector never manufactures an authority bit.
     if (!keys || !Array.isArray(keys)) return 0;
     return keys.reduce((m, k) => m | (perms[k] ?? 0), 0);

@@ -1,4 +1,7 @@
-import type {TestFrontendProfileAdministrationMethod, FrontendProfileAdministrationActor as Actor, FrontendProfileAdministrationSessionProof as SessionProof} from '../../src/types/TestIdentityTypes';
+import type {
+    TestFrontendProfileAdministrationMethod, FrontendProfileAdministrationActor as Actor,
+    FrontendProfileAdministrationSessionProof as SessionProof,
+} from '../../src/types/TestIdentityTypes';
 import type {components} from '../../src/types/api/v1';
 import {randomUUID} from 'node:crypto';
 import http from 'node:http';
@@ -13,9 +16,14 @@ import {createTranslator} from '../../src/common/localization/translator';
 import settings from '../../src/backend/modules/settings';
 import {initializeFrontendRenderer} from '../../src/backend/modules/frontendRenderer';
 import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
-import {createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
-    createSurveyWithCombinations, persistIntegrationProfile, registerLocalAccount} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
+    createSurveyWithCombinations, persistIntegrationProfile, registerLocalAccount,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 import {prepareFrontendSsrModules} from '../support/frontendRenderer';
 
 // Begin loading installed SSR definitions during collection without rendering.
@@ -37,6 +45,7 @@ async function prepareApplicationListener(): Promise<void> {
     resourceOwner = await persistIntegrationProfile({name: 'Common resource entry owner'});
     const [prepared] = await rendererPreparation;
     if (prepared.status === 'rejected') throw prepared.reason;
+
     // Prepare the real application's cold imports/listener as suite infrastructure,
     // leaving each workflow's ordinary assertion timeout unchanged.
     await applicationOrigin();
@@ -51,6 +60,7 @@ beforeAll(async function prepareApplicationInfrastructure(): Promise<void> {
 
 afterAll(async () => {
     await drainIntegrationDatabaseFixtures();
+
     // Close the suite-owned listener before its real session store/database.
     // Existing application routes and rendering run unchanged behind this listener.
     if (listener) {
@@ -67,11 +77,13 @@ afterAll(async () => {
  * HTTP response; no application page or validator is replaced by a fixture. */
 async function applicationOrigin(): Promise<string> {
     if (origin) return origin;
+
     // Importing the real app installs its ordinary store and routes. The owned
     // listener supplies only a local transport after database admission succeeded.
     // The runner's actual-module loader preserves the source module's default
     // export across its CJS/ESM interop without substituting any application owner.
     application = (await vi.importActual<typeof import('../../src/backend/app')>('../../src/backend/app')).default;
+
     // Normal startup prepares renderer code before listen. The suite additionally
     // prepares only its actual named lazy graphs; no request/private state is made.
     await initializeFrontendRenderer();
@@ -80,6 +92,7 @@ async function applicationOrigin(): Promise<string> {
     const address = listener.address();
     if (!address || typeof address === 'string') throw new Error('The profile integration listener has no local port.');
     origin = `http://127.0.0.1:${address.port}`;
+
     // Production admission compares its configured public origin. This fixture's
     // owned ephemeral listener is that public origin, including its chosen port.
     vi.spyOn(settings, 'value', 'get').mockReturnValue({...settings.value, rootUrl: origin});
@@ -97,10 +110,12 @@ async function documentBootstrap(html: string) {
  * session signatures, admission and persistence for every tested API request. */
 function createHttpActor() {
     let cookie = '';
+
     /** Deliver documents and generated API commands through one real browser
      * cookie jar; every actor keeps its own production-issued session identity. */
     async function dispatch(target: string, method = 'GET', body?: unknown, headers?: Record<string, string>) {
         const base = await applicationOrigin();
+
         // Versioned commands retain explicit JSON/context headers and the
         // application's same-origin admission.
         const requestHeaders = new Headers({Connection: 'close', ...headers});
@@ -111,6 +126,7 @@ function createHttpActor() {
         }
         const response = await fetch(new URL(target, base), {method, headers: requestHeaders, redirect: 'manual',
             body: body === undefined ? undefined : body instanceof URLSearchParams ? body : JSON.stringify(body)});
+
         // Store only emitted cookie pairs. The application owns signing, expiry,
         // context rotation and persistence rather than a manufactured fixture.
         const received = response.headers.getSetCookie();
@@ -122,6 +138,7 @@ function createHttpActor() {
 
 /** Match the client transport's paired metadata omission without inventing anonymous headers. */
 function sessionHeaders(proof: SessionProof): Record<string, string> {
+
     // Established account/guest sessions send their exact server-issued pair.
     // An anonymous null pair is absent; server admission still decides its rights.
     return {'X-Surveyor-Api-Compatibility': proof.deployment.apiCompatibility,
@@ -183,6 +200,7 @@ describe('versioned profile administration shares current business rules', () =>
         expect(session.activeProfile).toEqual({id: actor.session.activeProfile!.id, name});
         const document = await actor.agent.dispatch('/users/profile');
         expect(document.status).toBe(200);
+
         // Profile fields load through their admitted API after hydration; the
         // initial document carries the same renamed active identity and shell.
         const html = await document.text();
@@ -354,6 +372,7 @@ describe('admitted common documents through the actual Express application', () 
             const target = path + '?locale=de';
             const response = await actor.agent.dispatch(target);
             if (!admitted) {
+
                 // Guests cannot gain account-only profile creation/management or
                 // deactivation by changing an otherwise valid URL's spelling.
                 expect(response.status).toBe(302);
@@ -390,6 +409,7 @@ describe('admitted common documents through the actual Express application', () 
     // ordinary case deadline; sibling fixtures do not consume its assertion time.
     it.each(['packing', 'drivers', 'survey', 'activity', 'event'] as const)(
         'retains %s guest resource admission for every admitted case and trailing-slash equivalent', withIntegrationDatabaseFixture(async family => {
+
             // This assertion concerns the anonymous document reader, so only
             // the actual persisted root owner is a predecessor.
             const ownerId = resourceOwner.id;
@@ -415,12 +435,14 @@ describe('admitted common documents through the actual Express application', () 
 
     it('retains denied Event administration admission for an equivalent mixed-case route', withIntegrationDatabaseFixture(async () => {
         const eventId = await createIntegrationEvent(resourceOwner.id, 'Case-admitted Event');
+
         // Admin admission must not fall back to participant detail for a valid
         // alternative spelling. The real controller denies this unrelated guest.
         const unrelated = await guestActor();
         expect((await unrelated.agent.dispatch(`/event/${eventId}/admin`)).status).toBe(403);
         const denied = await unrelated.agent.dispatch(`/EVENT/${eventId}/ADMIN/`);
         expect(denied.status).toBe(403);
+
         // Event admission retains its owner's shared Forbidden wording; an
         // accepted alternative route spelling must preserve that catalog key.
         expect((await documentBootstrap(await denied.text())).eventEntry?.entry).toEqual({

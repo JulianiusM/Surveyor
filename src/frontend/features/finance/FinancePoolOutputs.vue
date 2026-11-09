@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type {FinancePoolOutputsProps, FinancePoolOutputsEmits, FinancePoolOutputAction} from '../../../types/FrontendFinanceReviewTypes';
+import type {
+    FinancePoolOutputsProps, FinancePoolOutputsEmits, FinancePoolOutputAction,
+} from '../../../types/FrontendFinanceReviewTypes';
 import type {FrontendPlainMessageKey} from '../../../types/FrontendUiTypes';
 import {ref} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
@@ -32,8 +34,6 @@ const action = useActionState({eligible: () => props.active, blocked: () => comm
 const submitAction = useActionState({eligible: () => props.active && !completed.value,
     blocked: () => command.action.disabled.value, pending: () => command.pending.value});
 
-
-
 /** Opening deliberately starts a new output intent. A still-unknown request
  * cannot be replaced by another dialog or silently sent a second time. */
 function open(kind: NonNullable<typeof selected.value>): void {
@@ -54,6 +54,7 @@ async function submit(): Promise<void> {
     const rollback = selected.value === 'rollback';
     if (rollback && !props.pool.canRollback) return;
     inspected.value = false;
+
     // Each operation keeps its legacy revision and notification behavior. A
     // rollback result can remain stale because invoices/attendance are external.
     if (rollback) {
@@ -73,12 +74,12 @@ async function submit(): Promise<void> {
 /** Inspect saved state before acknowledging uncertain mail/rollback delivery.
  * Reading cannot establish SMTP delivery or replay either operation. */
 
-
 function calculationSaved(notice: FrontendPlainMessageKey): void {emit('saved', notice);}
 </script>
 
 <template>
     <div class="border-top border-secondary-subtle mt-4 pt-3" data-finance-pool-outputs>
+
         <!-- Saved-calculation guidance and deliberate email/calculation intents
              retain their priority; shared action rows handle phone reflow. -->
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
@@ -106,6 +107,7 @@ function calculationSaved(notice: FrontendPlainMessageKey): void {emit('saved', 
                 </CommandFeedback>
                 <CommandFeedback :feedback="command.feedback" part="uncertain" :action="{state: command.recoveryAction, label: messages.t('common.refresh')}" @action="inspectSaved">
                     <template #uncertainActions>
+
                         <!-- Acknowledgement is local review; the saved-data read
                              blocks it without claiming pending focus for it. -->
                         <ActionButton v-if="inspected" variant="outline-warning"

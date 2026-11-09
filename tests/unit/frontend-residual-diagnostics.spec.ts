@@ -6,16 +6,20 @@ import {getEventLinkOptions} from '../../src/backend/modules/event/linkage';
 import {describe, expect, it} from 'vitest';
 import * as eventController from '../../src/backend/controller/eventController';
 import {createProfile, deactivateProfile} from '../../src/backend/controller/userController';
-import {isDeactivationOwnershipRejection, requireAccountDeletion, updateProfile} from '../../src/backend/modules/identity';
+import {
+    isDeactivationOwnershipRejection, requireAccountDeletion, updateProfile,
+} from '../../src/backend/modules/identity';
 import {DataSource} from 'typeorm';
 import {normalizeBasicProperties} from '../../src/backend/controller/entityAdminController';
-import {APIError, ValidationError} from '../../src/backend/modules/lib/errors';
+import {APIError} from '../../src/backend/modules/lib/apiError';
+import {ValidationError} from '../../src/backend/modules/lib/validationError';
 import {ApiProblem, classifyApiError, validatedProblemBody} from '../../src/backend/modules/api/problem';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 
 const event = {id: '11111111-1111-4111-8111-111111111111'} as Event;
 const actor = {profile: {id: event.id, name: 'Saved profile name'},
     auth: {user: {id: 1, username: 'saved-username'}}};
+
 // Construct a real manager without initializing a connection. The early input
 // guard must reject before metadata lookup, SQL or any persistence is attempted.
 const manager = new DataSource({type: 'mariadb'}).manager;
@@ -52,6 +56,7 @@ function localizedRejection(error: APIError | ValidationError, code: string): vo
 
 describe('Remaining reachable controller rejection diagnostics', () => {
     it('does not classify an unrelated same-code error as a pre-detach ownership rejection', () => {
+
         // Mail, selection or local-save errors cannot borrow a known rejection
         // merely by carrying its public code or shape after detach has committed.
         expect(isDeactivationOwnershipRejection(new ApiProblem('SESSION_CONTEXT_CHANGED'))).toBe(false);
@@ -81,6 +86,7 @@ describe('Remaining reachable controller rejection diagnostics', () => {
         {body: {location: '😀'.repeat(128)}, code: 'EVENT_LOCATION_TOO_LONG'},
         {body: {deadlineTz: '😀'.repeat(128)}, code: 'EVENT_TIMEZONE_INVALID'},
     ])('explains existing Event property rejection $code without changing native validation', async ({body, code}) => {
+
         // These all pass the actual wire schema; existing shared validation then
         // rejects semantic dates, native string lengths or positive whole limits.
         expect(contractValidator('EventMetadataPatch')(body)).toBe(true);
@@ -116,6 +122,7 @@ describe('Remaining reachable controller rejection diagnostics', () => {
         {body: {title: '😀'.repeat(128)}, code: 'ENTITY_TITLE_INVALID'},
         {body: {description: '😀'.repeat(8001)}, code: 'ENTITY_DESCRIPTION_TOO_LONG'},
     ])('explains shared root-property rejection $code before persistence', async ({body, code}) => {
+
         // Packing, Drivers and Survey use this one shared validator. Their wire
         // schemas allow this code-point length; native UTF16 limits still reject.
         for (const schema of ['BasicEntityMetadataPatch', 'DriversMetadataPatch', 'SurveyMetadataPatch'])
@@ -126,6 +133,5 @@ describe('Remaining reachable controller rejection diagnostics', () => {
         expect(body).toEqual(original);
         localizedRejection(error, code);
     });
-
 
 });

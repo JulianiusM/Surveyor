@@ -21,6 +21,51 @@ import type {components} from './api/v1';
 import type {EventRegistrationDietary} from '../backend/modules/database/entities/event/EventRegistrationDietary';
 import type {EntityType} from './UtilTypes';
 
+/** Ordinary saved facts shared by admitted Event pages, participant exports and guarded permission outputs. */
+export interface EventOrdinaryFacts {
+    readonly startDate: string;
+    readonly endDate: string;
+    readonly location: string | null;
+    readonly bindingDeadline: string | null;
+    readonly timezone: string;
+    readonly maxParticipants: number | null;
+    readonly requireDietaryInfo: boolean;
+    readonly allowDietComment: boolean;
+    readonly allowRegDateUpdatesAfterDeadline: boolean;
+    readonly allowRegCancelationAfterDeadline: boolean;
+    readonly allowRegDietUpdateAfterDeadline: boolean;
+}
+
+/** Admitted ordinary Event content, independent of file appearance and command context. */
+export type EventViewContent = Pick<components['schemas']['EventView'],
+    'id' | 'title' | 'description' | 'startDate' | 'endDate' | 'location' | 'bindingDeadline' | 'timezone'
+    | 'maxParticipants' | 'requireDietaryInfo' | 'allowDietComment' | 'allowRegDateUpdatesAfterDeadline'
+    | 'allowRegCancelationAfterDeadline' | 'allowRegDietUpdateAfterDeadline' | 'registrationCount' | 'isFull' | 'registration'
+    | 'information' | 'hasInvoicePools'>;
+
+/** Current admitted image and archival facts supplied by the existing root owner. */
+export type EventViewAppearance = Pick<components['schemas']['EventView'], 'headerUrl' | 'headerVersion' | 'archive'>;
+
+/** Separately admitted action context; omission preserves a pure read projection. */
+export type EventViewActions = Pick<components['schemas']['EventView'], 'capabilities'>;
+
+/** One already admitted participant row; omitted information remains absent from the actual browser representation. */
+export interface EventParticipantViewSource extends EventParticipantPdfRow {
+    readonly id: string | number;
+    readonly profileId: string | null;
+}
+
+/** Canonical summaries are supplied only for their independently admitted output families. */
+export interface EventParticipantsViewSource {
+    readonly participants: readonly EventParticipantViewSource[];
+    readonly hiddenParticipantCount?: number;
+    readonly totals?: Readonly<Record<string, number>>;
+    readonly dateTotals?: Readonly<Record<string, number>>;
+    readonly allergies?: readonly string[];
+    readonly comments?: readonly string[];
+    readonly generatedAt: string;
+}
+
 export type EventSettingsContext = {
     session: SessionLike;
     resource?: Record<string, unknown>;
@@ -65,8 +110,8 @@ export interface EventParticipantsPdfProjection {
 export type EventParticipantPdfColumn = 'name' | 'email' | 'dates' | 'dietary' | 'information';
 
 /** Information-only projections remain renderable; actual export metadata must come from the same admitted source. */
-export type PermissionEventPdfSource = import('./PermissionInformationTypes').PermissionEventInformation
-    & Partial<import('./PermissionInformationTypes').PermissionEventOrdinaryFacts>;
+export type PermissionEventPdfSource = import('./PermissionTypes').PermissionEventInformation
+    & Partial<EventOrdinaryFacts>;
 
 export type PdfTableNode = {
     table?: {
@@ -75,11 +120,6 @@ export type PdfTableNode = {
 };
 
 export type EventManagementAction<T> = (manager: EntityManager, event: Event, permissions: PermView) => Promise<T>;
-
-export type EventLinkageDateReference = {
-    startDate: string;
-    id: string;
-};
 
 export type EntityContextInvalidation = (id: string) => void;
 
@@ -163,6 +203,7 @@ export interface EventLinkOptionsQuery {
 export interface EventLinkOptionsResult {
     items: EventLinkOption[];
     nextCursor: string | null;
+
     /** Selection resolution is independent of filters and applies the same disclosure policy. */
     selected?: EventLinkOption | null;
 }
@@ -189,6 +230,7 @@ export interface EntityPickerOptions {
     help?: string;
     placeholderLabel?: string;
     mode?: 'inline' | 'modal';
+
     /** Omit to use event discovery; null retains local-only selection for other callers. */
     endpoint?: string | null;
 }

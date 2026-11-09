@@ -1,12 +1,16 @@
 <script setup lang="ts">
+
 // Matching creation and assignment forms share these three checkboxes.
 // Parents retain drafts, normalization and save authority; this presentation
 // owner emits one changed value and keeps the supplied IDs, names and wording.
-import type {FinanceEnrollmentFieldsProps, FinanceEnrollmentFieldsEmits} from '../../../types/FrontendFinanceReviewTypes';
+import type {
+    FinanceEnrollmentFieldsProps, FinanceEnrollmentFieldsEmits,
+} from '../../../types/FrontendFinanceReviewTypes';
 
 defineProps<FinanceEnrollmentFieldsProps>();
 const emit = defineEmits<FinanceEnrollmentFieldsEmits>();
 
+/** Read the emitted checkbox state while leaving draft normalization and persistence to its parent. */
 function checked(event: Event): boolean { return (event.target as HTMLInputElement).checked; }
 </script>
 
@@ -22,6 +26,7 @@ function checked(event: Event): boolean { return (event.target as HTMLInputEleme
                 @change="emit('update:isDefault', checked($event))" />
             <label :for="defaultId" class="form-check-label">{{ defaultLabel }}</label>
         </div>
+
         <!-- Creation's default explanation precedes its spaced deduction field;
              assignment's factor/default explanation remains after all fields. -->
         <slot name="afterDefault" />

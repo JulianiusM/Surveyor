@@ -84,8 +84,10 @@ async function runCheck(spec, options) {
     const stem = `${options.mode}-${spec.name}`;
     const jsonPath = path.join(options.output, `${stem}.json`);
     const args = [...spec.args, ...(spec.jsonFile ? ['--json', jsonPath] : [])];
+
     // Never mistake the output of a previous invocation for a crashed check.
     if (spec.jsonFile && fs.existsSync(jsonPath)) fs.unlinkSync(jsonPath);
+
     // A suite owns its framework budgets. Reporting waits for the child and all
     // piped output to close; an agent allowance never truncates an active run.
     // Stream ordinary suite output instead of imposing a buffered-output limit.
@@ -111,6 +113,7 @@ async function runCheck(spec, options) {
         result = await new Promise(resolve => child.once('close', (status, signal) => resolve({status, signal})));
         if (childError) record(childError.message + '\n');
     } finally {
+
         // Never retire the log while its child may still be writing.
         fs.closeSync(log);
     }
@@ -174,6 +177,7 @@ try {
 } catch (error) {
     console.error(`Documentation reporting could not complete (advisory): ${error.message}`);
 } finally {
+
     // Also covers configuration/IO failures and broken diagnostic scripts.
     process.exitCode = 0;
 }

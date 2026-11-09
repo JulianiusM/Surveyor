@@ -16,19 +16,21 @@
 
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import * as eventController from '../../src/backend/controller/eventController';
-import {canBypassDeadlineWithToken, isEventFull, listDeadlineBypassLinks,
-    updateRegistrationDates} from '../../src/backend/modules/event/registration';
+import {
+    canBypassDeadlineWithToken, isEventFull, listDeadlineBypassLinks, updateRegistrationDates,
+} from '../../src/backend/modules/event/registration';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import {
-    createIntegrationEvent,
-    persistIntegrationProfile,
-    registerEventAttendance,
+    createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let participant: Profile;
@@ -93,6 +95,7 @@ describe('event user stories', () => {
                 location: 'Mountain',
                 maxParticipants: 12
             });
+
             // The form names differ from the persisted columns for these deadline
             // policies; assert the database result as well as the visible metadata.
             expect(Boolean(event?.requireDietaryInfo)).toBe(false);
@@ -211,6 +214,7 @@ describe('event user stories', () => {
 
             const link = await eventService.createDeadlineBypassLink(eventId, owner.user!.id, {maxUses: 1});
             expect(await canBypassDeadlineWithToken(eventId, link.token)).toEqual({ok: true, linkId: link.id});
+
             // Exercise consumption through the controller transaction, including its policy
             // check under the token lock and its real registration write in the same commit.
             await eventService.updateEventProperties(eventId, {bindingDeadline: '2000-01-01T00:00:00Z'});

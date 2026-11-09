@@ -12,7 +12,9 @@ import {
 import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
 
 const migration = new AddItemOwners1785163809347();
+const uniqueConstraintCase = 'preserves every schema object when down would discard an unique constraint';
 let runner: QueryRunner;
+let uniqueConstraintBaseline: Awaited<ReturnType<typeof snapshotMigrationDatabase>> | undefined;
 
 /** Use the installed ORM's own schema for native generated-column discovery. */
 class ItemOwnerMetadataFixtureBuilder extends RdbmsSchemaBuilder {
@@ -24,6 +26,7 @@ class ItemOwnerMetadataFixtureBuilder extends RdbmsSchemaBuilder {
 /** Create the migration's actual preceding tables in the guarded disposable schema.
  * Minimal real tables isolate identifier compatibility from unrelated application DDL. */
 async function prepareItemOwners(guestType = physicalUuidType(), userType = 'int unsigned'): Promise<void> {
+
     // The suite's connection owner has verified TEST_DB_NAME. Clearing here is
     // fixture preparation only, on that same dedicated connection and database.
     await runner.clearDatabase();
@@ -34,6 +37,14 @@ async function prepareItemOwners(guestType = physicalUuidType(), userType = 'int
         await runner.query(`INSERT INTO \`${table}\` (id, payload) VALUES (1, ?), (2, ?)`, [`${table} retained α`, `${table} retained β`]);
     }
     await runner.query('INSERT INTO users (id, payload) VALUES (7, ?)', ['user retained']);
+}
+
+/** Reconstruct the unique-index vector's complete native predecessor and migrated
+ * control. Its private DDL fixture must not lend altered FK indexes to other cases. */
+async function prepareUniqueConstraintPredecessor(): Promise<Awaited<ReturnType<typeof snapshotMigrationDatabase>>> {
+    await prepareItemOwners();
+    await migration.up(runner);
+    return snapshotMigrationDatabase(runner);
 }
 
 /** Use the driver's actual UUID column definition, including MySQL's text storage. */
@@ -63,8 +74,29 @@ describe('item-owner reference migration preserves data and physical identifier 
     beforeAll(async () => {
         await withIntegrationDatabaseFixture(connectItemOwnerFixture)();
     });
-    beforeEach(drainIntegrationDatabaseFixtures);
-    afterEach(drainIntegrationDatabaseFixtures);
+    beforeEach(async ({task, signal}) => {
+        await drainIntegrationDatabaseFixtures();
+
+        // Only this vector rebuilds its private migrated control here. Its timed
+        // case still executes the adverse DDL and real preserving downgrade.
+        if (task.name === uniqueConstraintCase) {
+            signal.throwIfAborted();
+            uniqueConstraintBaseline = await withIntegrationDatabaseFixture(prepareUniqueConstraintPredecessor)();
+        }
+    });
+    afterEach(async () => {
+        await drainIntegrationDatabaseFixtures();
+
+        // InnoDB may replace the original FK-supporting index with the unique
+        // index. Rebuild and compare the entire owned control, even after failure.
+        if (uniqueConstraintBaseline) {
+            const baseline = uniqueConstraintBaseline;
+            uniqueConstraintBaseline = undefined;
+            await withIntegrationDatabaseFixture(async function restoreUniqueConstraintPredecessor() {
+                expect(await prepareUniqueConstraintPredecessor()).toEqual(baseline);
+            })();
+        }
+    });
     afterAll(async () => {
         await drainIntegrationDatabaseFixtures();
         try { if (runner && !runner.isReleased) await runner.release(); }
@@ -122,6 +154,7 @@ describe('item-owner reference migration preserves data and physical identifier 
             expect(child.extra).not.toMatch(/auto_increment|generated/iu);
             expect((await columnStorage(table, 'user_id')).type).toBe((await columnStorage('users', 'id')).type);
             expect((await columnStorage(table, 'user_id')).extra).not.toContain('auto_increment');
+
             // Both children may share both owners. This would fail if the new
             // references inherited a parent's primary or unique constraint.
             await runner.query(`UPDATE \`${table}\` SET guest_id = ?, user_id = 7`, [value]);
@@ -220,6 +253,7 @@ describe('item-owner reference migration preserves data and physical identifier 
     it('refuses an orphan retained under an existing compatible foreign key after checks were disabled', withIntegrationDatabaseFixture(async () => {
         await prepareItemOwners();
         await migration.up(runner);
+
         // Reconstruct an already inconsistent installation without removing its
         // declared FK. Re-enabling checks does not retroactively validate rows.
         await runner.query('SET FOREIGN_KEY_CHECKS = 0');
@@ -235,6 +269,7 @@ describe('item-owner reference migration preserves data and physical identifier 
         const guest = '12e45678-e89b-42d3-a456-426614174000';
         let predecessor: Awaited<ReturnType<typeof snapshotMigrationDatabase>>;
         let baseline: Awaited<ReturnType<typeof snapshotMigrationDatabase>>;
+
         /** Retain the complete native predecessor and migrated control once for
          * the successful round trip and independently restored refusal vectors. */
         async function prepareReversalReferences(): Promise<void> {
@@ -258,6 +293,7 @@ describe('item-owner reference migration preserves data and physical identifier 
         it('reverts only empty owner references and retains every original row through down and retry', withIntegrationDatabaseFixture(async () => {
             let reapplied = false;
             try {
+
                 // The same native columns/FKs already protect every refusal
                 // vector. Preserve exact definitions, payloads and parent rows
                 // across the real down/up path without rebuilding them again.
@@ -267,6 +303,7 @@ describe('item-owner reference migration preserves data and physical identifier 
                 reapplied = true;
                 expect(await snapshotMigrationDatabase(runner)).toEqual(baseline);
             } finally {
+
                 // Failed assertions or partial reversal must not lend an
                 // unmigrated schema to the next populated-owner vector. Normal
                 // success needs no second apply; afterEach checks full equality.
@@ -284,6 +321,7 @@ describe('item-owner reference migration preserves data and physical identifier 
                 await expect(migration.down(runner)).rejects.toThrow(`Cannot reverse item ownership while ${table}.${column} is populated`);
                 expect(await snapshotMigrationDatabase(runner)).toEqual(before);
             } finally {
+
                 // Each vector restores its own mutation before another reference
                 // may reuse the same real columns, foreign keys and payload rows.
                 await runner.query(`UPDATE \`${table}\` SET \`${column}\` = NULL WHERE id = 1`);
@@ -291,30 +329,20 @@ describe('item-owner reference migration preserves data and physical identifier 
         }));
     });
 
-    it('preserves every schema object when down would discard an unique constraint', withIntegrationDatabaseFixture(async () => {
+    it(uniqueConstraintCase, withIntegrationDatabaseFixture(async () => {
+
         // A unique FK index can replace InnoDB's supporting index. Keep that
         // structurally changing fixture private rather than borrowing its altered
         // physical keys in the following CHECK/generated dependency vectors.
-        await prepareItemOwners();
-        await migration.up(runner);
-        const baseline = await snapshotMigrationDatabase(runner);
-        try {
-            await runner.query('ALTER TABLE activity_slots ADD UNIQUE INDEX retained_owner_unique (guest_id)');
-            const before = await snapshotMigrationDatabase(runner);
-            await expect(migration.down(runner)).rejects.toThrow('Unsupported retiring-column dependencies on activity_slots.guest_id');
-            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-        } finally {
-            // Restore the complete already-owned four-table predecessor through
-            // its existing native preparation, with FK checks enabled. Dropping
-            // the borrowed unique index alone cannot restore its former FK key.
-            await prepareItemOwners();
-            await migration.up(runner);
-            expect(await snapshotMigrationDatabase(runner)).toEqual(baseline);
-        }
+        await runner.query('ALTER TABLE activity_slots ADD UNIQUE INDEX retained_owner_unique (guest_id)');
+        const before = await snapshotMigrationDatabase(runner);
+        await expect(migration.down(runner)).rejects.toThrow('Unsupported retiring-column dependencies on activity_slots.guest_id');
+        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
     }));
 
     describe('reversal dependencies on one restored predecessor', () => {
         let baseline: Awaited<ReturnType<typeof snapshotMigrationDatabase>>;
+
         /** Establish every actual column/FK successfully before adding one adverse dependency. */
         async function prepareReversalDependencies(): Promise<void> {
             await prepareItemOwners();
@@ -344,6 +372,7 @@ describe('item-owner reference migration preserves data and physical identifier 
                     } else if (dependency === 'check constraint') {
                         await runner.query('ALTER TABLE activity_slots ADD CONSTRAINT retained_owner_check CHECK (user_id IS NULL OR user_id > 0)');
                     } else {
+
                         // Native generated columns are absent from entity metadata,
                         // but the installed QueryRunner still reads this ORM table.
                         // Its real builder owns the six-column physical contract.
@@ -359,11 +388,13 @@ describe('item-owner reference migration preserves data and physical identifier 
                     await expect(migration.down(runner)).rejects.toThrow(reason);
                     expect(await snapshotMigrationDatabase(runner)).toEqual(before);
                 } finally {
+
                     // Retire only the proven-created adverse object; the other
                     // dependency vectors retain their own native discovery oracle.
                     try {
                         if (created) {
                             if (dependency === 'incoming reference') await runner.query('DROP TABLE owner_dependents');
+
                             // The installed MySQL QueryRunner deliberately exposes no
                             // CHECK DDL. Use the same native retirement as the existing
                             // permission migration fixture, preserving the real constraint.
@@ -371,6 +402,7 @@ describe('item-owner reference migration preserves data and physical identifier 
                             else await runner.query('ALTER TABLE activity_slots DROP COLUMN owner_user_double');
                         }
                     } finally {
+
                         // Never remove an application-owned metadata table: this
                         // flag follows successful creation on the admitted runner.
                         if (metadataCreated) await runner.dropTable(metadataTable);

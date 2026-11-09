@@ -1,5 +1,7 @@
+import type {FrontendResponseStatus} from './FrontendTypes';
+import type {FrontendEditorEmits} from './FrontendComponentTypes';
 import type {components} from './api/v1';
-import type {EntityMetadataValues} from './FrontendEntityMetadataTypes';
+import type {EntityMetadataValues} from './FrontendEntityTypes';
 
 /** Event feature contracts stay outside the shared server document/bootstrap graph. */
 export type FrontendEventMetadata = components['schemas']['EventMetadata'];
@@ -18,13 +20,9 @@ export type FrontendEventChildType = 'packing' | 'activity' | 'drivers';
 
 export type EventBypassLinksProps = {eventId: string; active?: boolean};
 
-export type EventEntryDeniedQueriesEntryStatus = {readonly status: number};
-
 export type EventFieldsProps = {values: EntityMetadataValues; fields?: readonly string[]; prefix: string; disabled?: boolean; pending?: boolean};
 
 export type EventMetadataFieldsProps = {eventId: string; eventTitle?: string; disabled?: boolean; busy?: boolean; active?: boolean};
-
-export type EventMetadataFieldsEmits = {close: []; saved: []; accessLost: []};
 
 export type EventParticipantsProps = {eventId: string; startDate: string; endDate: string; manageRegistrations?: boolean; active?: boolean};
 

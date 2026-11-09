@@ -1,9 +1,15 @@
 import {randomUUID} from 'node:crypto';
 import type {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
 import type {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
-import type {ActivityPlanRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirement';
-import type {ActivityPlanRequirementOverride} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
-import type {ActivityPlanStayRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement';
+import type {
+    ActivityPlanRequirement,
+} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirement';
+import type {
+    ActivityPlanRequirementOverride,
+} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
+import type {
+    ActivityPlanStayRequirement,
+} from '../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement';
 import type {ParticipantAttendance} from '../../src/types/ActivityRequirementTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import type {User} from '../../src/backend/modules/database/entities/user/User';
@@ -49,6 +55,7 @@ export function createStayRequirementSchedule(planDays: number, fullStayRequirem
 }
 
 export function createRoleRequirement(roleId: number, requiredShifts: number): ActivityPlanRequirement {
+
     // Hydrated legacy role IDs are strings at this algorithm boundary. Supply
     // only consumed fields; this fixture does not claim an ORM entity lifetime.
     return {roleId: String(roleId), requiredShifts} as unknown as ActivityPlanRequirement;

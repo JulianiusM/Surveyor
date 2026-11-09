@@ -1,7 +1,14 @@
+import type {FrontendResponseStatus} from './FrontendTypes';
+import type {FrontendEditorEmits} from './FrontendComponentTypes';
+
 import type {ComputedRef, Ref} from 'vue';
-import type {FrontendRequestScope, FrontendRead, FrontendPlainMessageKey, FrontendEventPickerSource, FrontendActionState} from './FrontendUiTypes';
+import type {
+    FrontendRequestScope, FrontendRead, FrontendPlainMessageKey, FrontendEventPickerSource, FrontendActionState,
+} from './FrontendUiTypes';
 import type {useCommand} from '../frontend/composables/command';
 import type {components} from './api/v1';
+
+/** Frontend List contracts. */
 
 /** Features select their own operation and actor/resource query families. Shared
  * list reads own request retirement and stale presentation, never business grants. */
@@ -44,6 +51,9 @@ export interface FrontendListActionItem {
  * The existing command remains the only dispatch, confirmation and recovery owner. */
 export interface FrontendListActionSource {
     command: Pick<ReturnType<typeof useCommand>, 'action' | 'run'>;
+
+    /** A feature can withhold command presentation while retaining an ordinary readable list. */
+    available?(): boolean;
     pendingControl: Ref<FrontendListPendingControl | null>;
     assign(itemId: string, assigned: boolean, scope: FrontendRequestScope): Promise<unknown>;
     removeItem(itemId: string, scope: FrontendRequestScope): Promise<unknown>;
@@ -138,11 +148,7 @@ export type PackingApiAssignment = components['schemas']['ListAssignmentResult']
 
 export type PackingApiItem = components['schemas']['PackingItemView'];
 
-export type DriversEntryDeniedQueriesEntryStatus = {readonly status: number};
-
 export type DriversSettingsProps = {listId: string; listTitle?: string; metadataAvailable?: boolean};
-
-export type DriversSettingsEmits = {close: []; saved: []; accessLost: []};
 
 export type PackingPageFreshItemTitle = {title: string};
 
@@ -154,10 +160,7 @@ export type DriversInlineField = keyof Pick<DriversApiItem, 'description' | 'max
 
 export type EntityAssigneesProps = {
     hiddenCount?: number;
-    assignees: {
-        name: string;
-        assignmentId: string | null;
-    }[];
+    assignees: components['schemas']['ListAssignee'][];
     removable: boolean;
     disabled: boolean;
     pendingAssignmentId?: string | null;
@@ -227,3 +230,11 @@ export type ListReorderUseListReorderIdAfter = {
     id: string;
     after: boolean;
 };
+
+/** Packing Checklist contracts. */
+
+/** A readable missing key is an unchecked item; unavailable storage supplies no baseline. */
+export interface PackingPackedRead {
+    packed: boolean;
+    available: boolean;
+}

@@ -78,6 +78,7 @@ function validateLanding(value: unknown): boolean {
 /** Admit the exact private document projection, never a serialized profile/account row. */
 function validateProfileWorkflow(value: unknown): boolean {
     if (!isRecord(value)) return false;
+
     // Each variant owns only its presentation fields. In particular, an
     // input form cannot acquire another variant's preview, token or error identity.
     if (value.kind === 'entry') return Object.keys(value).length === 1;
@@ -88,6 +89,7 @@ function validateProfileWorkflow(value: unknown): boolean {
 
 /** Validate every readable server outcome without admitting URL-selected HTML or diagnostic objects. */
 function validateCommonPage(value: unknown): boolean {
+
     // Both variants render escaped text. Explicit fields keep error stacks out of
     // message data and bound status to the document's HTTP presentation range.
     if (!isRecord(value) || typeof value.message !== 'string'
@@ -205,7 +207,6 @@ async function validateEventDuplicate(value: unknown): Promise<boolean> {
     const {validateEventDuplicate: validate} = await import('../../../.generated/api/v1/browser/validateEventDuplicate.mjs');
     return validate(value);
 }
-
 
 async function validateOverview(value: unknown): Promise<boolean> {
     const {validateOverviewRegion} = await import('../../../.generated/api/v1/browser/validateOverviewRegion.mjs');

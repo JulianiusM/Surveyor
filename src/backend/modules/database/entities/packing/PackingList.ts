@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist a packing-list root, optional actual Event association, items and shared assignments.
+ * The browser's personal Packed state is not stored here; feature operations own contribution and relinking rules. */
+
 import {Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import {DefaultEntity} from '../abstract/BaseEntity';
+import {DefaultEntity} from '../abstract/DefaultEntity';
 import {Event} from '../event/Event';
 import {PackingAssignment} from './PackingAssignment';
 import {PackingItem} from './PackingItem';

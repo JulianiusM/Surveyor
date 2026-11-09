@@ -13,7 +13,7 @@ import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import {activityKeys} from '../../src/frontend/app/queryKeys';
-import {ApiFailure} from '../../src/frontend/app/transport';
+import {ApiFailure} from '../../src/frontend/app/apiFailure';
 import ActivityRequirements from '../../src/frontend/features/activity/ActivityRequirements.vue';
 import ActivityPage from '../../src/frontend/features/activity/ActivityPage.vue';
 import * as requirementDraft from '../../src/frontend/features/activity/requirements';
@@ -48,6 +48,7 @@ function configuration(): components['schemas']['ActivityRequirements'] {
 /** Admit the real Rules child through its production schedule parent. Both
  * projections describe the same fixture participants, dates and slot capacity. */
 function linkedPlan(config: components['schemas']['ActivityRequirements']): components['schemas']['ActivityView'] {
+
     // Recommendations stay outside this requirement-form journey; entering the
     // parent must perform only its detail and independent requirement GETs.
     return {
@@ -196,6 +197,7 @@ describe('Activity requirements production frontend', () => {
     );
 
     it('reads only requested 100-row pages and never creates an oversized editable duration table', async () => {
+
         // Observe the real allocation boundary without substituting its result.
         // Hidden DOM alone cannot prove that a huge draft was never allocated.
         const allocation = vi.spyOn(requirementDraft, 'createRequirementDraft');
@@ -264,6 +266,7 @@ describe('Activity requirements production frontend', () => {
             await router.push('/');
             await flushPromises();
             if (cacheState === 'stale') {
+
                 // A normal stale visit must also work when its successful GET
                 // returns equal JSON and Query retains the original data object.
                 await context.queryClient.invalidateQueries({queryKey: key, refetchType: 'none'});
@@ -540,6 +543,7 @@ describe('Activity requirements production frontend', () => {
         expect((wrapper.get('#stayRequirement-2').element as HTMLInputElement).value).toBe('3');
         expect(wrapper.get('[data-requirements-save]').attributes('disabled')).toBeDefined();
         expect(wrapper.text()).toContain('saved');
+
         // This fixture observes confirmed local input, not retry backoff. Its
         // exact requirements key uses retry:false; production defaults stay real.
         await vi.waitFor(() => expect(wrapper.get<HTMLInputElement>('#allowExternalAssignees').element.disabled).toBe(false));

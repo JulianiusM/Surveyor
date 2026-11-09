@@ -13,6 +13,7 @@ describe('denial-producing admission retirement', () => {
             const actor = 'current-actor';
             const resource = 'resource-id';
             const prefix = ['v1', actor, feature, resource];
+
             // Seed actual established tuple spellings: refactoring constructors
             // cannot silently strand old query families outside retirement.
             const detail = [...prefix, 'detail'];
@@ -55,6 +56,7 @@ describe('denial-producing admission retirement', () => {
         const previousKey = [...intent, 0, 'en'] as const;
         const otherActor = ['event', 'another-actor', 'event-id', 'entry', 'detail', 0, 'en'] as const;
         const denied = {entry: {kind: 'denied', status: 404}};
+
         // Initial and security-paused admission still owns an observed query, but
         // it is inactive to TanStack until ordinary read admission resumes.
         const observer = new QueryObserver(client, {queryKey: currentKey, enabled: false, initialData: denied});

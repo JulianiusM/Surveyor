@@ -16,7 +16,7 @@
 
 import {BeforeInsert, BeforeUpdate, Column, Entity, Index, JoinColumn, ManyToOne, RelationId} from 'typeorm';
 import type {DIETARY} from '../../../../../types/EventTypes';
-import {NumericBase} from '../abstract/TrackedBase';
+import {NumericBase} from '../abstract/NumericBase';
 import {EventRegistration} from './EventRegistration';
 import {eventDietaryChoices} from '../../../../../common/generated/domainChoices';
 
@@ -43,6 +43,7 @@ export class EventRegistrationDietary extends NumericBase {
     @BeforeInsert()
     @BeforeUpdate()
     private normalizeChoice() {
+
         // Keep free-form additional information separate; only the enum spelling
         // is canonicalized by this storage hook.
         const v = this.choice;

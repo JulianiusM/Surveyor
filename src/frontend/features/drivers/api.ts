@@ -1,6 +1,10 @@
-import type {DriversApiList as List, DriversApiMetadata as Metadata, DriversApiAssignment as Assignment} from '../../../types/FrontendListTypes';
+import type {
+    DriversApiList as List, DriversApiMetadata as Metadata, DriversApiAssignment as Assignment,
+} from '../../../types/FrontendListTypes';
 import type {components} from '../../../types/api/v1';
-import type {FrontendEventPickerQuery, FrontendEventPickerSource, FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import type {
+    FrontendEventPickerQuery, FrontendEventPickerSource, FrontendRead, FrontendRequestScope,
+} from '../../../types/FrontendUiTypes';
 import type {FrontendApi} from '../../app/api';
 import type {FrontendInputField} from '../../../types/FrontendFeedbackTypes';
 import {createFeatureApiResolver} from '../../app/api';
@@ -9,7 +13,9 @@ import {createMultipartForm, generatedInputError} from '../../app/transport';
 import {validateDriversListView} from '../../../../.generated/api/v1/browser/validateDriversListView.mjs';
 import {validateDriversMetadata} from '../../../../.generated/api/v1/browser/validateDriversMetadata.mjs';
 import {validateDriversMetadataPatch} from '../../../../.generated/api/v1/browser/validateDriversMetadataPatch.mjs';
-import {validateDriversAssignmentResult} from '../../../../.generated/api/v1/browser/validateDriversAssignmentResult.mjs';
+import {
+    validateDriversAssignmentResult,
+} from '../../../../.generated/api/v1/browser/validateDriversAssignmentResult.mjs';
 import {validateDriversSettings} from '../../../../.generated/api/v1/browser/validateDriversSettings.mjs';
 import {validateDriversDuplicate} from '../../../../.generated/api/v1/browser/validateDriversDuplicate.mjs';
 import {validateDriversCreateInput} from '../../../../.generated/api/v1/browser/validateDriversCreateInput.mjs';
@@ -23,7 +29,7 @@ import {validateDriversProfileOptions} from '../../../../.generated/api/v1/brows
 import {validateGuestEntry} from '../../../../.generated/api/v1/browser/validateGuestEntry.mjs';
 import {validateDriversCreateEntry} from '../../../../.generated/api/v1/browser/validateDriversCreateEntry.mjs';
 import {validateDriversResourceEntry} from '../../../../.generated/api/v1/browser/validateDriversResourceEntry.mjs';
-import type {EntityEntryRetirementSource} from '../../../types/FrontendEntityEntryTypes';
+import type {EntityEntryRetirementSource} from '../../../types/FrontendEntityTypes';
 
 /** Feature operations own their generated validators; transport and actor admission are shared. */
 export class DriversApi {
@@ -72,12 +78,14 @@ export class DriversApi {
      * valid field data; neither the previous token nor saved values renew authority. */
     async saveMetadata(listId: string, patch: components['schemas']['DriversMetadataPatch'], etag: string,
         scope: FrontendRequestScope): Promise<FrontendRead<Metadata>> {
+
         // Structural validation precedes transport; business/field checks remain server-owned.
         if (!validateDriversMetadataPatch(patch)) throw generatedInputError(validateDriversMetadataPatch.errors, driversInputField);
 
         const result = this.transport.read('updateDriversMetadata', await this.transport.client.PATCH('/drivers-lists/{listId}/metadata', {
             params: {path: {listId}, header: {...this.transport.headers(scope), 'If-Match': etag}}, body: patch, cache: 'no-store',
         }), validateDriversMetadata, scope);
+
         // Response headers use the same generated bound as every field-token body.
         this.transport.requireComparison(result.etag);
         return result;
@@ -150,6 +158,7 @@ export class DriversApi {
      * the shared command owner without replaying this non-idempotent request. */
     async createDrivers(input: components['schemas']['DriversCreateInput'], image: File | null,
         scope: FrontendRequestScope): Promise<components['schemas']['DriversCreated']> {
+
         // Validate machine data before adapting it to the established multipart envelope.
         // The image is a separate part rather than a second handwritten creation schema.
         if (!validateDriversCreateInput(input)) throw generatedInputError(validateDriversCreateInput.errors, driversInputField);
@@ -274,6 +283,7 @@ export class DriversApi {
      * identifies the request. The controller owns image admission, locked comparison and
      * committed cleanup; this adapter confirms only a validated mutation receipt. */
     async uploadHeader(listId: string, image: File, token: string, scope: FrontendRequestScope) {
+
         // Keep the chosen bytes separate from their generated filename placeholder.
         // The serializer supplies the actual multipart body without copying upload policy.
         const form = createMultipartForm(null, image);
@@ -303,8 +313,7 @@ export class DriversApi {
         }), validateMutationResult, scope).data;
     }
 
-
-    /** Read the public guest-entry surface without fetching private detail/setup.
+/** Read the public guest-entry surface without fetching private detail/setup.
      * This operation supplies entry presentation only; registering a guest is a
      * separate identity command with its own confirmed context and destination. */
     async guestEntry(listId: string, scope: FrontendRequestScope, signal?: AbortSignal) {

@@ -1,6 +1,6 @@
 import type {FrontendRequestScope, FrontendActionState, FrontendEntityCardInteraction} from './FrontendUiTypes';
 import type {components, paths} from './api/v1';
-import type {ApiFailure} from '../frontend/app/transport';
+import type {ApiFailure} from '../frontend/app/apiFailure';
 
 /** A retained GET field keeps its original name and scalar value for Overview navigation. */
 

@@ -241,7 +241,10 @@ exclusions or general directory cleanup.
 
 ## Current code patterns
 
-The repository is not governed by a single formatting tool or a class-per-file convention. Follow the neighboring production code and preserve these architectural boundaries.
+The repository has no single formatting tool. Follow neighboring production code and the authoritative
+[implementation ownership and readability rules](policies/DEVELOPMENT_POLICY.md#cohesion-and-human-readability-correction-2026-11-08):
+distinct executable implementations own their files, and multiple classes or multiple long implementations do
+not share a module. Keep cohesive function-based service operations together and preserve these architectural boundaries.
 
 ### Readability and shared contracts
 
@@ -294,8 +297,8 @@ keys, complete messages with named parameters, and locale-aware plural forms; do
 insert English verbs, or append English plural suffixes. Select wording and plural rules from the same supported
 catalog, with an explicit fallback. User-entered content and immutable historical notes remain data.
 
-Shared type-only contracts belong in `.d.ts` files under `src/types/`, following the existing declaration-file pattern.
-Executable constants and functions belong in `.ts` modules. Keep private implementation types and repository details
+All type-only contracts belong in properly scoped, feature-consolidated `.d.ts` files under `src/types/`, including
+private implementation contracts. Executable constants and functions belong in `.ts` modules. Keep repository details
 inside the module that owns them instead of exporting them merely to connect newly introduced layers.
 
 The maintainer's [declaration placement clarification](policies/DEVELOPMENT_POLICY.md#declaration-placement-clarification-2026-11-05)

@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist a registration's pool participation weight and exemption choice.
+ * These are calculation inputs, distinct from saved shares and payments; the finance feature interprets their effect. */
+
 import {Column, Entity, JoinColumn, ManyToOne, RelationId} from 'typeorm';
-import {NumericBase} from '../abstract/TrackedBase';
+import {NumericBase} from '../abstract/NumericBase';
 import {EventInvoicePool} from './EventInvoicePool';
 import {EventRegistration} from './EventRegistration';
 

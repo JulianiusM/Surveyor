@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist a packing item's saved ownership, position, capacity and Everyone requirement flag.
+ * Shared assignment rows remain separate; Everyone presentation and browser-local Packed state are interpreted by their actual owners. */
+
 import {Column, Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import {UuidDefaultEntityItem} from '../abstract/ProfileEntityItem';
+import {UuidDefaultEntityItem} from '../abstract/UuidDefaultEntityItem';
 import {PackingAssignment} from './PackingAssignment';
 import {PackingList} from './PackingList';
 

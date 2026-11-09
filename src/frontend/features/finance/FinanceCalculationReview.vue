@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import type {FinanceCalculationReviewProps, FinanceCalculationReviewEmits} from '../../../types/FrontendFinanceReviewTypes';
+import type {
+    FinanceCalculationReviewProps, FinanceCalculationReviewEmits,
+} from '../../../types/FrontendFinanceReviewTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendPlainMessageKey} from '../../../types/FrontendUiTypes';
 import {computed, onBeforeUnmount, ref, shallowRef, useId, watch} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
-import {ApiFailure} from '../../app/transport';
+import {ApiFailure} from '../../app/apiFailure';
 import {useCommand, useCommandReview} from '../../composables/command';
 import {useReadRetry} from '../../composables/feedback';
 import {useFinanceApi} from './api';
@@ -53,8 +55,6 @@ watch(() => props.open, opened => {if (opened) void loadPreview(); else retirePr
 watch([() => props.active, context.epoch, () => context.session.value?.context, locale], retirePreview);
 onBeforeUnmount(() => {mounted = false; retirePreview();});
 
-
-
 /** Retire only this review's read authority. It cannot cancel an admitted
  * calculation command or turn its unknown delivery into a safe retry. */
 function retirePreview(): void {
@@ -71,6 +71,7 @@ async function loadPreview(): Promise<void> {
         command.setError('finance.saveOrDiscardPendingEditsThenRefreshThisPreview');
         return;
     }
+
     // A new explicit read is the only way to acquire a new apply revision.
     const request = ++sequence;
     const scope = context.capture();
@@ -81,6 +82,7 @@ async function loadPreview(): Promise<void> {
         const value = await api.preview(props.eventId, props.pool.id, scope, controller.signal);
         if (!mounted || request !== sequence || controller.signal.aborted || !props.open
             || !props.active || !context.isCurrent(scope, true)) return;
+
         // Recheck siblings changed during the GET; those edits were never part
         // of the saved calculation and cannot authorize its confirmation.
         preview.value = value;
@@ -109,6 +111,7 @@ async function apply(): Promise<void> {
     const notice: FrontendPlainMessageKey = recalculate
         ? input.sendEmails ? 'finance.poolRecalculatedWithEmails' : 'finance.poolRecalculatedWithoutEmails'
         : input.sendEmails ? 'finance.poolClosedWithEmails' : 'finance.poolClosedWithoutEmails';
+
     // Capture both revision and mail choice before disabling the controls. The
     // backend alone owns arithmetic, lock-time checks and carried transfers.
     valid.value = false; inspected.value = false;
@@ -120,7 +123,6 @@ async function apply(): Promise<void> {
 
 /** Fresh saved data can explain unknown delivery without reissuing calculation
  * or silently changing the revision which the organizer originally reviewed. */
-
 
 function close(): void {
     if (!command.mayLeave()) return;
@@ -137,6 +139,7 @@ function close(): void {
             <CommandFeedback :feedback="command.feedback" part="uncertain"
                              :action="{state: command.recoveryAction, label: messages.t('common.refresh')}" @action="inspectSaved">
                 <template #uncertainActions>
+
                     <!-- Acknowledgement is local review. A sibling saved-data
                          read blocks it without giving it a pending focus claim. -->
                     <ActionButton v-if="inspected" variant="outline-warning"
@@ -161,6 +164,7 @@ function close(): void {
                     <div class="col-6"><small class="text-secondary d-block">{{ messages.t('finance.paymentsDue') }}</small><strong class="fs-4">{{ financeMoney(preview.totals.outstandingAmount, locale) }}</strong></div>
                     <div class="col-6"><small class="text-secondary d-block">{{ messages.t('finance.refundsDue') }}</small><strong class="fs-4">{{ financeMoney(Number(preview.totals.creditAmount) ? `-${preview.totals.creditAmount}` : '0', locale) }}</strong></div>
                 </div>
+
                 <!-- Numerical context and the optional anonymous worked example
                      have separate disclosures, as in the saved pool display. -->
                 <details v-if="reconciliation.length || preview.calculation.sections.length" class="small mb-3" data-finance-preview-breakdown>

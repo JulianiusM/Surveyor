@@ -1,9 +1,10 @@
 import type {MigrationInterface, QueryRunner} from 'typeorm';
 import {Table, TableColumn, TableForeignKey, TableIndex} from 'typeorm';
 import {
-    assertMigrationForeignKeyNameAvailable, getMigrationChecks, getMigrationPrimaryColumns, getMigrationTableEngines,
-    migrationColumnDefault, migrationColumnLength, migrationIndexesHavePrefixes, migrationReferenceColumn,
-    migrationReferenceHasOrphans, migrationSchemaColumnDefinition, sameMigrationForeignKey, tableExists,
+    assertMigrationForeignKeyNameAvailable, getMigrationChecks, getMigrationPrimaryColumns,
+    getMigrationTableEngines, migrationColumnDefault, migrationColumnLength, migrationIndexesHavePrefixes,
+    migrationReferenceColumn, migrationReferenceHasOrphans, migrationSchemaColumnDefinition,
+    sameMigrationForeignKey, tableExists,
 } from '../modules/database/utils/migration-helper';
 import type {MigrationCheckRow} from '../../types/MigrationTypes';
 
@@ -22,6 +23,7 @@ async function assertFullLengthIndexes(runner: QueryRunner, tableName: string, i
 
 /** Freeze the final dormant schema without importing live entities, catalogues or policy compilers. */
 async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
+
     // The real Profile FK supports both current MariaDB UUID and existing textual UUID installations.
     // Event identity is not mirrored here: optional selection belongs directly to its actual resource.
     const profiles = await runner.getTable('profiles');
@@ -34,6 +36,7 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
         throw new Error('Unsupported permission Profile identity key, storage or table engine');
     }
     await assertFullLengthIndexes(runner, 'profiles', ['PRIMARY']);
+
     // Binary text PKs can physically contain two spellings of the same application
     // UUID. Establish semantic uniqueness before any target DDL; never pick a winner
     // or rewrite legacy IDs. Native UUID storage already enforces this identity.
@@ -45,6 +48,7 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
     const uuid = runner.dataSource.driver.normalizeType({type: 'uuid'});
 
     function uuidColumn(name: string, primary = false, generated = false): TableColumn {
+
         // Generated UUID identities have TypeORM's 36-character representation. Explicit UUID
         // properties instead use the normalized type's default length; native UUID has none.
         const length = generated && uuid === 'varchar' ? '36'
@@ -55,22 +59,26 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
         return new TableColumn({name: 'id', type: 'int', isPrimary: true, isGenerated: true, generationStrategy: 'increment'});
     }
     function resourceColumns(primary = false): TableColumn[] {
+
         // This open physical kind uses the application-wide runtime owner, not a frozen current-host enum.
         return [new TableColumn({name: 'resource_type', type: 'varchar', length: '32', isPrimary: primary}),
             new TableColumn({name: 'resource_id', type: 'char', length: '36', isPrimary: primary})];
     }
     function trackingColumns(): TableColumn[] {
+
         // Freeze the existing TrackedBase physical columns; live entities reuse that owner directly.
         return [new TableColumn({name: 'created_at', type: 'timestamp', precision: 6, default: 'CURRENT_TIMESTAMP(6)'}),
             new TableColumn({name: 'updated_at', type: 'timestamp', precision: 6, default: 'CURRENT_TIMESTAMP(6)',
                 onUpdate: 'CURRENT_TIMESTAMP(6)'})];
     }
     function pairColumns(): TableColumn[] {
+
         // Freeze the approved 96/24 code-point limits at four UTF-8 bytes per point.
         return [new TableColumn({name: 'capability', type: 'varbinary', length: '384', isPrimary: true}),
         new TableColumn({name: 'responsibility', type: 'varbinary', length: '96', isPrimary: true})];
     }
     function policyColumns(): TableColumn[] {
+
         // Keep the semantic JSON type; inspection accepts its native or checked-text metadata.
         return [new TableColumn({name: 'policy_json', type: 'json'}),
             new TableColumn({name: 'policy_layout', type: 'varchar', length: '64'}),
@@ -85,6 +93,7 @@ async function permissionSchema(runner: QueryRunner): Promise<Table[]> {
             referencedColumnNames: ['id'], onDelete: 'CASCADE', onUpdate: 'CASCADE'});
     }
     function pairTable(name: string, owner: TableColumn, ownerTable: string, constraint: string): Table {
+
         // Owner-first primary keys match their containing-record reads/deletes, independent of tracking order.
         return new Table({name, columns: [...trackingColumns(), owner, ...pairColumns()],
             foreignKeys: [foreignKey(constraint, owner.name, ownerTable)]});
@@ -136,12 +145,14 @@ async function inspectTable(runner: QueryRunner, expected: Table, strict: boolea
         || actualPrimary.length !== primary.length || primary.some(name => !actualPrimary.includes(name))) {
         throw new Error(`Incompatible existing permission table ${expected.name}`);
     }
+
     // Loaded Table.columns has no ordering guarantee. Only index ordinals prove
     // the resource/owner-first physical key required by the frozen storage model.
     const physicalPrimary = await getMigrationPrimaryColumns(runner, expected.name);
     if (physicalPrimary.length !== primary.length || physicalPrimary.some((column, index) => column !== primary[index])) {
         throw new Error(`Incompatible existing permission table ${expected.name}`);
     }
+
     // Owned columns cannot change identity, current state, tracking or required reference interpretation.
     // A later nullable description column is not grounds to reject current-schema bootstrap.
     for (const column of expected.columns) {
@@ -166,6 +177,7 @@ async function inspectTable(runner: QueryRunner, expected: Table, strict: boolea
             throw new Error(`Incompatible permission index ${expected.name}.${index.name}`);
         }
     }
+
     // A future-only column may have its own FK. A dependency on an owned column
     // changes this schema's identity contract; a new delete cascade changes the
     // whole owned row's lifetime even through a future-only column (for example,
@@ -176,6 +188,7 @@ async function inspectTable(runner: QueryRunner, expected: Table, strict: boolea
         && !expected.foreignKeys.some(reference => sameMigrationForeignKey(key, reference)))) {
         throw new Error(`Unexpected permission identity or lifetime reference on ${expected.name}`);
     }
+
     // A query index is additive; new uniqueness on owned values can couple
     // independent resources or creators. Including a complete frozen unique key
     // is redundant and cannot make an otherwise valid owned row collide.
@@ -184,11 +197,13 @@ async function inspectTable(runner: QueryRunner, expected: Table, strict: boolea
     if (ownedUniqueIndexes.some(index => !uniqueKeys.some(key => key.every(column => index.columnNames.includes(column))))) {
         throw new Error(`Unexpected permission uniqueness on owned columns of ${expected.name}`);
     }
+
     // Required query indexes must retain their full encoding too. Extra unique
     // indexes cannot claim redundant identity using only a prefix of that key.
     const fullLengthIndexes = new Set(['PRIMARY', ...expected.indices.map(index => index.name!),
         ...ownedUniqueIndexes.map(index => index.name!)]);
     await assertFullLengthIndexes(runner, expected.name, [...fullLengthIndexes]);
+
     // Up preserves future indexes and future-only references that retain the owned row's lifetime.
     // Down is destructive and must refuse every unowned constraint instead of silently discarding it.
     const unownedIndex = actual.indices.some(index => !expected.indices.some(candidate => candidate.name === index.name)
@@ -202,6 +217,7 @@ async function inspectTable(runner: QueryRunner, expected: Table, strict: boolea
         if (!found || !sameMigrationForeignKey(found, foreignKey)) {
             throw new Error(`Incompatible permission reference ${expected.name}.${foreignKey.name}`);
         }
+
         // A constraint installed while checks were disabled does not prove that current rows resolve.
         const targetExists = await tableExists(runner, foreignKey.referencedTableName);
         const column = foreignKey.columnNames[0]!;
@@ -216,6 +232,7 @@ async function inspectRemovalObjects(runner: QueryRunner, checks: readonly Migra
     const placeholders = PERMISSION_STORAGE_TABLES.map(() => '?').join(',');
     const triggers = await runner.query(`SELECT TRIGGER_NAME FROM information_schema.TRIGGERS
         WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE IN (${placeholders}) LIMIT 1`, [...PERMISSION_STORAGE_TABLES]);
+
     // JSON's own validity constraint is part of the authored schema. No other check
     // is discarded merely because the target rows happen to be empty today.
     const parents = new Set(['permission_personal_policies', 'permission_audience_policies', 'permission_groups']);
@@ -235,6 +252,7 @@ export class AddPermissionStorage1793923200000 implements MigrationInterface {
         const checks = await getMigrationChecks(runner, PERMISSION_STORAGE_TABLES, 'permission');
         for (const table of tables) {
             await inspectTable(runner, table, false, checks);
+
             // Existing equivalent constraints may use a later/generated name; no DDL will name them here.
             if (!await tableExists(runner, table.name)) {
                 for (const key of table.foreignKeys) await assertMigrationForeignKeyNameAvailable(runner, table.name, key.name!);
@@ -242,6 +260,7 @@ export class AddPermissionStorage1793923200000 implements MigrationInterface {
         }
         for (const table of tables) {
             if (await tableExists(runner, table.name)) continue;
+
             // Frozen dependency order allows an interrupted DDL prefix to be retried without replacing data.
             const definitions = table.columns.map(migrationSchemaColumnDefinition);
             definitions.push(`PRIMARY KEY (${table.primaryColumns.map(column => `\`${column.name}\``).join(', ')})`);
@@ -268,6 +287,7 @@ export class AddPermissionStorage1793923200000 implements MigrationInterface {
                 if (rows.length) throw new Error('Cannot revert populated permission storage without lossless conversion');
             }
         }
+
         // Unknown dependents must not be detached to force a reversal MariaDB cannot atomically undo.
         const names = tables.map(table => table.name);
         const incoming = await runner.query(`SELECT TABLE_SCHEMA AS tableSchema, TABLE_NAME AS tableName
@@ -275,6 +295,7 @@ export class AddPermissionStorage1793923200000 implements MigrationInterface {
             WHERE REFERENCED_TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IN (${names.map(() => '?').join(',')})
                 AND (BINARY TABLE_SCHEMA <> BINARY DATABASE() OR BINARY TABLE_NAME NOT IN (${names.map(() => '?').join(',')})) LIMIT 1`,
         [...names, ...names]);
+
         // A same-named table in another schema is still external. Compare the full
         // physical identity before the first implicit-commit DROP, not just its bare name.
         // Metadata collation may ignore case even on hosts with case-sensitive physical

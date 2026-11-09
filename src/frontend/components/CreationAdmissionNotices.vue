@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import type {CreationAdmissionNoticesEmits} from '../../types/FrontendCreationTypes';
-import type {FrontendCreationAdmissionNoticesProps} from '../../types/FrontendCreationTypes';
+import type {
+    CreationAdmissionNoticesEmits, FrontendCreationAdmissionNoticesProps,
+} from '../../types/FrontendComponentTypes';
+
 import {useFrontend} from '../app/context';
 import StatusNotice from './StatusNotice.vue';
 

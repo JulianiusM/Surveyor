@@ -29,6 +29,7 @@ const zones = computed(discoverZones);
 function discoverZones(): string[] {
     const supported = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : common;
     const choices = new Set(['UTC', ...supported]);
+
     // Existing aliases may not appear in supportedValuesOf's canonical inventory.
     for (const zone of [props.modelValue, guessed, ...common]) {
         try { new Intl.DateTimeFormat(undefined, {timeZone: zone}); choices.add(zone); } catch { /* Ignore invalid aliases. */ }
@@ -51,6 +52,7 @@ function label(zone: string): string {
 function choose(zone: string, closePicker = true): void {
     if (props.disabled || !zones.value.includes(zone)) return;
     emit('update:modelValue', zone);
+
     // Choices close the picker and briefly acknowledge the selected zone.
     // One owned timer avoids accumulated callbacks after repeated selections.
     chosen.value = true;
@@ -69,6 +71,7 @@ function guessedZone(): string {
 async function toggle(): Promise<void> {
     if (props.disabled) return;
     if (open.value) return close();
+
     // Focus follows the rendered search node, independently of the feature draft.
     open.value = true;
     await nextTick();
@@ -82,6 +85,7 @@ function close(): void {
 </script>
 
 <template>
+
     <!-- Keep the button, common-zone chips and searchable list geometry;
          inline disclosure avoids nested Bootstrap modals inside Entity settings. -->
     <div class="timezone-picker tz-picker-compact">

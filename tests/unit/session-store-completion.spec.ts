@@ -1,4 +1,6 @@
-import type {TestValueCallback, TestValueFactory, TestValueConsumer, TestIdentifierRow} from '../../src/types/TestTypes';
+import type {
+    TestValueCallback, TestValueFactory, TestValueConsumer, TestIdentifierRow,
+} from '../../src/types/TestTypes';
 import type {EntityManager} from 'typeorm';
 import {describe, expect, it, vi} from 'vitest';
 import {createSessionStore} from '../../src/backend/modules/database/services/UserService';
@@ -26,6 +28,7 @@ describe('configured session renewal completion', () => {
         let release!: TestValueConsumer<unknown>;
         const renewal = new Promise(resolve => { release = resolve; });
         const {store, builder} = storeWithRenewal(() => renewal);
+
         // Existing browser sessions have an expiry cookie. Its presence must not
         // acknowledge a SQL write before that write has actually completed.
         const session = {cookie: {expires: new Date(), maxAge: 60_000}, frontendContext: 'synthetic-generation'};
@@ -76,6 +79,7 @@ describe('configured session renewal completion', () => {
         try {
             for (const hasExpiry of [true, false]) {
             const {store, repository, builder} = storeWithRenewal(async () => ({affected: 1}));
+
             // The configured store TTL remains authoritative, even when a
             // browser cookie has a shorter remaining lifetime or no expiry.
             const session = {cookie: {expires: hasExpiry ? new Date(now + 60_000) : undefined, maxAge: 60_000},

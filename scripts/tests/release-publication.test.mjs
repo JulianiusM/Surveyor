@@ -90,6 +90,7 @@ function fixture(run) {
         }
         run({directory, working, origin, revision, environment, invoke, bump, archive, remoteUnchanged});
     } finally {
+
         // Verify the resolved task directory remains a single child of the
         // explicit temporary root before removing any recursive fixture tree.
         const relative = path.relative(temporaryRoot, fs.realpathSync(directory));
@@ -165,6 +166,7 @@ test('retains remote failure details and redacts only URL credentials', () => fi
     assert.match(result.stderr, /repository\.git/u);
     assert.match(result.stderr, /Failed to connect|Couldn't connect|Could not connect/iu);
     assert.doesNotMatch(result.stderr, /synthetic-secret/u);
+
     // Git versions may themselves omit userinfo; if present the username remains.
     if (result.stderr.includes('release-user')) assert.match(result.stderr, /release-user:\[REDACTED\]@/u);
 }));

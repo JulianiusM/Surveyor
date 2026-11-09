@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/TestTypes';
 import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {FrontendContentLoadingMountedSkeletonPropsPage, FrontendContentLoadingHelp as Help, FrontendContentLoadingRegion as Region} from '../../src/types/TestFrontendTypes';
+import type {
+    FrontendContentLoadingMountedSkeletonPropsPage, FrontendContentLoadingHelp as Help,
+    FrontendContentLoadingRegion as Region,
+} from '../../src/types/TestFrontendTypes';
 import type {components} from '../../src/types/api/v1';
 import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import type {FrontendLoadingSkeleton} from '../../src/types/FrontendUiTypes';
@@ -240,6 +243,7 @@ describe('help and overview progressive content', () => {
                 const shape = router.resolve(path).meta.loadingSkeleton;
                 expect(shape?.variant, path).toBe(variant);
                 if (!shape) throw new Error('Missing declared loading shape: ' + path);
+
                 // Complete route mappings remain explicit, while duplicate layout
                 // inputs render only once. Native-fallback and loading-shell own
                 // actual App SSR/adoption; this case owns LoadingSkeleton geometry.
@@ -423,6 +427,7 @@ describe('help and overview progressive content', () => {
         expect(participantView.find('[data-loading-skeleton]').exists()).toBe(false);
         expect(participantView.text()).toContain(context.messages.value.t('overview.emptyParticipant'));
         expect(wrapper.findAll('.accordion-button .badge').map(badge => badge.text())).toEqual(['0', '1']);
+
         // Empty authority releases only untouched search/filter/count controls.
         // The same Refresh stays in the existing collection heading. Empty
         // membership adds neither a repeated visible title nor a control row.

@@ -7,7 +7,9 @@ import FinanceCalculationReview from '../../src/frontend/features/finance/Financ
 import FinancePoolOutputs from '../../src/frontend/features/finance/FinancePoolOutputs.vue';
 import {frontendEventId as eventId} from '../factories/frontendEventFactory';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
-import {frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
+import {
+    frontendEventButton as button, frontendEventJson as json, mountFrontendEvent,
+} from '../keywords/frontendUiKeywords';
 
 const poolId = '22222222-2222-4222-8222-222222222222';
 const pool: components['schemas']['FinancePool'] = {id: poolId, name: 'Reviewed pool', description: '', status: 'OPEN',

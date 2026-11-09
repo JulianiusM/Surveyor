@@ -64,6 +64,7 @@ async function mounted(path: string, handler: TestValueCallback<Request, Promise
     withShell = false) {
     const request = vi.fn(function deliverRequest(input: RequestInfo | URL): Promise<Response> {
         const received = input as Request;
+
         // Identity completion legitimately rechecks admission under its newly captured actor.
         // Keep that response bound to the request instead of reviving the fixture's initial actor.
         return new URL(received.url).pathname === '/api/v1/profiles/entry'

@@ -18,19 +18,24 @@ import {invoiceText, invoiceRejectionCause} from './wording';
 import type {EntityManager} from 'typeorm';
 import type {EventInvoicePool} from '../database/entities/event/EventInvoicePool';
 import * as invoiceService from '../database/services/EventInvoiceService';
-import {APIError} from '../lib/errors';
+import {APIError} from '../lib/apiError';
 import {requireLockedPool, assertLockedParticipant, savePoolChange, withInvoicePoolOperation} from './state';
-import type {InvoiceTakeoverChange, InvoiceTakeoverSaveResult, InvoiceManagementContext} from '../../../types/InvoicePoolTypes';
+import type {
+    InvoiceTakeoverChange, InvoiceTakeoverSaveResult, InvoiceManagementContext,
+} from '../../../types/InvoicePoolTypes';
 
 /** Serialize coverage decisions so concurrent requests cannot assign the same beneficiary twice. */
 export async function savePoolTakeovers(poolId: string, payerRegistrationId: number, beneficiaryIds: number[],
     allowReassign: boolean, management?: InvoiceManagementContext): Promise<InvoiceTakeoverSaveResult> {
+
     /** Evaluate this operation and apply its writes while the DBAL holds the pool’s root lock. */
     async function updateLocked(manager: EntityManager, row: EventInvoicePool | null): Promise<InvoiceTakeoverSaveResult> {
+
         // Read current coverage under the root lock so competing edits cannot claim the same beneficiary.
         const pool = requireLockedPool(row);
         if (!allowReassign && pool.status !== 'OPEN') throw new APIError(invoiceText('participantTakeoversUnavailable'), {}, 409, {cause: invoiceRejectionCause('participantTakeoversUnavailable', 409)});
         const existing = await invoiceService.getTakeovers(poolId, manager);
+
         // Validate every endpoint against current membership before evaluating the one-level coverage rule.
         const beneficiaries = Array.from(new Set(beneficiaryIds.map(Number)));
         await assertLockedParticipant(manager, pool, payerRegistrationId);
@@ -38,6 +43,7 @@ export async function savePoolTakeovers(poolId: string, payerRegistrationId: num
             if (beneficiaryId === payerRegistrationId) throw new APIError(invoiceText('participantsCannotCoverThemselves'), {}, 400, {cause: invoiceRejectionCause('participantsCannotCoverThemselves')});
             await assertLockedParticipant(manager, pool, beneficiaryId);
         }
+
         // Coverage is one level deep: a beneficiary cannot also be a payer. Organizers may move
         // an existing beneficiary between payers; participant requests must respect its current owner.
         if (beneficiaries.length && existing.some(takeover => takeover.beneficiaryRegistrationId === payerRegistrationId)) {
@@ -50,6 +56,7 @@ export async function savePoolTakeovers(poolId: string, payerRegistrationId: num
             && takeover.payerRegistrationId !== payerRegistrationId)) {
             throw new APIError(invoiceText('oneOrMoreParticipantsAreAlreadyCoveredBySomeone'), {}, 409, {cause: invoiceRejectionCause('oneOrMoreParticipantsAreAlreadyCoveredBySomeone', 409)});
         }
+
         // Build a minimal diff: remove obsolete or reassigned links, retaining unchanged coverage records.
         const removed: InvoiceTakeoverChange[] = [];
         const added: InvoiceTakeoverChange[] = [];
@@ -62,6 +69,7 @@ export async function savePoolTakeovers(poolId: string, payerRegistrationId: num
                 removed.push({payerId: takeover.payerRegistrationId, beneficiaryId: takeover.beneficiaryRegistrationId});
             }
         }
+
         // Add only missing links after accounting for the selected removals.
         for (const beneficiaryId of beneficiaries) {
             if (!existing.some(takeover => !deletedIds.has(takeover.id) && takeover.payerRegistrationId === payerRegistrationId
@@ -69,6 +77,7 @@ export async function savePoolTakeovers(poolId: string, payerRegistrationId: num
                 added.push({payerId: payerRegistrationId, beneficiaryId});
             }
         }
+
         // Persist allocation inputs and revision together, retaining every saved share and applied snapshot.
         // Uncalculated pools apply planning inputs immediately; a closed pool's coverage stays pending until recalculation.
         await invoiceService.deleteTakeovers(Array.from(deletedIds), manager);

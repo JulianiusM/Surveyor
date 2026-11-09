@@ -1,19 +1,16 @@
 import type {
-    PermissionExplicitValue,
-    PermissionAudience,
-    PermissionEvaluationRequest,
-    PermissionEventSourceFacts,
-    PermissionPair,
-    PermissionPolicyTarget,
-    PermissionRecipient,
-    PermissionSourceDecision,
-    PermissionSourceFacts,
-    PermissionSourceLoad
-} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionSourceDisclosure} from '../../src/types/PermissionResolutionTypes';
+    PermissionExplicitValue, PermissionAudience, PermissionEvaluationRequest, PermissionEventSourceFacts,
+    PermissionPair, PermissionPolicyTarget, PermissionRecipient, PermissionSourceDecision, PermissionSourceFacts,
+    PermissionSourceLoad, PermissionSourceDisclosure,
+} from '../../src/types/PermissionTypes';
+
 import {describe, expect, it} from 'vitest';
-import {evaluatePermissionFacts, evaluatePermissionFactsBatch, explainPermissionResult} from '../../src/backend/modules/permissions/evaluation';
-import {PERMISSION_BOOLEAN_ALGEBRA, resolvePermissionAllow, resolvePermissionWinner, visitPermissionPairs} from '../../src/backend/modules/permissions/resolution';
+import {
+    evaluatePermissionFacts, evaluatePermissionFactsBatch, explainPermissionResult,
+} from '../../src/backend/modules/permissions/evaluation';
+import {
+    PERMISSION_BOOLEAN_ALGEBRA, resolvePermissionAllow, resolvePermissionWinner, visitPermissionPairs,
+} from '../../src/backend/modules/permissions/resolution';
 import {preparePermissionBulkChange} from '../../src/backend/modules/permissions/presets';
 import {createPermissionPolicyFixture} from '../factories/permissionPolicyFactory';
 
@@ -94,9 +91,7 @@ describe('shared permission resolution', () => {
             {status: 'complete', facts: input})).toThrow(RangeError);
     });
 
-
-
-    it('resolves every terminal position and tie independently of losing prefix noise', () => {
+it('resolves every terminal position and tie independently of losing prefix noise', () => {
         const empty = {allow: false, deny: false};
         const absent = Array.from({length: 6}, () => ({...empty}));
         expect(resolvePermissionWinner(absent, PERMISSION_BOOLEAN_ALGEBRA,
@@ -234,9 +229,6 @@ describe('Event winner qualification and local equivalence', () => {
         const broad = eventSource([cell(audience('everyone'), 'allow', pair)], {recipient: anonymous}, []);
         expect(result(facts({recipient: anonymous, eventSource: broad}), pair).winningValue).toBeNull();
     });
-
-
-
 
 });
 
@@ -406,6 +398,7 @@ describe('accurate inspection, failure and protected attribution', () => {
         const decisions = [cell(audience('everyone'), 'allow')];
         const input = facts({decisions});
         expect(result(input).effectiveValue).toBe('allow');
+
         // Mutation between invocations must never hit an earlier validation or
         // winner cache, even when the newly malformed cell was not requested.
         decisions.push({...cell(audience('profile'), 'allow', {...read, responsibility: 'share'}),
@@ -442,6 +435,7 @@ describe('accurate inspection, failure and protected attribution', () => {
             winners: [{origin: 'event', policy: {groupId: groupA}}]}]});
         const first = results[0]!;
         if (first.status !== 'complete') throw new Error('Expected complete first child');
+
         // A consumer cannot mutate the first result's shared derived provenance
         // and thereby change another child's source attribution.
         Reflect.set(first.results[0]!.winners[0]!.policy, 'groupId', groupB);
@@ -534,19 +528,13 @@ describe('accurate inspection, failure and protected attribution', () => {
             localSetting: {policy: {kind: 'personal', profileId: viewer}, value: 'inherit'}, effectiveValue: 'allow'});
     });
 
-
-
-    it('does not invent Inherit for an unrelated local policy that was never loaded', () => {
+it('does not invent Inherit for an unrelated local policy that was never loaded', () => {
         const input = facts();
         expect(evaluatePermissionFacts({resource: input.resource, recipient, pairs: [read], context: 'access',
             localPolicy: {kind: 'personal', profileId: other}}, {status: 'complete', facts: input})).toEqual({status: 'failed', reason: 'incomplete'});
     });
 
-
-
-
-
-    it('withholds hidden group identities while preserving the exact effective result', () => {
+it('withholds hidden group identities while preserving the exact effective result', () => {
         const resolved = result(facts({directGroupIds: [groupA], decisions: [cell({kind: 'group', groupId: groupA}, 'allow')]}));
         const limited = explainPermissionResult(resolved);
         expect(limited).toEqual({...read, effectiveValue: 'allow', attribution: {status: 'limited'}});
@@ -560,6 +548,7 @@ describe('accurate inspection, failure and protected attribution', () => {
         {name: 'a rejected asynchronous check', check: async () => { throw new Error('Disclosure check failed'); }},
     ])('withholds protected attribution when runtime disclosure returns $name', async ({check}) => {
         const resolved = result(facts({directGroupIds: [groupA], decisions: [cell({kind: 'group', groupId: groupA}, 'allow')]}));
+
         // Deliberately cross the typed boundary as an incorrectly implemented
         // runtime caller; only actual synchronous true may disclose the source.
         const explanation = explainPermissionResult(resolved, check as unknown as PermissionSourceDisclosure);

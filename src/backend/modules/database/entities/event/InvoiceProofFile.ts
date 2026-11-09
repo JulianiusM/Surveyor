@@ -1,7 +1,7 @@
 /* Copyright 2026 Julian Malovanij. Licensed under the Apache License, Version 2.0. */
 import {Column, Entity, Index, PrimaryColumn} from 'typeorm';
 import {TrackedBase} from '../abstract/TrackedBase';
-import type {InvoiceProofFileState} from '../../../../../types/InvoiceProofTypes';
+import type {InvoiceProofFileState} from '../../../../../types/InvoicePoolTypes';
 
 /** Retain proof ownership through every invoice/registration/Event cascade.
  * There is deliberately no cascading foreign key to a business record. */

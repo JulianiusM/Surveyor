@@ -14,7 +14,10 @@ import * as packingService from '../../src/backend/modules/database/services/Pac
 import * as lifecycleService from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {createPackingListWithItem, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 import {isSharedLockQuery} from '../support/queryScheduling';
 
 let owner: Profile;
@@ -31,6 +34,7 @@ function milestone() {
 async function waitForMilestone(signal: ReturnType<typeof milestone>, description: string): Promise<void> {
     let timeout: ReturnType<typeof setTimeout> | undefined;
     function wait(resolve: TestVoidCallback, reject: TestValueConsumer<Error>) {
+
         // Fail before Vitest's ordinary five-second test deadline so finally can
         // release fixture locks and await all real transactions before teardown.
         timeout = setTimeout(function missingMilestone() { reject(new Error(`Missing lock milestone: ${description}`)); }, 3000);
@@ -51,6 +55,7 @@ function observePackingQueries(onQuery: TestPackingCoexistenceOnQuery) {
     const original = AppDataSource.logger;
     const observer: Logger = {
         logQuery(query, parameters, runner) {
+
             // TypeORM also permits named parameter objects. Only its positional
             // INSERT values identify our milestones; the original logger receives
             // every original argument regardless of parameter representation.
@@ -248,6 +253,7 @@ describe('native and versioned Packing lock coexistence', function packingCoexis
                 pending.push(AppDataSource.transaction('READ COMMITTED', deleteLockedTarget));
                 await waitForMilestone(rootLocked, 'fixture root lock');
                 const native = packingController.getAssignmentAccessMapping().assign({itemId: item.id}, participant.id);
+
                 // Handle the expected rejection immediately while the fixture still
                 // holds its root. Otherwise a fast controller rejection could become
                 // unhandled before the orchestrator reaches its final assertion.

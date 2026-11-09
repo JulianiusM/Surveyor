@@ -1,29 +1,42 @@
 import type {QueryRunner} from 'typeorm';
 import type {TestValueFactory} from '../../src/types/TestTypes';
-import type {PermissionPair, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionQueryScope} from '../../src/types/PermissionQueryTypes';
+import type {PermissionPair, PermissionResourceReference, PermissionQueryScope} from '../../src/types/PermissionTypes';
+
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
-import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
-import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
+import {
+    PermissionPersonalPolicy,
+} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
+import {
+    PermissionAudiencePolicy,
+} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {readCurrentPermissionAccess, readPermissionAccess, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
-import {readCompiledPermissionSources, withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionSourceService';
-import {evaluatePermissionBatch, evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
+import {
+    readCurrentPermissionAccess, readPermissionAccess, withLockedPermissionWrite,
+} from '../../src/backend/modules/database/services/EntityAdminService';
+import {readCompiledPermissionSources} from '../../src/backend/modules/database/services/PermissionSourceService';
+import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionReadSnapshotService';
+import {
+    evaluatePermissionBatch, evaluatePermissions, withPermissionQuery,
+} from '../../src/backend/modules/permissions/evaluator';
 import {evaluatePermissionFacts} from '../../src/backend/modules/permissions/evaluation';
 import {loadFullPermissionSourcesForTest} from '../keywords/permissionSourceKeywords';
 import {writePermissionGroupDecisions} from '../../src/backend/modules/permissions/policies';
 import {permissionPairIndex, PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/compilation';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
-import {readPermissionIdentityColumnStorage, preparePermissionIdentityTextStorage} from '../support/permissionIdentityStorage';
+import {
+    readPermissionIdentityColumnStorage, preparePermissionIdentityTextStorage,
+} from '../support/permissionIdentityStorage';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 const read: PermissionPair = {capability: 'resource.read', responsibility: 'use'};
 const description: PermissionPair = {capability: 'description.read', responsibility: 'use'};
@@ -49,6 +62,7 @@ async function withAudienceResourceStorage(encoding: (typeof resourceIdentitySto
         const originalStorage = await readPermissionIdentityColumnStorage(runner, AppDataSource.getMetadata(PermissionAudiencePolicy).tableName, 'resource_id');
         const retained = await runner.query(`SELECT * FROM ${table}`) as Array<Record<string, unknown>>;
         try {
+
             // MODIFY preserves preexisting policy identities and inline data. The
             // tested column is a polymorphic resource key, never a physical FK.
             await runner.query(`ALTER TABLE ${table} MODIFY ${column} char(36) CHARACTER SET ${encoding.charset} COLLATE ${encoding.collation} NOT NULL`);
@@ -101,6 +115,7 @@ describe('complete inline permission-source projections', () => {
 
         const [editor] = await readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4);
         const ownPolicy = editor!.personal.find(policy => policy.target.kind === 'personal' && policy.target.profileId === actor.id)!;
+
         // Canonical editor rows retain actual numeric identities and empty lifetimes.
         expect(ownPolicy).toMatchObject({id: personal.id, decisions: expect.arrayContaining([
                 {...description, value: 'allow'}, {...read, responsibility: 'share', value: 'deny'},
@@ -113,6 +128,7 @@ describe('complete inline permission-source projections', () => {
             {accountKind: 'fullAccount', profileId: actor.id}, manager));
         expect(loaded!.status).toBe('complete');
         if (loaded!.status !== 'complete') throw new Error('Expected complete compiled source');
+
         // The actual compiled reader selects only this recipient and never a roster.
         expect(loaded!.facts.personalHeaderExists).toBe(true);
         expect(loaded!.facts).toMatchObject({ownerProfileId: owner.id, participant: false, eventSource: null});
@@ -130,6 +146,7 @@ describe('complete inline permission-source projections', () => {
         expect(result).toMatchObject({status: 'complete', results: [
                 {effectiveValue: 'unavailable', winningValue: 'deny'}, {effectiveValue: 'allow', winningValue: 'allow'},
             ]});
+
         // Empty personal lifetime is distinct from deleting its header. Reuse
         // this exact recipient/Group graph for the former basic-loading witness.
         await AppDataSource.getRepository(PermissionPersonalPolicy).update(personal.id, {policyData: inlinePolicyData('survey')});
@@ -204,6 +221,7 @@ describe('complete inline permission-source projections', () => {
         const group = await AppDataSource.getRepository(PermissionGroup).save({...resource, name: 'Malformed complete evidence',
             policyData: {...data, allow: bits, deny: bits}});
         await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: group.id, profileId: owner.id});
+
         // The physical columns permit conflicting bits. The reader must validate
         // every stored word, even when this pair is not requested, before owner Allow.
         const result = await evaluatePermissions({resource, recipient: {accountKind: 'fullAccount', profileId: owner.id},
@@ -220,6 +238,7 @@ describe('complete inline permission-source projections', () => {
             {id: resource.resourceId, title: 'Exact UUID owner', owner: {id: owner.id}},
             {id: neighbor.resourceId, title: 'Independent neighboring owner', owner: {id: actor.id}},
         ]);
+
         // The joined physical-candidate guard must not change case equivalence,
         // mix owner facts between roots or fabricate authority for an absent key.
         const requests = [resource, {...resource, resourceId: resource.resourceId.toUpperCase()}, neighbor];
@@ -257,6 +276,7 @@ describe('complete inline permission-source projections', () => {
             if (ordinary[0]!.status !== 'complete' || ordinary[1]!.status !== 'complete' || inspected[0]!.status !== 'complete') {
                 throw new Error('Expected complete shared Event evidence');
             }
+
             // Sharing is confined to this loaded snapshot. Deep immutability keeps
             // one child's callers from altering another child's authority evidence.
             const shared = ordinary[0]!.facts.eventSource!.event;
@@ -291,6 +311,7 @@ describe('complete inline permission-source projections', () => {
             await getRootRepository(AppDataSource.manager, 'survey').insert({id: resource.resourceId,
                 title: 'Physical candidate identity', owner: {id: owner.id}});
             try {
+
                 // Uppercase and mixed-case physical policy keys force the complete
                 // fallback on binary storage while CI storage can use its index.
                 const everyone = await AppDataSource.getRepository(PermissionAudiencePolicy).save({...resource,
@@ -356,6 +377,7 @@ describe('complete inline permission-source projections', () => {
             await getRootRepository(AppDataSource.manager, 'survey').insert({id: resource.resourceId,
                 title: 'Empty physical group source', owner: {id: owner.id}});
             try {
+
                 // Retained text can represent this malformed owner and real member
                 // FK. Its emptiness must not disappear behind owner Allow.
                 await AppDataSource.getRepository(PermissionGroup).insert({...resource, id: '', name: 'Empty retained identity',
@@ -381,6 +403,7 @@ describe('complete inline permission-source projections', () => {
             await getRootRepository(AppDataSource.manager, 'survey').insert({id: resource.resourceId,
                 title: 'Malformed selected group identity', owner: {id: owner.id}});
             try {
+
                 // Physical text can store this corrupt state. Selecting it does
                 // not make an opaque value part of the Group UUID contract.
                 await AppDataSource.getRepository(PermissionGroup).insert({...resource, id: groupId, name: 'Retained opaque identity',
@@ -487,6 +510,7 @@ describe('complete inline permission-source projections', () => {
                     await expect(AppDataSource.transaction(manager => readCurrentPermissionAccess(manager, first, PERMISSION_WORD_COUNT * 4)))
                         .rejects.toMatchObject({name: 'PermissionStorageScopeError'});
                 } else if (!linked) {
+
                     // A companion outside this actual resource selection cannot
                     // become a global blocker or leak cells into this single root.
                     const single = await evaluatePermissions({resource: first, recipient, context: 'ordinary', pairs: [read, description]});
@@ -497,6 +521,7 @@ describe('complete inline permission-source projections', () => {
                         query => query.where(`${query.alias}.id = :selectedId`, {selectedId: first.resourceId}), query => query.getCount()))
                         .toEqual({status: 'complete', value: 1});
                 }
+
                 // These malformed groups are not this other recipient's source.
                 // The actual owner still receives complete, independent authority.
                 const unaffected = {accountKind: 'fullAccount' as const, profileId: owner.id};
@@ -505,6 +530,7 @@ describe('complete inline permission-source projections', () => {
                     query => query.where(`${query.alias}.id IN (:...selectedIds)`, {selectedIds: resources.map(resource => resource.resourceId)}),
                     query => query.getCount())).toEqual({status: 'complete', value: resources.length});
             } finally {
+
                 // Delete both physical owners before restoring native UUID storage;
                 // restoration must never select a survivor or rekey retained data.
                 await AppDataSource.getRepository(PermissionGroup).delete([groupId, companion]);
@@ -554,6 +580,7 @@ describe('complete inline permission-source projections', () => {
                 const request = {resource, recipient, context: 'ordinary' as const, pairs: [read]};
                 const selection = {resourceType: 'survey' as const, recipient, context: 'ordinary' as const, requiredPairs: [read]};
                 const scope: PermissionQueryScope = query => query.where(`${query.alias}.id = :selectedId`, {selectedId: resource.resourceId});
+
                 // The physical CI FK accepts the accent alias. UUID value
                 // identity must still reject that malformed raw reference.
                 expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
@@ -594,6 +621,7 @@ describe('complete inline permission-source projections', () => {
                 expect(await runner.query(`SELECT member.group_id AS childId, parent.id AS parentId
                     FROM permission_group_members member JOIN permission_groups parent ON parent.id = member.group_id
                     WHERE member.profile_id = ?`, [outsider.id])).toEqual([{childId: malformedReference, parentId: secondParent}]);
+
                 // Ordinary recipient reads must not inspect another member's
                 // malformed binding. The explicit full roster must inspect it.
                 expect(await evaluatePermissions({resource, recipient, context: 'ordinary', pairs: [read]}))

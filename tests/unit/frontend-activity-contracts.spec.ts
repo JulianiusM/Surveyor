@@ -1,14 +1,21 @@
+import {workspace, reciprocalWorkspace} from '../factories/frontendActivityFactory';
 import {beforeAll, describe, expect, it, vi} from 'vitest';
-import type {ActivityRecommendationDraftRow} from '../../src/types/FrontendActivityRecommendationTypes';
+import type {ActivityRecommendationDraftRow} from '../../src/types/FrontendActivityTypes';
 import type {components} from '../../src/types/api/v1';
-import {analyzeRequirementDraft, createRequirementDraft, requirementInput, requirementAnalysisInput} from '../../src/frontend/features/activity/requirements';
+import {
+    analyzeRequirementDraft, createRequirementDraft, requirementInput, requirementAnalysisInput,
+} from '../../src/frontend/features/activity/requirements';
 import {ActivityApi} from '../../src/frontend/features/activity/api';
 import {FrontendApi} from '../../src/frontend/app/api';
-import {InvalidInputError} from '../../src/frontend/app/transport';
+import {InvalidInputError} from '../../src/frontend/app/invalidInputError';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
 import {activityCreationWeeks, activityParticipantName} from '../../src/frontend/features/activity/presentation';
 import {createTranslator} from '../../src/common/localization/translator';
-import {manualRecommendationRows, pairRecommendationRows, reconcileRecommendationRows, recommendationIdentity, recommendationPartners, recommendationRelationship, recommendationReview, revalidateRecommendationGroups, rolelessRecommendationAssignments} from '../../src/frontend/features/activity/recommendationDraft';
+import {
+    manualRecommendationRows, pairRecommendationRows, reconcileRecommendationRows, recommendationIdentity,
+    recommendationPartners, recommendationRelationship, recommendationReview, revalidateRecommendationGroups,
+    rolelessRecommendationAssignments,
+} from '../../src/frontend/features/activity/recommendationDraft';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 
 describe('Activity legacy identity wire contracts', () => {
@@ -135,33 +142,6 @@ const otherId = '44444444-4444-4444-8444-444444444444';
 const recommendationId = '55555555-5555-4555-8555-555555555555';
 const jobId = '66666666-6666-4666-8666-666666666666';
 const nextId = '77777777-7777-4777-8777-777777777777';
-function workspace(): components['schemas']['ActivityRecommendations'] {
-    const slot = {id: slotId, title: 'Breakfast', day: '2030-06-01', startTime: '09:00:00', endTime: '10:00:00'};
-    return {recommendations: [{id: recommendationId, item: slot, profile: {id: profileId, name: 'Alex'}, sourceItem: null,
-            operation: 'ASSIGN', status: 'PENDING', manual: false}], slots: [slot, {...slot, id: otherId, title: 'Lunch', startTime: '12:00:00', endTime: '13:00:00'}],
-        participantOptions: [{key: 'profile:' + profileId, profileId, label: 'Alex', arrivalDate: null, departureDate: null}],
-        existingAssignments: [], warnings: [], autoGenerationJob: null};
-}
-
-function reciprocalWorkspace(): components['schemas']['ActivityRecommendations'] {
-    const saved = workspace();
-    const people = [{id: profileId, name: 'Alex'}, {id: otherId, name: 'Blair'},
-    {id: nextId, name: 'Casey'}, {id: jobId, name: 'Dana'}];
-    const ids = [recommendationId, jobId, nextId, '88888888-8888-4888-8888-888888888888'];
-    saved.recommendations = [];
-    saved.existingAssignments = [];
-    saved.participantOptions = [];
-    for (const [index, person] of people.entries()) {
-        const source = saved.slots[index % 2]!;
-        const target = saved.slots[1 - index % 2]!;
-        saved.recommendations.push({id: ids[index]!, profile: person, item: target, sourceItem: source,
-            status: 'PENDING', operation: 'REASSIGN', manual: true});
-        saved.existingAssignments.push({profile: person, item: source, roles: ['default']});
-        saved.participantOptions.push({key: 'profile:' + person.id, profileId: person.id, label: person.name,
-            arrivalDate: null, departureDate: null});
-    }
-    return saved;
-}
 
 describe('Activity recommendation draft identities and civil presentation', () => {
     it('preserves explicit single moves and known pairs through fresh operation identities', () => {

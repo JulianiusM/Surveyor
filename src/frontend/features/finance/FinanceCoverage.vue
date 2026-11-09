@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type {FinanceCoverageProps, FinanceCoverageEmits, FinanceGroup as Group} from '../../../types/FrontendFinanceReviewTypes';
+import type {
+    FinanceCoverageProps, FinanceCoverageEmits, FinanceGroup as Group,
+} from '../../../types/FrontendFinanceReviewTypes';
 import {computed, ref, useId, watch} from 'vue';
 import {useFrontend} from '../../app/context';
 import ActionButton from '../../components/ActionButton.vue';
@@ -27,15 +29,18 @@ watch(size, () => {page.value = 0;});
  * roster membership; name ordering affects only these read-only rows. */
 function filteredGroups(): Group[] {
     const query = search.value.trim().toLocaleLowerCase();
+
     // Search beneficiaries beyond the six-name preview as well as payer names.
     return props.groups.filter(group => !query || [group.payerName, ...group.beneficiaries.map(person => person.name)]
         .some(name => name.toLocaleLowerCase().includes(query)))
         .sort((left, right) => left.payerName.localeCompare(right.payerName, locale.value));
 }
+
 /** A beneficiary-name search reveals matching names even outside the initial
  * preview; a payer-name match retains that payer's complete saved roster. */
 function matchingBeneficiaries(group: Group): Group['beneficiaries'] {
     const query = search.value.trim().toLocaleLowerCase();
+
     // Filtering presentation cannot delete a name from the underlying DTO.
     return query && !group.payerName.toLocaleLowerCase().includes(query)
         ? group.beneficiaries.filter(person => person.name.toLocaleLowerCase().includes(query)) : group.beneficiaries;
@@ -52,6 +57,7 @@ function toggle(groupId: string, event: MouseEvent): void {
     const next = new Set(expanded.value);
     if (next.has(groupId)) next.delete(groupId); else next.add(groupId);
     expanded.value = next;
+
     // Only the clicked payer's bounded list owns this local scroll position.
     const group = (event.currentTarget as HTMLElement).closest('td');
     const list = group?.querySelector<HTMLElement>('.takeover-beneficiary-chips');
@@ -172,6 +178,7 @@ function toggle(groupId: string, event: MouseEvent): void {
                 @next="page++"
             />
         </template>
+
         <!-- Only the caller's editable current coverage carries this notice;
              saved applied rosters retain their previous-calculation meaning. -->
         <p v-if="needsRecalculation" class="text-warning small mt-2 mb-0">

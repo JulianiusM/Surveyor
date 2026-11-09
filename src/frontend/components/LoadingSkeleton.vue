@@ -7,17 +7,20 @@ import {useFrontend} from '../app/context';
 const props = withDefaults(
     defineProps<FrontendLoadingSkeleton & LoadingSkeletonProps>(),
     {variant: 'lines', rows: 3, columns: 5, page: false, decorative: false,
+
         // Keep absence distinct from an explicit layout override; Vue otherwise
         // casts an omitted Boolean prop to false before the family fallback.
         balancedHeader: undefined, headerActions: undefined},
 );
 const {messages} = useFrontend();
+
 // Rows describe decorative repetition, never an authoritative record/field count.
 // Keep malformed optional values from producing an empty or infinite Vue range.
 const count = computed(() => Number.isFinite(props.rows) ? Math.max(1, Math.floor(props.rows)) : 3);
 const columnCount = computed(() => Number.isFinite(props.columns) ? Math.max(1, Math.floor(props.columns)) : 5);
 const fields = computed(fieldLayout);
 const footerLayout = computed(footerWidth);
+
 // Detail families always expose a heading read action. Profile routes declare
 // their different header/action layouts explicitly in the same route metadata.
 const detailHeader = computed(() => ['list-detail', 'activity', 'survey', 'event', 'event-admin'].includes(props.variant));
@@ -52,13 +55,16 @@ function footerWidth(): NonNullable<FrontendLoadingSkeleton['footer']> {
 <template>
     <span class="frontend-skeleton" :data-loading-skeleton="variant" :data-skeleton-page="page || undefined"
         :data-skeleton-decoration="decorative || undefined">
+
         <!-- Phrasing wrappers also fit compact badges/paragraphs without the HTML parser
              relocating them before hydration. Shared CSS owns the block/grid geometry. -->
+
         <!-- Announce the loading region once. Placeholder geometry has no authority,
              focus targets or accessible field/table semantics of its own. -->
         <span v-if="!decorative" class="visually-hidden" role="status">{{ label ?? messages.t('common.loading') }}</span>
         <span class="frontend-skeleton-shapes" :class="[{'frontend-skeleton-animated': !decorative,
             'card bg-dark text-white mb-3': page}, 'frontend-skeleton-' + variant]" aria-hidden="true">
+
             <!-- Whole-page admission has no real header yet. Scoped data placeholders
                  live inside the feature's existing card and never duplicate it. -->
             <span v-if="page" class="card-header frontend-skeleton-page-header" :class="{'frontend-skeleton-balanced-header': balancedHeader}">
@@ -67,6 +73,7 @@ function footerWidth(): NonNullable<FrontendLoadingSkeleton['footer']> {
             </span>
             <span class="frontend-skeleton-content" :class="{'card-body': page}">
                 <template v-if="variant === 'table'">
+
                     <!-- List columns retain horizontal clipping. Only callers
                          whose real table deliberately hides a column opt into the
                          same Bootstrap breakpoint; no authority is inferred here. -->
@@ -87,6 +94,7 @@ function footerWidth(): NonNullable<FrontendLoadingSkeleton['footer']> {
                     </span>
                 </template>
                 <template v-else-if="variant === 'cards'">
+
                     <!-- Reuse the OverviewItems Bootstrap utilities so the
                          responsive columns and gutters have one presentation owner. -->
                     <span class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-lg-4 g-4">
@@ -108,6 +116,7 @@ function footerWidth(): NonNullable<FrontendLoadingSkeleton['footer']> {
                     </span>
                 </template>
                 <template v-else-if="variant === 'overview'">
+
                     <!-- The two collection panels are structural, not a claim about
                          actor membership, available collections or record counts. -->
                     <span v-for="panel in 2" :key="panel" class="frontend-skeleton-collection">
@@ -139,6 +148,7 @@ function footerWidth(): NonNullable<FrontendLoadingSkeleton['footer']> {
                     </span>
                 </template>
                 <template v-else-if="variant === 'activity'">
+
                     <!-- Activity has shared notes, a workspace tab strip and a
                          weekly schedule. It has no list Quick Add form. -->
                     <LoadingSkeleton :rows="2" decorative />
@@ -152,6 +162,7 @@ function footerWidth(): NonNullable<FrontendLoadingSkeleton['footer']> {
                     <LoadingSkeleton variant="table" :rows="count" :columns="columnCount" decorative />
                 </template>
                 <template v-else-if="variant === 'survey'">
+
                     <!-- Voting and named results have separate horizontally scrolling
                          tables. A standalone two-select combination form follows them;
                          Surveys have neither list counters nor a Quick Add card. -->
@@ -201,6 +212,7 @@ function footerWidth(): NonNullable<FrontendLoadingSkeleton['footer']> {
                                     || (variant === 'event-create' && index === 7)}" />
                         </span>
                     </span>
+
                     <!-- Collection-specific editable rows follow the matching fields;
                          Drivers retains its separate creation family without rows. -->
                     <LoadingSkeleton v-if="variant === 'packing-create'" variant="table" :rows="2" :columns="4" decorative />

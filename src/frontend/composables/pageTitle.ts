@@ -7,6 +7,7 @@ import {useFrontend} from '../app/context';
 export function usePageTitle(title: MaybeRefOrGetter<string | undefined>, complete = false): void {
     const context = useFrontend();
     watchEffect(() => {
+
         // A route wrapper may own only an admission error. Undefined leaves the
         // mounted feature in charge of its ordinary page title.
         const value = toValue(title);

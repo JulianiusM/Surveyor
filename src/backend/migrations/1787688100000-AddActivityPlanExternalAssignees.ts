@@ -14,11 +14,12 @@
  * limitations under the License.
  */
 
+/** Add the historical Activity external-assignee policy flag with its disabled default.
+ * The migration changes storage only; current Activity operations interpret and enforce eligibility. */
+
 import {MigrationInterface, QueryRunner} from 'typeorm';
 import {
-    addColumnIfNotExists,
-    dropColumnIfExists,
-    tableExists,
+    addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists, tableExists,
 } from '../modules/database/utils/migration-helper';
 
 const TABLE = "activity_plans";
@@ -27,13 +28,23 @@ const COLUMN = "allow_external_assignees";
 export class AddActivityPlanExternalAssignees1787688100000 implements MigrationInterface {
     name = "AddActivityPlanExternalAssignees1787688100000";
 
+    /** Add the default-disabled flag only when the Activity table exists. */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
+        // Preserve optional-table bootstrap and the original default for existing plans.
         if (!await tableExists(queryRunner, TABLE)) return;
         await addColumnIfNotExists(queryRunner, TABLE, COLUMN, "tinyint", "NOT NULL DEFAULT 0");
     }
 
+    /** Remove the historical external-assignee flag from an existing Activity table. */
     public async down(queryRunner: QueryRunner): Promise<void> {
+
+        // Preserve optional-table bootstrap before dropping the added policy input.
         if (!await tableExists(queryRunner, TABLE)) return;
+        await assertMigrationRollbackPreservesData(queryRunner, [
+            {table: TABLE, column: COLUMN, predicate: '`allow_external_assignees` IS NULL OR `allow_external_assignees` <> 0',
+                reason: 'enabled external assignment requires its policy setting'},
+        ]);
         await dropColumnIfExists(queryRunner, TABLE, COLUMN);
     }
 }

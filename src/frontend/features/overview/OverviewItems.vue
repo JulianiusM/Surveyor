@@ -10,6 +10,7 @@ const props = defineProps<OverviewItemsProps>();
 const emit = defineEmits<OverviewItemsEmits>();
 const {messages} = useFrontend();
 const filtered = computed(() => Boolean(props.view.q) || props.view.type !== 'all');
+
 // Empty membership, privately hidden content and an actual no-match filter are distinct
 // states. The shared card counts alone cannot identify an applied filter.
 const emptyMessage = computed(() => {
@@ -19,6 +20,7 @@ const emptyMessage = computed(() => {
     if (props.view.totalEntities) return 'overview.allHidden';
     return props.view.collection === 'participant' ? 'overview.emptyParticipant' : 'overview.emptyOwner';
 });
+
 // A parent card is a navigation container. Its pager counts matching children, while the
 // outer region counts cards (an event grouping several lists is still one outer card).
 const currentPage = computed(() => (props.view.parent ? props.view.childPage : props.view.page));
@@ -59,6 +61,7 @@ function followPage(event: MouseEvent, page: number, available: boolean): void {
             />
         </div>
     </div>
+
     <!-- Empty and filtered regions retain zero bottom spacing. Use the
          shared notice's spacing input so its default utility cannot override it. -->
     <StatusNotice v-else kind="info" no-margin>{{

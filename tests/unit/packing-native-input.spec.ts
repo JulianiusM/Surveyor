@@ -1,7 +1,10 @@
-import {normalizeListMetadataPatch as normalizePackingMetadataPatch} from '../../src/backend/controller/entityAdminController';
+import {
+    normalizeListMetadataPatch as normalizePackingMetadataPatch,
+} from '../../src/backend/controller/entityAdminController';
 import {describe, expect, it} from 'vitest';
 import * as packingController from '../../src/backend/controller/packingController';
-import {APIError, ValidationError} from '../../src/backend/modules/lib/errors';
+import {APIError} from '../../src/backend/modules/lib/apiError';
+import {ValidationError} from '../../src/backend/modules/lib/validationError';
 import {ApiProblem} from '../../src/backend/modules/api/problem';
 
 import {validateApiInput} from '../../src/backend/modules/api/transport';
@@ -88,6 +91,7 @@ describe('original native packing metadata diagnostics', () => {
         [null, '"value" must be of type object', false],
         [{title: ' ', description: false}, '"title" is not allowed to be empty. "description" must be a string', false],
     ] as const)('retains the original native diagnostic for %j without starting persistence', async (body, message, versionedAccepts) => {
+
         // These independently recorded literals come from the original native controller,
         // not the generated API catalog. Invalid structure is rejected before a DBAL call.
         const entity = {id: '11111111-1111-4111-8111-111111111111', title: 'Native metadata',
@@ -100,6 +104,7 @@ describe('original native packing metadata diagnostics', () => {
             expect(error).not.toBeInstanceOf(ApiProblem);
             expect(error).toMatchObject({status: 400, message, data: {}});
         }
+
         // Original Joi counts UTF-16 units. The separate v1 schema counts code
         // points, so the same astral boundary is accepted only by that adapter.
         if (versionedAccepts) {

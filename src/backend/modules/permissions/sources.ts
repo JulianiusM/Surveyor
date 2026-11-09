@@ -1,28 +1,31 @@
-import type {PermissionReadFailureReason} from '../../../types/PermissionPolicyTypes';
-import type {EntityManager} from 'typeorm';
+/** Materialize complete immutable permission source facts from compiled storage for detailed evaluation and explanations. */
+
 import type {
-    PermissionEventSourceFacts,
-    PermissionEvaluationRequest,
-    PermissionPair,
-    PermissionPolicyTarget,
-    PermissionRecipient,
-    PermissionResourceReference,
-    PermissionSourceDecision,
-    PermissionSourceFacts,
-    PermissionSourceLoad,
-} from '../../../types/PermissionPolicyTypes';
-import type {PermissionFactsInput} from '../../../types/PermissionSourceTypes';
-import type {PermissionCompiledInputStorage} from '../../../types/PermissionCompiledTypes';
+    PermissionReadFailureReason, PermissionEventSourceFacts, PermissionEvaluationRequest, PermissionPair,
+    PermissionPolicyTarget, PermissionRecipient, PermissionResourceReference, PermissionSourceDecision,
+    PermissionSourceFacts, PermissionSourceLoad, PermissionFactsInput, PermissionCompiledInputStorage,
+} from '../../../types/PermissionTypes';
+import type {EntityManager} from 'typeorm';
+
 import {readCompiledPermissionSources} from '../database/services/PermissionSourceService';
 import {RootIdentityScopeError} from '../database/services/EntityLifecycleService';
 import {ProfileReferenceScopeError} from '../database/services/UserService';
-import {normalizePermissionResource, PermissionStorageScopeError} from '../database/services/PermissionStorageService';
+import {normalizePermissionResource} from '../database/services/PermissionStorageService';
+import {PermissionStorageScopeError} from '../database/services/PermissionStorageScopeError';
 import {isUuidIdentity, sameUuid, uuidKey} from '../lib/util';
 import {assertPermissionPairs, capturePermissionRecipient, permissionAudiencePosition} from './resolution';
 import {PERMISSION_AUDIENCES, PERMISSION_EXPLICIT_VALUES} from './values';
-import {permissionPairIndex, PermissionCompiledFrameError, PERMISSION_MAX_COMPILED_BYTES, validateCompiledPermissionInput} from './compilation';
+import {permissionPairIndex, PERMISSION_MAX_COMPILED_BYTES, validateCompiledPermissionInput} from './compilation';
+import {PermissionCompiledFrameError} from './PermissionCompiledFrameError';
 import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
 import {readStoredPermissionPairs} from './catalogue';
+
+/** Classify stored identity/control evidence defects consistently for ordinary isolation and detailed projection.
+ * Infrastructure failures remain unavailable and must never trigger source-isolating retries. */
+export function isIncompletePermissionSource(error: unknown): boolean {
+    return error instanceof PermissionStorageScopeError || error instanceof RootIdentityScopeError
+        || error instanceof ProfileReferenceScopeError;
+}
 
 /** Validate retained storage before interpreting it; malformed evidence must not become an ordinary empty policy. */
 function validateInput(input: PermissionFactsInput, recipient: PermissionRecipient): void {
@@ -75,6 +78,7 @@ function sourceFacts(input: PermissionFactsInput, participant: boolean, recipien
             policy: Object.freeze({kind: 'group' as const, groupId: group.id}), inheritance: 'none' as const});
         for (const decision of group.decisions) decisions.push(Object.freeze({...decision, source}));
     }
+
     // Ordinary evaluation needs the complete explicit decisions, not an additional
     // editor projection. Direct loader callers retain that projection by default.
     const localPolicies = includeInspection ? [
@@ -84,6 +88,7 @@ function sourceFacts(input: PermissionFactsInput, participant: boolean, recipien
                 decisions: input.personal?.decisions ?? []}] : []),
             ...input.groups.map(group => ({policy: {kind: 'group', groupId: group.id} as PermissionPolicyTarget, decisions: group.decisions})),
         ] : undefined;
+
     // Source facts are immutable throughout one batch. This allows a shared Event
     // to be validated/indexed once without trusting mutable caller-owned evidence.
     if (localPolicies) {
@@ -110,13 +115,13 @@ export async function loadCompiledPermissionSources(requests: readonly Omit<Perm
     try {
         rows = await readCompiledPermissionSources(manager, references, admitted.profileId, PERMISSION_MAX_COMPILED_BYTES);
     } catch (error) {
-        const reason = error instanceof PermissionStorageScopeError || error instanceof RootIdentityScopeError
-            || error instanceof ProfileReferenceScopeError ? 'incomplete' : 'unavailable';
+        const reason = isIncompletePermissionSource(error) ? 'incomplete' : 'unavailable';
         return references.map(resource => ({status: 'failed', resource, reason}));
     }
     const byResource = new Map(rows.map(row => [`${row.input.resource.resourceType}:${uuidKey(row.input.resource.resourceId)}`, row]));
     const selections = new Map<PermissionCompiledInputStorage, Map<string, PermissionPair>>();
     for (const [index, reference] of references.entries()) {
+
         // DBAL deduplicates physical reads. Repeated requests still contribute
         // all their pairs and keep their original result order below.
         const row = byResource.get(`${reference.resourceType}:${uuidKey(reference.resourceId)}`);
@@ -130,6 +135,7 @@ export async function loadCompiledPermissionSources(requests: readonly Omit<Perm
     }
     const factsByInput = new Map<PermissionCompiledInputStorage, PermissionSourceFacts>();
     const invalid = new Map<PermissionCompiledInputStorage, PermissionReadFailureReason>();
+
     /** Validate every frame once, then share immutable requested-pair evidence for an Event reused in this batch. */
     function materialize(input: PermissionCompiledInputStorage, participant: boolean): PermissionSourceFacts {
         if (invalid.has(input)) throw new Error('Invalid shared compiled source');
@@ -139,6 +145,7 @@ export async function loadCompiledPermissionSources(requests: readonly Omit<Perm
             validateCompiledPermissionInput(input, admitted, participant);
             const selected = [...(selections.get(input)?.values() ?? [])];
             const policies = input.policies.map(policy => {
+
                 // Full-frame validation precedes this bounded requested-cell provenance projection.
                 const decisions = selected.flatMap(pair => {
                     const index = permissionPairIndex(pair);
@@ -150,6 +157,7 @@ export async function loadCompiledPermissionSources(requests: readonly Omit<Perm
                 });
                 return {target: policy.target, decisions};
             });
+
             // No numeric parent ID is synthesized: sourceFacts consumes logical policy identity only.
             const projected: PermissionFactsInput = {resource: input.resource, exists: input.exists,
                 ownerProfileId: input.ownerProfileId, eventId: input.eventId,
@@ -167,6 +175,7 @@ export async function loadCompiledPermissionSources(requests: readonly Omit<Perm
         }
     }
     return references.map(resource => {
+
         // Reassemble original request order from shared physical inputs, with independent failure scope.
         const row = byResource.get(`${resource.resourceType}:${uuidKey(resource.resourceId)}`);
         if (!row?.input.exists || row.input.eventId !== null && !row.eventSource?.input?.exists) {

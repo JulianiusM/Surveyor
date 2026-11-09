@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type {FinancePoolActionsProps, FinancePoolActionsEmits, FinanceSubmissionAccessReview} from '../../../types/FrontendFinanceReviewTypes';
+import type {
+    FinancePoolActionsProps, FinancePoolActionsEmits, FinanceSubmissionAccessReview,
+} from '../../../types/FrontendFinanceReviewTypes';
 import {shallowRef} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand} from '../../composables/command';
@@ -25,6 +27,7 @@ const confirmation = useActionState({eligible: ownsReview, blocked: () => comman
  * the existing command still owns its delivery, feedback and reconciliation. */
 function changeSubmissionState(): void {
     if (!action.isAvailable() || props.pool.status === 'CLOSED') return;
+
     // Same-resource reads may replace props while the dialog remains open; they
     // cannot turn the reviewed operation into its opposite or renew its revision.
     review.value = {eventId: props.eventId, poolId: props.pool.id, poolName: props.pool.name,
@@ -47,6 +50,7 @@ async function confirmSubmissionState(): Promise<void> {
     const saved = await command.run(scope => api.submissionState(selected.eventId, selected.poolId,
         {status: selected.status, expectedRevision: selected.expectedRevision}, scope), true, false,
         {success: selected.status === 'OPEN' ? 'finance.participantInvoicesOpened' : 'finance.participantInvoicesClosed'});
+
     // A confirmed write stays saved even when the follow-up read failed. The
     // same feedback instances move to the page host when this review closes.
     if (saved && review.value === selected) review.value = null;
@@ -55,6 +59,7 @@ async function confirmSubmissionState(): Promise<void> {
 /** Dismiss only presentation; an unknown command remains locked on the page. */
 function closeReview(): void {
     if (command.pending.value || command.recovering.value) return;
+
     // Closing a local review does not acknowledge delivery or permit replay.
     review.value = null;
 }
@@ -62,6 +67,7 @@ function closeReview(): void {
 /** A fresh read resolves this command's uncertainty without repeating its write. */
 async function refresh(): Promise<void> {
     if (!props.active || !command.recoveryAction.isAvailable()) return;
+
     // A reviewed desired-state result releases the local gate, without retrying.
     const wasUncertain = command.uncertain.value;
     if (await command.reconcileSafely(props.refresh) && wasUncertain) review.value = null;
@@ -90,6 +96,7 @@ async function refresh(): Promise<void> {
             <p class="fw-semibold">{{ review?.poolName }}</p>
             <p>{{ messages.t(review?.status === 'OPEN' ? 'finance.confirmOpenParticipantInvoices' : 'finance.confirmCloseParticipantInvoices') }}</p>
             <template #feedback>
+
                 <!-- These receipt owners remain mounted across review open/close. -->
                 <CommandFeedback :feedback="command.feedback" :part="command.uncertain.value ? 'error' : 'all'" />
                 <CommandFeedback :feedback="command.feedback" part="uncertain"

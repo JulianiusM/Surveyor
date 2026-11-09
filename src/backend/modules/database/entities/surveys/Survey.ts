@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist the recurring-date Survey root and its combination/response collections.
+ * Shared root metadata comes from DefaultEntity; Survey services own content and response operations rather than this mapping. */
+
 import {Entity, OneToMany,} from 'typeorm';
-import {DefaultEntity} from '../abstract/BaseEntity';
+import {DefaultEntity} from '../abstract/DefaultEntity';
 import {SurveyCombination} from './SurveyCombination';
 import {SurveyResponse} from './SurveyResponse';
 

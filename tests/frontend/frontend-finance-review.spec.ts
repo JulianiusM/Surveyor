@@ -9,10 +9,12 @@ import FinanceOrganizerInvoice from '../../src/frontend/features/finance/Finance
 import FinancePoolEditor from '../../src/frontend/features/finance/FinancePoolEditor.vue';
 import FinanceSection from '../../src/frontend/features/finance/FinanceSection.vue';
 import FinanceHistory from '../../src/frontend/features/finance/FinanceHistory.vue';
-import {ApiFailure} from '../../src/frontend/app/transport';
+import {ApiFailure} from '../../src/frontend/app/apiFailure';
 import {createFrontendEventSession, frontendEventId as eventId} from '../factories/frontendEventFactory';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
-import {frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
+import {
+    frontendEventButton as button, frontendEventJson as json, mountFrontendEvent,
+} from '../keywords/frontendUiKeywords';
 
 const poolId = '22222222-2222-4222-8222-222222222222';
 const pool: components['schemas']['FinancePool'] = {id: poolId, name: 'Saved pool', description: 'Saved description', status: 'CLOSED',
@@ -284,6 +286,7 @@ describe('P8A organizer finance forms', () => {
     });
 
     it('identifies an overlong saved participant description during revision without writing or losing the reviewed draft', async () => {
+
         // Participant descriptions intentionally have no generated length cap.
         // Opening one for organizer correction can therefore seed this value
         // directly, without a user typing past the correction control's limit.
@@ -355,6 +358,7 @@ describe('P8A organizer finance forms', () => {
         const mounted = await mountFrontendEvent(FinanceSection, async request => {
             if (request.method === 'POST') { writes++; return json({changed: true}); }
             reads++;
+
             // A real server cooldown makes the following read fail immediately;
             // this case targets creation finality rather than Query retry timing.
             if (reads > 1 && failRead) return new Response('Saved Finance read unavailable', {
@@ -384,6 +388,7 @@ describe('P8A organizer finance forms', () => {
     });
 
     it('keeps one Finance receipt through repeated read failure and clears it after explicit successful recovery', async () => {
+
         // Happy DOM supplies no layout; production still checks disclosure and
         // hidden ancestors while joining only the matching visible receipt.
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
@@ -544,6 +549,7 @@ describe('P8A organizer finance forms', () => {
         expect(chooser.files?.[0]).toBe(file);
         expect(mounted.dialog.get<HTMLInputElement>('input[name="proof"]').element).toBe(chooser);
         expect(JSON.parse(upload.mock.calls[0]![2].get('data') as string)).toEqual({amount: '13.5', description: 'Organizer expense', registrationId: '7'});
+
         // FormData may wrap the same bytes in its own File object. Draft/DOM
         // identity is asserted above; transport must preserve name/type/content.
         const sent = upload.mock.calls[0]![2].get('proof') as File;

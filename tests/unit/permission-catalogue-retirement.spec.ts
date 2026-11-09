@@ -1,12 +1,15 @@
 import type {EntityManager} from 'typeorm';
-import type {ExistingPolicyRecord, PermissionCompiledSourceStorage} from '../../src/types/PermissionCompiledTypes';
-import type {PermissionPair, PermissionRecipient, PermissionResourceType} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionHistoricalDecision, PermissionStoredPair} from '../../src/types/PermissionStorageTypes';
-import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
+import type {
+    ExistingPolicyRecord, PermissionCompiledSourceStorage, PermissionPair, PermissionRecipient,
+    PermissionResourceType, PermissionHistoricalDecision, PermissionStoredPair,
+} from '../../src/types/PermissionTypes';
+
+import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 
 let compiler: typeof import('../../src/backend/modules/permissions/compilation');
 let catalogue: typeof import('../../src/backend/modules/permissions/catalogue');
 let policies: typeof import('../../src/backend/modules/permissions/policies');
+let PermissionCompiledFrameError: typeof import('../../src/backend/modules/permissions/PermissionCompiledFrameError').PermissionCompiledFrameError;
 const readPolicy = vi.fn<typeof import('../../src/backend/modules/database/services/EntityAdminService').readPermissionPolicyForWrite>();
 const writePolicy = vi.fn<typeof import('../../src/backend/modules/database/services/PermissionStorageService').writePreparedPermissionPolicy>();
 const read: PermissionPair = {capability: 'resource.read', responsibility: 'use'};
@@ -24,6 +27,7 @@ beforeAll(async () => {
         const actual = await importOriginal<typeof import('../../src/backend/modules/permissions/catalogue')>();
         const values = await import('../../src/backend/modules/permissions/values.js');
         const {ENTITIES} = await import('../../src/backend/modules/lib/util.js');
+
         // Change static declaration data only. The real immutable constructor and compiler remain the implementation.
         const current = actual.createPermissionCatalogue({hosts: Object.values(ENTITIES),
             capabilities: Object.entries(actual.PERMISSION_CAPABILITIES).filter(([id]) => id !== 'event.attachments.read')
@@ -41,6 +45,7 @@ beforeAll(async () => {
                 current.storedPairs(type, pairs).map(({capability, responsibility}) => ({capability, responsibility})),
         };
     });
+
     // These cases exercise real canonical compilation and writer dispatch, with
     // persistence outside their unit boundary. Loading unrelated DBAL owners here
     // would construct their entire ORM graph without exercising it.
@@ -48,6 +53,7 @@ beforeAll(async () => {
         readPermissionPolicyForWrite: readPolicy,
     }));
     vi.doMock('../../src/backend/modules/database/services/PermissionStorageService', () => ({
+
         // This fixture supplies the same canonical reference throughout. UUID
         // admission remains covered by real storage integration, not this stub.
         normalizePermissionResource: vi.fn<typeof import('../../src/backend/modules/database/services/PermissionStorageService').normalizePermissionResource>(reference => reference),
@@ -56,6 +62,16 @@ beforeAll(async () => {
     catalogue = await import('../../src/backend/modules/permissions/catalogue.js');
     compiler = await import('../../src/backend/modules/permissions/compilation.js');
     policies = await import('../../src/backend/modules/permissions/policies.js');
+    ({PermissionCompiledFrameError} = await import('../../src/backend/modules/permissions/PermissionCompiledFrameError.js'));
+});
+
+afterEach(() => {
+
+    // Failed assertions must not leave compiler spies or persistence calls in the
+    // next case. The constructor above belongs to this reset module generation.
+    vi.restoreAllMocks();
+    readPolicy.mockReset();
+    writePolicy.mockReset();
 });
 
 afterAll(() => {
@@ -99,12 +115,11 @@ describe('historical catalogue retirement without read-time compilation or stora
         expect(writePolicy).not.toHaveBeenCalled();
         const allow = [...original.allow];
         allow[31] = allow[31]! | (1 << 8);
-        expect(() => compiler.validateCompiledPermissionFrame('event', {...original, allow})).toThrow(compiler.PermissionCompiledFrameError);
-        expect(() => compiler.validateCompiledPermissionFrame('event', {...original, deny: [...original.allow]})).toThrow(compiler.PermissionCompiledFrameError);
-        expect(() => compiler.validateCompiledPermissionFrame('event', {...original, layout: 'unrecognized-format'})).toThrow(compiler.PermissionCompiledFrameError);
+        expect(() => compiler.validateCompiledPermissionFrame('event', {...original, allow})).toThrow(PermissionCompiledFrameError);
+        expect(() => compiler.validateCompiledPermissionFrame('event', {...original, deny: [...original.allow]})).toThrow(PermissionCompiledFrameError);
+        expect(() => compiler.validateCompiledPermissionFrame('event', {...original, layout: 'unrecognized-format'})).toThrow(PermissionCompiledFrameError);
         expect(() => compiler.readCanonicalPolicy('event', {version: 1,
             cells: [{capability: 'never.allocated', responsibility: 'use', value: 'allow'}]})).toThrow(RangeError);
-        compile.mockRestore();
     });
 
     it('retains canonical evidence and its matching historical bits when an actual writer compiles', () => {
@@ -134,8 +149,6 @@ describe('historical catalogue retirement without read-time compilation or stora
             eventSource: {...child.eventSource!, participant: false}}, recipient), [read])).toBe(false);
     });
 
-
-
     it('leaves an unchanged policy untouched and preserves retired canonical cells on an unrelated actual write', async () => {
         const record: ExistingPolicyRecord = {parent: {kind: 'audience', id: 1}, canonical: {version: 1, cells: oldCells}, compiled: historicalFrame()};
         readPolicy.mockResolvedValue(record);
@@ -159,6 +172,5 @@ describe('historical catalogue retirement without read-time compilation or stora
         const current = {...source(), input: {...source().input,
             policies: [{target: {kind: 'audience' as const, audience: 'everyone' as const}, compiled: written.compiled}]}};
         expect(compiler.prepareCompiledPermissionMask(current, recipient).allowed).toEqual([17]);
-        compile.mockRestore();
     });
 });

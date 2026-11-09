@@ -1,22 +1,24 @@
+/** Expose local policy values and qualified direct rosters while withholding private upstream attribution and tokens. */
+
 import type {EntityManager} from 'typeorm';
 import type {
     PermissionAccessInspection, PermissionGroupMembersInspection, PermissionInspectionIdentity,
-    PermissionInspectionRequest, PermissionInspectedPolicy, PermissionRecipientInspection,
-} from '../../../types/PermissionInspectionTypes';
-import type {PermissionAudience, PermissionPairResult, PermissionResourceType} from '../../../types/PermissionPolicyTypes';
-import type {PermissionHistoricalDecision, PermissionStoredPolicy} from '../../../types/PermissionStorageTypes';
-import {APIError} from '../lib/errors';
+    PermissionInspectionRequest, PermissionInspectedPolicy, PermissionRecipientInspection, PermissionAudience,
+    PermissionPairResult, PermissionResourceType, PermissionStoredPolicy,
+} from '../../../types/PermissionTypes';
+
+import {APIError} from '../lib/apiError';
 import {isUuidIdentity, sameUuid, uuidKey} from '../lib/util';
 import {getProfilesByIds, getProfileReferences} from '../database/services/UserService';
 import {readPermissionAccessOnManager} from '../database/services/EntityAdminService';
 import {normalizePermissionResource} from '../database/services/PermissionStorageService';
-import {withPermissionReadSnapshot} from '../database/services/PermissionSourceService';
-import {PERMISSION_MAX_COMPILED_BYTES, readCanonicalPolicy} from './compilation';
+import {withPermissionReadSnapshot} from '../database/services/PermissionReadSnapshotService';
+import {PERMISSION_MAX_COMPILED_BYTES} from './compilation';
 import {readStoredPermissionPairs} from './catalogue';
 import {capturePermissionRecipient} from './resolution';
 import {explainPermissionResult} from './evaluation';
 import {loadPermissionAuthority, qualifiesPermissionInspection, qualifiesPermissionMaintenance} from './administration';
-import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
+import {readCurrentPermissionDecisions} from './policies';
 import {PERMISSION_AUDIENCES} from './values';
 
 /** Capture only scope scalars before waiting for read admission; caller mutation cannot retarget inspection. */
@@ -25,28 +27,20 @@ function captureInspection(request: PermissionInspectionRequest): PermissionInsp
         recipient: capturePermissionRecipient(request.recipient)});
 }
 
-/** AD qualification uses current management authority without adding an underlying Use prerequisite. */
+/** Inspect local policy values using current management authority without requiring underlying business Use. */
 function requireInspection(authority: readonly PermissionPairResult[]): void {
     if (!qualifiesPermissionInspection(authority)) throw new APIError('Permission inspection not allowed', {}, 403);
 }
 
-/** Validate retained canonical evidence and omit only catalogue-retired cells from current presentation. */
-function currentDecisions(type: PermissionResourceType, decisions: readonly PermissionHistoricalDecision[]) {
-    // Canonical validation preserves historical allocations; active pair selection alone drops retired fields.
-    const canonical = readCanonicalPolicy(type, {version: 1, cells: decisions});
-    const values = new Map(canonical.cells.map(cell => [permissionPairKey(cell.capability, cell.responsibility), cell.value]));
-    return readStoredPermissionPairs(type, canonical.cells).map(pair => ({...pair,
-        value: values.get(permissionPairKey(pair.capability, pair.responsibility))!}));
-}
-
 /** Copy one complete local policy without importing SQL identifiers or unrelated attribution. */
 function localPolicy(type: PermissionResourceType, policy: PermissionStoredPolicy): PermissionInspectedPolicy {
-    return {target: {...policy.target}, decisions: currentDecisions(type, policy.decisions)};
+    return {target: {...policy.target}, decisions: readCurrentPermissionDecisions(type, policy.decisions)};
 }
 
 /** Project every fixed audience, making missing rows explicit empty policies without inventing a stored header. */
 function localAudiences(type: PermissionResourceType, policies: readonly PermissionStoredPolicy[]): readonly PermissionInspectedPolicy[] {
     const stored = new Map<PermissionAudience, PermissionStoredPolicy>();
+
     // Validate the complete stored scope before filling absent audiences with their actual Inherit state.
     for (const policy of policies) {
         if (policy.target.kind !== 'audience' || !PERMISSION_AUDIENCES.includes(policy.target.audience)
@@ -68,6 +62,7 @@ async function identities(manager: EntityManager, ids: readonly string[]): Promi
     const requested = new Set(ids.map(uuidKey));
     const names = await getProfilesByIds([...requested], manager);
     const result = new Map<string, PermissionInspectionIdentity>();
+
     // Retained UUID aliases must not choose a convenient display row or quietly drop an admitted header.
     for (const profile of names) {
         const key = uuidKey(profile.id);
@@ -84,18 +79,19 @@ function inspectionFailure(error: unknown): never {
     throw new APIError('Permission inspection source unavailable', {}, 503, {cause: error});
 }
 
-/** Inspect all local policy values and exact Group totals under fresh AD authority.
+/** Inspect all local policy values and exact Group totals under fresh management authority.
  * Internal roster evidence is used only for counts; private upstream provenance and tokens never leave this operation. */
 export async function inspectPermissionAccess(request: PermissionInspectionRequest): Promise<PermissionAccessInspection> {
     const captured = captureInspection(request);
     return withPermissionReadSnapshot(async manager => {
+
         // One held snapshot qualifies the viewer before it reads the broader local Access corpus.
         const authority = await loadPermissionAuthority(manager, captured.resource, captured.recipient);
         requireInspection(authority);
         const [access] = await readPermissionAccessOnManager(manager, [captured.resource], PERMISSION_MAX_COMPILED_BYTES);
         if (!access) throw new APIError('Permission inspection source unavailable', {}, 503);
 
-        // AD02 lists actual headers, including empty and guest entries. It does not discover all effective recipients.
+        // List actual personal policy headers, including empty and guest entries; do not discover all effective recipients.
         const profileIds = access.personal.map(policy => {
             if (policy.target.kind !== 'personal') throw new APIError('Permission inspection source unavailable', {}, 503);
             return policy.target.profileId;
@@ -104,10 +100,10 @@ export async function inspectPermissionAccess(request: PermissionInspectionReque
         const personal = access.personal.map(policy => {
             if (policy.target.kind !== 'personal') throw new APIError('Permission inspection source unavailable', {}, 503);
             return {target: {...policy.target}, name: names.get(uuidKey(policy.target.profileId))!.name,
-                decisions: currentDecisions(captured.resource.resourceType, policy.decisions)};
+                decisions: readCurrentPermissionDecisions(captured.resource.resourceType, policy.decisions)};
         });
         const groups = access.groups.map(group => ({id: group.id, name: group.name,
-            decisions: currentDecisions(captured.resource.resourceType, group.decisions),
+            decisions: readCurrentPermissionDecisions(captured.resource.resourceType, group.decisions),
             memberCount: new Set(group.memberProfileIds.map(uuidKey)).size}));
 
         // No disclosure callback is supplied: accurate effective values remain visible with attribution limited.
@@ -119,12 +115,13 @@ export async function inspectPermissionAccess(request: PermissionInspectionReque
 }
 
 /** Inspect effective values only for an existing named local header, deriving the subject's actual account branch.
- * The actor's AD qualification is independent of the subject and never borrows that subject's authority. */
+ * The actor qualifies independently for local inspection and never borrows the subject's authority. */
 export async function inspectPermissionRecipient(request: PermissionInspectionRequest, profileId: string): Promise<PermissionRecipientInspection> {
     const captured = captureInspection(request);
     if (!isUuidIdentity(profileId)) throw new TypeError('A complete selected Profile identity is required');
     const selectedId = uuidKey(profileId);
     return withPermissionReadSnapshot(async manager => {
+
         // Qualify the actual actor before resolving a selected subject or disclosing header existence.
         requireInspection(await loadPermissionAuthority(manager, captured.resource, captured.recipient));
         const [access] = await readPermissionAccessOnManager(manager, [captured.resource], PERMISSION_MAX_COMPILED_BYTES);
@@ -143,19 +140,20 @@ export async function inspectPermissionRecipient(request: PermissionInspectionRe
     }).catch(inspectionFailure);
 }
 
-/** Read a direct Group roster only under complete current G03 qualification, not broad AD visibility alone. */
+/** Read a direct Group roster only with current Use and delegation for every carried decision, beyond policy inspection. */
 export async function inspectPermissionGroupMembers(request: PermissionInspectionRequest, groupId: string): Promise<PermissionGroupMembersInspection> {
     const captured = captureInspection(request);
     if (!isUuidIdentity(groupId)) throw new TypeError('A complete selected Group identity is required');
     const selectedId = uuidKey(groupId);
     return withPermissionReadSnapshot(async manager => {
-        // AD permits the policy inventory; full current G03 additionally qualifies this specific roster.
+
+        // Policy inspection permits the inventory; complete current group-maintenance authority qualifies this roster.
         const authority = await loadPermissionAuthority(manager, captured.resource, captured.recipient);
         requireInspection(authority);
         const [access] = await readPermissionAccessOnManager(manager, [captured.resource], PERMISSION_MAX_COMPILED_BYTES);
         const group = access?.groups.find(candidate => sameUuid(candidate.id, selectedId));
         if (!group) throw new APIError('Permission Group not found', {}, 404);
-        if (!qualifiesPermissionMaintenance(authority, currentDecisions(captured.resource.resourceType, group.decisions))) {
+        if (!qualifiesPermissionMaintenance(authority, readCurrentPermissionDecisions(captured.resource.resourceType, group.decisions))) {
             throw new APIError('Permission Group roster not allowed', {}, 403);
         }
 

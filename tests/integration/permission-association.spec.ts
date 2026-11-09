@@ -1,22 +1,29 @@
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
-import type {PermissionPair, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionEventReferenceRow} from '../../src/types/PermissionStorageTypes';
-import type {SessionLike} from '../../src/types/PermissionTypes';
-import type {ApiFieldComparisonContext} from '../../src/types/ApiTransportTypes';
+import type {
+    PermissionPair, PermissionResourceReference, PermissionEventReferenceRow, SessionLike,
+} from '../../src/types/PermissionTypes';
+
+import type {ApiFieldComparisonContext} from '../../src/types/ApiTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
-import {getRootEventColumn, getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
+import {
+    getRootEventColumn, getRootRepository,
+} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
 import {evaluatePermissions} from '../../src/backend/modules/permissions/evaluator';
 import {entityTag} from '../../src/backend/modules/api/transport';
-import {changePermissionAssociation, readPermissionAssociation, readPermissionInheritance,
-    replacePermissionInheritance} from '../../src/backend/modules/event/linkage';
+import {
+    changePermissionAssociation, readPermissionAssociation, readPermissionInheritance,
+    replacePermissionInheritance,
+} from '../../src/backend/modules/event/linkage';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 const connectionUses: readonly PermissionPair[] = [
     {capability: 'connections.read', responsibility: 'use'},
@@ -73,6 +80,7 @@ describe('dormant guarded permission associations', () => {
         expect(await eventReference(child)).toBeNull();
         await grant(child, helper.id);
         const baseline = await readPermissionAssociation(child, actor);
+
         // Newly accepted Event Read cannot supply its own current Use/Share qualification.
         await expect(changePermissionAssociation(child,
             {eventId: event.resourceId, expectedEventId: null, editToken: baseline.editToken, optionalPairs: [reading]}, actor))
@@ -119,6 +127,7 @@ describe('dormant guarded permission associations', () => {
         expect(baseline.connection).toEqual({resource: child, title: 'activity confidential title', ownerName: owner.name,
             event: {id: event.resourceId, title: 'event confidential title'}});
         expect(baseline.connection).not.toHaveProperty('description');
+
         // Connection-only actors receive comparison evidence without a guessable
         // fingerprint of private optional choices, including common empty/singleton sets.
         const comparison = JSON.parse(Buffer.from(baseline.editToken.slice(6, -1), 'base64url').toString('utf8')) as ApiFieldComparisonContext;
@@ -176,6 +185,7 @@ describe('dormant guarded permission associations', () => {
         expect(fields.fields.association).not.toBe(entityTag('field', event.resourceId));
         const current = await readPermissionInheritance(child, actor);
         expect(current.optionalPairs).toEqual([reading]);
+
         // No connection Manage is required to edit a separately qualified source pair.
         await expect(readPermissionAssociation(child, actor)).rejects.toMatchObject({status: 403});
         await expect(replacePermissionInheritance(child,
@@ -194,6 +204,7 @@ describe('dormant guarded permission associations', () => {
         const standalone = await resource('packing', owner.id);
         const actor = session(stranger);
         for (const child of [linked, standalone]) {
+
             // Equal and unequal guesses must have the same admission result; no token is needed to expose
             // the former defect because an empty actual change set skipped every permission check.
             for (const eventId of [event.resourceId, other.resourceId, null]) {
@@ -204,6 +215,7 @@ describe('dormant guarded permission associations', () => {
             await expect(replacePermissionInheritance(child, {optionalPairs: [reading]}, actor)).rejects.toMatchObject({status: 403});
         }
         await AppDataSource.getRepository(PermissionAcceptance).save({...linked, ...reading});
+
         // A matching nonempty selection must not become a second oracle for protected policy choices.
         await expect(replacePermissionInheritance(linked, {optionalPairs: [reading]}, actor)).rejects.toMatchObject({status: 403});
         await expect(changePermissionAssociation(linked,

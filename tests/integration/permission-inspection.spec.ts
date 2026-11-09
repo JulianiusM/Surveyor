@@ -1,19 +1,25 @@
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
-import type {PermissionCell} from '../../src/types/PermissionDraftTypes';
-import type {PermissionHeaderTarget} from '../../src/types/PermissionStorageTypes';
-import type {PermissionRecipient, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
+import type {
+    PermissionCell, PermissionHeaderTarget, PermissionRecipient, PermissionResourceReference,
+} from '../../src/types/PermissionTypes';
+
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {replacePermissionGroupMembers} from '../../src/backend/modules/database/services/PermissionStorageService';
-import {inspectPermissionAccess, inspectPermissionGroupMembers, inspectPermissionRecipient} from '../../src/backend/modules/permissions/inspection';
+import {
+    inspectPermissionAccess, inspectPermissionGroupMembers, inspectPermissionRecipient,
+} from '../../src/backend/modules/permissions/inspection';
 import {checkPermissions} from '../../src/backend/modules/permissions/evaluator';
 import * as policies from '../../src/backend/modules/permissions/policies';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 const reading = {capability: 'resource.read' as const, responsibility: 'use' as const};
 const sharing = {...reading, responsibility: 'share' as const};

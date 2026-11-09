@@ -10,20 +10,25 @@
  */
 
 import {getInvoiceLabels, invoiceLabels, invoiceText} from './wording';
-import {invoiceAppliedTakeovers, invoiceHasPendingTakeovers, invoiceHasAppliedTakeoverEvidence, invoiceSettledShareImpact} from './coverage';
+import {
+    invoiceAppliedTakeovers, invoiceHasPendingTakeovers, invoiceHasAppliedTakeoverEvidence,
+    invoiceSettledShareImpact,
+} from './coverage';
 import type {EventInvoice} from '../database/entities/event/EventInvoice';
 import type {ParticipantRow} from '../../../types/EventTypes';
-import type {InvoiceAdjustmentInput, InvoiceAdjustmentTotals, InvoiceCalculationExplanation,
-    InvoiceCalculationShare, InvoiceFinancialColumn, InvoiceFinancialComponent,
-    InvoiceSharePresentation, InvoiceCalculationDisplay, InvoiceCalculationOverview, InvoiceCalculationSection,
-    InvoiceCalculationTerm, InvoiceCalculationFormula, InvoiceMoneyMetric,
-    InvoicePoolSummary, InvoicePoolSummaryInput, InvoiceBalanceAudience, InvoiceAppliedTakeoversInput,
-    InvoiceSettledShareNoticePresentation, InvoiceTextKey, InvoiceTextFormatter} from '../../../types/InvoicePoolTypes';
-import type {InvoiceShareAmounts, InvoicePayerContribution} from '../../../types/InvoicePoolTypes';
+import type {
+    InvoiceAdjustmentInput, InvoiceAdjustmentTotals, InvoiceCalculationExplanation, InvoiceCalculationShare,
+    InvoiceFinancialColumn, InvoiceFinancialComponent, InvoiceSharePresentation, InvoiceCalculationDisplay,
+    InvoiceCalculationOverview, InvoiceCalculationSection, InvoiceCalculationTerm, InvoiceCalculationFormula,
+    InvoiceMoneyMetric, InvoicePoolSummary, InvoicePoolSummaryInput, InvoiceBalanceAudience,
+    InvoiceAppliedTakeoversInput, InvoiceSettledShareNoticePresentation, InvoiceTextKey, InvoiceTextFormatter,
+    InvoiceShareAmounts, InvoicePayerContribution,
+} from '../../../types/InvoicePoolTypes';
 
 /** Identify organizer recording independently from the participant who may have paid the invoice. */
 export function isOrganizerInvoice(invoice: Pick<EventInvoice, 'registrationId' | 'recordedByName'
     | 'recordedByProfileId' | 'recordedByProfile'>): boolean {
+
     // Optional participant attribution must not turn an organizer's optional proof or recorder audit
     // into participant-submission behavior. The saved name still proves origin after profile deletion.
     return invoice.registrationId == null || !!(invoice.recordedByName || invoice.recordedByProfileId || invoice.recordedByProfile);
@@ -32,9 +37,11 @@ export function isOrganizerInvoice(invoice: Pick<EventInvoice, 'registrationId' 
 /** Explain the saved balance from the viewer's role without recalculating it or replacing settlement status. */
 export function invoiceBalanceCaption(share: Pick<InvoiceCalculationShare, 'shareAmount' | 'isPaid'>,
     audience: InvoiceBalanceAudience = 'organizer', text: InvoiceTextFormatter = invoiceText): string {
+
     // Keep the original caption precedence: a recorded settlement takes priority even for a zero balance.
     if (share.isPaid) return text('alreadySettled');
     const balance = Number(share.shareAmount);
+
     // Only the saved balance sign controls payment direction; the displayed signed amount remains unchanged.
     if (balance < 0) return text(audience === 'organizer' ? 'amountToPayOut' : 'refundToReceive');
     if (balance > 0) return text(audience === 'organizer' ? 'amountToCollect' : 'amountToPay');
@@ -48,14 +55,17 @@ export function invoiceSettledShareNotice(pool: InvoiceAppliedTakeoversInput,
     audience: InvoiceBalanceAudience = 'organizer', text: InvoiceTextFormatter = invoiceText): InvoiceSettledShareNoticePresentation | null {
     const labels = getInvoiceLabels('en', text);
     if (share.registrationId == null) return null;
+
     // The pure policy reads frozen transfer membership and applied responsibility only. Pending
     // assignments and takeovers cannot turn an unapplied edit into a settlement-history warning.
     const impact = invoiceSettledShareImpact(pool, share.registrationId);
     if (!impact) return null;
+
     // Recipient mail addresses the participant directly; shared ledgers keep their neutral third-party explanation.
     if (impact.reason === 'exempt') return audience === 'participant'
         ? {label: text('settledShareExemptRecipientLabel'), description: text('settledShareExemptRecipientDescription')}
         : {label: text('settledShareExemptLabel'), description: text('settledShareExemptDescription')};
+
     // A saved payer name belongs to the applied calculation. Current participant data is an explicit
     // fallback for older snapshots; never select a name from a staged takeover mapping.
     const payerId = impact.payerRegistrationId;
@@ -71,6 +81,7 @@ export function invoiceSettledShareNotice(pool: InvoiceAppliedTakeoversInput,
 
 /** Address saved financial component labels to a mail recipient without altering the calculation's neutral labels. */
 export function invoiceRecipientComponentLabel(key: InvoiceFinancialComponent['key'], text: InvoiceTextFormatter = invoiceText): string {
+
     // Numeric component identity selects one complete catalog entry; no renderer rewrites third-party wording.
     const keys: Record<InvoiceFinancialComponent['key'], InvoiceTextKey> = {
         baseShareAmount: 'emailYourBaseShare', extraAmount: 'emailYourAdjustments',
@@ -84,8 +95,10 @@ export function invoiceRecipientComponentLabel(key: InvoiceFinancialComponent['k
 
 /** Describe the payer's obligation and action without changing the calculated balance. */
 export function presentInvoiceSettlement(balance: number, isPaid: boolean, labels = invoiceLabels) {
+
     // Preserve the established filter keys; translations change the visible wording only.
     const status = isPaid || balance === 0 ? 'settled' : balance < 0 ? 'refund' : 'due';
+
     // Completed positive payments and negative refunds remain distinguishable from a zero balance.
     const statusLabel = balance === 0 ? labels.settledStatus
         : isPaid ? balance < 0 ? labels.refundCompleted : labels.paymentCompleted
@@ -104,11 +117,13 @@ export function formatInvoiceMoney(amount: number | string | null | undefined): 
 
 /** Present the saved calculated balance independently from its payment or refund status. */
 export function presentInvoiceShare(share: InvoiceShareAmounts, text: InvoiceTextFormatter = invoiceText): InvoiceSharePresentation {
+
     // The saved residual is the calculated balance for this calculation, including carried credits.
     // Marking it paid records settlement; it must never replace that visible balance with zero.
     const originalBalance = Number(share.shareAmount);
     const settledAmount = share.isPaid ? originalBalance : 0;
     const remainingAmount = share.isPaid ? 0 : originalBalance;
+
     // The same status rules drive browser updates, saved views, emails, and exported rows.
     const settlement = presentInvoiceSettlement(originalBalance, share.isPaid, getInvoiceLabels('en', text));
     return {
@@ -123,6 +138,7 @@ export function sumInvoiceAdjustments(adjustments: readonly InvoiceAdjustmentInp
     const cents: InvoiceAdjustmentTotals = {
         redistributedSurcharges: 0, redistributedRebates: 0, additionalSurcharges: 0, additionalRebates: 0,
     };
+
     // Classification uses the source's mode and sign; neither display nor settlement inverts rebates.
     for (const adjustment of adjustments) {
         const amount = Math.round(Number(adjustment.amount) * 100);
@@ -131,6 +147,7 @@ export function sumInvoiceAdjustments(adjustments: readonly InvoiceAdjustmentInp
             : amount < 0 ? 'additionalRebates' : 'additionalSurcharges';
         cents[key] += amount;
     }
+
     // Keep cent arithmetic internal and expose ordinary decimal amounts to every presentation surface.
     for (const key of Object.keys(cents) as Array<keyof InvoiceAdjustmentTotals>) cents[key] /= 100;
     return cents;
@@ -141,6 +158,7 @@ export function invoiceAdjustmentRows(input?: readonly InvoiceAdjustmentInput[] 
     if (!input) return [];
     const totals = Array.isArray(input) ? sumInvoiceAdjustments(input) : input as InvoiceAdjustmentTotals;
     const rows: InvoiceFinancialComponent[] = [];
+
     // Do not collapse positive and negative categories into a net amount: both may be important.
     for (const key of ['redistributedSurcharges', 'redistributedRebates', 'additionalSurcharges', 'additionalRebates'] as const) {
         if (Math.round(totals[key] * 100) !== 0) rows.push({key, label: text(key), amount: totals[key]});
@@ -151,6 +169,7 @@ export function invoiceAdjustmentRows(input?: readonly InvoiceAdjustmentInput[] 
 /** Select useful common financial columns while keeping the saved balance as the focal point. */
 export function invoiceShareColumns(shares: readonly InvoiceCalculationShare[], text: InvoiceTextFormatter = invoiceText): InvoiceFinancialColumn[] {
     const labels = getInvoiceLabels('en', text);
+
     // One component order and one label per concept govern PDF columns, preview cells, and personal details.
     const candidates: InvoiceFinancialColumn[] = [
         {key: 'baseShareAmount', label: labels.base},
@@ -160,6 +179,7 @@ export function invoiceShareColumns(shares: readonly InvoiceCalculationShare[], 
         {key: 'shareAmount', label: labels.original},
     ];
     const columns: InvoiceFinancialColumn[] = [];
+
     // Omit unused components pool-wide, rather than printing a column of zeroes in every row.
     for (const column of candidates) {
         if (column.key === 'shareAmount' || shares.some(share => Math.round(Number(share[column.key] ?? 0) * 100) !== 0)) columns.push(column);
@@ -172,6 +192,7 @@ function payerAdjustmentRows(share: InvoiceCalculationShare, explanation?: Invoi
     savedAdjustments?: readonly InvoiceAdjustmentInput[], text: InvoiceTextFormatter = invoiceText): InvoiceFinancialComponent[] {
     if (!savedAdjustments || share.registrationId == null) return [];
     const beneficiaries = new Set<number>();
+
     // Saved takeover attribution is authoritative; current assignments must never rewrite old totals.
     if (explanation) {
         for (const contribution of explanation.contributions) {
@@ -184,6 +205,7 @@ function payerAdjustmentRows(share: InvoiceCalculationShare, explanation?: Invoi
     for (const adjustment of savedAdjustments) {
         if (beneficiaries.has(adjustment.registrationId)) adjustments.push(adjustment);
     }
+
     // Older snapshots may lack takeover provenance. A mismatching net must remain an honest generic adjustment.
     const rows = invoiceAdjustmentRows(adjustments, text);
     const net = rows.reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
@@ -195,6 +217,7 @@ export function invoiceShareComponents(share: InvoiceCalculationShare, explanati
     savedAdjustments?: readonly InvoiceAdjustmentInput[], text: InvoiceTextFormatter = invoiceText): InvoiceFinancialComponent[] {
     const components: InvoiceFinancialComponent[] = [];
     const adjustmentRows = payerAdjustmentRows(share, explanation, savedAdjustments, text);
+
     // Preserve the established base/adjustment/credit order, including opposing signed adjustment sources.
     for (const column of invoiceShareColumns([share], text)) {
         if (column.key === 'extraAmount') {
@@ -205,6 +228,7 @@ export function invoiceShareComponents(share: InvoiceCalculationShare, explanati
             if (column.key === 'baseShareAmount' && Number(share.extraAmount) === 0) components.push(...adjustmentRows);
         }
     }
+
     // A zero base and cancelling adjustments still need their two source amounts before the final balance.
     if (Number(share.baseShareAmount) === 0 && Number(share.extraAmount) === 0 && adjustmentRows.length) components.unshift(...adjustmentRows);
     return components;
@@ -222,12 +246,14 @@ function weightTerm(amount: number, label: string, operator?: InvoiceCalculation
 
 /** Resolve frozen cost categories once for both the figures overview and its separate arithmetic explanation. */
 function calculationCostBasis(explanation: InvoiceCalculationExplanation, savedAdjustments?: readonly InvoiceAdjustmentInput[], text: InvoiceTextFormatter = invoiceText) {
+
     // Only the calculation's own numeric provenance can establish gross categories or the full cost.
     // Current inputs and authored notes cannot fill gaps in an older snapshot.
     const totals = explanation.adjustmentTotals ?? (savedAdjustments ? sumInvoiceAdjustments(savedAdjustments) : undefined);
     const rows = invoiceAdjustmentRows(totals, text);
     const redistributed = rows.filter(row => row.key === 'redistributedSurcharges' || row.key === 'redistributedRebates');
     const additional = rows.filter(row => row.key === 'additionalSurcharges' || row.key === 'additionalRebates');
+
     // Both representations use the same cent-based full cost; direct rebates retain their negative sign.
     let fullCents = Math.round(explanation.invoiceAmount * 100);
     for (const row of additional) fullCents += Math.round(row.amount * 100);
@@ -239,11 +265,13 @@ function calculationCostSections(explanation: InvoiceCalculationExplanation,
     savedAdjustments?: readonly InvoiceAdjustmentInput[], includeFullTotal = true, text: InvoiceTextFormatter = invoiceText): InvoiceCalculationSection[] {
     const labels = getInvoiceLabels('en', text);
     const {totals, redistributed, additional, fullAmount} = calculationCostBasis(explanation, savedAdjustments, text);
+
     // Explain cost and allocation as separate scopes. Ordinary invoice labels never change meaning
     // depending on which equation they appear in; the description explains any equality instead.
     // Older snapshots cannot certify that no direct on-top costs existed.
     const equalPoolTotal = includeFullTotal && totals !== undefined && !additional.length;
     const terms = [moneyTerm(explanation.invoiceAmount, labels.invoiceCosts)];
+
     // Subtracting a signed rebate increases the base. Renderers retain the negative value and visible operator.
     for (const row of redistributed) terms.push(moneyTerm(row.amount, row.label, '−'));
     if (!totals && explanation.redistributedAmount !== 0) {
@@ -254,6 +282,7 @@ function calculationCostSections(explanation: InvoiceCalculationExplanation,
     else if (redistributed.length) redistributionExplanation = text(redistributed[0].key === 'redistributedSurcharges'
         ? 'calculationRedistributedSurcharge' : 'calculationRedistributedRebate');
     else if (explanation.redistributedAmount !== 0) redistributionExplanation = text('calculationRedistributedLegacy');
+
     // First explain what is split, then why fixed attribution changes that shared amount.
     // A personal explanation needs this relationship without a separate full-pool cost lesson.
     let description = redistributionExplanation
@@ -267,6 +296,7 @@ function calculationCostSections(explanation: InvoiceCalculationExplanation,
         : text('poolCostsUnknownTotalExplanation');
     else if (includeFullTotal && additional.length && !redistributionExplanation)
         description = text('baseOnlyInvoiceCostsExplanation');
+
     // Avoid an identity equation repeating the same amount. The explicit metric still names the
     // saved base; actual redistribution retains its complete signed arithmetic, including cancellation.
     const hasRedistribution = redistributed.length > 0 || explanation.redistributedAmount !== 0;
@@ -277,6 +307,7 @@ function calculationCostSections(explanation: InvoiceCalculationExplanation,
             : {metrics: [{label: equalPoolTotal ? labels.invoiceCosts : labels.distributable,
                     value: formatInvoiceMoney(explanation.distributableAmount)}]}),
     }];
+
     // On-top adjustments are separate from redistribution; their equation explains the full pool total only.
     if (includeFullTotal && additional.length) {
         const fullTerms = [moneyTerm(explanation.invoiceAmount, labels.invoiceCosts)];
@@ -285,6 +316,7 @@ function calculationCostSections(explanation: InvoiceCalculationExplanation,
         }
         const descriptionKey = additional.length > 1 ? 'onTopExplanation'
             : additional[0].key === 'additionalSurcharges' ? 'calculationOnTopSurcharge' : 'calculationOnTopRebate';
+
         // Start with the whole cost before explaining the smaller (or rebate-adjusted larger) shared base.
         sections.unshift({key: 'on-top', title: text('fullTotal'), description: text(descriptionKey),
             formula: {terms: fullTerms, result: {label: text('fullTotal'), value: formatInvoiceMoney(fullAmount!)}}});
@@ -298,12 +330,14 @@ function calculationCostMetrics(explanation: InvoiceCalculationExplanation,
     const labels = getInvoiceLabels('en', text);
     const basis = calculationCostBasis(explanation, savedAdjustments, text);
     const metrics = [{label: labels.invoiceCosts, value: formatInvoiceMoney(explanation.invoiceAmount)}];
+
     // Show used gross categories even when surcharges and rebates cancel. An unknown historic category
     // may expose its saved net value, but never guessed positive/negative or on-top amounts.
     for (const row of basis.rows) metrics.push({label: row.label, value: formatInvoiceMoney(row.amount)});
     if (basis.totals === undefined && explanation.redistributedAmount !== 0) metrics.push({
         label: labels.redistributedAdjustments, value: formatInvoiceMoney(explanation.redistributedAmount),
     });
+
     // Ordinary pools need one cost amount. Adjustments make the shared base an important distinct scope,
     // and legacy snapshots keep the known base alongside an honest unavailable full-total marker.
     if (basis.rows.length || explanation.redistributedAmount !== 0 || basis.totals === undefined) {
@@ -319,6 +353,7 @@ function calculationCostMetrics(explanation: InvoiceCalculationExplanation,
 export function invoicePoolCalculationBreakdown(explanation?: InvoiceCalculationExplanation,
     savedAdjustments?: readonly InvoiceAdjustmentInput[], text: InvoiceTextFormatter = invoiceText): InvoiceCalculationOverview {
     const labels = getInvoiceLabels('en', text);
+
     // All global views use frozen distribution facts, even when no personal example applies.
     // Personal breakdowns keep their own self-contained basis rather than acquiring another overview.
     const display: InvoiceCalculationOverview = {title: text('calculationBreakdown'), sections: []};
@@ -341,6 +376,7 @@ function calculationDistributionMetrics(explanation: InvoiceCalculationExplanati
     const nights = explanation.distributionMethod === 'NIGHTS';
     const hasFactors = calculationUsesFactors(explanation);
     const metrics = [{label: text('participants'), value: String(explanation.assignedParticipants)}];
+
     // Participant counts matter even for attendance-based invoices; equal mode already uses that count as its units.
     if (!equal) metrics.push({label: text(nights ? 'totalNightsLabel' : 'totalDaysLabel'), value: String(explanation.attendanceUnits)});
     if (explanation.attendanceUnits !== explanation.eligibleAttendanceUnits) metrics.push({
@@ -348,6 +384,7 @@ function calculationDistributionMetrics(explanation: InvoiceCalculationExplanati
         value: String(explanation.eligibleAttendanceUnits),
     });
     if (explanation.exemptParticipants) metrics.push({label: text('exemptParticipantsLabel'), value: String(explanation.exemptParticipants)});
+
     // A factor-weighted divisor differs from plain attendance; its calculation rule belongs in the example.
     if (hasFactors) metrics.push({label: text('totalWeightLabel'), value: String(explanation.effectiveWeight)});
     return {key: 'attendance', title: text('distributionMetrics'), metrics};
@@ -372,6 +409,7 @@ function calculationContributionSection(explanation: InvoiceCalculationExplanati
     contribution: InvoiceCalculationExplanation['contributions'][number], name: string, text: InvoiceTextFormatter = invoiceText): InvoiceCalculationSection {
     const labels = getInvoiceLabels('en', text);
     const title = text('baseShareHeading', {name});
+
     // An exemption explicitly bypasses automatic allocation; fixed adjustments and credits are explained later.
     if (contribution.isExempt) return {
         key: `base-${contribution.registrationId}`, title,
@@ -381,6 +419,7 @@ function calculationContributionSection(explanation: InvoiceCalculationExplanati
     const equal = explanation.distributionMethod === 'EQUAL';
     const nights = explanation.distributionMethod === 'NIGHTS';
     const hasFactors = calculationUsesFactors(explanation);
+
     // A valid zero factor or no attendance must remain traceable from its actual saved inputs.
     // Explain the zero numerator without inventing a division when the entire eligible divisor is zero.
     if (contribution.effectiveWeight <= 0 || explanation.effectiveWeight <= 0) {
@@ -392,6 +431,7 @@ function calculationContributionSection(explanation: InvoiceCalculationExplanati
         return {key: `base-${contribution.registrationId}`, title, description: text('zeroAttendanceBase'), metrics};
     }
     const terms = [moneyTerm(explanation.distributableAmount, labels.distributable)];
+
     // Every multiplier and divisor is named. Default factors are omitted only when the entire pool is unweighted.
     if (!equal) terms.push(weightTerm(contribution.attendanceWeight, text(nights ? 'nightsStayed' : 'daysAttended'), '×'));
     if (hasFactors) terms.push(weightTerm(contribution.factor, text('shareFactor'), '×'));
@@ -406,6 +446,7 @@ function calculationContributionSection(explanation: InvoiceCalculationExplanati
 function calculationPayerName(explanation: InvoiceCalculationExplanation | undefined, share: InvoiceCalculationShare, text: InvoiceTextFormatter = invoiceText): string {
     const labels = getInvoiceLabels('en', text);
     if (share.name || share.payerName) return share.name || share.payerName!;
+
     // A covered contribution is not the payer's identity; use only an actual matching own registration.
     const own = explanation?.contributions.find(contribution => contribution.registrationId === share.registrationId);
     return own?.name || labels.payer;
@@ -415,11 +456,13 @@ function calculationPayerName(explanation: InvoiceCalculationExplanation | undef
 function calculationCoverageSummary(contributions: InvoiceCalculationExplanation['contributions'],
     explanation: InvoiceCalculationExplanation, share: InvoiceCalculationShare, text: InvoiceTextFormatter = invoiceText): InvoiceCalculationSection | undefined {
     const beneficiaries: string[] = [];
+
     // The payer's own contribution is not a beneficiary. Keep saved names and coverage, including exempt or zero bases.
     for (const contribution of contributions) {
         if (contribution.registrationId !== share.registrationId) beneficiaries.push(contribution.name);
     }
     if (!beneficiaries.length) return undefined;
+
     // Announce the actual count and names together; current membership edits must not rewrite this saved explanation.
     return {key: 'coverage-summary', title: text('participantsCoveredBy', {name: calculationPayerName(explanation, share, text)}),
         description: text('otherParticipantsCovered', {count: beneficiaries.length}), items: beneficiaries};
@@ -429,12 +472,14 @@ function calculationCoverageSummary(contributions: InvoiceCalculationExplanation
 function calculationCoverageSection(contributions: InvoiceCalculationExplanation['contributions'],
     share: InvoiceCalculationShare, anonymized: boolean, text: InvoiceTextFormatter = invoiceText): InvoiceCalculationSection {
     const labels = getInvoiceLabels('en', text);
+
     // A pool example teaches one calculation, rather than expanding a large covering payer's entire roster.
     // Personal explanations still retain every actual contribution and the complete sum.
     if (anonymized && contributions.length > 3) return {key: 'coverage', title: text('combinedBaseShares'),
         description: text('combinedBaseExplanation', {count: contributions.length}),
         metrics: [{label: labels.base, value: formatInvoiceMoney(share.baseShareAmount)}]};
     const terms: InvoiceCalculationTerm[] = [];
+
     // Payer coverage combines saved beneficiary results. It must not allocate or round the combined base again.
     for (let index = 0; index < contributions.length; index++) {
         const name = anonymized ? index ? text('exampleCoveredParticipant', {count: index + 1})
@@ -450,12 +495,14 @@ function calculationBalanceSection(explanation: InvoiceCalculationExplanation | 
     share: InvoiceCalculationShare, savedAdjustments: readonly InvoiceAdjustmentInput[] | undefined, name: string, text: InvoiceTextFormatter = invoiceText): InvoiceCalculationSection {
     const labels = getInvoiceLabels('en', text);
     const terms: InvoiceCalculationTerm[] = [];
+
     // The component presenter preserves gross cancelling adjustments and chooses an honest net fallback for old snapshots.
     for (const component of invoiceShareComponents(share, explanation, savedAdjustments, text)) {
         if (component.key === 'shareAmount') continue;
         const subtract = component.key === 'invoiceCreditAmount' || component.key === 'paymentCreditAmount';
         terms.push(moneyTerm(component.amount, component.label, subtract ? '−' : terms.length ? '+' : undefined));
     }
+
     // A credit-only former payer has no current base contribution; its signed carried credit still explains the saved balance.
     const result = {label: labels.original, value: formatInvoiceMoney(share.shareAmount)};
     return {key: 'balance', title: text('balanceForPayer', {name}),
@@ -467,6 +514,7 @@ function calculationExampleFeatureCount(explanation: InvoiceCalculationExplanati
     contribution: InvoiceCalculationExplanation['contributions'][number], share: InvoiceCalculationShare,
     savedAdjustments?: readonly InvoiceAdjustmentInput[], text: InvoiceTextFormatter = invoiceText): number {
     let features = contribution.factor !== 1 ? 1 : 0;
+
     // Reuse the financial component projection so cancelling source categories and historical fallbacks
     // count exactly as they will appear in the example, rather than duplicating attribution rules here.
     for (const component of invoiceShareComponents(share, explanation, savedAdjustments, text)) {
@@ -485,6 +533,7 @@ function compareCalculationContributions(first: InvoiceCalculationExplanation['c
 function calculationExample(explanation: InvoiceCalculationExplanation, shares: readonly InvoiceCalculationShare[],
     savedAdjustments?: readonly InvoiceAdjustmentInput[], text: InvoiceTextFormatter = invoiceText) {
     let selected: InvoicePayerContribution | undefined;
+
     // Only supplied payer rows authorize an example. A covered participant, exempt participant, refund,
     // or zero balance must never become the apparent ordinary payment example just because it comes first.
     for (const share of shares) {
@@ -496,11 +545,13 @@ function calculationExample(explanation: InvoiceCalculationExplanation, shares: 
             .sort(compareCalculationContributions);
         const beneficiaryCount = contributions.length - 1;
         const features = calculationExampleFeatureCount(explanation, own, share, savedAdjustments, text);
+
         // A participant's own redistributed surcharge demonstrates both the shared-base deduction
         // and the later fixed addition. Do not borrow a beneficiary's adjustment to prefer that payer.
         const ownRedistributedSurcharge = Boolean(savedAdjustments?.some(adjustment => adjustment.registrationId === own.registrationId
             && adjustment.subtractFromPool && Number(adjustment.amount) > 0))
             && payerAdjustmentRows(share, explanation, savedAdjustments, text).some(row => row.key === 'redistributedSurcharges');
+
         // Standalone payers teach the usual calculation without introducing somebody else's liability.
         // Within each coverage group, prefer positive base weight, then an own redistributed surcharge,
         // then the most used features. This order keeps the surcharge preference within existing eligibility.
@@ -515,6 +566,7 @@ function calculationExample(explanation: InvoiceCalculationExplanation, shares: 
                 if (features < selected.features) continue;
             } else if (own.registrationId >= selected.contribution.registrationId) continue;
         }
+
         // The final numeric registration tie-break is stable across renderer ordering and profile changes.
         selected = {share, contribution: own, contributions, beneficiaryCount, features, ownRedistributedSurcharge};
     }
@@ -527,6 +579,7 @@ export function invoicePoolCalculation(explanation?: InvoiceCalculationExplanati
     const labels = getInvoiceLabels('en', text);
     const display: InvoiceCalculationDisplay = {title: text('poolCalculationExample'),
         description: text('poolCalculationCostExampleCaption'), sections: []};
+
     // A numbers-only overview cannot explain relationships. Keep every pool cost equation and explanatory
     // paragraph in this optional example, using the same frozen basis as the overview and personal explanation.
     if (!explanation) return display;
@@ -537,15 +590,18 @@ export function invoicePoolCalculation(explanation?: InvoiceCalculationExplanati
         description: text('calculationZeroBaseWeight')});
     const example = calculationExample(explanation, shares, savedAdjustments, text);
     if (!example) {
+
         // Real pool totals can still be explained without inventing a positive, nonexempt example payer.
         return display;
     }
     const {share, contribution, contributions, beneficiaryCount} = example;
+
     // Introduce the real number of other beneficiaries before any formula when coverage is unavoidable.
     display.description = beneficiaryCount ? text('poolCalculationCoveringExampleCaption', {count: beneficiaryCount})
         : text('poolCalculationExampleCaption');
     display.sections.push(calculationContributionSection(explanation, contribution, text('exampleParticipant'), text));
     if (beneficiaryCount) {
+
         // Participant A is always the selected payer's own contribution; anonymous covered aliases stay stable.
         const exampleFirst = [contribution, ...contributions.filter(row => row !== contribution)];
         display.sections.push(calculationCoverageSection(exampleFirst, share, true, text));
@@ -563,31 +619,38 @@ export function invoicePayerCalculation(explanation: InvoiceCalculationExplanati
     const labels = getInvoiceLabels('en', text);
     const display: InvoiceCalculationDisplay = {title: text('payerCalculation'), sections: []};
     if (!explanation) {
+
         // Legacy amounts can be related to each other, but missing numeric attendance evidence must stay explicit.
         display.sections.push({key: 'legacy', title: labels.baseCalculation,
             description: text('theBaseCalculationInputsWereNotSavedForThis')});
     } else {
         const contributions = explanation.contributions.filter(contribution => contribution.payerRegistrationId === share.registrationId);
+
         // Exempt and zero-weight people need their exception and fixed balance, rather than an unrelated
         // divisor. A retained former payer with no own/covered contribution needs only their actual credits.
         // Keep the shared basis when this payer covers anyone with a positive automatic contribution.
         const hasAutomaticContribution = contributions.some(contribution => !contribution.isExempt && contribution.effectiveWeight > 0);
         if (hasAutomaticContribution) {
+
             // A personal calculation needs the shared base equation, not another payer's global on-top total.
             // This payer's applicable on-top components remain in their actual balance equation below.
             display.sections.push(...calculationCostSections(explanation, savedAdjustments, false, text), calculationAttendanceSection(explanation, text));
         }
+
         // Introduce coverage before any individual calculation so each additional person's role is already clear.
         const coverage = calculationCoverageSummary(contributions, explanation, share, text);
         if (coverage) display.sections.push(coverage);
+
         // Each covered person keeps their saved name, attendance, factor, exemption, and separately rounded base share.
         for (const contribution of contributions) display.sections.push(calculationContributionSection(explanation, contribution, contribution.name, text));
         if (contributions.length > 1) display.sections.push(calculationCoverageSection(contributions, share, false, text));
     }
+
     // Always explain the personal final balance, including zero and credit-only former payers, without substituting an example.
     const balance = calculationBalanceSection(explanation, share, savedAdjustments, calculationPayerName(explanation, share, text), text);
     const onTop = payerAdjustmentRows(share, explanation, savedAdjustments, text)
         .filter(row => row.key === 'additionalSurcharges' || row.key === 'additionalRebates');
+
     // Explain only on-top modes attributable to this saved payer, without exposing unrelated global amounts.
     if (onTop.length) balance.description = text(onTop.length > 1 ? 'payerOnTopAdjustmentsExplanation'
         : onTop[0].key === 'additionalSurcharges' ? 'payerOnTopSurchargeExplanation' : 'payerOnTopRebateExplanation');
@@ -598,6 +661,7 @@ export function invoicePayerCalculation(explanation: InvoiceCalculationExplanati
 /** Provide a text representation for compatibility consumers without duplicating calculation rules. */
 export function invoiceFormulaText(formula: InvoiceCalculationFormula, text: InvoiceTextFormatter = invoiceText): string {
     let calculation = '';
+
     // Group negative values in mathematical notation; refund values themselves remain negative everywhere.
     for (const term of formula.terms) {
         const amount = term.value.startsWith('-') ? `(${term.value})` : term.value;
@@ -610,12 +674,14 @@ export function invoiceFormulaText(formula: InvoiceCalculationFormula, text: Inv
 /** Keep the existing plain-text API field as a compatibility adapter; rich views consume the structured display. */
 export function invoiceCalculationLines(explanation?: InvoiceCalculationExplanation,
     shares: readonly InvoiceCalculationShare[] = [], savedAdjustments?: readonly InvoiceAdjustmentInput[], text: InvoiceTextFormatter = invoiceText): string[] {
+
     // The compatibility field retains the complete pool basis even though rich renderers display
     // static facts and the optional example separately. Neither projection derives new numbers here.
     const displays: InvoiceCalculationDisplay[] = [invoicePoolCalculationBreakdown(explanation, savedAdjustments, text)];
     const example = invoicePoolCalculation(explanation, shares, savedAdjustments, text);
     if (example.sections.length) displays.push(example);
     const lines: string[] = [];
+
     // Format each named section in order, preserving actual metrics, signed formulas, and saved rounding notes.
     for (const display of displays) {
         lines.push(display.title);
@@ -640,6 +706,7 @@ export function invoiceSettlementRows(shares: readonly InvoiceCalculationShare[]
     if (!shares.length) return [];
     let due = 0, refund = 0, received = 0, refunded = 0, invoiceCredits = 0, previous = 0;
     let hasPrevious = false;
+
     // Only paid balances are recorded transfers in this calculation; carried credits are separate, signed net history.
     for (const share of shares) {
         const balance = Math.round(Number(share.shareAmount) * 100);
@@ -660,6 +727,7 @@ export function invoiceSettlementRows(shares: readonly InvoiceCalculationShare[]
         {key: 'outstandingAmount', label: labels.paymentsDue, amount: due / 100},
         {key: 'creditAmount', label: labels.refundsDue, amount: refund / 100},
     ];
+
     // Keep applicable credits even when opposite prior payments/refunds net to zero across a large roster.
     if (invoiceCredits) rows.push({key: 'invoiceCreditAmount', label: labels.invoiceCredit, amount: invoiceCredits / 100});
     if (hasPrevious) rows.push({key: 'paymentCreditAmount', label: labels.previous, amount: previous / 100});
@@ -680,28 +748,33 @@ export function invoicePoolSummary(pool: InvoicePoolSummaryInput, text: InvoiceT
     const primary: InvoiceMoneyMetric[] = [{key: 'totalAmount', label: text('fullTotal'), amount: Number(pool.totalAmount || 0)}];
     const details: InvoiceMoneyMetric[] = [];
     const saved: InvoiceMoneyMetric[] = [];
+
     // Fresh saved equations already name each cost category once. Retain a separate current-source list
     // only for open, stale, or legacy pools whose saved cost categories are unavailable.
     const snapshot = pool.calculationSnapshot;
     const hasSavedCostBasis = !!snapshot?.explanation && (snapshot.explanation.adjustmentTotals !== undefined
         || Array.isArray(snapshot.surcharges));
     const showCurrentSources = pool.status !== 'CLOSED' || !!pool.needsRecalculation || !hasSavedCostBasis;
+
     // Redistributed inputs make the base a distinct concept, even when gross positive and negative amounts cancel.
     if (redistributedUsed) primary.push({key: 'payableAmount', label: labels.distributable, amount: Number(pool.payableAmount ?? pool.invoiceAmount ?? 0)});
     if (showCurrentSources) {
         if (redistributedUsed || additionalUsed) details.push({key: 'invoiceAmount', label: labels.invoiceCosts, amount: Number(pool.invoiceAmount || 0)});
         details.push(...sourceRows);
     }
+
     // Accepted-but-not-closed invoice costs describe review workflow, never NEW invoices awaiting approval.
     if (Number(pool.openAmount || 0) !== 0) details.push({key: 'openAmount', label: text('acceptedInvoiceCosts'), amount: Number(pool.openAmount)});
     if (pool.status === 'CLOSED' && shares.length) {
         for (const row of invoiceSettlementRows(shares, text)) {
             if (row.key === 'outstandingAmount' || row.key === 'creditAmount') {
+
                 // Persisted aggregates stay authoritative for live settlement updates; saved rows provide a reliable fixture fallback.
                 const persisted = row.key === 'outstandingAmount' ? pool.outstandingAmount : pool.creditAmount;
                 primary.push({...row, amount: persisted == null ? row.amount : row.key === 'creditAmount' ? -Number(persisted) : Number(persisted)});
             } else saved.push(row);
         }
+
         // Rounding differences are meaningful only against the saved base, not subsequently edited source costs.
         const explanation = pool.calculationSnapshot?.explanation;
         if (explanation) {
@@ -735,6 +808,7 @@ export const invoicePresentation = {
     components: invoiceShareComponents,
     columns: invoiceShareColumns,
     adjustmentRows: invoiceAdjustmentRows,
+
     /** Project the legacy refund magnitude once into the signed display convention. */
     refundTotal(amount: number): number { return -Number(amount || 0); },
 };

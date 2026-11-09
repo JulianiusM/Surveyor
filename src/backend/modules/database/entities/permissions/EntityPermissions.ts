@@ -15,10 +15,14 @@
  */
 
 // src/backend/modules/database/entities/common/EntityPermissions.ts
+
+/** Persist the active legacy audience permission mask for one typed entity identity.
+ * Audience uniqueness and numeric masks remain legacy-engine inputs until the separately authorized coherent conversion. */
+
 import {Column, Entity, Index} from 'typeorm';
 import type {Audience} from '../../../../../types/PermissionTypes';
 import type {CombEntityType} from '../../../../../types/UtilTypes';
-import {NumericBase} from '../abstract/TrackedBase';
+import {NumericBase} from '../abstract/NumericBase';
 
 export const ENTITY_PERM_AUDIENCE: Audience[] = ["participant", "guest", "authenticated", "public"];
 

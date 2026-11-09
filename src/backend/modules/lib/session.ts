@@ -14,16 +14,17 @@
  * limitations under the License.
  */
 
-import type {IdentitySessionSaveCallback} from '../../../types/IdentityAdmissionTypes';
+import type {IdentitySessionSaveCallback} from '../../../types/IdentityTypes';
 import type {Request} from 'express';
 import type {SessionData, Store} from 'express-session';
 import type {TypeormStore} from 'connect-typeorm';
 import type {SessionLike} from '../../../types/PermissionTypes';
-import {APIError} from './errors';
+import {APIError} from './apiError';
 
 /** Read through the configured store without replacing a request's in-memory session. */
 export function readStoredSession(store: Pick<Store, 'get'>, sessionId: string): Promise<SessionData | undefined> {
     return new Promise(function readSession(resolve, reject) {
+
         // Library absence includes expired/destroyed sessions. Operational and
         // malformed-JSON failures remain errors rather than identity evidence.
         store.get(sessionId, function finishSessionRead(error, stored) {
@@ -36,6 +37,7 @@ export function readStoredSession(store: Pick<Store, 'get'>, sessionId: string):
 /** Await library persistence using the caller's bound store, without invoking Express autosave. */
 export function writeStoredSession(store: Pick<TypeormStore, 'set'>, sessionId: string, session: Request['session']): Promise<void> {
     return new Promise(function writeSession(resolve, reject) {
+
         // A transaction-bound store keeps this write atomic with the controller's
         // guest/profile writes. Serialization and SQL failures must roll them back.
         store.set(sessionId, session, function finishSessionWrite(error) {
@@ -53,9 +55,11 @@ export function writeStoredSession(store: Pick<TypeormStore, 'set'>, sessionId: 
  * overwriting a later actor. Express still renews the response cookie normally.
  */
 export function stageIdentitySession(req: Request, stored: Pick<SessionData, 'cookie'> & Partial<SessionData>): Request['session'] {
+
     // createSession only constructs the Cookie/Session objects. Its detached
     // request keeps the original response's authority untouched during rollback.
     const detachedRequest = {sessionID: req.sessionID, sessionStore: req.sessionStore} as Request;
+
     // Isolate nested values as well: rollback must not change the middleware's
     // original cookie, identity or flash through an aliased stored object.
     req.sessionStore.createSession(detachedRequest, JSON.parse(JSON.stringify(stored)) as SessionData);
@@ -99,8 +103,10 @@ export function requireSessionProfileId(session: SessionLike): string {
  * HTTP request.
  */
 export function persistSession(session: Request['session']): Promise<void> {
+
     /** Observe the existing Session save callback without another store or lifecycle. */
     return new Promise(function awaitSessionSave(resolve, reject) {
+
         // Keep callback binding on the supplied Session, including scoped staging.
         const save = session.save?.bind(session);
         if (!save) {
@@ -110,6 +116,7 @@ export function persistSession(session: Request['session']): Promise<void> {
 
         /** Propagate the existing save's completion; this wrapper never retries it. */
         save(function finishSessionSave(err) {
+
             // Only the store callback acknowledges persistence or reports its failure.
             if (err) {
                 reject(err);

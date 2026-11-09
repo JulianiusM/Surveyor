@@ -1,12 +1,14 @@
 import {beforeAll, describe, expect, it, vi} from 'vitest';
-import {frontendIdentityPageEntry, frontendOverviewPageEntry, isNewPasswordValid, passwordCriteria, safeFrontendReturn} from '../../src/common/lib/frontendIdentity';
+import {
+    frontendIdentityPageEntry, frontendOverviewPageEntry, isNewPasswordValid, passwordCriteria, safeFrontendReturn,
+} from '../../src/common/lib/frontendIdentity';
 import {utf8ByteLength} from '../../src/common/lib/utf8';
 import {readGuestLinkHandoff} from '../../src/backend/modules/lib/frontendSession';
 import {ApiProblem, validatedProblemBody} from '../../src/backend/modules/api/problem';
 import {isOrdinaryNavigation} from '../../src/frontend/composables/pageEntry';
 import {FrontendApi} from '../../src/frontend/app/api';
 import {IdentityAdministrationApi} from '../../src/frontend/features/identity/administrationApi';
-import {InvalidInputError} from '../../src/frontend/app/transport';
+import {InvalidInputError} from '../../src/frontend/app/invalidInputError';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
 
 beforeAll(() => prepareFrontendInputContracts(['updateIdentityProfile']));
@@ -35,6 +37,7 @@ describe('generated profile-name command boundary', () => {
 
 describe('ordinary link navigation admission', () => {
     it('preserves native targets, downloads, prevented clicks and every modifier for direct and delegated links', () => {
+
         // The predicate reads only these scalar fields; this is no DOM lifetime.
         const anchor = {target: '_self', hasAttribute() { return false; }} as unknown as HTMLAnchorElement;
         const event = {button: 0, defaultPrevented: false, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,

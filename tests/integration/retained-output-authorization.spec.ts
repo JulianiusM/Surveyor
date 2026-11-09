@@ -1,4 +1,6 @@
-import type {RetainedOutputAuthorizationErrorStatusCode, RetainedOutputAuthorizationSid} from '../../src/types/TestFrontendTypes';
+import type {
+    RetainedOutputAuthorizationErrorStatusCode, RetainedOutputAuthorizationSid,
+} from '../../src/types/TestFrontendTypes';
 import type {NextFunction, Request, Response} from 'express';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
@@ -19,7 +21,9 @@ import * as adminService from '../../src/backend/modules/database/services/Entit
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import activityRouter from '../../src/backend/routes/activity';
 import eventRouter from '../../src/backend/routes/event';
-import {createActivityPlanWithSlot, createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {
+    createActivityPlanWithSlot, createIntegrationEvent, persistIntegrationProfile,
+} from '../keywords/coreDomainKeywords';
 import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
 
 let server: http.Server;
@@ -36,8 +40,10 @@ beforeAll(async () => {
     app.use(session({secret: 'retained-output-real-identity-fixture', resave: false, saveUninitialized: false,
         store: userService.createSessionStore(AppDataSource.manager)}));
     app.use(flash());
+
     // Exercise the real identity operations and serialized database-backed Session.
     app.post('/login', asyncHandler(async function login(req, res) {
+
         // Native output rendering already initializes flash storage. Establish
         // that existing state before measuring request-local actor hydration.
         req.flash('fixture');
@@ -119,6 +125,7 @@ describe('retained outputs share captured identity and audience grants', () => {
             if (media === 'application/pdf') expect(bytes.subarray(0, 4).toString()).toBe('%PDF');
             else expect(bytes.toString()).toContain('Camp activity plan');
         }
+
         // Actor hydration is request-local; normal store touch may update expiry,
         // while the stored identity and original middleware object remain untouched.
         expect((await AppDataSource.getRepository(Session).findOneByOrFail({id: sid})).json).toBe(stored);

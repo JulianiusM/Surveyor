@@ -5,7 +5,7 @@ import {computed, watch} from 'vue';
 import {RouterLink} from 'vue-router';
 import {useFrontend} from '../app/context';
 import {useAuthorizedImage} from '../composables/authorizedImage';
-import {ObsoleteRequestError} from '../app/transport';
+import {ObsoleteRequestError} from '../app/obsoleteRequestError';
 import {isOrdinaryNavigation} from '../composables/pageEntry';
 import ActionButton from './ActionButton.vue';
 import AppNavigationDropdown from './AppNavigationDropdown.vue';
@@ -16,9 +16,11 @@ const props = withDefaults(defineProps<EntityCardProps>(), {personalVisibility: 
 const emit = defineEmits<EntityCardEmits>();
 const context = useFrontend();
 const {messages} = context;
+
 // A collection may require fresh data for writes while keeping retained cards
 // navigable. Other hosts retain their existing overall disabled contract.
 const writeDisabled = computed(() => props.disabled || props.interaction.writesDisabled);
+
 // This card owns image lifetime and presentation. The region supplies the feature
 // endpoint and SPA eligibility; adding a feature does not add API imports here.
 const authorizedHeader = useAuthorizedImage(
@@ -36,6 +38,7 @@ function readHeader(id: string, scope: FrontendRequestScope, signal: AbortSignal
     if (!read) throw new ObsoleteRequestError();
     return read(id, scope, signal);
 }
+
 // The region owns JSON delivery. Its completion marker also advances for equal
 // responses, allowing a missing binary image to recover while healthy URLs stay.
 watch(() => props.readRevision, recoverHeaderAfterRead);
@@ -96,9 +99,10 @@ function expand(event: MouseEvent): void {
                 }}</span>
             </div>
             <div class="frontend-action-row">
-                <AppNavigationDropdown v-if="personalVisibility || (interaction.lifecycle ?? interaction.clientNavigation) && (card.capabilities.archive || card.capabilities.restore || card.automation?.canManage)" :navigation="false" :label="messages.t('common.archival')"
+                <AppNavigationDropdown v-if="personalVisibility || (interaction.lifecycle ?? interaction.clientNavigation) && (card.capabilities?.archive || card.capabilities?.restore || card.automation?.canManage)" :navigation="false" :label="messages.t('common.archival')"
                     trigger-class="btn btn-sm btn-outline-light dropdown-toggle"
                     :trigger-label="messages.t('overview.archiveMenu', {title: card.title})">
+
                         <!-- Native menus close after a choice. Retain this same
                              card's command progress on the visible trigger. -->
                         <template #trigger>
@@ -111,12 +115,12 @@ function expand(event: MouseEvent): void {
                         <template
                             v-if="
                                 (interaction.lifecycle ?? interaction.clientNavigation) &&
-                                (card.capabilities.archive || card.capabilities.restore || card.automation?.canManage)
+                                (card.capabilities?.archive || card.capabilities?.restore || card.automation?.canManage)
                             "
                             ><h6 class="dropdown-header">{{ messages.t('overview.forEveryone') }}</h6>
                             <button
                                 type="button"
-                                v-if="card.capabilities.archive"
+                                v-if="card.capabilities?.archive"
                                 class="dropdown-item"
                                 :disabled="writeDisabled"
                                 @click="emit('archive', false)"
@@ -124,7 +128,7 @@ function expand(event: MouseEvent): void {
                                 {{ messages.t('common.archive') }}</button
                             ><button
                                 type="button"
-                                v-if="card.capabilities.restore"
+                                v-if="card.capabilities?.restore"
                                 class="dropdown-item"
                                 :disabled="writeDisabled"
                                 @click="emit('archive', true)"
@@ -166,18 +170,18 @@ function expand(event: MouseEvent): void {
                         </template>
                 </AppNavigationDropdown>
                 <div
-                    v-if="card.capabilities.duplicate || card.capabilities.remove"
+                    v-if="card.capabilities?.duplicate || card.capabilities?.remove"
                     class="d-inline btn-group"
                 >
                     <RouterLink
-                        v-if="interaction.clientNavigation && interaction.duplicateUrl && card.capabilities.duplicate"
+                        v-if="interaction.clientNavigation && interaction.duplicateUrl && card.capabilities?.duplicate"
                         class="btn btn-sm btn-info"
                         :to="interaction.duplicateUrl"
                         ><i class="bi bi-files me-1" aria-hidden="true"></i
                         >{{ messages.t('common.duplicate') }}</RouterLink
                     >
                     <ActionButton
-                        v-if="interaction.clientNavigation && card.capabilities.remove"
+                        v-if="interaction.clientNavigation && card.capabilities?.remove"
                         class="btn-sm"
                         variant="danger"
                         :disabled="writeDisabled || interaction.removeDisabled"

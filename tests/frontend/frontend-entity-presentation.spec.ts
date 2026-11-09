@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
-import type {FrontendEntityPresentationWritesPathPaused, FrontendEntityPresentationInputPaused} from '../../src/types/TestFrontendTypes';
+import type {
+    FrontendEntityPresentationWritesPathPaused, FrontendEntityPresentationInputPaused,
+} from '../../src/types/TestFrontendTypes';
 import type {components} from '../../src/types/api/v1';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
@@ -84,6 +86,18 @@ describe('shared displayed entity header consumers', () => {
         await flushPromises();
         expect(mounted.wrapper.find('[data-hidden-participants]').exists()).toBe(false);
         expect(mounted.wrapper.findComponent(EntityListCounters).text()).toContain('Participants:0');
+
+        // A read-only admitted page carries no fabricated command context or comparison evidence.
+        delete view.capabilities;
+        delete view.orderToken;
+        delete view.items[0]!.capabilities;
+        delete view.items[0]!.editToken;
+        await mounted.context.queryClient.refetchQueries({queryKey: packingKeys.detail(session.context, frontendEventId), exact: true});
+        await flushPromises();
+        expect(mounted.wrapper.text()).toContain('Admitted item');
+        expect(mounted.wrapper.text()).toContain('Own admitted name');
+        expect(mounted.wrapper.find('#quick-max').exists()).toBe(false);
+        expect(mounted.wrapper.find('.alert-danger').exists()).toBe(false);
     });
     it('keeps settings dispatch disabled until its feature permits the action', async () => {
         const mounted = await mountFrontendEvent(EntityHeader, async () => json({}), {
@@ -115,6 +129,8 @@ describe('shared displayed entity header consumers', () => {
                 capabilities: {...createFrontendEventView().capabilities, settings: true},
             });
             const view = kind === 'event' ? event : createPackingView();
+            expect(view.capabilities).toBeDefined();
+            if (!view.capabilities) throw new Error('This header fixture requires its deliberately populated action context.');
             let imageReads = 0;
             const mounted = await mountFrontendEvent(kind === 'event' ? EventPage : PackingPage, async request => {
                 if (new URL(request.url).pathname.endsWith('/header')) {
@@ -162,6 +178,7 @@ describe('shared displayed entity header consumers', () => {
             expect(revoke).not.toHaveBeenCalled();
 
             if (kind === 'event') {
+
             // One actual shared-header consumer retains the complete URL release lifetime.
             view.headerUrl = null;
             view.headerVersion = null;
@@ -256,6 +273,7 @@ describe('shared automatic archival consumers', () => {
             const details = button.element.closest('details') as HTMLDetailsElement;
 
             try {
+
                 // The ordinary dropdown dismisses; the same visible card trigger
                 // carries progress even when a sibling shares its identifier.
                 details.open = true;
@@ -315,6 +333,7 @@ describe('shared automatic archival consumers', () => {
                     manageArchive: true, archive: false, restore: true, manageAutomation: true},
                 archive: {direct: true, inherited: false, archivedAt: '2026-10-01T00:00:00Z', autoArchivePaused: false, eventUrl: null},
             };
+
             // Activity emits a field-comparison token and its own metadata-field
             // vocabulary. Preserve both contracts rather than admitting Event's
             // broader token and field types through a common fixture.

@@ -5,10 +5,12 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DOMWrapper} from '@vue/test-utils';
 import FinanceSettlement from '../../src/frontend/features/finance/FinanceSettlement.vue';
 import FinanceShares from '../../src/frontend/features/finance/FinanceShares.vue';
-import {ApiFailure} from '../../src/frontend/app/transport';
+import {ApiFailure} from '../../src/frontend/app/apiFailure';
 import {frontendEventId as eventId} from '../factories/frontendEventFactory';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
-import {frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
+import {
+    frontendEventButton as button, frontendEventJson as json, mountFrontendEvent,
+} from '../keywords/frontendUiKeywords';
 
 const poolId = '22222222-2222-4222-8222-222222222222';
 const saved: components['schemas']['FinanceShare'] = {id: '2', poolId, poolName: '<Saved pool>', payerName: '<Alice>',

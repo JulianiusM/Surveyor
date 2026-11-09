@@ -1,10 +1,14 @@
-import type {TestHeaderResourceType, FrontendEntityHeaderCompareHeaderResourcePathTitle} from '../../src/types/TestFrontendTypes';
+import type {
+    TestHeaderResourceType, FrontendEntityHeaderCompareHeaderResourcePathTitle,
+} from '../../src/types/TestFrontendTypes';
 import type {APIRequestContext, Locator, Page, Request, TestInfo} from '@playwright/test';
 import type {components} from '../../src/types/api/v1';
 import {expect, test} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 import {createE2EPackingList} from '../factories/e2eCoreFactory';
-import {createResourceViaForm, expectEmbeddedFrontendRefresh, expectUsableFrontendLayout} from '../keywords/e2eCoreKeywords';
+import {
+    createResourceViaForm, expectEmbeddedFrontendRefresh, expectUsableFrontendLayout,
+} from '../keywords/e2eCoreKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 
@@ -103,6 +107,7 @@ async function uploadHeader(request: APIRequestContext, type: TestHeaderResource
 /** A control can exist in the DOM while its dialog clips it. Scroll through the
  * real body and verify the whole interactive target fits the current viewport. */
 async function expectReachable(control: Locator, page: Page): Promise<void> {
+
     // Nearest-edge scrolling can leave a fractional border beneath a fixed
     // dialog footer. Center the actual target, retaining strict full visibility.
     await control.evaluate(function centerInScrollContainer(element) {
@@ -136,6 +141,7 @@ async function inspectGermanSettings(page: Page, info: TestInfo, path: string, k
     const tabs = dialog.locator('.entity-settings-nav').getByRole('tab');
     const names = kind === 'event' ? ['Allgemein', 'Zugriff', 'Aktionen']
         : ['Allgemein', 'Verknüpfte Veranstaltung', 'Zugriff', 'Aktionen'];
+
     // Opening mounts the dialog before its independent admitted reads finish.
     // Wait for the actual editable surface before testing its Tab sequence;
     // the loading dialog legitimately contains only its dismissal controls.
@@ -196,6 +202,7 @@ for (const width of [390]) {
         test.setTimeout(120_000);
         await page.setViewportSize({width, height: 900});
         const event = await createFrontendEventFixture(page.request);
+
         // One actor owns all records; each comparison visits exactly the same
         // persisted entity so title wrapping and parent admission are comparable.
         for (const linked of [false, true]) {

@@ -15,43 +15,23 @@
  */
 
 import type {
-    HypotheticalRoleCoverageOptions,
-    RoleCoverageAssignmentEdge,
-    ShiftRequirementCalculationOptions,
-    BaselineRequirementOptions,
-    RequirementDaysWindow as DaysWindow,
-    RequirementRolePosition as RolePosition,
-    RequirementFlowEdge as FlowEdge,
-    RequirementHeapEntry as HeapEntry,
-    RequirementCandidateEvaluation as CandidateEvaluation,
-    RoundingMode,
-    ParticipantAttendance,
-    RequirementOverrideInput,
-    RequirementOverrideLike,
-    RoleRequirementInput,
-    RoleRequirementLike,
-    StayRequirementInput,
-    ParticipantRequirementResult,
-    ShiftSlot,
-    ShiftParticipant,
-    ShiftParticipantGroup,
-    ShiftRequirementParticipantResult,
-    ShiftRequirementComputationResult,
-    ParticipantRequirementSummary,
-    RequirementCapacitySummary,
-    BaselineRequirementDiagnostics,
-    BaselineRequirementComputationResult,
-    RequirementCapacitySlot,
-    RequirementAnalysisInput,
-    RequirementAnalysisResult,
-    HypotheticalRoleCoverageResult,
-    RequirementPlanInput
+    HypotheticalRoleCoverageOptions, RoleCoverageAssignmentEdge, ShiftRequirementCalculationOptions,
+    BaselineRequirementOptions, RequirementDaysWindow as DaysWindow, RequirementRolePosition as RolePosition,
+    RequirementFlowEdge as FlowEdge, RequirementHeapEntry as HeapEntry,
+    RequirementCandidateEvaluation as CandidateEvaluation, RoundingMode, ParticipantAttendance,
+    RequirementOverrideInput, RequirementOverrideLike, RoleRequirementInput, RoleRequirementLike,
+    StayRequirementInput, ParticipantRequirementResult, ShiftSlot, ShiftParticipant, ShiftParticipantGroup,
+    ShiftRequirementParticipantResult, ShiftRequirementComputationResult, ParticipantRequirementSummary,
+    RequirementCapacitySummary, BaselineRequirementDiagnostics, BaselineRequirementComputationResult,
+    RequirementCapacitySlot, RequirementAnalysisInput, RequirementAnalysisResult, HypotheticalRoleCoverageResult,
+    RequirementPlanInput,
 } from '../../types/ActivityRequirementTypes';
 
 /** Count an inclusive civil-date interval without advancing past its endpoint.
  * Reversed intervals contribute no days; stepping retains its existing invalid-date failure. */
 export function countInclusiveDays(start: string, end: string): number {
     if (start > end) return 0;
+
     // Civil UTC coordinates avoid DST and years-below-100 constructor behavior.
     // Constant arithmetic also makes admission of a large saved range inexpensive.
     const first = new Date(start + 'T00:00:00Z').getTime();
@@ -75,6 +55,7 @@ export function clampAttendanceWindow(planStart: string, planEnd: string, arriva
 
 /** Apply the saved rounding choice, retaining CEIL for the default branch. */
 export function applyRounding(value: number, mode: RoundingMode): number {
+
     // This is used when constructing proportional tables and baseline estimates;
     // exact saved requirements are resolved separately without another rounding.
     switch (mode) {
@@ -101,6 +82,7 @@ export function toParticipantName(participant: ParticipantAttendance): string {
 /** Copy the supported override fields and reject invalid identity/count inputs
  * in the established validation order, without mutating the supplied draft. */
 export function normalizeOverrideInput(input: RequirementOverrideInput): RequirementOverrideInput {
+
     // Normalize optional identifiers while retaining the submitted count for the
     // distinct missing, finite, integer and non-negative checks below.
     const normalized: RequirementOverrideInput = {
@@ -135,6 +117,7 @@ export function normalizeOverrideInput(input: RequirementOverrideInput): Require
 
 /** Normalize a role identifier and validate its exact non-negative shift count. */
 export function normalizeRoleRequirementInput(input: RoleRequirementInput): RoleRequirementInput {
+
     // Validate the role before the count so callers retain the same first error
     // when both fields are invalid.
     const normalized: RoleRequirementInput = {
@@ -168,6 +151,7 @@ export function normalizeRoleRequirementInput(input: RoleRequirementInput): Role
 /** Copy a stay-duration requirement into the shared calculation shape and reject
  * invalid day/count values without changing the caller's draft or saved object. */
 export function normalizeStayRequirementInput(input: StayRequirementInput): StayRequirementInput {
+
     // Only the declared numeric inputs enter the normalized calculation value;
     // transport fields and any extra properties remain with the caller.
     const normalized: StayRequirementInput = {
@@ -286,6 +270,7 @@ export function resolveRoleFixedRequirement(roleRequirements: RoleRequirementLik
 /** Require exactly one entry for every duration from one through the plan length. */
 export function hasCompleteStayRequirements(planDays: number, stayRequirements: Array<Pick<StayRequirementInput, "stayDays">>): boolean {
     if (!Number.isInteger(planDays) || planDays <= 0 || stayRequirements.length !== planDays) return false;
+
     // Cardinality alone cannot detect a duplicated duration or a missing middle day.
     const days = new Set(stayRequirements.map((requirement) => Number(requirement.stayDays)));
     return days.size === planDays && Array.from({length: planDays}, (_, index) => index + 1).every((day) => days.has(day));
@@ -297,6 +282,7 @@ export function hasValidRequirementValues(
     overrides: RequirementOverrideLike[],
     stayRequirements: StayRequirementInput[],
 ): boolean {
+
     // Keep role, personal and duration validation in one analysis predicate; an
     // override accepts either its plain profile identifier or hydrated relation.
     const nonNegativeInteger = (value: number): boolean => Number.isInteger(value) && value >= 0;
@@ -326,6 +312,7 @@ export function calculateParticipantRequirement(
     overrides: RequirementOverrideLike[],
     stayRequirements: StayRequirementInput[] = [],
 ): ParticipantRequirementResult {
+
     // Clip attendance to the plan before selecting any requirement. Diagnostics
     // still retain the saved rounding mode when no attendance overlaps the plan.
     const roundingMode: RoundingMode = plan.roundingMode ?? "CEIL";
@@ -399,6 +386,7 @@ export function calculateRequirementsForParticipants(
     overrides: RequirementOverrideLike[],
     stayRequirements: StayRequirementInput[] = [],
 ): Record<string, ParticipantRequirementResult> {
+
     // Preserve input iteration and key replacement semantics for repeated profiles.
     const result: Record<string, ParticipantRequirementResult> = {};
     for (const participant of participants) {
@@ -418,6 +406,7 @@ export function summarizeParticipantRequirements(
     assignments: Record<string, unknown[]>,
     stayRequirements: StayRequirementInput[] = [],
 ): ParticipantRequirementSummary[] {
+
     // Calculate policy once, then project display counts without changing saved
     // assignments or allowing an over-assignment to produce negative remaining work.
     const requirementMap = calculateRequirementsForParticipants(plan, participants, roleRequirements, overrides, stayRequirements);
@@ -448,6 +437,7 @@ export function summarizeParticipantRequirements(
 function pushHeap(heap: HeapEntry[], entry: HeapEntry): void {
     heap.push(entry);
     let index = heap.length - 1;
+
     // Move larger ancestors down until the new candidate satisfies heap ordering.
     while (index > 0) {
         const parent = Math.floor((index - 1) / 2);
@@ -537,6 +527,7 @@ export function calculateHypotheticalRoleCoverage(options: HypotheticalRoleCover
     );
     const participants = options.participants
         .filter((participant) => (participant.roleIds ?? []).length === 0)
+
         // Personal overrides are authoritative and stay verbatim even in the
         // hypothetical end state; only the remaining general pool can absorb
         // an as-yet-unfilled named role.
@@ -570,6 +561,7 @@ export function calculateHypotheticalRoleCoverage(options: HypotheticalRoleCover
      * for attendance-eligible role positions. Requirement benefit dominates the
      * deterministic tie rank; retain before/after evidence for the selected match. */
         function addParticipantMatches(participant, participantIndex) {
+
             // Calculate the current requirement once before evaluating possible role changes.
             addFlowEdge(graph, source, participantOffset + participantIndex, 1, 0);
             const before = calculateParticipantRequirement(
@@ -582,6 +574,7 @@ export function calculateHypotheticalRoleCoverage(options: HypotheticalRoleCover
 
             /** Add one eligible role edge and retain its before/after requirement evidence. */
             positions.forEach(function addAvailablePosition(position, positionIndex) {
+
                 // A hypothetical role cannot extend this participant's attendance.
                 if (!isParticipantAvailableForRoleSlot(participant, position)) return;
                 const hypotheticalParticipant = {...participant, roleIds: [position.roleId]};
@@ -698,6 +691,7 @@ export function calculateRequirementCapacitySummary(
     stayRequirements: StayRequirementInput[],
     slots: RequirementCapacitySlot[],
 ): RequirementCapacitySummary {
+
     // Start with the current participant requirements, then remove only the
     // reduction supported by the hypothetical role matching calculation.
     const requirements = calculateRequirementsForParticipants(
@@ -745,6 +739,7 @@ export function calculateRequirementCapacitySummary(
  * into the calculation.
  */
 export function calculateRequirementAnalysis(input: RequirementAnalysisInput): RequirementAnalysisResult {
+
     // Resolve shared policy once for participant rows, then calculate capacity
     // independently from the same supplied plan/configuration without persistence.
     const requirementMap = calculateRequirementsForParticipants(
@@ -803,6 +798,7 @@ export function calculateShiftRequirementsForParticipants(
     /** Resolve feasibility once and select fixed-count precedence before attendance
      * weighting or allocation of the remaining baseline demand. */
     const participantStates = participants.map(function resolveParticipantState(participant) {
+
         // A caller resolver may narrow feasibility; fall back to the participant's
         // supplied identifiers when it yields no value, then deduplicate once.
         const resolvedSlots = resolveSlots ? resolveSlots(participant) : participant.feasibleSlotIds;
@@ -836,6 +832,7 @@ export function calculateShiftRequirementsForParticipants(
 
     /** Resolve the count already fixed for this participant before baseline distribution. */
     const fixedContributions = withAttendance.map(function resolveFixedContribution(state) {
+
         // A submitted personal count takes precedence over the role-fixed count;
         // baseline participants leave all demand to the weighted calculation.
         if (state.group === "explicit") {
@@ -864,6 +861,7 @@ export function calculateShiftRequirementsForParticipants(
 
     /** Project the fixed count or rounded attendance share with its explanatory inputs. */
     const participantResults: ShiftRequirementParticipantResult[] = withAttendance.map(function projectParticipantRequirement(state, index) {
+
         // Baseline weighting applies only to the baseline group; explicit and role
         // groups retain the previously resolved exact fixed contribution.
         const fixedContribution = fixedContributions[index];
@@ -908,6 +906,7 @@ export function calculateShiftRequirementsForParticipants(
  * role coverage. This pure calculation returns a duration table and diagnostics;
  * it never changes assignments, settings or persistence. */
 export function calculateBaselineRequirementForPlan(options: BaselineRequirementOptions): BaselineRequirementComputationResult {
+
     // Capacity and attendance use the same inclusive civil-date window as the
     // saved requirement analysis. No transport or ORM entity is needed here.
     const planDays = countInclusiveDays(options.plan.startDate, options.plan.endDate);
@@ -920,8 +919,10 @@ export function calculateBaselineRequirementForPlan(options: BaselineRequirement
         assignmentMode: "REQUIRED",
         generalRequiredShifts: null,
     };
+
     /** Count slots within this participant's clipped inclusive attendance window. */
     const feasibleSlotCount = (participant: ParticipantAttendance): number => {
+
         // A participant outside the plan contributes no feasible baseline slots.
         const attendance = clampAttendanceWindow(
             options.plan.startDate,
@@ -943,11 +944,14 @@ export function calculateBaselineRequirementForPlan(options: BaselineRequirement
         );
         return attendance && planDays > 0 ? attendance.days / planDays : 0;
     };
+
     // Candidate analysis includes override precedence and hypothetical role
     // coverage. Cache complete evaluations while searching the integer range.
     const candidateCache = new Map<number, CandidateEvaluation>();
+
     /** Evaluate an integer baseline once with the same requirement/capacity engines as saved analysis. */
     const evaluate = (candidate: number): CandidateEvaluation => {
+
         // Reuse a complete candidate result during the bounded search; callers
         // receive the duration table and the matching capacity diagnostics together.
         const baseline = ensureNonNegativeInteger(candidate);
@@ -982,6 +986,7 @@ export function calculateBaselineRequirementForPlan(options: BaselineRequirement
     let chosen = zero;
     if (zero.capacitySummary.requiredSlots < slotDemand && baselineInfluencesRequirements) {
         if (upper.capacitySummary.requiredSlots >= slotDemand) {
+
             // Find the first baseline reaching demand, then choose its closer
             // neighbor. Equal distance retains the lower integer baseline.
             let low = 0;
@@ -1040,6 +1045,7 @@ export function calculateBaselineRequirementForPlan(options: BaselineRequirement
             baselineContribution: group === "baseline" ? requirement.requiredShifts : 0,
         };
     });
+
     // Aggregate the chosen projection and explain why exact capacity may be
     // unreachable without changing fixed requirements or integer rounding.
     const fixedRequiredShifts = participantResults.reduce(

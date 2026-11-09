@@ -23,6 +23,7 @@ export function sqlUuidEqual(left: string, right: string): string {
 
 /** Transport a text expression with bound-string coercibility across retained column encodings. */
 export function sqlCoercibleText(expression: string): string {
+
     // Quote/unquote preserves text and NULL with coercibility 4, letting the
     // compared physical column govern broad candidates. Computed UTF8/UCS2 text
     // round trips include escapes/control characters under NO_BACKSLASH_ESCAPES.

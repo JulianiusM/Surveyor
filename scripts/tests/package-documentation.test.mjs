@@ -118,6 +118,7 @@ test('a conflicting profile marker cannot suppress a canonical policy or runtime
     addProfile(root, 'docs/policies');
     addProfile(root, 'docs/user-guide');
     if (process.platform === 'win32') {
+
         // Preserve a physical Windows casing witness in this same canonical-owner fixture.
         addProfile(root, 'docs/Features');
         write(root, 'docs/Features/reference.md', '# Durable feature reference\n');
@@ -134,8 +135,6 @@ test('a conflicting profile marker cannot suppress a canonical policy or runtime
             fs.readFileSync(path.join(root, 'docs/Features/reference.md')));
     }
 });
-
-
 
 test('existing output and maintained docs destinations are untouched with visible advisory errors', function preservedDestinations(t) {
     const {root} = fixture(t);

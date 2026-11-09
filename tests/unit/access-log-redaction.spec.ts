@@ -33,8 +33,8 @@ describe('full access URL with in-place secret redaction', () => {
         }
     });
 
+it('redacts a header-sized deeply nested URL inside a bounded heap without dropping diagnostics', () => {
 
-    it('redacts a header-sized deeply nested URL inside a bounded heap without dropping diagnostics', () => {
         // Bundle the actual public production export in memory. A bounded child
         // contains memory exhaustion if per-character mappings regress, without
         // relying on a timing ratio or copying its private implementation.

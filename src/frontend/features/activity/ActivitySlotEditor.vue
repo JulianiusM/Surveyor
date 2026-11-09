@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import type {ActivitySlotEditorProps, ActivityRoleAssignmentsEmits, ActivitySlotDraft} from '../../../types/FrontendActivityTypes';
+import type {FrontendCloseEmits} from '../../../types/FrontendComponentTypes';
+
+import type {ActivitySlotEditorProps, ActivitySlotDraft} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
-import {computed, nextTick, reactive, ref} from 'vue';
+import {computed, nextTick, reactive, ref, watch} from 'vue';
 import {useFrontend} from '../../app/context';
 import {useCommand} from '../../composables/command';
 import {usePendingFocus} from '../../composables/pendingFocus';
@@ -15,7 +17,7 @@ import StatusNotice from '../../components/StatusNotice.vue';
 // Mount one editor per deliberate opening. Polling changes current capabilities,
 // never the captured values, role selection or comparison baseline behind them.
 const props = defineProps<ActivitySlotEditorProps>();
-const emit = defineEmits<ActivityRoleAssignmentsEmits>();
+const emit = defineEmits<FrontendCloseEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useActivityApi(context);
@@ -23,17 +25,21 @@ const draft = reactive<ActivitySlotDraft>({id: props.slot?.id ?? '', day: props.
     description: props.slot?.description ?? '', startTime: props.slot?.startTime?.slice(0, 5) ?? '',
     endTime: props.slot?.endTime?.slice(0, 5) ?? '', maxAssignees: String(props.slot?.maxAssignees ?? 1), roles: props.slot?.roles.map(role => role.id) ?? []});
 const baseline = JSON.stringify(draft);
+
 // Edit metadata describes the opening timebox; changing controls does
 // not rewrite this context label. New-slot metadata initially contains only day.
 const openingTimeRange = props.slot ? [draft.startTime, draft.endTime].filter(Boolean).join(' – ') : '';
 const token = ref(props.slot?.editToken ?? '');
+const roleSourceReleased = ref(false);
 const search = ref('');
+
 // Role creation and slot Save use the same command owner. Only the control that
 // initiated that operation owns pending focus; suggestions retain their field styling.
 const creatingRole = ref(false);
 const roleInput = ref<HTMLInputElement | null>(null);
 const capabilities = computed(() => props.slot?.capabilities ?? {editTitle: !draft.id, editDescription: !draft.id,
     editMeta: !draft.id, editCapacity: !draft.id, editRoles: !draft.id});
+
 // The opening field set belongs to this editor visit. A later grant loss must
 // retain its entered values instead of hiding them and saving a partial subset.
 const openingCapabilities = {...capabilities.value};
@@ -42,36 +48,66 @@ const permissionLost = computed(() => Boolean(draft.id)
     && editableCapabilities.some(field => openingCapabilities[field] && !capabilities.value[field]));
 const initialFocus = computed(() => capabilities.value.editTitle ? '#slotEditorTitleInput' : capabilities.value.editMeta ? '#slotEditorStartTime'
     : capabilities.value.editCapacity ? '#slotEditorCapacity' : capabilities.value.editDescription ? '#slotEditorDescription' : '#slotEditorRoleInput');
-const conflict = computed(() => !!draft.id && (!props.slot || props.slot.editToken !== token.value));
+const conflict = computed(() => roleSourceReleased.value || !!draft.id && (!props.slot || props.slot.editToken !== token.value));
 const command = useCommand(props.refresh, false, {dirty: () => JSON.stringify(draft) !== baseline, unknownMessage: 'draft.leaveUnknown'});
-const blocked = computed(() => props.disabled || command.action.disabled.value || permissionLost.value);
+const blocked = computed(() => props.disabled || command.action.disabled.value || permissionLost.value
+    || openingCapabilities.editRoles && props.allRoles === undefined
+    || !!draft.id && (!props.slot?.capabilities || !props.slot.editToken));
+
 // This search has a separate Enter-to-create operation and deliberately
 // sits outside FormField's label/control layout. Register its explicit node with
 // the same focus owner without changing suggestions, key handling or draft data.
 usePendingFocus({element: roleInput, pending: creatingRole, isAvailable: isRoleInputAvailable});
-const suggestions = computed(() => search.value.trim() ? props.allRoles.filter(role => !draft.roles.includes(role.id)
-    && (role.title + ' ' + (role.description ?? '')).toLowerCase().includes(search.value.trim().toLowerCase())).slice(0, 10) : []);
+const suggestions = computed(() => search.value.trim() ? props.allRoles?.filter(role => !draft.roles.includes(role.id)
+    && (role.title + ' ' + (role.description ?? '')).toLowerCase().includes(search.value.trim().toLowerCase())).slice(0, 10) ?? [] : []);
+watch(() => props.allRoles, releaseRoleSource);
+
+/** Withdraw only private role selector values when that source disappears.
+ * Independently readable slot fields and their unsaved input stay mounted. */
+function releaseRoleSource(roles: ActivitySlotEditorProps['allRoles']): void {
+    if (roles !== undefined) return;
+    roleSourceReleased.value = !!draft.id && openingCapabilities.editRoles;
+    draft.roles = [];
+    search.value = '';
+}
+
+/** Review restores a released selector from the current admitted saved row.
+ * Clearing private role values must never turn a title-only draft into role removal. */
+function reviewSaved(): void {
+    if (blocked.value || !props.slot?.editToken) return;
+
+    // Other locally entered fields remain owned by this editor. Only the released
+    // role baseline is replaced, together with the comparison explicitly reviewed.
+    if (roleSourceReleased.value) draft.roles = props.slot.roles.map(role => role.id);
+    roleSourceReleased.value = false;
+    token.value = props.slot.editToken;
+}
 function close(): void { if (command.mayLeave()) emit('close'); }
 function isRoleInputAvailable(): boolean { return context.hydrated.value && !blocked.value; }
+
 /** Selecting a known plan role changes only this slot's unsaved role set. */
 function chooseRole(id: string): void {
     if (blocked.value) return;
     draft.roles.push(id);
     search.value = '';
 }
+
 /** Removing a chip does not delete the shared plan role or persist a slot edit. */
 function removeRole(id: string): void {
+    if (blocked.value) return;
     draft.roles = draft.roles.filter(role => role !== id);
 }
+
 /** Resolve labels from the admitted catalog while preserving stored selected IDs. */
 function roleTitle(id: string): string {
-    return props.allRoles.find(role => role.id === id)?.title ?? String(id);
+    return props.allRoles?.find(role => role.id === id)?.title ?? String(id);
 }
 
 /** Select the first suggestion or create a role only on a completed Enter.
  * Composition owns its key handling and must not consume the model's
  * unfinished search text through either existing role operation. */
 function selectRoleOnEnter(event: KeyboardEvent): Promise<void> | void {
+
     // Check before preventDefault: accepting an IME candidate is not a role action.
     if (event.isComposing) return;
     event.preventDefault();
@@ -86,7 +122,7 @@ function selectRoleOnEnter(event: KeyboardEvent): Promise<void> | void {
 async function createRole(): Promise<void> {
     const name = search.value.trim();
     if (!name || blocked.value || !capabilities.value.editRoles) return;
-    const existing = props.allRoles.find(role => role.title.toLowerCase() === name.toLowerCase());
+    const existing = props.allRoles?.find(role => role.title.toLowerCase() === name.toLowerCase());
     if (existing) return chooseRole(existing.id);
     if (!props.roleCreationAdmission) {
         command.setError('activity.roleCreationDenied', 'transient');
@@ -96,10 +132,11 @@ async function createRole(): Promise<void> {
     try {
         const result = await command.run(scope => api.createRole(props.planId, name, scope), true, true,
             {success: 'common.added'});
+
         // Read delivery supplies the persisted ID. Success without that projection
         // stays visibly saved; it never invents a role ID from the search label.
         await nextTick();
-        const created = props.allRoles.find(role => role.title.toLowerCase() === name.toLowerCase());
+        const created = props.allRoles?.find(role => role.title.toLowerCase() === name.toLowerCase());
         if (result && created) chooseRole(created.id);
     } finally { creatingRole.value = false; }
 }
@@ -111,6 +148,7 @@ async function save(): Promise<void> {
     const allow = openingCapabilities;
     const startTime = draft.startTime ? draft.startTime + ':00' : null;
     const endTime = draft.endTime ? draft.endTime + ':00' : null;
+
     // Sparse updates cannot turn hidden/read-only controls into unintended writes.
     const patch: components['schemas']['ActivitySlotPatch'] = {
         ...(allow.editTitle ? {title: draft.title.trim()} : {}), ...(allow.editDescription ? {description: draft.description.trim()} : {}),
@@ -204,7 +242,7 @@ async function reviewUnknown(): Promise<void> {
                 :disabled="blocked"
                 control-class="form-control-sm"
                 :pending="command.pending.value && !creatingRole" />
-            <div v-if="openingCapabilities.editRoles" class="mb-3">
+            <div v-if="openingCapabilities.editRoles && allRoles !== undefined" class="mb-3">
                 <label class="form-label" for="slotEditorRoleInput">{{ messages.t('activity.slotRoles') }}</label>
                 <div id="slotEditorRoleChips" class="border rounded p-2 minh-38">
                     <span v-if="!draft.roles.length" class="text-secondary small">{{ messages.t('activity.noRolesAssigned') }}</span>
@@ -238,6 +276,7 @@ async function reviewUnknown(): Promise<void> {
                         @keydown.esc.stop.prevent="search = ''"
                     />
                 </div>
+
                 <!-- Suggestions remain clickable through blur and close only
                 after an explicit selection, cleared search or editor dismissal. -->
                 <div v-if="search.trim()" id="slotEditorRoleSuggestions" class="list-group mt-1">
@@ -272,7 +311,7 @@ async function reviewUnknown(): Promise<void> {
                         type="button"
                         class="btn-sm" variant="outline-warning"
                         :disabled="blocked"
-                        @click="token = slot.editToken">{{ messages.t('draft.review') }}</ActionButton>
+                        @click="reviewSaved">{{ messages.t('draft.review') }}</ActionButton>
                 </template>
             </StatusNotice>
             <CommandFeedback

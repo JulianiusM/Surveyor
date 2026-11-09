@@ -1,8 +1,12 @@
-import type {TestUncheckedApiDispatch, FrontendContractsOnRequestRequest, FrontendContractsSchemaRequired} from '../../src/types/TestFrontendTypes';
+import type {
+    TestUncheckedApiDispatch, FrontendContractsOnRequestRequest, FrontendContractsSchemaRequired,
+} from '../../src/types/TestFrontendTypes';
 import type {TestValueConsumer} from '../../src/types/TestTypes';
 import type {components} from '../../src/types/api/v1';
 import type {Request, RequestHandler, Response} from 'express';
-import {normalizeListMetadataPatch as normalizePackingMetadataPatch} from '../../src/backend/controller/entityAdminController';
+import {
+    normalizeListMetadataPatch as normalizePackingMetadataPatch,
+} from '../../src/backend/controller/entityAdminController';
 import {apiCompatibility, operationInputs} from '../../.generated/api/v1/policy.mjs';
 import * as inputPolicy from '../../.generated/api/v1/policy.mjs';
 import {beforeAll, describe, expect, it, vi} from 'vitest';
@@ -16,12 +20,17 @@ import {fieldDiagnostic} from '../../src/common/localization/inputValidation';
 import {MulterError} from 'multer';
 import {FrontendApi} from '../../src/frontend/app/api';
 import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
-import {createMultipartForm, InvalidInputError, ObsoleteRequestError} from '../../src/frontend/app/transport';
+import {createMultipartForm} from '../../src/frontend/app/transport';
+import {InvalidInputError} from '../../src/frontend/app/invalidInputError';
+import {ObsoleteRequestError} from '../../src/frontend/app/obsoleteRequestError';
 import {DriversApi} from '../../src/frontend/features/drivers/api';
 import {PackingApi} from '../../src/frontend/features/packing/api';
 import {SurveysApi} from '../../src/frontend/features/surveys/api';
 
-import {decodeApiMultipartData, decodeApiMultipartImage, receiveApiUpload, sendStoredApiBinary, validateOperationRequest} from '../../src/backend/modules/api/transport';
+import {
+    decodeApiMultipartData, decodeApiMultipartImage, receiveApiUpload, sendStoredApiBinary,
+    validateOperationRequest,
+} from '../../src/backend/modules/api/transport';
 import {apiContract, contractValidator, operationContract} from '../../src/backend/modules/api/contracts';
 
 beforeAll(() => prepareFrontendInputContracts([
@@ -97,6 +106,7 @@ describe('generated v1 contract boundaries', () => {
     it('guards every declared generic method dispatch before external I/O', async () => {
         let requests = 0;
         const transport = new FrontendApi(() => true, () => {}, async () => { requests++; throw new Error('Dispatched'); });
+
         // Runtime callers can bypass TypeScript. Every operation still has a
         // generated body/parameter admission contract before external I/O.
         const dispatch = transport.client.request as TestUncheckedApiDispatch;
@@ -118,6 +128,7 @@ describe('generated v1 contract boundaries', () => {
         await expect(transport.client.GET('/help', {params: {header: {'X-Surveyor-Locale': ''}}})).rejects.toBeInstanceOf(InvalidInputError);
         await expect(transport.client.GET('/help', {querySerializer: () => '__proto__=unrequested'})).rejects.toBeInstanceOf(InvalidInputError);
         expect(requests).toBe(0);
+
         // Header spelling is case-insensitive on the actual HTTP request.
         await expect(transport.client.GET('/help', {headers: {'x-surveyor-locale': 'de'}, params: {query: {q: 'camp'}}}))
             .rejects.toThrow('Dispatched');
@@ -179,6 +190,7 @@ describe('generated v1 contract boundaries', () => {
         const transport = new FrontendApi(() => true, () => {}, async () => { requests++; throw new Error('Dispatched'); });
         await expect(transport.client.GET('/help', {baseUrl: 'http://localhost/other'})).rejects.toBeInstanceOf(InvalidInputError);
         await expect(transport.client.GET('/help', {baseUrl: 'https://unrelated.invalid/api/v1'})).rejects.toBeInstanceOf(InvalidInputError);
+
         // A later middleware cannot replace a validated JSON body, or force the
         // guard to clone/read multipart proof streams to inspect a replacement.
         const replacement = {onRequest({request}: FrontendContractsOnRequestRequest) {
@@ -206,6 +218,7 @@ describe('generated v1 contract boundaries', () => {
                 .rejects.toBeInstanceOf(InvalidInputError);
         }
         expect(requests).toBe(0);
+
         // Requiredness and bounds come from the operation, so a conditional
         // relationship no-op still reaches its established server decision.
         for (const token of [undefined, '', 'x'.repeat(4097)]) {
@@ -262,11 +275,13 @@ describe('generated v1 contract boundaries', () => {
             let requests = 0;
             const transport = new FrontendApi(() => true, () => {}, dispatched);
             const api = new Adapter(transport);
+
             // These are ordinary typed scalar values plus an undeclared field.
             // The generated request owner rejects locally without an HTTP side effect.
             const malformed = {title: 'Valid title', futureField: true};
             await expect(api.saveMetadata(listId, malformed, '"edit-YQ"', scope)).rejects.toBeInstanceOf(InvalidInputError);
             expect(requests).toBe(0);
+
             // A valid command still reaches the existing transport. The fixture
             // stops at that external I/O boundary instead of replacing its validator.
             await expect(api.saveMetadata(listId, {title: 'Valid title'}, '"edit-YQ"', scope)).rejects.toThrow('Request dispatched');
@@ -382,6 +397,7 @@ describe('generated v1 contract boundaries', () => {
         const upload: RequestHandler = (request, response, next) => {
             expect(request).toBe(req);
             expect(response).toBe(res);
+
             // An asynchronous callback must settle before the route consumes its uploaded file.
             void Promise.resolve().then(() => { request.file = {originalname: 'camp.png'} as Express.Multer.File; next(); });
         };
@@ -419,6 +435,7 @@ describe('generated v1 contract boundaries', () => {
             expect(result).toMatchObject({status: 200, type: 'application/octet-stream', body: bytes,
                 headers: {'Cache-Control': 'private, no-store', 'Content-Language': 'de', 'X-Surveyor-Context': 'captured-context'}});
             expect(result.vary).toEqual(expect.arrayContaining(['Cookie', 'X-Surveyor-Context', 'X-Surveyor-Locale']));
+
             // Outside and missing references share the safe response, without disclosing path/read errors.
             for (const storedPath of [path.join(directory, '..', 'outside.png'), path.join(directory, 'missing.png')]) {
                 await expect(sendStoredApiBinary(req, res, 'getEventHeader', 200, directory, storedPath))
@@ -446,9 +463,7 @@ describe('generated v1 contract boundaries', () => {
         }
     });
 
-
-
-    it('shares the exact local registration name bound across server and browser contracts', () => {
+it('shares the exact local registration name bound across server and browser contracts', () => {
         const input = {username: 'Account', displayname: 'Account name', email: 'account@example.invalid',
             password: 'a'.repeat(15), password_repeat: 'a'.repeat(15)};
 
@@ -514,6 +529,7 @@ describe('generated v1 contract boundaries', () => {
             }
         }
         for (const validators of [server, browser]) {
+
             // Credential compatibility and field/type closure stay at the real
             // schema boundary; the exhaustive secret corpus has one pure owner.
             expect(validators.validateLoginInput({username: 'Account', password: 'A1'.repeat(501)})).toBe(true);
@@ -580,6 +596,7 @@ describe('generated v1 contract boundaries', () => {
         expect(server.validateBasicEntityMetadataPatch({description: longText})).toBe(false);
         expect(browser.validatePackingCreateForm({data: {...data, ownerId: listId}})).toBe(false);
         expect(browser.validatePackingCreateForm({data: {...data, defaultPermissions: {...defaults, future: 1}}})).toBe(false);
+
         // PermissionDefaults is also a mutation body, but its read occurrence remains additive.
         const context = {defaults: {...defaults, future: 1}, permissions: [], presets: []};
         expect(browser.validateEntityCreationContext(context)).toBe(true);
@@ -595,11 +612,14 @@ describe('generated v1 contract boundaries', () => {
         expect(server.validatePackingListView({...view, id: 'not-a-uuid'})).toBe(false);
         const missing: Record<string, unknown> = {...view};
         delete missing.capabilities;
+        expect(browser.validatePackingListView(missing)).toBe(true);
+        delete missing.title;
         expect(browser.validatePackingListView(missing)).toBe(false);
         expect(browser.validatePackingListView({...view, archived: 'false'})).toBe(false);
     });
 
     it('preserves existing capacity edit transport without weakening the separate positive new-item policy', () => {
+
         // These are native number-control drafts, not claimed persisted values. The
         // actual signed integer column owns rounding and invalid/overflow failures;
         // this isolated test protects the authored request distinction in both runtimes.
@@ -632,6 +652,7 @@ describe('generated v1 contract boundaries', () => {
             expect(validators.validatePackingItemPatch({title: 'x'.repeat(256)})).toBe(false);
             expect(validators.validatePackingDuplicate(duplicate)).toBe(true);
             expect(validators.validatePackingDuplicate({...duplicate, formContext: undefined})).toBe(false);
+
             // Context is additive and only requested by a new caller. Existing
             // duplicate responses remain valid during a compatible release change.
             expect(validators.validatePackingDuplicate({...duplicate, selectedEvent: undefined})).toBe(true);
@@ -667,6 +688,7 @@ describe('generated v1 contract boundaries', () => {
     });
 
     it('validates every authored problem branch without accepting another code, status or parameter shape', function validatesEveryProblemBranch() {
+
         // Generated dispatch must preserve the full authored error inventory. The
         // current required parameters are item UUIDs; derive their field names
         // from the same manifest instead of copying an inventory of error codes.
@@ -708,6 +730,7 @@ describe('generated v1 contract boundaries', () => {
     });
 
     it('shares the authored comparison bound across requests and emitted field tokens', function sharedComparisonBound() {
+
         // Metadata has several independent field hashes, so its ordinary edit tag is longer
         // than a single resource digest. The read boundary must accept the tags it returns.
         const parameters = {path: {listId}, query: {}, header: {'If-None-Match': `"edit-${'a'.repeat(700)}"`}};
@@ -716,6 +739,7 @@ describe('generated v1 contract boundaries', () => {
             header: {'If-None-Match': 'a'.repeat(4096)}})).toBe(true);
         expect(server.validateGetPackingMetadataParameters({...parameters,
             header: {'If-None-Match': 'a'.repeat(4097)}})).toBe(false);
+
         // Full metadata/settings baselines carry several hashes, so valid tokens
         // exceed the old request-only limit. Both standalone runtimes must admit
         // the same finite wire values without compiling schemas at runtime.
@@ -738,6 +762,7 @@ describe('generated v1 contract boundaries', () => {
         const eventHeader = operationContract('changePackingEvent').parameters.find(parameter => parameter.name === 'If-Match');
         expect(requiredHeader?.required).toBe(true);
         expect(eventHeader?.required).toBe(false);
+
         // Event header admission is conditional on an actual change. No-op requests
         // ignore even malformed supplied evidence; the changed command validates it.
         expect(eventHeader?.schema).toEqual({type: 'string'});

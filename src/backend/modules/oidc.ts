@@ -16,8 +16,10 @@
 
 import type {Request} from 'express';
 import * as oidc from 'openid-client';
-import type {OidcLoginEvidence, ProviderLogoutEvidence, ProviderLogoutOutcome, ProviderLogoutPresentation} from '../../types/IdentityTypes';
-import {ExpectedError} from './lib/errors';
+import type {
+    OidcLoginEvidence, ProviderLogoutEvidence, ProviderLogoutOutcome, ProviderLogoutPresentation,
+} from '../../types/IdentityTypes';
+import {ExpectedError} from './lib/expectedError';
 import {persistSession} from './lib/session';
 import {rotateFrontendSessionContext} from './lib/frontendSession';
 import settings from './settings';
@@ -35,6 +37,7 @@ export async function initOIDC() {
 }
 
 function getCurrentUrlFromRequest(req: Request) {
+
     // Builds the full callback URL exactly as received
     const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol;
     const host = (req.headers['x-forwarded-host'] as string) || req.get('host');
@@ -110,6 +113,7 @@ export async function exchangeCallback(req: Request): Promise<OidcLoginEvidence>
         try {
             userInfo = await oidc.fetchUserInfo(config, tokens.access_token, claims.sub);
         } catch {
+
             // UserInfo may be disabled/misconfigured; proceed with ID token claims
         }
     }
@@ -122,6 +126,7 @@ export async function exchangeCallback(req: Request): Promise<OidcLoginEvidence>
 
 /** Clear local authority through the existing Session owner, without contacting a provider. */
 export async function logoutLocal(session: Request['session']): Promise<void> {
+
     // Deactivation and token-free transactional completion share this mutation.
     // The staging Session's existing deferred save keeps its actual write under the outer transaction.
     session.auth = undefined;
@@ -134,10 +139,12 @@ export async function logoutLocal(session: Request['session']): Promise<void> {
 
 export function logout(session: Request['session']): Promise<string>;
 export function logout(session: Request['session'], presentation: ProviderLogoutPresentation): Promise<ProviderLogoutOutcome>;
+
 /** Persist local-first logout before provider discovery; only explicit outcome callers distinguish remote failure. */
 export async function logout(session: Request['session'], presentation?: ProviderLogoutPresentation): Promise<string | ProviderLogoutOutcome> {
     const id_token_hint = session.tokens?.id_token;
     const isOidc = !!session.tokens;
+
     // A local save failure is never converted into confirmed sign-out.
     await logoutLocal(session);
 
@@ -148,6 +155,7 @@ export async function logout(session: Request['session'], presentation?: Provide
             const redirect = await providerLogoutRedirect(id_token_hint);
             return presentation ? {redirect} : redirect;
         } catch (error) {
+
             // Local identity is already durably cleared. Default callers retain
             // their existing error behavior, notably provider-bearing account deletion.
             if (!presentation) throw error;
@@ -183,6 +191,7 @@ export async function prepareProviderLogout(evidence: ProviderLogoutEvidence): P
         const redirect = await providerLogoutRedirect(evidence.idTokenHint);
         return redirect === settings.value.rootUrl ? {redirect, providerLogout: 'unconfirmed'} : {redirect};
     } catch {
+
         // The existing controller already prepared its local warning receipt.
         // No underlying provider error or private hint enters the public result.
         return {redirect: settings.value.rootUrl, providerLogout: 'unconfirmed'};

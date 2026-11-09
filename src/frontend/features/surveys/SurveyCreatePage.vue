@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type {SurveyCreationRow} from '../../../types/FrontendSurveyTypes';
-import type {SurveysCreation as Creation} from '../../../types/FrontendCreationTypes';
+import type {SurveysCreation as Creation} from '../../../types/FrontendComponentTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {computed, reactive, ref, watch} from 'vue';
@@ -80,6 +80,7 @@ function receiveCreation(): void {
     if (baseline.value !== null || !admitted.value || (entry.data.value?.sourceId ?? null) !== sourceId.value) return;
     const copy = entry.data.value?.values;
     fields.title = copy?.title ?? '';
+
     // The approved Vue-only duplicate correction seeds the actual saved values.
     // Later refreshes never replace these admitted, independently editable rows.
     fields.description = copy?.description ?? '';
@@ -87,9 +88,11 @@ function receiveCreation(): void {
         : [{key: rowKey++, weekday: 'MON', nthWeek: '1'}];
     baseline.value = snapshot();
 }
+
 /** Dirty comparison includes entered values and row order, while stable DOM
  * keys remain an implementation detail rather than a user-owned form value. */
 function snapshot(): string {
+
     // Serialize the same recurring fields collected for creation. Adding then
     // removing an untouched row therefore returns to the original clean draft.
     const combinations = rows.value.map(({weekday, nthWeek}) => ({weekday, nthWeek}));
@@ -107,9 +110,11 @@ function resetCreation(): void {
     rows.value = [];
 }
 function addRow(): void { if (!blocked.value) rows.value.push({key: rowKey++, weekday: 'MON', nthWeek: '1'}); }
+
 /** Keep one editable recurring choice throughout creation. The generated/server
  * minimum remains authoritative even if a caller submits outside this control. */
 function removeRow(key: number): void {
+
     // Never mutate rows while creation admission or delivery is in flight.
     if (!blocked.value && rows.value.length > 1) rows.value = rows.value.filter(row => row.key !== key);
 }
@@ -144,6 +149,7 @@ function collectCreation() {
                     retryAt: submissionRetryAt, action: submissionRetryAction}"
                 @retry-read="entry.retry" @retry-submission="retrySubmissionAdmission" />
             <LoadingSkeleton v-if="!admitted && baseline === null" v-bind="route.meta.loadingSkeleton" />
+
             <!-- Native uses the row gutters directly on its form. Each stable
                  row keeps its selections while add/remove changes neighboring rows. -->
             <form v-if="baseline !== null" id="surveyForm" class="row gy-4 justify-content-center" @submit.prevent="create">

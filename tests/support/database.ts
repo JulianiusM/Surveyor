@@ -17,6 +17,7 @@ export function withIntegrationDatabaseFixture<Arguments extends unknown[], Resu
             operation = Promise.reject(error);
         }
         integrationDatabaseFixtures.add(operation);
+
         // Both observers release the lease without replacing the original outcome
         // or creating an unhandled rejected cleanup-observer promise.
         void operation.then(() => integrationDatabaseFixtures.delete(operation),
@@ -27,6 +28,7 @@ export function withIntegrationDatabaseFixture<Arguments extends unknown[], Resu
 
 /** Await actual completion before another fixture or teardown may touch the shared schema. */
 export async function drainIntegrationDatabaseFixtures(): Promise<void> {
+
     // An already-running callback can register more owned work while a hook waits.
     // Recheck the shared owner rather than treating the first snapshot as completion.
     while (integrationDatabaseFixtures.size) await Promise.allSettled([...integrationDatabaseFixtures]);
@@ -62,6 +64,7 @@ export async function clearIntegrationDatabaseRows(runner: QueryRunner): Promise
         throw new Error('Fixture row cleanup requires the selected disposable integration database');
     }
     const driver = runner.dataSource.driver;
+
     /** Resolve the driver's actual Table/FK/metadata path while proving this fixture's database ownership. */
     function physicalIdentity(target: Parameters<typeof driver.parseTableName>[0]): string {
         const parsed = driver.parseTableName(target);
@@ -69,6 +72,7 @@ export async function clearIntegrationDatabaseRows(runner: QueryRunner): Promise
         return driver.buildTableName(parsed.tableName, parsed.schema, parsed.database);
     }
     const names = new Set(AppDataSource.entityMetadatas.map(physicalIdentity));
+
     // getTables() without names scans every accessible database in this driver.
     // List the actual selected-schema inventory first, including unknown tables;
     // supplying only known entity names would hide unexpected fixture objects.
@@ -87,6 +91,7 @@ export async function clearIntegrationDatabaseRows(runner: QueryRunner): Promise
     if (actualNames.size !== names.size || tables.length !== actualNames.size) {
         throw new Error('Fixture row cleanup requires the complete application schema');
     }
+
     // A selected-schema parent can still have a child in another database.
     // Refuse that dependency before DELETE can cascade outside this fixture.
     const external = await runner.manager.createQueryBuilder().select('dependency.TABLE_NAME', 'name')
@@ -100,6 +105,7 @@ export async function clearIntegrationDatabaseRows(runner: QueryRunner): Promise
     }
     const remaining = new Set(tables);
     const order: Table[] = [];
+
     // Admit the whole delete order before touching rows. Real constraints remain
     // authoritative, including references whose historical storage differs.
     while (remaining.size) {

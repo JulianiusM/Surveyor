@@ -1,7 +1,9 @@
 import {test, expect, type Browser, type Page} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
-import {expectEmbeddedFrontendRefresh, expectUsableFrontendLayout, loginForE2E, readProfileWorkflowFixtureForE2E,
-    readVisiblePresentation, withProfileWorkflowFixtureForE2E} from '../keywords/e2eCoreKeywords';
+import {
+    expectEmbeddedFrontendRefresh, expectUsableFrontendLayout, loginForE2E, readProfileWorkflowFixtureForE2E,
+    readVisiblePresentation, withProfileWorkflowFixtureForE2E,
+} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createTranslator} from '../../src/common/localization/translator';
 
@@ -139,6 +141,7 @@ test('transfers only after preview, then deactivates through JSON while retainin
         await page.getByRole('button', {name: session.activeProfile.name, exact: true}).click();
         await page.getByRole('link', {name: 'Profile settings', exact: true}).click();
         await page.getByRole('link', {name: 'Delete profile', exact: true}).click();
+
         // Both the previous editor and this confirmation use #name. Lazy SPA
         // delivery can retain the old editor, so its visible input cannot prove
         // that the destructive destination owns the field we are about to fill.
@@ -331,6 +334,7 @@ for (const presentation of presentations) {
                 expect(headingPaint.headerBackground).not.toBe('rgba(0, 0, 0, 0)');
                 expect(headingPaint.ownBackground).toBe('rgba(0, 0, 0, 0)');
                 await expectEmbeddedFrontendRefresh(page.locator('main > .card > .card-header'));
+
                 // Pin every deliberate workflow's actual content and field contract;
                 // immutable native screenshots remain the historical visual reference.
                 if (presentation.name === 'token') {
@@ -373,6 +377,7 @@ for (const presentation of presentations) {
                         expect(geometry[control]!.height, control).toBeGreaterThan(0);
                     }
                 }
+
                 // Refresh re-admits current authority through reads. It must not
                 // issue another bearer or repeat the private preview operation.
                 const originalDocument = await page.evaluate(() => performance.timeOrigin);

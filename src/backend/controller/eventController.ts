@@ -14,44 +14,54 @@
  * limitations under the License.
  */
 
-import type {SaveOpts} from '../../types/PermissionTypes';
+import {projectEntityHeader} from '../modules/lib/util';
+
+import type {
+    SaveOpts, PermissionCleanupAdmission, PermBundle, PermView, SessionLike,
+} from '../../types/PermissionTypes';
 import type {EntityDetailView} from '../../types/GuestFlowTypes';
-import type {EventChildType} from '../../types/EventTypes';
-import type {EventManagementAction} from '../../types/EventTypes';
+import {projectEventOrdinaryFacts, projectEventRegistration, presentEventView, presentEventParticipants} from '../modules/event/presentation';
+import type {
+    EventChildType, EventManagementAction, ParticipantRow, EventMethod, EventParticipantPdfColumn,
+    EventParticipantPdfRow, EventParticipantsPdfProjection, PermissionEventPdfSource, EventSettingsContext,
+    EventDietaryExportData, PdfTableNode,
+} from '../../types/EventTypes';
+
 import {
-    readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline,
-    updateEntityAdministrator, searchEntityProfiles, completeDefaults, defaultPermissionValues,
-    getEntityPropertyPresentation, readEntitySettingsAccess, entityCreationPermissionContext, basicEntityPropertyRules,
+    readEntityDefaultsBaseline, updateEntityDefaults, readEntityAdministratorBaseline, updateEntityAdministrator,
+    searchEntityProfiles, completeDefaults, defaultPermissionValues, getEntityPropertyPresentation,
+    readEntitySettingsAccess, entityCreationPermissionContext, basicEntityPropertyRules,
 } from './entityAdminController';
 
 import {
     eventMethodPermission, mayPerformEventMethod, assertEditableEntityFields, can, evaluateSubject, isOwner,
     saveDefaultPermsFromBody,
 } from '../modules/permissionEngine';
-import {registerAttendance as registerEventAttendance, cancelRegistration, updateRegistrationDates,
-    eventCapacityReached, listDeadlineBypassLinks,
-    createDeadlineBypassLink, revokeDeadlineBypassLink} from '../modules/event/registration';
+import {
+    registerAttendance as registerEventAttendance, cancelRegistration, updateRegistrationDates,
+    eventCapacityReached, listDeadlineBypassLinks, createDeadlineBypassLink, revokeDeadlineBypassLink,
+} from '../modules/event/registration';
 import {saveEventProperties} from '../modules/event/linkage';
-
-
 
 // controllers/eventController.ts
 import {hasAccountProfile} from './userController';import {Request} from 'express';
 import {comparisonToken, requireFieldComparison} from '../modules/api/transport';
-import {archiveEntity, classifyArchiveCommandError, getArchivePresentations, getArchiveView, restoreEntity, setAutomaticArchival} from '../modules/entityArchival';
+import {
+    archiveEntity, classifyArchiveCommandError, getArchivePresentations, getArchiveView, restoreEntity,
+    setAutomaticArchival,
+} from '../modules/entityArchival';
 
 import path from 'node:path';
 import pdfmake, {type TCreatedPdf} from 'pdfmake';
 import type {Content, Table, TableCell, TDocumentDefinitions} from 'pdfmake/interfaces';
-import {PAGE_MARGINS, FONT_SIZE_BASE, FONT_SIZE_SMALL, FONT_SIZE_TITLE, FONT_SIZE_SECTION, formatDateTime, keyValueLine} from '../modules/lib/pdf';
-import type {
-    ParticipantRow, EventMethod, EventParticipantPdfColumn, EventParticipantPdfRow, EventParticipantsPdfProjection,
-    PermissionEventPdfSource,
-} from '../../types/EventTypes';
+import {
+    PAGE_MARGINS, FONT_SIZE_BASE, FONT_SIZE_SMALL, FONT_SIZE_TITLE, FONT_SIZE_SECTION, formatDateTime,
+    keyValueLine,
+} from '../modules/lib/pdf';
+
 // Business logic for the Event routes
 import Joi from 'joi';
 import type {EntityManager} from 'typeorm';
-import type {PermissionCleanupAdmission} from '../../types/PermissionStorageTypes';
 
 import {Event} from '../modules/database/entities/event/Event';
 import type {EventRegistration} from '../modules/database/entities/event/EventRegistration';
@@ -73,25 +83,25 @@ import * as driverService from '../modules/database/services/DriverService';
 import * as packingService from '../modules/database/services/PackingService';
 import {archiveKey} from '../modules/archive/policy';
 import {ApiProblem} from '../modules/api/problem';
-import {APIError, ValidationError} from '../modules/lib/errors';
+import {APIError} from '../modules/lib/apiError';
+import {ValidationError} from '../modules/lib/validationError';
 import {checkNewImage, performImageSwap, removeImage} from '../modules/lib/fileCommons';
 import {
-    projectEventParticipants, convertToSingleList, ENTITIES, getResource,
-    getHeaderImageVersion, rewriteISOToZone, uuidKey, projectEntityCard, validateCalendarDate,
+    projectEventParticipants, convertToSingleList, ENTITIES, getResource, getHeaderImageVersion, rewriteISOToZone,
+    uuidKey, validateCalendarDate,
 } from '../modules/lib/util';
+import {projectEntityCard} from '../modules/lib/entityCards';
 import {summarizeEventParticipants} from '../modules/event/participants';
 import {requireSessionProfileId} from '../modules/lib/session';
-import type {PermBundle, PermView, SessionLike} from '../../types/PermissionTypes';
+
 import type {components} from '../../types/api/v1';
-import type {ApiResponsePreparer} from '../../types/ApiTransportTypes';
-import type {EntityMutationOutcome} from '../../types/EntityPropertyTypes';
+import type {ApiResponsePreparer} from '../../types/ApiTypes';
+import type {EntityMutationOutcome} from '../../types/EntityTypes';
 import type {EntityBase} from '../../types/UserTypes';
 import {WithRequired} from '../../types/UtilTypes';
-import type {EventSettingsContext, EventDietaryExportData, PdfTableNode} from '../../types/EventTypes';
 
 // Template constant for create errors
 const CREATE_TEMPLATE = 'event/event-create';
-
 
 /** Related content requires own attendance or assignment-management authority.
  * Page/method admission and each child's lifecycle grants remain separate checks. */
@@ -103,6 +113,7 @@ function mayReadEventChildren(registration: EventRegistration | null, managesAss
  * Controller prose, submitted values and validation rules stay with their owner;
  * versioned adapters receive a finite reason for an already rejected request. */
 function eventPropertyRejectionCause(error: Joi.ValidationError): string | undefined {
+
     // Generated structural validation precedes this shared validation boundary, but
     // calendar semantics, trim checks and string lengths still apply here.
     const detail = error.details[0];
@@ -121,6 +132,7 @@ function eventPropertyRejectionCause(error: Joi.ValidationError): string | undef
 /** Validate the legacy creation form and its lexical date range, then normalize
  * deadline wall time, checkbox values and empty fields for the existing persistence contract. */
 export function preprocessCreate(body: any): WithRequired<Partial<Event>, 'title' | 'startDate' | 'endDate'> {
+
     // Basic date validation as strings (YYYY-MM-DD) to match existing patterns
     const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -130,6 +142,7 @@ export function preprocessCreate(body: any): WithRequired<Partial<Event>, 'title
         startDate: Joi.string().pattern(datePattern).required(),
         endDate: Joi.string().pattern(datePattern).required(),
         location: Joi.string().max(255).allow(''),
+
         // HTML datetime-local comes as 'YYYY-MM-DDTHH:mm' (no seconds or TZ) — let backend parse/normalize
         bindingDeadline: Joi.string().allow(''),
         allowRegDateUpdatesAfterDeadline: Joi.string().allow('').allow('on'),
@@ -200,6 +213,7 @@ export async function createEvent(body: components['schemas']['EventCreateInput'
     requireEventCreation(session);
     let parsed: ReturnType<typeof preprocessCreate>;
     try {
+
         // JSON booleans and nullable controls select the same form values.
         // The form parser remains the single owner of cross-field validation.
         const formBody = {...body, maxParticipants: body.maxParticipants ?? '',
@@ -211,6 +225,7 @@ export async function createEvent(body: components['schemas']['EventCreateInput'
         checkNewImage(file);
         parsed = preprocessCreate(formBody);
     } catch (error) {
+
         // No creation has started. This upload cannot be referenced by an Event.
         if (file) removeImage(file.path);
         throw error;
@@ -219,12 +234,14 @@ export async function createEvent(body: components['schemas']['EventCreateInput'
     const data = {...parsed, ...(file ? {headerImg: path.relative(process.cwd(), file.path)} : {}),
         _body: {defaultPerms: body.defaultPermissions}};
     try {
+
         // Preserve the inherited order and partial outcomes; no new encompassing
         // transaction or later session/roster read changes the business boundary.
         const id = await createEntity(session.profile!.id, data);
         await afterCreateItems(id, data, 'masks');
         return {id};
     } catch {
+
         // The client keeps its draft and must review before another deliberate
         // creation. Retain an image that an already committed Event may reference.
         throw new ApiProblem('WORKFLOW_OUTCOME_UNKNOWN');
@@ -256,6 +273,7 @@ export async function fetchForView(event: Event, req: Request) {
         eventService.getDriverListsForEvent(event.id),
     ]) : [[], [], []];
     const invoicePools = shouldShowScoped ? await invoiceService.listPools(event.id) : [];
+
     // Reuse the already admitted request-local pool rows for submission choices;
     // their business predicate is shared with the versioned Finance projection.
     const participantPools = registration
@@ -269,6 +287,7 @@ export async function fetchForView(event: Event, req: Request) {
     const isFull = eventCapacityReached(event.maxParticipants, participants.length);
 
     const relatedEntities = convertToSingleList({activityPlans, packingLists, driversLists: driverLists});
+
     // The event notice and its attached cards must share one archival snapshot. Children
     // inherit an event archive without copying timestamps, so decorating them independently
     // could otherwise show conflicting state during a concurrent archive/restore request.
@@ -295,6 +314,7 @@ export async function fetchForView(event: Event, req: Request) {
 async function deleteEntity(event: Event, session: SessionLike) {
     return deleteRootWithPermissionState({type: 'event', id: event.id},
         async function removeStoredEvent(manager, current) {
+
             // The held row supplies both the physical DELETE key and the file
             // reference to retire only after this record transaction commits.
             const stored = requireEvent(await eventService.getEventById(current.id, manager));
@@ -319,6 +339,7 @@ export async function registerAttendance(event: Event, body: any, req: EventSett
 export async function updateEventSettings(event: Event, body: any, permData?: Pick<PermBundle, 'entity'>, manager?: EntityManager) {
     if (!event) throw new APIError('Event not found', {}, 404);
     const normalizedBody = {...body};
+
     // Retain the old date aliases at this request boundary only. The shared permission
     // policy and persistence see one canonical field name for each editable property.
     if (normalizedBody.startDate === undefined && normalizedBody.start !== undefined) normalizedBody.startDate = normalizedBody.start;
@@ -357,6 +378,7 @@ export async function updateEventSettings(event: Event, body: any, permData?: Pi
         catch { throw new APIError('Invalid time zone.', {}, 400, {cause: 'EVENT_TIMEZONE_INVALID'}); }
         patch.timezone = value.deadlineTz || null;
     }
+
     // Domain date/deadline decisions retain the current locked context and the
     // supplied-or-standalone transaction choice in the shared feature owner.
     await saveEventProperties(event.id, patch, value, manager);
@@ -374,6 +396,7 @@ export async function deleteRegistration(event: Event, registrationId: string) {
 
 /** Aggregate registered participants, dietary details and date totals for the existing export projection. */
 export async function getParticipantsExtended(event: Event) {
+
     // The shared Event owner retains the complete-roster calculations for every transport.
     const participants = await eventService.getEventParticipantRows(event.id).then(projectEventParticipants);
     return summarizeEventParticipants(event, participants);
@@ -396,6 +419,7 @@ async function eventPermissions(event: Event, session: SessionLike, manager?: En
  * Common route composition asks only this named policy; it never reads roster
  * data or substitutes detail-page admission for the independent admin grant. */
 export async function canAccessEventAdministration(event: Event, actor: SessionLike, manager: EntityManager): Promise<boolean> {
+
     // Preserve the same current method policy and connection used by prior entry admission.
     return mayPerformEventMethod(await eventPermissions(event, actor, manager), 'admin');
 }
@@ -417,21 +441,9 @@ export function readEventCreateContext(session: SessionLike): components['schema
     return eventFormContext();
 }
 
-/** Project only the current profile's attendance and its normalized dietary values. */
-function projectRegistration(registration: EventRegistration | null): components['schemas']['EventRegistration'] | null {
-    if (!registration) return null;
-    const dietary = registration.dietaryChoices ?? [];
-    return {id: String(registration.id), arrivalDate: registration.arrivalDate, departureDate: registration.departureDate,
-        dietary: dietary.map(choice => choice.choice),
-        allergyNotes: dietary.find(choice => choice.choice === 'ALLERGIES')?.additionalInfo ?? '',
-        dietComment: dietary.find(choice => choice.choice === 'COMMENT')?.additionalInfo ?? ''};
-}
 
-/** Header storage references stay private; clients receive a route and opaque version only. */
-function eventHeader(event: Event) {
-    return {headerUrl: event.headerImg ? `/api/v1/events/${encodeURIComponent(event.id)}/header` : null,
-        headerVersion: getHeaderImageVersion(event.headerImg)};
-}
+
+
 
 /** Convert shared archival presentation into the existing frontend lifecycle contract. */
 async function eventArchive(event: Event, session: SessionLike, manager: EntityManager) {
@@ -448,30 +460,35 @@ export async function readEvent(id: string, session: SessionLike, view: EntityDe
         const event = requireEvent(row);
         const permissions = await eventPermissions(event, session, manager);
         if (view === 'admin' && !mayPerformEventMethod(permissions, 'admin')) throw new ApiProblem('FORBIDDEN');
+
         // Select only own attendance and a cardinality; never load the full invoice/roster aggregate.
         const registration = await eventService.getRegistrationFor(session.profile!.id, id, manager);
         const registrationCount = await eventService.getEventRegistrationCount(id, manager);
         const archive = await eventArchive(event, session, manager);
         const properties = await getEntityPropertyPresentation('event', event, session, manager);
-        return {id, title: event.title, description: event.description ?? null, ...eventHeader(event),
-            startDate: event.startDate, endDate: event.endDate, location: event.location ?? null,
-            bindingDeadline: event.bindingDeadline ? new Date(event.bindingDeadline).toISOString() : null,
-            timezone: event.timezone || 'UTC', maxParticipants: event.maxParticipants ?? null,
-            requireDietaryInfo: Boolean(event.requireDietaryInfo), allowDietComment: Boolean(event.allowDietComment),
-            allowRegDateUpdatesAfterDeadline: Boolean(event.allowRegDateUpdatesAfterDeadline),
-            allowRegCancelationAfterDeadline: Boolean(event.allowRegCancelationAfterDeadline),
-            allowRegDietUpdateAfterDeadline: Boolean(event.allowRegDietUpdateAfterDeadline),
+        const header = projectEntityHeader('event', event);
+
+        // Preserve the live method grants while keeping information entry distinct from action presentation.
+        const capabilities = {
+            register: mayPerformEventMethod(permissions, 'register'), admin: mayPerformEventMethod(permissions, 'admin'),
+            participants: mayPerformEventMethod(permissions, 'participants'), manageRegistrations: mayPerformEventMethod(permissions, 'manageRegistrations'),
+            manageAssignments: mayPerformEventMethod(permissions, 'manageAssignments'),
+            items: mayPerformEventMethod(permissions, 'items'), settings: properties.canEditProperties || properties.canEditHeader
+                || properties.canManagePermissions || properties.canDuplicate || properties.canDelete || archive.canManage || Boolean(properties.exportUrl),
+            exportParticipants: mayPerformEventMethod(permissions, 'exportParticipants'),
+        };
+        const hasInvoicePools = Boolean(registration && await invoiceService.hasEventPools(id, manager));
+        const content = {id, title: event.title, description: event.description ?? null, ...projectEventOrdinaryFacts(event),
             registrationCount, isFull: eventCapacityReached(event.maxParticipants, registrationCount),
-            hasInvoicePools: Boolean(registration && await invoiceService.hasEventPools(id, manager)),
-            registration: projectRegistration(registration), capabilities: {
-                register: mayPerformEventMethod(permissions, 'register'), admin: mayPerformEventMethod(permissions, 'admin'),
-                participants: mayPerformEventMethod(permissions, 'participants'), manageRegistrations: mayPerformEventMethod(permissions, 'manageRegistrations'),
-                manageAssignments: mayPerformEventMethod(permissions, 'manageAssignments'),
-                items: mayPerformEventMethod(permissions, 'items'), settings: properties.canEditProperties || properties.canEditHeader
-                    || properties.canManagePermissions || properties.canDuplicate || properties.canDelete || archive.canManage || Boolean(properties.exportUrl),
-                exportParticipants: mayPerformEventMethod(permissions, 'exportParticipants'),
-            }, archive: {direct: archive.directArchived, inherited: Boolean(archive.inheritedFromEventId),
-                archivedAt: event.archivedAt?.toISOString() ?? null, autoArchivePaused: archive.autoArchivePaused, eventUrl: null}};
+            registration: projectEventRegistration(registration), hasInvoicePools,
+            information: {participants: capabilities.participants && (view === 'admin' || Boolean(registration)),
+                attachments: view === 'admin' || Boolean(registration && capabilities.items)}};
+
+        // The current admission owner supplies every live action; the shared view projector grants none of its own.
+        return presentEventView(content, {...header,
+            archive: {direct: archive.directArchived, inherited: Boolean(archive.inheritedFromEventId),
+                archivedAt: event.archivedAt?.toISOString() ?? null, autoArchivePaused: archive.autoArchivePaused, eventUrl: null}},
+        {capabilities});
     });
 }
 
@@ -486,14 +503,17 @@ export function normalizeEventMetadataPatch(body: unknown): unknown {
 /** Preserve public DATA_DUPLICATE admission while copying only the Event form surface. */
 export async function readEventDuplicate(id: string, session: SessionLike): Promise<components['schemas']['EventDuplicate']> {
     return eventService.withEventReadSnapshot(id,
+
         /** Read only the granted Event form/defaults in this snapshot, retaining its
      * empty copied deadline and excluding source attendance, files and lifecycle state. */
         async function readDuplicate(manager, row) {
             const event = requireEvent(row);
             if (!mayPerformEventMethod(await eventPermissions(event, session, manager), 'duplicate')) throw new ApiProblem('FORBIDDEN');
+
             // Source attendance, invoices, images and archival state never become new-event input.
             return {values: {title: event.title, description: event.description ?? '',
                     startDate: event.startDate, endDate: event.endDate, location: event.location ?? '',
+
                     // Duplication inserts the persisted timestamp directly into datetime-local;
                     // the browser presents an empty control. Do not silently change that copied draft.
                     bindingDeadline: '', deadlineTz: event.timezone || 'UTC',
@@ -511,6 +531,7 @@ async function eventMetadata(event: Event, session: SessionLike, manager: Entity
     const properties = await getEntityPropertyPresentation('event', event, session, manager, 'method');
     if (!properties.editableFields.length) throw new ApiProblem('FORBIDDEN');
     const values = {...properties.values} as components['schemas']['EventMetadataValues'];
+
     // MariaDB tinyint columns can arrive as numeric flags. The machine wire
     // contract uses booleans while field omission still follows the shared policy.
     for (const field of ['requireDietaryInfo', 'allowDietComment', 'allowRegDateUpdatesAfterDeadline',
@@ -531,21 +552,25 @@ export async function readEventMetadata(id: string, session: SessionLike): Promi
 /** Direct controller callers receive the saved permitted metadata projection. */
 export function patchEventMetadata(id: string, patch: components['schemas']['EventMetadataPatch'], token: string | undefined,
     session: SessionLike): Promise<components['schemas']['EventMetadata']>;
+
 /** HTTP adapters prepare their exact generated receipt while the write can still roll back. */
 export function patchEventMetadata<Result>(id: string, patch: components['schemas']['EventMetadataPatch'], token: string | undefined,
     session: SessionLike, prepareResult: ApiResponsePreparer<'updateEventMetadata', 200, Result>): Promise<Result>;
+
 /** Recheck current grants and selected-field comparisons under the existing Event lock. */
 export async function patchEventMetadata<Result>(id: string, patch: components['schemas']['EventMetadataPatch'], token: string | undefined,
     session: SessionLike, prepareResult?: ApiResponsePreparer<'updateEventMetadata', 200, Result>): Promise<components['schemas']['EventMetadata'] | Result> {
     return eventService.withEventTransaction(async function saveMetadata(manager, row) {
         const event = requireEvent(row);
         const permissions = await eventPermissions(event, session, manager);
+
         // Authorization precedes comparison, so revoked fields cannot leak their current hash/value.
         assertEditableEntityFields('event', patch, permissions);
         const baseline = await eventMetadata(event, session, manager);
         requireFieldComparison(token, baseline.editToken, Object.keys(patch));
         await updateEventSettings(event, patch, {entity: permissions}, manager);
         const saved = await eventMetadata(requireEvent(await eventService.getEventById(event.id, manager)), session, manager);
+
         // A malformed projection/serialization rejects before commit; only the
         // already prepared receipt leaves the actual HTTP adapter's transaction.
         return prepareResult ? prepareResult(saved) : saved;
@@ -573,27 +598,32 @@ async function eventSettingsToken(event: Event, session: SessionLike, manager: E
 export async function readEventSettings(id: string, session: SessionLike): Promise<components['schemas']['EventSettings']> {
     requireSessionProfileId(session);
     return eventService.withEventReadSnapshot(id,
+
         /** Compose admitted settings, protected access data and comparison tokens
      * from one snapshot, retaining export-only entry without broader editor authority. */
         async function readSettings(manager, row) {
+
             // Resolve current field and lifecycle capabilities before deciding which
             // settings surface this actor may open; no ACL matrix is read yet.
             const event = requireEvent(row);
             const properties = await getEntityPropertyPresentation('event', event, session, manager);
             const archive = await eventArchive(event, session, manager);
+
             // Export has its existing combined method grant, independent of admin
             // entry or edit rights. Admit that Actions-only dialog without disclosing
             // metadata, audience values or administrator comparison baselines.
             if (!(properties.canEditProperties || properties.canEditHeader || properties.canManagePermissions
                 || properties.canDuplicate || properties.canDelete || archive.canManage || properties.exportUrl)) throw new ApiProblem('FORBIDDEN');
+
             // Ordinary editors never receive audience/admin values or their guessable comparison hashes.
             let access: components['schemas']['EntityAccess'] | null = null;
             if (properties.canManagePermissions) {
                 access = await readEntitySettingsAccess('event', id, session, manager);
             }
+
             // Keep the existing projection/read order: permitted ACL rows/defaults
             // precede the settings token, while header/archive output uses this snapshot.
-            return {id, title: event.title, ...eventHeader(event),
+            return {id, title: event.title, ...projectEntityHeader('event', event),
                 settingsToken: await eventSettingsToken(event, session, manager, properties.canManagePermissions),
                 editableFields: properties.editableFields as components['schemas']['EventSettings']['editableFields'],
                 capabilities: {editHeader: properties.canEditHeader, managePermissions: properties.canManagePermissions,
@@ -610,6 +640,7 @@ export async function saveEventRegistration(id: string, body: components['schema
     requireSessionProfileId(session);
     const event = requireEvent(await eventService.getEventById(id));
     if (!mayPerformEventMethod(await eventPermissions(event, session), 'register')) throw new ApiProblem('FORBIDDEN');
+
     // The captured actor is passed explicitly; no mutable Express session is consulted after admission.
     await registerAttendance(event, body, {session});
     return {changed: true};
@@ -619,6 +650,7 @@ export async function saveEventRegistration(id: string, body: components['schema
 export async function cancelEventRegistration(id: string, session: SessionLike) {
     requireSessionProfileId(session);
     const event = requireEvent(await eventService.getEventById(id));
+
     // The Event root has no parent eventId, so its participant middleware
     // adds no attendance requirement. Repeated own-profile cancellation succeeds;
     // the shared operation still rejects a closed deadline before its scoped delete.
@@ -637,12 +669,10 @@ async function requireEventMethod(id: string, session: SessionLike, method: Even
 export async function readEventParticipants(id: string, session: SessionLike): Promise<components['schemas']['EventParticipants']> {
     const event = await requireEventMethod(id, session, 'participants');
     const data = await getParticipantsExtended(event);
-    return {participants: data.participants.map(participant => ({id: String(participant.id), profileId: participant.profileId,
-            name: participant.name, email: participant.email ?? null, arrivalDate: participant.arrivalDate, departureDate: participant.departureDate,
-            dietary: (participant.dietaryChoices ?? []).map(choice => ({choice: choice.choice, additionalInfo: choice.additionalInfo ?? null}))})),
-        totals: Object.entries(data.totals).map(([key, count]) => ({key, count})),
-        dateTotals: Object.entries(data.dateTotals).map(([date, count]) => ({date, count})),
-        allergies: data.allergies, comments: data.comments, generatedAt: data.generatedAt};
+
+    // Preserve the existing full-information admission and nullable email while sharing actual wire assembly with staged readers.
+    return presentEventParticipants({...data, participants: data.participants.map(participant => ({...participant,
+        email: participant.email ?? null, dietaryChoices: participant.dietaryChoices ?? []}))});
 }
 
 /** Organizer edits retain date validation and event-scoped persistence. */
@@ -684,11 +714,12 @@ export async function revokeEventRegistrationLink(id: string, linkId: string, se
 }
 
 /** Event cards share membership and archival decoration, without private Overview placement. */
-export async function readEventThingsToDo(id: string, session: SessionLike, view: EntityDetailView = 'detail'): Promise<components['schemas']['EventThingsToDo']> {
+export async function readEventThingsToDo(id: string, session: SessionLike, view: EntityDetailView = 'detail') {
     const event = await requireEventMethod(id, session, view === 'admin' ? 'admin' : 'items');
     const profileId = requireSessionProfileId(session);
     const registration = await eventService.getRegistrationFor(profileId, event.id);
     const manages = mayPerformEventMethod(await eventPermissions(event, session), 'manageAssignments');
+
     // The detail projection reveals children only after registration or assignment-management admission.
     if (!mayReadEventChildren(registration, manages)) return {items: []};
     const [activityPlans, packingLists, driversLists] = await Promise.all([
@@ -720,12 +751,14 @@ export async function deleteEventChild(id: string, entityType: EventChildType, e
     if (!isOwner(session, child.ownerId)) throw new ApiProblem('FORBIDDEN');
 
     let deletionAdmitted = false;
+
     /** Reuse the admitted URL/parent policy against the held child before any deletion begins. */
     const admitChildScope: PermissionCleanupAdmission = async (manager, root) => {
         await requireEventChildScope(id, {root, changed: false}, session, manager, view);
         deletionAdmitted = true;
     };
     try {
+
         // Packing already owns its versioned deletion/file completion. The other
         // existing hooks use only this admitted profile and their feature row;
         // no Express lifecycle object is read or mutated by those deletion hooks.
@@ -738,10 +771,12 @@ export async function deleteEventChild(id: string, entityType: EventChildType, e
         if (header) removeImage(header);
         return {changed: true};
     } catch (error) {
+
         // Mandatory owner/context admission marks its end before any domain or
         // cleanup DML. Only controlled rejections from that stage retain their
         // business status; errors after it keep the existing uncertain outcome.
         if (!deletionAdmitted && error instanceof APIError && error.status >= 400 && error.status < 500) throw error;
+
         // Neither an interrupted database completion nor failed delivery proves
         // rollback. The SPA must not automatically repeat an irreversible command.
         throw new ApiProblem('WORKFLOW_OUTCOME_UNKNOWN');
@@ -752,9 +787,11 @@ export async function deleteEventChild(id: string, entityType: EventChildType, e
 export async function setEventChildArchived(id: string, entityType: EventChildType, entityId: string,
     archived: boolean, session: SessionLike, view: EntityDetailView = 'detail') {
     const permitted = await readEventThingsToDo(id, session, view);
+
     // A URL cannot supply a foreign child. The shared lifecycle owner independently
     // rechecks current child ownership/grants and preserves inherited archive rules.
     if (!permitted.items.some(card => archiveKey(card) === archiveKey({type: entityType, id: entityId}))) throw new ApiProblem('NOT_FOUND');
+
     /** Recheck the locked relationship and parent admission before its lifecycle write commits. */
     async function prepareArchive(manager: EntityManager, outcome: EntityMutationOutcome) {
         await requireEventChildScope(id, outcome, session, manager, view);
@@ -775,6 +812,7 @@ async function requireEventChildScope(id: string, outcome: EntityMutationOutcome
     const event = requireEvent(await eventService.getEventById(id, manager));
     const permissions = await eventPermissions(event, session, manager);
     if (!mayPerformEventMethod(permissions, view === 'admin' ? 'admin' : 'items')) throw new ApiProblem('FORBIDDEN');
+
     // Child discovery requires own attendance or assignment management,
     // independently of the child's archive authority already checked by its owner.
     const registration = await eventService.getRegistrationFor(requireSessionProfileId(session), event.id, manager);
@@ -783,6 +821,7 @@ async function requireEventChildScope(id: string, outcome: EntityMutationOutcome
 
 /** Scheduling remains the existing lifecycle owner's decision, separate from archive/restore. */
 export async function setEventAutomaticArchival(id: string, body: components['schemas']['EventAutomaticArchivalInput'], session: SessionLike) {
+
     // The existing completion hook prepares the fixed acknowledgement before commit.
     function prepareAutomatic() { return {changed: true}; }
     return setAutomaticArchival({type: 'event', id}, body, session, {prepare: prepareAutomatic});
@@ -793,6 +832,7 @@ export async function setEventChildAutomaticArchival(id: string, entityType: Eve
     body: components['schemas']['EventAutomaticArchivalInput'], session: SessionLike, view: EntityDetailView = 'detail') {
     const permitted = await readEventThingsToDo(id, session, view);
     if (!permitted.items.some(card => archiveKey(card) === archiveKey({type: entityType, id: entityId}))) throw new ApiProblem('NOT_FOUND');
+
     /** Reject a relinked child inside the existing lifecycle transaction. */
     async function prepareAutomatic(manager: EntityManager, outcome: EntityMutationOutcome) {
         await requireEventChildScope(id, outcome, session, manager, view);
@@ -805,6 +845,7 @@ export async function setEventChildAutomaticArchival(id: string, entityType: Eve
 export async function readEventDefaultsBaseline(id: string, session: SessionLike): Promise<components['schemas']['EntityPermissionDefaultsBaseline']> {
     return eventService.withEventReadSnapshot(id, /** Read an admitted Event audience baseline with its original full settings comparison scope. */
         async function readDefaults(manager, row) {
+
             // Check current method authority on this snapshot before reading masks or constructing comparison evidence.
             const event = requireEvent(row);
             if (!mayPerformEventMethod(await eventPermissions(event, session, manager), 'managePermissions')) throw new ApiProblem('FORBIDDEN');
@@ -816,6 +857,7 @@ export async function readEventDefaultsBaseline(id: string, session: SessionLike
 export async function updateEventDefaults(id: string, body: components['schemas']['PermissionDefaultsPatch'], session: SessionLike, token?: string) {
     return withEventManagement(id, session, /** Apply admitted sparse Event audience changes on the existing management transaction. */
         async function saveDefaults(manager, event, permissions) {
+
             // Recheck the Event method grant before the shared reviewed-default operation reads or writes masks.
             if (!mayPerformEventMethod(permissions, 'managePermissions')) throw new ApiProblem('FORBIDDEN');
             return updateEntityDefaults('event', event.id, body, session, token, manager, {prepareToken: () => eventSettingsToken(event, session, manager, true)});
@@ -853,6 +895,7 @@ export async function readEventHeaderBaseline(id: string, session: SessionLike):
 
 /** Shared image replacement owns validation and cleanup; the adapter owns grants/comparison under its lock. */
 export async function setEventHeader(id: string, file: Express.Multer.File | undefined, session: SessionLike, token?: string) {
+
     /** Persist the selected reference before the shared owner retires the confirmed previous file. */
     async function persistHeader(eventId: string, path?: string | null) {
         return withEventManagement(eventId, session, async function saveHeader(manager, event, permissions) {
@@ -876,6 +919,7 @@ export async function readEventHeaderPath(id: string, _session: SessionLike): Pr
 /** Archival reuses its authoritative shared operation and preserves children and financial records. */
 export async function setEventArchived(id: string, archived: boolean, session: SessionLike) {
     requireSessionProfileId(session);
+
     // Prepare an invariant result through the existing transaction completion hook.
     function prepareArchive() { return {changed: true}; }
     try {
@@ -891,6 +935,7 @@ export async function removeEvent(id: string, session: SessionLike) {
     requireSessionProfileId(session);
     const event = requireEvent(await eventService.getEventById(id));
     if (!isOwner(session, event.ownerId)) throw new ApiProblem('FORBIDDEN');
+
     // Reuse the original deletion operation after this adapter's owner check;
     // header cleanup retains its established position after record deletion.
     const header = await deleteEntity(event, session);
@@ -910,6 +955,7 @@ function asText(value: string | number | null | undefined): string {
 
 /** Divide admitted chip values into ordered rows without changing the source. */
 function chunk<T>(values: T[], size: number): T[][] {
+
     // Each slice owns only this display row; caller order remains unchanged.
     const chunks: T[][] = [];
     for (let i = 0; i < values.length; i += size) chunks.push(values.slice(i, i + size));
@@ -918,6 +964,7 @@ function chunk<T>(values: T[], size: number): T[][] {
 
 /** Describe one text-only badge with the export's shared typography and padding. */
 function chip(text: string): Content {
+
     // A borderless one-cell table keeps the badge together across PDF layout.
     return {
         table: {
@@ -947,6 +994,7 @@ function chip(text: string): Content {
 
 /** Render nonempty values as bounded badge rows, retaining the empty marker. */
 function chipGrid(values: Array<string | number | null | undefined>, maxPerRow = CHIP_MAX_PER_ROW): Content {
+
     // Normalize before grouping so absent values consume no visual column.
     const items = values.map(asText).filter((value) => value !== '—');
     if (!items.length) return {text: '—', color: '#6b7280'};
@@ -966,6 +1014,7 @@ function participantDates(participant: EventParticipantPdfRow): string {
 
 /** Select only supported saved dietary choices for this participant's export. */
 function participantDietaryChoices(participant: EventParticipantPdfRow): Array<string> {
+
     // Unknown persisted labels never become a new dietary badge.
     return (participant.dietaryChoices || [])
         .map((choice) => choice.choice)
@@ -974,6 +1023,7 @@ function participantDietaryChoices(participant: EventParticipantPdfRow): Array<s
 
 /** Return the first saved allergy note or the shared absent-value marker. */
 function participantAllergyText(participant: EventParticipantPdfRow): string {
+
     // Keep the note paired with its dietary choice rather than another free text.
     const allergyChoice = participant.dietaryChoices?.find((choice) => choice.choice === 'ALLERGIES');
     return asText(allergyChoice?.additionalInfo);
@@ -981,6 +1031,7 @@ function participantAllergyText(participant: EventParticipantPdfRow): string {
 
 /** Return the first saved participant comment or the shared absence marker. */
 function participantCommentText(participant: EventParticipantPdfRow): string {
+
     // Comments remain separate from medical/dietary notes in the export.
     const commentChoice = participant.dietaryChoices?.find((choice) => choice.choice === 'COMMENT');
     return asText(commentChoice?.additionalInfo);
@@ -988,6 +1039,7 @@ function participantCommentText(participant: EventParticipantPdfRow): string {
 
 /** Compose this participant's accepted dietary badges in their saved order. */
 function participantDietaryContent(participant: EventParticipantPdfRow): Content {
+
     // Empty dietary evidence uses one marker rather than an empty nested stack.
     const choices = participantDietaryChoices(participant);
     if (!choices.length) return {text: '—', color: '#6b7280'};
@@ -1001,6 +1053,7 @@ function participantDietaryContent(participant: EventParticipantPdfRow): Content
 /** Project one already-authorized participant into only the supplied information columns. */
 function buildParticipantRow(participant: EventParticipantPdfRow, columns: readonly EventParticipantPdfColumn[],
     legacy: boolean): TableCell[] {
+
     // Normalize contact/notes independently; neither note substitutes for the other.
     const email = participant.email ?? '—';
     const allergy = participantAllergyText(participant);
@@ -1063,6 +1116,7 @@ function participantsTable(participants: readonly EventParticipantPdfRow[], colu
 
 /** Compose available event metadata with separators only between real values. */
 function buildEventInfoInline(event: EventParticipantsPdfProjection['event']): Content {
+
     // The local accumulator omits absent fields without leaving stray bullets.
     const fragments: Content[] = [];
     const push = (label: string, value?: string | null) => {
@@ -1088,6 +1142,7 @@ function buildEventInfoInline(event: EventParticipantsPdfProjection['event']): C
 
 /** Display only positive totals through the existing common badge layout. */
 function buildTotalsStack(values: Readonly<Record<string, number>>): Content {
+
     // Zero categories remain omitted; grouping never changes the supplied totals.
     const items = Object.entries(values)
         .filter(([, count]) => count > 0)
@@ -1101,6 +1156,7 @@ function buildTotalsStack(values: Readonly<Record<string, number>>): Content {
 export function buildParticipantsPdfDefinition(
     data: EventDietaryExportData,
 ): TDocumentDefinitions {
+
     // Retain the existing full-output input update and layout for legacy callers.
     data.dateTotals['Total'] = data.participants.length;
     return composeParticipantsPdf(data, participantPdfColumns, true);

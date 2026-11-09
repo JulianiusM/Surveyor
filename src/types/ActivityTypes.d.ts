@@ -14,14 +14,72 @@
  * limitations under the License.
  */
 
+import type {ItemAssignmentCount} from './UtilTypes';
+import type {ApiCommandPreparation} from './ApiTypes';
 import type {ActivitySlot} from '../backend/modules/database/entities/activity/ActivitySlot';
-import type {ParticipantAttendance, ParticipantRequirementResult, ActivityAssignmentMode, RoleRequirementInput, StayRequirementInput, RequirementOverrideInput} from './ActivityRequirementTypes';
+import type {
+    ParticipantAttendance,
+    ParticipantRequirementResult,
+    ActivityAssignmentMode,
+    RoleRequirementInput,
+    StayRequirementInput,
+    RequirementOverrideInput,
+} from './ActivityRequirementTypes';
 import type {components} from './api/v1';
+import type {PermissionActivityContent, SessionLike} from './PermissionTypes';
 import type {ActivityPlan} from '../backend/modules/database/entities/activity/ActivityPlan';
 import type {ActivityPlanRequirement} from '../backend/modules/database/entities/activity/ActivityPlanRequirement';
-import type {ActivityPlanRequirementOverride} from '../backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
-import type {ActivityPlanStayRequirement} from '../backend/modules/database/entities/activity/ActivityPlanStayRequirement';
+import type {
+    ActivityPlanRequirementOverride,
+} from '../backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
+import type {
+    ActivityPlanStayRequirement,
+} from '../backend/modules/database/entities/activity/ActivityPlanStayRequirement';
 import type {ActivityRole} from '../backend/modules/database/entities/activity/ActivityRole';
+import type {EntityManager} from 'typeorm';
+
+/** The actual Activity wire content remains independent of separately admitted command presentation. */
+export type ActivityViewContent = Omit<components['schemas']['ActivityView'], 'capabilities' | 'orderToken' | 'canSelfAssign'>;
+
+export type ActivitySlotViewActions = Required<Pick<components['schemas']['ActivitySlotView'], 'capabilities' | 'editToken'>>;
+export type ActivityTextViewActions = Required<Pick<components['schemas']['ActivityTextField'], 'capabilities' | 'editToken'>>;
+
+/** Actual supplied controls make editing evidence present; they grant no additional information fields. */
+export type ActivitySlotViewWithActions = components['schemas']['ActivitySlotView'] & ActivitySlotViewActions;
+
+export type ActivityTextViewWithActions = components['schemas']['ActivityTextField'] & ActivityTextViewActions;
+
+export type ActivityViewWithActions<Content extends ActivityViewContent> = Omit<Content, 'slots' | 'textFields'>
+    & Required<Pick<components['schemas']['ActivityView'], 'capabilities' | 'orderToken' | 'canSelfAssign'>>
+    & {slots: ActivitySlotViewWithActions[]}
+    & (Content extends {textFields: unknown} ? {textFields: ActivityTextViewWithActions[]}
+        : {textFields?: ActivityTextViewWithActions[]}) & components['schemas']['ActivityView'];
+
+export interface ActivityViewActions {
+    capabilities: NonNullable<components['schemas']['ActivityView']['capabilities']>;
+    orderToken: string;
+    canSelfAssign: boolean;
+    slots: ReadonlyMap<string, ActivitySlotViewActions>;
+    textFields: ReadonlyMap<string, ActivityTextViewActions>;
+}
+
+/** Projected content and its private canonical evidence share one source snapshot and calculation lifetime. */
+export interface ActivityContentPresentation {
+    content: PermissionActivityContent;
+
+    /** Private canonical evidence stays inside the held source callback and never becomes a wire response. */
+    source: ActivityViewSource;
+}
+
+export interface ActivityViewSource {
+    plan: ActivityPlan;
+    slots: readonly ActivitySlot[];
+    assignments: Awaited<ReturnType<typeof import('../backend/modules/database/services/ActivityService').getActivitySlotAssigneeRows>>;
+    summary: readonly ActivityParticipantSummary[];
+    attendanceReadable: boolean;
+}
+
+/** Activity contracts. */
 
 /** Private persistence projection; the shared requirement calculations remain independent of ORM entities. */
 export interface ActivityRequirementSource {
@@ -184,10 +242,6 @@ export type ActivityAssignmentRoleReference = {
     roleId: number;
 };
 
-export type ActivityAssignedCount = {
-    assignedCount: number;
-};
-
 export type ActivityCountString = {
     count: string;
 };
@@ -261,17 +315,17 @@ export interface ActivityPrintCalendar<Slot> {
     readonly counters: {readonly slots: number; readonly open: number; readonly empty: number};
 }
 
-export type PermissionActivityPrintSlot = Pick<import('./PermissionInformationTypes').PermissionActivitySlotContent,
+export type PermissionActivityPrintSlot = Pick<import('./PermissionTypes').PermissionActivitySlotContent,
     'title' | 'description' | 'startTime' | 'endTime' | 'maxAssignees' | 'assignedCount'> & {
-    readonly assignees: readonly Pick<import('./PermissionInformationTypes').PermissionActivityParticipant, 'name' | 'roles'>[];
+    readonly assignees: readonly Pick<import('./PermissionTypes').PermissionActivityParticipant, 'name' | 'roles'>[];
     readonly hiddenParticipantCount: number;
 };
 
 /** The existing Pug renderer receives no source entities, identity handles or denied output families. */
 export interface PermissionActivityPrintData extends ActivityPrintCalendar<PermissionActivityPrintSlot> {
-    readonly plan: Pick<import('./PermissionInformationTypes').PermissionActivityContent, 'title' | 'startDate' | 'endDate' | 'description'>;
+    readonly plan: Pick<import('./PermissionTypes').PermissionActivityContent, 'title' | 'startDate' | 'endDate' | 'description'>;
     readonly window: import('./CivilDateTypes').CivilDateWindow;
-    readonly textFields?: readonly Pick<import('./PermissionInformationTypes').PermissionActivityTextField, 'title' | 'text'>[];
+    readonly textFields?: readonly Pick<import('./PermissionTypes').PermissionActivityTextField, 'title' | 'text'>[];
     readonly generatedAt: string;
 }
 
@@ -296,6 +350,7 @@ export interface ActivityRecommendationContext {
 /** Optional in-process freshness check for a job invalidated while it waited for the database lock. */
 export interface ActivityRecommendationPersistenceContext extends ActivityRecommendationContext {
     isCurrent?: () => boolean;
+
     /** Compare every calculation input again after the event/plan locks have been acquired. */
     inputFingerprint?: string;
 }
@@ -316,6 +371,7 @@ export interface RecommendationInput {
     sourceItemId?: string | null;
     manual?: boolean;
     hidden?: boolean;
+
     /** Null is an explicit independent move; absent retains unknown legacy provenance. */
     swapGroup?: string | null;
 }
@@ -361,6 +417,7 @@ export interface AssignmentWarning {
     type: AssignmentWarningType;
     conflicts?: string[];
     overlapDetails?: AssignmentCandidate[];
+
     /** The local timebox binds acknowledgement to the placement the organizer reviewed. */
     overlapTarget?: AssignmentCandidate;
     confirmable?: boolean;
@@ -421,6 +478,7 @@ interface AutoAssignmentPlan
         | "allowArrivalDayEvening"
         | "allowDepartureDayMorning"
     > {
+
     /** Include relationship identity even when two events happen to have identical participants. */
     eventId?: string | null;
     allowExternalAssignees?: boolean;
@@ -439,6 +497,7 @@ export interface AutoAssignmentContext {
     stayRequirements: ActivityPlanStayRequirement[];
     existingAssignments: Record<string, AssignmentCandidate[]>;
     existingRecommendations?: RecommendationInput[];
+
     /** Availability only: these shifts belong to other plans and cannot satisfy local requirements. */
     linkedPlans?: ActivityLinkedPlanContext;
 }
@@ -591,3 +650,37 @@ export interface ActivityRequirementPreparationInputs {
 export type RecommendationStatus = "PENDING" | "APPROVED" | "APPLIED" | "REJECTED";
 
 export type RecommendationOperation = "ASSIGN" | "REASSIGN" | "UNASSIGN";
+
+/** These established operations acknowledge success with the same invariant receipt. */
+export type ActivitySimpleMutationOperation = 'updateActivityDefaults'
+    | 'updateActivityRequirements'
+    | 'setActivityAutomaticArchival'
+    | 'addActivityTextField'
+    | 'addActivityAdmin'
+    | 'updateActivityAdmin'
+    | 'deleteActivityAdmin'
+    | 'uploadActivityHeader'
+    | 'deleteActivityHeader'
+    | 'archiveActivityPlan'
+    | 'restoreActivityPlan'
+    | 'deleteActivityPlan'
+    | 'addActivitySlot'
+    | 'updateActivitySlot'
+    | 'deleteActivitySlot'
+    | 'updateActivityOrder'
+    | 'setActivityAssignment'
+    | 'removeActivityAssignment'
+    | 'addActivityRole'
+    | 'updateActivityRoleAssignments'
+    | 'updateActivityTextField'
+    | 'deleteActivityTextField';
+
+/** Optional v1 checks join the existing property transaction; direct callers omit this context. */
+export interface ActivityPropertyTransportContext {
+    session: SessionLike;
+    token?: string;
+    prepare?: ApiCommandPreparation<components['schemas']['ActivityMetadata']>;
+}
+
+/** Existing slot persistence admits the captured v1 actor after acquiring its current root lock. */
+export type ActivitySlotAdmission = (manager: EntityManager, plan: ActivityPlan, slot: ActivitySlot) => Promise<void>;

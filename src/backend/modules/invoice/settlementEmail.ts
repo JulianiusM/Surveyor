@@ -9,11 +9,15 @@
 import {invoiceLabels, invoiceText} from './wording';
 import type {EmailSection, StructuredEmailContent} from '../../../types/EmailTypes';
 import type {InvoiceCalculationDisplay, InvoiceSettlementNotice} from '../../../types/InvoicePoolTypes';
-import {formatInvoiceMoney, presentInvoiceShare, invoicePayerCalculation, invoiceShareComponents, invoiceRecipientComponentLabel} from './presentation';
+import {
+    formatInvoiceMoney, presentInvoiceShare, invoicePayerCalculation, invoiceShareComponents,
+    invoiceRecipientComponentLabel,
+} from './presentation';
 
 /** Adapt the payer's full structured explanation to the shared email renderer without flattening its arithmetic. */
 function calculationSections(calculation: InvoiceCalculationDisplay): EmailSection[] {
     const sections: EmailSection[] = [];
+
     // The containing disclosure owns the overall title; each concrete step keeps its own localized heading.
     for (const section of calculation.sections) {
         sections.push({
@@ -24,6 +28,7 @@ function calculationSections(calculation: InvoiceCalculationDisplay): EmailSecti
             items: section.items,
         });
     }
+
     // Legacy calculations can omit numerical inputs; their saved notes remain a separate evidence section.
     return sections;
 }
@@ -31,17 +36,21 @@ function calculationSections(calculation: InvoiceCalculationDisplay): EmailSecti
 /** Describe the persisted settlement, including money already received or paid out. */
 export function buildInvoiceSettlementEmail(input: InvoiceSettlementNotice): StructuredEmailContent {
     const {share} = input;
+
     // The balance belongs to the saved calculation. Status records whether the payer has settled it.
     const presentation = presentInvoiceShare(share);
     const remaining = presentation.remainingAmount;
     const settled = remaining === 0;
     const money = formatInvoiceMoney;
+
     // The persisted note contains the actual recorded facts and authored descriptions. Preserve each
     // saved item exactly, including names and original wording; never synthesize or rewrite this history.
     // Its established bullet separator controls presentation only, and the shared renderer escapes its text.
     const notes = (share.note || '').split(' • ').filter(Boolean);
+
     // Personal notices explain the actual payer and every covered contribution, never the pool's anonymous example.
     const calculation = invoicePayerCalculation(input.explanation, {...share, payerName: input.payerName}, input.savedAdjustments);
+
     // Select a complete translated introduction so sentence order remains under the locale's control.
     const introduction = input.reason === 'responsibility-changed'
         ? invoiceText('settledShareResponsibilityChangedIntroduction')
@@ -50,14 +59,17 @@ export function buildInvoiceSettlementEmail(input: InvoiceSettlementNotice): Str
             : input.reason === 'recalculated'
                 ? invoiceText('theInvoicePoolHasBeenRecalculatedPreviouslyRecordedPayments')
                 : invoiceText('anOrganizerRequestedAnUpdateOnYourSavedInvoice');
+
     // Staleness is material context for the visible balance, so explain it before the action rather than below the disclosure.
     const staleContext = input.needsRecalculation ? invoiceText('poolInputsHaveChangedSinceThisCalculationTheseAmounts') : undefined;
+
     // Select only applicable saved components. The heading already shows the calculated balance.
     const componentDetails = [];
     for (const component of invoiceShareComponents(share, input.explanation, input.savedAdjustments)) {
         if (component.key !== 'shareAmount') componentDetails.push({label: invoiceRecipientComponentLabel(component.key), value: money(component.amount)});
     }
     const explanationSections = calculationSections(calculation);
+
     // Keep the calculated balance primary and settlement status explicit, without derived or duplicate rows.
     return {
         eyebrow: invoiceText('invoicePoolSettlement'),
@@ -73,12 +85,14 @@ export function buildInvoiceSettlementEmail(input: InvoiceSettlementNotice): Str
             ...componentDetails,
             {label: invoiceText('emailUpdatedBy'), value: input.actor},
         ],
+
         // Original saved facts stay visible first, outside the optional arithmetic disclosure. The user's
         // historical wording is deliberately preserved independently of the recipient-addressed email copy.
         sections: notes.length ? [{title: invoiceLabels.calculationNotes, items: notes}] : [],
         sectionGroups: [{title: calculation.title, sections: explanationSections, disclosure: true}],
         action: {label: invoiceText('emailViewYourInvoicePool'), url: input.eventUrl},
         actionPosition: 'beforeSections',
+
         // The earlier stale context already scopes this calculation; avoid repeating that warning at the bottom.
         notice: input.needsRecalculation ? undefined : invoiceText('settlementNotice'),
     };

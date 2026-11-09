@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import type {FinanceOrganizerInvoiceProps, FinanceOrganizerInvoiceEmits} from '../../../types/FrontendFinanceReviewTypes';
-import {fieldAttributes as invoiceFields} from '../../../../.generated/api/v1/browser/validateFinanceOrganizerInvoiceInput.mjs';
+import type {
+    FinanceOrganizerInvoiceProps, FinanceOrganizerInvoiceEmits,
+} from '../../../types/FrontendFinanceReviewTypes';
+import {
+    fieldAttributes as invoiceFields,
+} from '../../../../.generated/api/v1/browser/validateFinanceOrganizerInvoiceInput.mjs';
 import {proofFileAccept} from '../../../common/lib/fileMedia';
 import {computed, reactive, ref, useId, watch} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
@@ -50,8 +54,6 @@ function close(): void {
     emit('close');
 }
 
-
-
 /** Capture one organizer expense before locking its controls. Optional proof
  * and participant attribution remain absent when the user selected neither. */
 async function submit(): Promise<void> {
@@ -65,6 +67,7 @@ async function submit(): Promise<void> {
     const poolId = props.pool.id;
     const file = proof.value;
     inspected.value = false;
+
     // A transfer callback is progress only. Generated application confirmation
     // alone releases the expense; unknown delivery never uploads it a second time.
     const result = await command.run(scope => api.record(props.eventId, poolId, input, file, scope, transferProgress),
@@ -85,6 +88,7 @@ function transferProgress(): void { /* The shared command pending state covers t
             unknown-message="finance.weCouldNotConfirmWhetherYourInvoiceWasSaved"
             :action="{state: recovery, label: messages.t('finance.checkInvoiceHistory')}" @action="inspectHistory">
             <template #uncertainActions>
+
                 <!-- History inspection blocks this local acknowledgement, but
                      its pending read belongs only to the inspection control. -->
                 <ActionButton v-if="inspected" variant="outline-warning" :disabled="recovery.disabled.value" @click="acknowledge">
@@ -107,6 +111,7 @@ function transferProgress(): void { /* The shared command pending state covers t
                         <select :id="`${id}-participant`" v-model="draft.registrationId" name="registrationId" class="form-select text-bg-dark"
                             :aria-describedby="`${id}-participant-help`">
                             <option value="">{{ messages.t('finance.sharedOrganizerExpense') }}</option>
+
                             <!-- Retain an invalidated local choice visibly until the
                                  user changes it; the controller rechecks membership. -->
                             <option v-if="draft.registrationId && !eligible.some(participant => String(participant.id) === draft.registrationId)"

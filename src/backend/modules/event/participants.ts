@@ -8,6 +8,7 @@ export function summarizeEventParticipants(event: Event, participants: Participa
     const totals: Record<string, number> = {};
     const allergies = new Set<string>();
     const comments = new Set<string>();
+
     // Preserve the existing per-registration dietary categories and unique authored summary notes.
     for (const participant of participants) {
         const choices = participant.dietaryChoices ?? [];
@@ -17,6 +18,7 @@ export function summarizeEventParticipants(event: Event, participants: Participa
         if (comment) aggregateInfos(comments, comment);
         countChoices(new Set(choices.map(choice => choice.choice)), totals);
     }
+
     // Attendance retains the shared inclusive, Event-clamped date calculation and complete input roster.
     return {event, participants, totals, dateTotals: buildDateTotals(event.startDate, event.endDate, participants),
         allergies: [...allergies], comments: [...comments], generatedAt: new Date().toISOString()};
@@ -24,6 +26,7 @@ export function summarizeEventParticipants(event: Event, participants: Participa
 
 /** Split semicolon-delimited authored notes into trimmed unique export entries. */
 function aggregateInfos(infoSet: Set<string>, infoString: string): void {
+
     // Empty fragments do not contribute a summary item; insertion order remains source order.
     for (const info of infoString.split(';').map(value => value.trim()).filter(Boolean)) infoSet.add(info);
 }
@@ -32,6 +35,7 @@ function aggregateInfos(infoSet: Set<string>, infoString: string): void {
 function countChoices(choices: Set<DIETARY>, totals: Record<string, number>): void {
     const hasMeat = choices.has('MEAT');
     const hasFish = choices.has('FISH');
+
     // A participant selecting both contributes to the combined category only.
     if (hasMeat && hasFish) totals['MEAT_OR_FISH'] = (totals['MEAT_OR_FISH'] || 0) + 1;
     else {

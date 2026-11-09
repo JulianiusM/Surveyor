@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 
-import type {InvoiceProofOwnershipMode} from '../../../types/InvoiceProofTypes';
+import type {
+    InvoiceProofOwnershipMode, InvoiceProof, InvoiceProofReconciliationAction, InvoiceProofReconciliationEntry,
+    InvoiceProofReconciliationManifest, InvoiceProofReconciliationResult, InvoiceProofPath, InvoiceProofIdentity,
+} from '../../../types/InvoicePoolTypes';
 import type {DeferredDatabaseAction} from '../../../types/UtilTypes';
 import {invoiceText, invoiceRejectionCause} from './wording';
 import fs from 'node:fs';
@@ -25,16 +28,14 @@ import type {EntityManager} from 'typeorm';
 import settings from '../settings';
 import type {EventInvoice} from '../database/entities/event/EventInvoice';
 import type {InvoiceProofFile} from '../database/entities/event/InvoiceProofFile';
-import type {InvoiceProof} from '../../../types/InvoicePoolTypes';
-import type {
-    InvoiceProofReconciliationAction, InvoiceProofReconciliationEntry, InvoiceProofReconciliationManifest,
-    InvoiceProofReconciliationResult, InvoiceProofPath, InvoiceProofIdentity
-} from '../../../types/InvoiceProofTypes';
-import {APIError} from '../lib/errors';
+
+import {APIError} from '../lib/apiError';
 import {resolveStoredFile} from '../lib/fileCommons';
 import * as invoiceService from '../database/services/EventInvoiceService';
 import {uploadFileMedia} from '../../../common/lib/fileMedia';
-import {invoiceProofReconciliationActions, prepareProofReconciliationManifest, prepareProofRecoveryDays} from './requests';
+import {
+    invoiceProofReconciliationActions, prepareProofReconciliationManifest, prepareProofRecoveryDays,
+} from './requests';
 import {generateUniqueId} from '../lib/util';
 
 // One process owns uploads and maintenance in the recorded deployment model.
@@ -77,19 +78,23 @@ export async function registerInvoiceProofUpload(filePath: string, existingUploa
     // finish before its callback can allow the storage engine to open the file.
     const id = proofKey(reference);
     const alreadyActive = activeUploads.has(id);
+
     // Publish process ownership before the first persistence yield. A periodic
     // sweep must not claim a newly inserted row between insert and fenced admission.
     activeUploads.add(id);
+
     /** Publish active ownership under the same fence used by cleanup selection. */
     async function ownAllocation(_manager: EntityManager, row: InvoiceProofFile | null): Promise<void> {
         if (!row || row.state !== 'STAGED' || row.ownerToken !== processOwner) {
             throw new APIError(invoiceText('invalidProofPath'), {}, 409, {cause: invoiceRejectionCause('invalidProofPath')});
         }
+
         // The allocation callback cannot open a stream until this fence commits.
         activeUploads.add(id);
     }
     try {
         if (!existingUpload) {
+
             // A server-generated name still must not overwrite bytes belonging to
             // an old installation or another filesystem alias on a case-folding volume.
             try {
@@ -111,6 +116,7 @@ export async function registerInvoiceProofUpload(filePath: string, existingUploa
 export async function allocateInvoiceProofUpload(request: Request, filePath: string): Promise<void> {
     await registerInvoiceProofUpload(filePath);
     const id = proofKey(portableProofPath(filePath));
+
     // Abort can finish admission while persistence is still returning. Refuse a
     // late filename callback rather than creating unowned bytes after finalization.
     if (completedRequests.has(request) || request.aborted) {
@@ -131,6 +137,7 @@ export async function attachInvoiceProof(proof: InvoiceProof, manager: EntityMan
     if (!row || row.state !== 'STAGED' || row.ownerToken !== processOwner || !activeUploads.has(id)) {
         throw new APIError(invoiceText('invalidProofPath'), {}, 409, {cause: invoiceRejectionCause('invalidProofPath')});
     }
+
     // This write rolls back with the invoice. Request finalization still consults
     // live references, so a lost commit acknowledgement never triggers blind unlink.
     row.state = 'ATTACHED';
@@ -146,6 +153,7 @@ export async function withInvoiceProofUpload<Result>(file: InvoiceProofPath | nu
     if (!file) return operation();
     const reference = storedReference ?? portableProofPath(file.path);
     const id = proofKey(reference);
+
     // The request allocator or an outer controller already owns this exact file.
     // Nested business operations reuse it instead of registering/cleaning twice.
     if (activeUploads.has(id)) return operation();
@@ -153,6 +161,7 @@ export async function withInvoiceProofUpload<Result>(file: InvoiceProofPath | nu
     try {
         return await operation();
     } finally {
+
         // Cleanup errors cannot reject a committed invoice. Ownership evidence
         // remains durable until a later successful sweep, even during a DB outage.
         activeUploads.delete(id);
@@ -216,6 +225,7 @@ async function resolveManagedProof(reference: string, allowMissingLeaf = false):
  * absolute and symlink spellings. Operational uncertainty never proves absence. */
 async function hasLiveProofReference(reference: string, manager?: EntityManager): Promise<boolean> {
     const key = filesystemKey(reference);
+
     // Normal attachment uses one of these exact spellings. Keep its postcommit
     // protection independent of the total number of invoices in the installation.
     if (await invoiceService.hasInvoiceProofReference([reference, path.resolve(reference), portableProofPath(reference)], manager)) return true;
@@ -223,6 +233,7 @@ async function hasLiveProofReference(reference: string, manager?: EntityManager)
     try {
         actual = await fs.promises.realpath(path.resolve(reference));
     } catch (error) {
+
         // Only a missing file proves this path has no surviving physical target.
         // Permission and storage failures leave its cleanup authority uncertain.
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
@@ -231,6 +242,7 @@ async function hasLiveProofReference(reference: string, manager?: EntityManager)
     let afterId = 0;
     let references: InvoiceProofIdentity[];
     do {
+
         // Fresh bounded pages retain legacy alias protection without hydrating
         // every invoice or caching authority across another attachment/commit.
         references = await invoiceService.getInvoiceProofReferencePage(afterId, manager);
@@ -283,6 +295,7 @@ async function hasOtherProofOwnership(reference: string, exceptId: string, mode:
  * New attachment is fenced by DELETING; failed or interrupted removal stays retryable. */
 async function cleanupProofFile(id: string, now = new Date()): Promise<boolean> {
     try {
+
         /** Decide from current locked ownership and committed invoice references. */
         async function claim(manager: EntityManager, row: InvoiceProofFile | null): Promise<string | null> {
             if (!row || !['STAGED', 'ATTACHED', 'DELETING'].includes(row.state)) return null;
@@ -291,6 +304,7 @@ async function cleanupProofFile(id: string, now = new Date()): Promise<boolean> 
             if (await hasLiveProofReference(row.path, manager)
                 || row.quarantinePath && await hasLiveProofReference(row.quarantinePath, manager)) return null;
             if (await hasOtherProofOwnership(row.quarantinePath ?? row.path, row.id, 'automatic', manager)) return null;
+
             // Retain evidence before any filesystem mutation. A crash here simply
             // retries the same idempotent deletion after the next process starts.
             row.state = 'DELETING';
@@ -304,6 +318,7 @@ async function cleanupProofFile(id: string, now = new Date()): Promise<boolean> 
         if (file) await fs.promises.unlink(file).catch(function absentIsComplete(error: NodeJS.ErrnoException) {
             if (error.code !== 'ENOENT') throw error;
         });
+
         /** Discard evidence only after physical removal (or confirmed absence). */
         async function complete(manager: EntityManager, row: InvoiceProofFile | null): Promise<void> {
             if (row?.state === 'DELETING') await invoiceService.deleteProofFile(id, manager);
@@ -311,6 +326,7 @@ async function cleanupProofFile(id: string, now = new Date()): Promise<boolean> 
         await invoiceService.withProofFileTransaction(id, complete);
         return true;
     } catch {
+
         // Persist backoff when possible. A failed database acknowledgement leaves
         // the original ownership row intact; neither exception path assumes rollback.
         try {
@@ -330,6 +346,7 @@ async function cleanupProofFile(id: string, now = new Date()): Promise<boolean> 
 /** Attempt one selected postcommit cleanup through the single lifecycle owner. */
 export async function deleteInvoiceProof(proofPath?: string | null): Promise<void> {
     if (!proofPath) return;
+
     // Callers may already have committed their record deletion. Failure to read
     // or acknowledge cleanup must leave its preexisting ledger evidence intact.
     try {
@@ -368,6 +385,7 @@ async function inspectProof(reference: string, basename: string): Promise<Invoic
     if (!file) return null;
     const before = await fs.promises.lstat(file, {bigint: true});
     const hash = createHash('sha256');
+
     // A concurrent rewrite must not create a manifest combining old identity with new bytes.
     for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
     const after = await fs.promises.lstat(file, {bigint: true});
@@ -394,6 +412,7 @@ export async function createInvoiceProofManifest(recoveryDays: number, now = new
     let after: string | undefined;
     let page: InvoiceProofFile[];
     do {
+
         // Preserve every ledger state, including interrupted quarantine/restore and explicit preservation.
         page = await invoiceService.getProofFilesPage(after);
         for (const row of page) {
@@ -417,6 +436,7 @@ export async function createInvoiceProofManifest(recoveryDays: number, now = new
             ignored.push(entry.name);
             continue;
         }
+
         // Resolve aliases through the shared live-reference check as well as the
         // cheap inventory set; a legacy link must not turn a valid proof into a candidate.
         if (protectedPaths.has(filesystemKey(reference))
@@ -464,6 +484,7 @@ async function transferProof(source: string, destination: string, expected: Invo
         throw new Error('Proof identity changed since the selected manifest');
     }
     if (!original && !target) throw new Error('Selected proof and its recovery copy are both missing');
+
     // Link refuses to replace an existing file. Only after a matching recovery
     // name exists may the old name be removed; both outcomes remain idempotent.
     const actualSource = await resolveManagedProof(source);
@@ -472,6 +493,7 @@ async function transferProof(source: string, destination: string, expected: Invo
         if (!actualSource || !actualDestination) throw new Error('Proof transfer directory changed');
         await fs.promises.link(actualSource, actualDestination);
     }
+
     // Recheck the linked bytes and the source immediately before removing a name.
     // Unexpected replacement remains recoverable rather than being overwritten/deleted.
     if (!sameProofEntry(expected, await inspectProof(destination, expected.path))) throw new Error('Proof recovery copy changed during transfer');
@@ -490,11 +512,13 @@ async function quarantineProof(manifest: InvoiceProofReconciliationManifest, ent
     const quarantinePath = portableProofPath(path.join(path.resolve(settings.value.invoiceDir), '.proof-quarantine', manifest.id, entry.path));
     if (quarantinePath.length > 255) throw new Error('Proof recovery path exceeds supported storage length');
     if (await hasOtherProofOwnership(reference, id, 'reconciliation')) throw new Error('Another ledger record owns this proof');
+
     // Refuse stale inventories before creating ownership for bytes that changed.
     const existing = await invoiceService.getProofFile(id);
     if (!existing && !sameProofEntry(entry, await inspectProof(reference, entry.path))) throw new Error('Selected orphan changed or disappeared');
     await invoiceService.insertProofFile({id, path: reference, state: 'QUARANTINING', ownerToken: null,
         manifestId: manifest.id, quarantinePath});
+
     /** Fence the selected recovery operation against any intervening reference. */
     async function claim(manager: EntityManager, row: InvoiceProofFile | null): Promise<boolean> {
         if (!row || row.manifestId !== manifest.id || !['QUARANTINING', 'QUARANTINED', 'PRESERVED'].includes(row.state)) {
@@ -502,6 +526,7 @@ async function quarantineProof(manifest: InvoiceProofReconciliationManifest, ent
         }
         if (await hasLiveProofReference(row.path, manager)) throw new Error('A live invoice now references the selected proof');
         if (row.state === 'PRESERVED') {
+
             // Only another explicit selection of this same manifest can retire a
             // restored file again. Automatic maintenance never clears preservation.
             if (!sameProofEntry(entry, await inspectProof(row.path, entry.path))) throw new Error('Restored proof identity changed');
@@ -516,6 +541,7 @@ async function quarantineProof(manifest: InvoiceProofReconciliationManifest, ent
     }
     if (!await invoiceService.withProofFileTransaction(id, claim)) return false;
     await transferProof(reference, quarantinePath, entry);
+
     /** Start the full recovery window only after quarantine transfer completes. */
     async function complete(manager: EntityManager, row: InvoiceProofFile | null): Promise<void> {
         if (row?.state !== 'QUARANTINING' || row.manifestId !== manifest.id) throw new Error('Proof quarantine ownership changed');
@@ -532,6 +558,7 @@ async function quarantineProof(manifest: InvoiceProofReconciliationManifest, ent
 async function restoreProof(manifest: InvoiceProofReconciliationManifest, entry: InvoiceProofReconciliationEntry): Promise<boolean> {
     const reference = portableProofPath(path.join(path.resolve(settings.value.invoiceDir), entry.path));
     const id = proofKey(reference);
+
     /** Persist recovery intent so a crash between link/unlink can be resumed. */
     async function claim(manager: EntityManager, row: InvoiceProofFile | null): Promise<string | null> {
         if (row?.manifestId === manifest.id && row.state === 'PRESERVED') {
@@ -548,6 +575,7 @@ async function restoreProof(manifest: InvoiceProofReconciliationManifest, entry:
     const source = await invoiceService.withProofFileTransaction(id, claim);
     if (!source) return false;
     await transferProof(path.resolve(source), path.resolve(reference), entry);
+
     /** Keep an explicit preservation record instead of feeding restored bytes back to deletion. */
     async function complete(manager: EntityManager, row: InvoiceProofFile | null): Promise<void> {
         if (!row || row.state !== 'RESTORING' || row.manifestId !== manifest.id) throw new Error('Proof restore ownership changed');
@@ -563,6 +591,7 @@ async function restoreProof(manifest: InvoiceProofReconciliationManifest, entry:
 async function purgeQuarantinedProof(manifest: InvoiceProofReconciliationManifest, entry: InvoiceProofReconciliationEntry,
     now: Date): Promise<boolean> {
     const id = proofKey(portableProofPath(path.join(path.resolve(settings.value.invoiceDir), entry.path)));
+
     /** Keep final purge evidence durable so an interrupted unlink can be retried. */
     async function claim(manager: EntityManager, row: InvoiceProofFile | null): Promise<string | null> {
         if (!row) return null;
@@ -594,6 +623,7 @@ export async function reconcileInvoiceProofs(input: unknown, action: InvoiceProo
     now = new Date()): Promise<InvoiceProofReconciliationResult> {
     const manifest = await admitProofManifest(input);
     if (!invoiceProofReconciliationActions.includes(action)) throw new Error('Unknown proof reconciliation action');
+
     /** Process each selected entry without granting authority over neighboring files. */
     async function reconcileSelected(): Promise<InvoiceProofReconciliationResult> {
         const result = {processed: 0, skipped: 0};

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type {EntityEntryPageRetireDeniedProjectionsEntryStatus, EntityEntryPageProps} from '../../types/FrontendEntityEntryTypes';
+import type {FrontendResponseStatus} from '../../types/FrontendTypes';
+
+import type {EntityEntryPageProps} from '../../types/FrontendEntityTypes';
 import type {FrontendRequestScope} from '../../types/FrontendUiTypes';
 import {computed} from 'vue';
 import {useRoute} from 'vue-router';
@@ -28,7 +30,7 @@ usePageTitle(() => admissionError.value ? context.messages.value.t('common.error
 /** Admission and feature data have separate observers. Retire the feature-selected
  * projections before exposing denial, even when the detail subtree has unmounted.
  * Inactive creation copies retire separately so a live draft retains its values. */
-async function retireDeniedProjections(entry: EntityEntryPageRetireDeniedProjectionsEntryStatus, scope: FrontendRequestScope): Promise<void> {
+async function retireDeniedProjections(entry: FrontendResponseStatus, scope: FrontendRequestScope): Promise<void> {
     const producingFamily = [...props.queryKey];
     const selection = props.deniedQueries(entry, scope);
     const retirements = [evictQueryFamilies(context.queryClient, selection.families)];
@@ -45,6 +47,7 @@ async function retireDeniedProjections(entry: EntityEntryPageRetireDeniedProject
  * an admitted subtree and its draft; unreadable delivery never creates authority. */
 function admissionErrorText(): string | undefined {
     const entry = admission.outcome.value;
+
     // Known catalog keys translate safely; future parameterized keys remain generic.
     if (entry?.kind === 'denied') return context.messages.value.t(isPlainMessageKey(entry.messageKey) ? entry.messageKey : 'common.error');
     return admission.error.value && entry?.kind !== 'render' ? context.messages.value.t('state.loadFailed') : undefined;
@@ -64,6 +67,7 @@ function admissionErrorText(): string | undefined {
             :action="{state: admission.retryAction, label: context.messages.value.t('common.retry')}" @action="admission.retry">
             {{ context.messages.value.t(admission.admittedAt.value ? 'state.stale' : 'state.loadFailed') }}
         </StatusNotice>
+
         <!-- Feature guest/detail branches consume this admitted envelope directly;
              a private detail never appears merely because its cache remains warm. -->
         <slot :guest="admission.data.value?.guest ?? undefined" />

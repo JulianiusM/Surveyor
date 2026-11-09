@@ -1,23 +1,41 @@
 import type {QueryRunner} from 'typeorm';
+import type {TestMigrationRollback} from '../../src/types/TestMigrationTypes';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AddCheckSlotRoleTrigger1752829591073} from '../../src/backend/migrations/1752829591073-AddCheckSlotRoleTrigger';
 import {AddHeaderImgs1783180919744} from '../../src/backend/migrations/1783180919744-AddHeaderImgs';
 import {AddDietaryComment1784007497812} from '../../src/backend/migrations/1784007497812-AddDietaryComment';
-import {AddNightBasedInvoiceDist1785039317554} from '../../src/backend/migrations/1785039317554-AddNightBasedInvoiceDist';
+import {
+    AddNightBasedInvoiceDist1785039317554,
+} from '../../src/backend/migrations/1785039317554-AddNightBasedInvoiceDist';
 import {UpdateTracking1785614240136} from '../../src/backend/migrations/1785614240136-UpdateTracking';
-import {AddRegistrationDeadlineSettings1786335515684} from '../../src/backend/migrations/1786335515684-AddRegistrationDeadlineSettings';
-import {AddActivityPlanStayRequirements1787688000000} from '../../src/backend/migrations/1787688000000-AddActivityPlanStayRequirements';
-import {AddActivityPlanExternalAssignees1787688100000} from '../../src/backend/migrations/1787688100000-AddActivityPlanExternalAssignees';
+import {
+    AddRegistrationDeadlineSettings1786335515684,
+} from '../../src/backend/migrations/1786335515684-AddRegistrationDeadlineSettings';
+import {
+    AddActivityPlanStayRequirements1787688000000,
+} from '../../src/backend/migrations/1787688000000-AddActivityPlanStayRequirements';
+import {
+    AddActivityPlanExternalAssignees1787688100000,
+} from '../../src/backend/migrations/1787688100000-AddActivityPlanExternalAssignees';
 import {AddInvoiceReviewHistory1787875200000} from '../../src/backend/migrations/1787875200000-AddInvoiceReviewHistory';
-import {AddActivityRecommendationOperations1788134500000} from '../../src/backend/migrations/1788134500000-AddActivityRecommendationOperations';
-import {AddActivityRecommendationReviewState1788134600000} from '../../src/backend/migrations/1788134600000-AddActivityRecommendationReviewState';
+import {
+    AddActivityRecommendationOperations1788134500000,
+} from '../../src/backend/migrations/1788134500000-AddActivityRecommendationOperations';
+import {
+    AddActivityRecommendationReviewState1788134600000,
+} from '../../src/backend/migrations/1788134600000-AddActivityRecommendationReviewState';
 import {AddOrganizerInvoices1789603200000} from '../../src/backend/migrations/1789603200000-AddOrganizerInvoices';
+import {AddInvoicePoolFactors1789344000000} from '../../src/backend/migrations/1789344000000-AddInvoicePoolFactors';
+import {AddInvoiceSettlementSnapshots1789430400000} from '../../src/backend/migrations/1789430400000-AddInvoiceSettlementSnapshots';
+import {AddInvoiceShareRounding1789516800000} from '../../src/backend/migrations/1789516800000-AddInvoiceShareRounding';
 import {AddEntityArchival1789862400000} from '../../src/backend/migrations/1789862400000-AddEntityArchival';
 import {AddInvoiceProofFiles1793059200000} from '../../src/backend/migrations/1793059200000-AddInvoiceProofFiles';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {migrationIndexMatches} from '../../src/backend/modules/database/utils/migration-helper';
-import {closeIntegrationDatabase, connectIntegrationDatabase, drainIntegrationDatabaseFixtures,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, connectIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
 
 let runner: QueryRunner;
@@ -31,6 +49,17 @@ async function physicalColumn(table: string, column: string) {
         [table, column]);
     expect(rows).toHaveLength(1);
     return rows[0];
+}
+
+/** A refused downgrade must preserve the entire real schema and every row before issuing even its first write. */
+async function expectPreservingRefusal(rollback: TestMigrationRollback): Promise<void> {
+    const before = await snapshotMigrationDatabase(runner);
+    const statements = vi.spyOn(AppDataSource.logger, 'logQuery');
+    try {
+        await expect(rollback()).rejects.toThrow(/Cannot revert/u);
+        expect(statements.mock.calls.filter(([sql]) => /^\s*(?:ALTER|DROP|DELETE|UPDATE|INSERT|CREATE|SET|TRUNCATE|RENAME)\b/iu.test(sql))).toEqual([]);
+    } finally { statements.mockRestore(); }
+    expect(await snapshotMigrationDatabase(runner)).toEqual(before);
 }
 
 /** Real schema transitions use only this runner on the guarded disposable target. */
@@ -74,6 +103,7 @@ function physicalUuidDefinition(definition: string): string {
 
 /** Construct only the Organizer migration's predecessor and capture its unchanged evidence before behavior. */
 async function prepareOrganizerPredecessor(definition: string, value: (typeof profileStorage)[number]['value']) {
+
     // Historical physical storage remains independent of today's Profile entity and migration under test.
     const storage = physicalUuidDefinition(definition);
     await runner.query(`CREATE TABLE profiles (id ${storage} NOT NULL PRIMARY KEY COMMENT 'Parent O''Brien \\path', payload varchar(50) NOT NULL)`);
@@ -81,16 +111,19 @@ async function prepareOrganizerPredecessor(definition: string, value: (typeof pr
     await runner.query(`CREATE TABLE event_invoices (id int PRIMARY KEY,
         registration_id bigint(20) unsigned zerofill NOT NULL DEFAULT 7 COMMENT 'retained registration', payload varchar(50) NOT NULL)`);
     await runner.query("INSERT INTO event_invoices VALUES (1, 7, 'retained invoice')");
+
     // Record original rows and full physical attributes; the behavior case still proves migration preservation.
     return {originalInvoice: await runner.query('SELECT id, registration_id, payload FROM event_invoices'),
         parent: await physicalColumn('profiles', 'id'), registration: await physicalColumn('event_invoices', 'registration_id')};
 }
 
 describe('uniform SQL migration writes retain their physical schema contracts', () => {
+
     // Activity's historical UUID renderer is separate from the general physical
     // column renderer below, so its native/text/binary branch basis remains here.
     it.each(profileStorage.slice(0, 3).map(storage => storage.definition === 'uuid' ? {...storage, label: 'driver UUID'} : storage))
-        ('retains both Activity references through real transitions for $label', async ({definition, value}) => {
+        ('retains both Activity references through real transitions for $label', withIntegrationDatabaseFixture(async ({definition, value}: (typeof profileStorage)[number]) => {
+
             // These preceding schemas deliberately use actual native, text and binary
             // storage rather than today's entity metadata or a mock of the shared helper.
             const storage = physicalUuidDefinition(definition);
@@ -118,6 +151,10 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
                 {id: 2, operation: 'ASSIGN', source_item_id: null, payload: 'independent move'}]);
             await runner.query('INSERT INTO activity_plan_stay_requirements (entity_id, stay_days, required_shifts) VALUES (?, 2, 1)', [value]);
             await runner.query('UPDATE activity_assignment_recommendations SET source_item_id = ? WHERE id = 1', [value]);
+
+            // Both owners must refuse before a FK/table mutation while meaningful requirements or source attribution remain.
+            await expectPreservingRefusal(() => stay.down(runner));
+            await expectPreservingRefusal(() => operation.down(runner));
 
             // Retry must preserve populated compatible columns and avoid real ALTERs,
             // including the recommendation aligner's historical already-equal path.
@@ -151,6 +188,7 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
             expect(await runner.hasColumn('activity_assignment_recommendations', 'source_item_id')).toBe(false);
             expect(await runner.query('SELECT id, payload FROM activity_assignment_recommendations')).toEqual([{id: 2, payload: 'independent move'}]);
             if (definition === 'uuid') {
+
                 // Absorb the former full-application idempotence rehearsals only in
                 // this native representative; text/binary keep their physical proof.
                 const reverted = await snapshotMigrationDatabase(runner);
@@ -163,7 +201,7 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
             expect(await runner.hasTable('activity_plan_stay_requirements')).toBe(true);
             expect(await runner.query('SELECT operation, source_item_id FROM activity_assignment_recommendations'))
                 .toEqual([{operation: 'ASSIGN', source_item_id: null}]);
-        }, 30_000); // Three real DDL phases and physical snapshots retain a scoped migration allowance.
+        }), 30_000); // Three real DDL phases and physical snapshots retain a scoped migration allowance.
 
     it('replays the historical Activity external-assignee column on its minimal populated predecessor', withIntegrationDatabaseFixture(async () => {
         await runner.query('CREATE TABLE activity_plans (id int PRIMARY KEY, payload varchar(50) NOT NULL)');
@@ -177,6 +215,10 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         await runner.query('UPDATE activity_plans SET allow_external_assignees = 1 WHERE id = 1');
         await migration.up(runner);
         expect(await runner.query('SELECT allow_external_assignees FROM activity_plans')).toEqual([{allow_external_assignees: 1}]);
+        await expectPreservingRefusal(() => migration.down(runner));
+
+        // Deliberately remove this test's configured choice before separately exercising the introduction-default control.
+        await runner.query('UPDATE activity_plans SET allow_external_assignees = 0 WHERE id = 1');
         await migration.down(runner);
         await migration.down(runner);
         expect(await runner.query('SELECT * FROM activity_plans')).toEqual([{id: 1, payload: 'retained Activity'}]);
@@ -196,6 +238,13 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         expect(await runner.query('SELECT id, is_manual, is_hidden FROM activity_assignment_recommendations ORDER BY id')).toEqual([
             {id: 1, is_manual: 0, is_hidden: 0}, {id: 2, is_manual: 0, is_hidden: 1}, {id: 3, is_manual: 0, is_hidden: 1},
         ]);
+
+        // Manual provenance and a custom visibility choice each require refusal independently of the other flag.
+        await runner.query('UPDATE activity_assignment_recommendations SET is_manual = 1 WHERE id = 1');
+        await expectPreservingRefusal(() => migration.down(runner));
+        await runner.query('UPDATE activity_assignment_recommendations SET is_manual = 0, is_hidden = 1 WHERE id = 1');
+        await expectPreservingRefusal(() => migration.down(runner));
+        await runner.query('UPDATE activity_assignment_recommendations SET is_hidden = 0 WHERE id = 1');
         await migration.down(runner);
         await migration.down(runner);
         expect(await runner.query('SELECT * FROM activity_assignment_recommendations ORDER BY id')).toEqual(original);
@@ -208,6 +257,7 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         let predecessor: Awaited<ReturnType<typeof prepareOrganizerPredecessor>>;
         beforeEach(async function prepareOrganizerStorage({signal}) {
             signal.throwIfAborted();
+
             // Only scenario construction uses the ordinary hook allowance. Migration behavior retains five seconds.
             predecessor = await withIntegrationDatabaseFixture(() => prepareOrganizerPredecessor(definition, value))();
         });
@@ -230,14 +280,19 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
 
             // Persist attribution and exercise the actual FK actions, rather than just its name.
             await runner.query('UPDATE event_invoices SET recorded_by_profile_id = ? WHERE id = 1', [value]);
+            await expectPreservingRefusal(() => migration.down(runner));
             await runner.query('DELETE FROM profiles WHERE id = ?', [value]);
             expect(await runner.query('SELECT recorded_by_profile_id, payload FROM event_invoices')).toEqual([
                 {recorded_by_profile_id: null, payload: 'retained invoice'},
             ]);
+            await runner.query("UPDATE event_invoices SET recorded_by_name = 'retained recorder' WHERE id = 1");
+            await expectPreservingRefusal(() => migration.down(runner));
+            await runner.query('UPDATE event_invoices SET recorded_by_name = NULL WHERE id = 1');
             await runner.query('INSERT INTO event_invoices (id, registration_id, payload) VALUES (2, NULL, ?)', ['organizer cost']);
             const beforeRefusal = await snapshotMigrationDatabase(runner);
             await expect(migration.down(runner)).rejects.toThrow('Cannot revert organizer invoices');
             expect(await snapshotMigrationDatabase(runner)).toEqual(beforeRefusal);
+
             // Remove only this test's deliberately incompatible row to exercise the admitted down path.
             await runner.query('DELETE FROM event_invoices WHERE id = 2');
             await migration.down(runner);
@@ -249,7 +304,7 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
 
     // Actual archival adoption is distinct; repeating the shared renderer's five
     // storage forms here is covered by the Organizer predecessor basis.
-    it.each(profileStorage.slice(0, 1))('retains archival profile storage and cascades for $label', async ({definition, value}) => {
+    it.each(profileStorage.slice(0, 1))('retains archival profile storage and cascades for $label', withIntegrationDatabaseFixture(async ({definition, value}: (typeof profileStorage)[number]) => {
         await runner.query(`CREATE TABLE profiles (id ${physicalUuidDefinition(definition)} NOT NULL PRIMARY KEY, payload varchar(50) NOT NULL)`);
         await runner.query('INSERT INTO profiles (id, payload) VALUES (?, ?)', [value, 'retained profile']);
         const parent = await physicalColumn('profiles', 'id');
@@ -273,7 +328,7 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         expect(await runner.hasTable('entity_visibility_preferences')).toBe(false);
         await migration.up(runner);
         expect(await runner.hasTable('entity_visibility_preferences')).toBe(true);
-    });
+    }));
 
     it('[mysql] creates the proof ledger with exact defaults, preserves byte-distinct backfills and refuses nonempty rollback', withIntegrationDatabaseFixture(async function verifiesProofLedgerAndPhysicalIndexes() {
         await runner.query('CREATE TABLE event_invoices (id int PRIMARY KEY, proof_path varchar(255) NULL)');
@@ -289,6 +344,7 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
             {path: 'proofs/receipt.pdf', state: 'ATTACHED', attempts: 0, owner_token: null},
         ]);
         const before = await snapshotMigrationDatabase(runner);
+
         // Read actual installed index components, including both uniqueness
         // branches. These probes must never alter the migration's saved ledger.
         expect(await migrationIndexMatches(runner, 'invoice_proof_files', 'PRIMARY', ['id'], true)).toBe(true);
@@ -306,6 +362,7 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
             prefixCreated = true;
             const prefixed = await snapshotMigrationDatabase(runner);
             expect(await migrationIndexMatches(runner, 'invoice_proof_files', 'reviewed_proof_path_prefix', ['path', 'state'], false)).toBe(false);
+
             // A query that filters away unsupported prefix components must not
             // mistake the remaining state component for a complete valid key.
             expect(await migrationIndexMatches(runner, 'invoice_proof_files', 'reviewed_proof_path_prefix', ['state'], false)).toBe(false);
@@ -324,7 +381,7 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         expect(await runner.query('SELECT COUNT(*) AS count FROM event_invoices')).toEqual([{count: '4'}]);
     }));
 
-    it('retains generated-column metadata cleanup after dropping an empty existing ledger', async () => {
+    it('retains generated-column metadata cleanup after dropping an empty existing ledger', withIntegrationDatabaseFixture(async () => {
         const migration = new AddInvoiceProofFiles1793059200000();
         await migration.up(runner);
         await runner.query('ALTER TABLE invoice_proof_files ADD path_length int AS (char_length(path)) VIRTUAL');
@@ -336,20 +393,23 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         await migration.down(runner);
         expect(await runner.hasTable('invoice_proof_files')).toBe(false);
         expect(await runner.query('SELECT `table`, `value` FROM typeorm_metadata')).toEqual([{table: 'other_table', value: 'retained'}]);
-    });
+    }));
 
-    it('retains the committed generated-recorder column and metadata before an unsupported FK refuses the migration', async () => {
+    it('retains the committed generated-recorder column and metadata before an unsupported FK refuses the migration', withIntegrationDatabaseFixture(async () => {
         await runner.query(`CREATE TABLE typeorm_metadata (\`type\` varchar(255), \`database\` varchar(255),
             \`schema\` varchar(255), \`table\` varchar(255), \`name\` varchar(255), \`value\` text)`);
-        // A stored constant can have a unique index even though MariaDB does not
-        // permit the later SET NULL/CASCADE FK on its generated child clone.
-        await runner.query('CREATE TABLE profiles (payload int, id int AS (7) PERSISTENT, UNIQUE INDEX unique_id (id))');
+
+        // Both supported engines accept a stored generated constant and its
+        // unique index, but refuse SET NULL/CASCADE on the generated child clone.
+        await runner.query('CREATE TABLE profiles (payload int, id int AS (7) STORED, UNIQUE INDEX unique_id (id))');
         await runner.query('INSERT INTO profiles (payload) VALUES (1)');
         await runner.query(`INSERT INTO typeorm_metadata (\`type\`, \`schema\`, \`table\`, \`name\`, \`value\`)
             VALUES ('GENERATED_COLUMN', DATABASE(), 'profiles', 'id', '7')`);
         await runner.query('CREATE TABLE event_invoices (id int PRIMARY KEY, registration_id int NOT NULL)');
         await runner.query('INSERT INTO event_invoices VALUES (1, 7)');
-        await expect(new AddOrganizerInvoices1789603200000().up(runner)).rejects.toThrow();
+        await expect(new AddOrganizerInvoices1789603200000().up(runner)).rejects.toMatchObject({
+            query: expect.stringContaining('ADD CONSTRAINT `FK_event_invoices_recorded_by_profile` FOREIGN KEY'),
+        });
         expect(await runner.hasColumn('event_invoices', 'recorded_by_profile_id')).toBe(true);
         expect(await runner.hasColumn('event_invoices', 'recorded_by_name')).toBe(true);
         expect(await runner.query(`SELECT \`table\`, \`name\`, \`value\` FROM typeorm_metadata
@@ -357,11 +417,11 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         expect(await runner.query('SELECT id, registration_id, recorded_by_profile_id FROM event_invoices')).toEqual([
             {id: 1, registration_id: 7, recorded_by_profile_id: 7},
         ]);
-    });
+    }));
 });
 
 describe('historical migration schema transitions', () => {
-    it('installs, retries and removes the original slot-role capacity trigger against its preceding column names', async () => {
+    it('installs, retries and removes the original slot-role capacity trigger against its preceding column names', withIntegrationDatabaseFixture(async () => {
         await runner.query('CREATE TABLE activity_assignments (id int PRIMARY KEY, slot_id int NOT NULL)');
         await runner.query('CREATE TABLE activity_slot_role (slot_id int, role_id int, max_qty smallint NULL)');
         await runner.query('CREATE TABLE activity_assignment_roles (id int PRIMARY KEY, assignment_id int NOT NULL, role_id int NOT NULL)');
@@ -376,9 +436,9 @@ describe('historical migration schema transitions', () => {
         await migration.down(runner);
         await runner.query('INSERT INTO activity_assignment_roles VALUES (2, 2, 4)');
         expect(await runner.query('SELECT COUNT(*) AS count FROM activity_assignment_roles')).toEqual([{count: '2'}]);
-    });
+    }));
 
-    it('adds and reverses all five historical header columns without changing retained entity rows', async () => {
+    it('refuses any saved header before reversing all five columns and permits only unused columns', withIntegrationDatabaseFixture(async () => {
         const tables = ['drivers_lists', 'packing_lists', 'events', 'activity_plans', 'surveys'];
         for (const table of tables) {
             await runner.query(`CREATE TABLE \`${table}\` (id int PRIMARY KEY, payload varchar(50) NOT NULL)`);
@@ -394,12 +454,18 @@ describe('historical migration schema transitions', () => {
         const added = await snapshotMigrationDatabase(runner);
         await migration.up(runner);
         expect(await snapshotMigrationDatabase(runner)).toEqual(added);
+        await expectPreservingRefusal(() => migration.down(runner));
+
+        // Retain a value only in the last rollback owner to prove preflight completes before earlier owners are dropped.
+        for (const table of tables.filter(table => table !== 'drivers_lists')) await runner.query(`UPDATE \`${table}\` SET header_img = NULL`);
+        await expectPreservingRefusal(() => migration.down(runner));
+        await runner.query('UPDATE drivers_lists SET header_img = NULL');
         await migration.down(runner);
         await migration.down(runner);
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    });
+    }));
 
-    it('keeps dietary rows and the declared COMMENT removal behavior through enum conversion', async () => {
+    it('refuses saved dietary comments or enabled admission before restoring the earlier enum', withIntegrationDatabaseFixture(async () => {
         await runner.query('CREATE TABLE events (id int PRIMARY KEY, payload varchar(50) NOT NULL)');
         await runner.query("INSERT INTO events VALUES (1, 'retained event')");
         await runner.query(`CREATE TABLE event_registration_dietary (id int PRIMARY KEY,
@@ -410,13 +476,18 @@ describe('historical migration schema transitions', () => {
         await migration.up(runner);
         expect((await physicalColumn('events', 'allow_diet_comment')).defaultValue).toBe('0');
         await runner.query("INSERT INTO event_registration_dietary VALUES (2, 'COMMENT', 'comment-only fixture')");
+        await expectPreservingRefusal(() => migration.down(runner));
+        await runner.query('DELETE FROM event_registration_dietary WHERE id = 2');
+        await runner.query('UPDATE events SET allow_diet_comment = 1');
+        await expectPreservingRefusal(() => migration.down(runner));
+        await runner.query('UPDATE events SET allow_diet_comment = 0');
         await migration.down(runner);
         expect(await runner.query('SELECT * FROM event_registration_dietary')).toEqual([{id: 1, choice: 'MEAT', payload: 'retained meal'}]);
         expect(await runner.hasColumn('events', 'allow_diet_comment')).toBe(false);
         expect((await physicalColumn('event_registration_dietary', 'choice')).type).not.toContain('COMMENT');
-    });
+    }));
 
-    it('extends and restores the historical distribution enum while retaining costs and native downgrade rejection', async () => {
+    it('extends the distribution enum and refuses nights before any driver-dependent contraction', withIntegrationDatabaseFixture(async () => {
         await runner.query(`CREATE TABLE event_invoice_pools (id int PRIMARY KEY,
             distribution_method enum('EQUAL','TIME_BASED') NOT NULL DEFAULT 'EQUAL', amount decimal(10,2))`);
         await runner.query("INSERT INTO event_invoice_pools VALUES (1, 'EQUAL', 10.50), (2, 'TIME_BASED', 12.75)");
@@ -424,22 +495,23 @@ describe('historical migration schema transitions', () => {
         await migration.up(runner);
         await migration.up(runner);
         await runner.query("INSERT INTO event_invoice_pools VALUES (3, 'NIGHTS', 15.25)");
-        await expect(migration.down(runner)).rejects.toThrow();
+        await expectPreservingRefusal(() => migration.down(runner));
         expect(await runner.query('SELECT * FROM event_invoice_pools WHERE id = 3')).toEqual([{id: 3, distribution_method: 'NIGHTS', amount: '15.25'}]);
         await runner.query('DELETE FROM event_invoice_pools WHERE id = 3');
         await migration.down(runner);
         expect(await runner.query('SELECT * FROM event_invoice_pools ORDER BY id')).toEqual([
             {id: 1, distribution_method: 'EQUAL', amount: '10.50'}, {id: 2, distribution_method: 'TIME_BASED', amount: '12.75'},
         ]);
-    });
+    }));
 
-    it('removes only Event registration settings on rollback and preserves unrelated data through retries', async () => {
+    it('removes only Event registration settings on rollback and preserves unrelated data through retries', withIntegrationDatabaseFixture(async () => {
         await runner.query(`CREATE TABLE events (id int PRIMARY KEY, payload varchar(50),
             retained_setting tinyint NOT NULL DEFAULT 1)`);
         await runner.query("INSERT INTO events VALUES (1, 'retained event', 1), (2, 'second event', 0)");
         await runner.query(`CREATE TABLE activity_plans (id int PRIMARY KEY, payload varchar(50),
             allow_overfill_after_full tinyint NOT NULL DEFAULT 0)`);
         await runner.query("INSERT INTO activity_plans VALUES (1, 'retained activity', 1), (2, 'second activity', 0)");
+
         // The former misspelled target is unrelated storage. Its identically named
         // columns and saved values must survive every upgrade and rollback below.
         await runner.query(`CREATE TABLE evente (id int PRIMARY KEY, payload varchar(50),
@@ -481,9 +553,9 @@ describe('historical migration schema transitions', () => {
         expect(await snapshotMigrationDatabase(runner)).toEqual(defaults);
         await migration.down(runner);
         expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    });
+    }));
 
-    it('retains invoice values and the recorded rejection-to-NEW downgrade through review history', async () => {
+    it('refuses invoice review evidence before mutation and permits the unchanged historical states', withIntegrationDatabaseFixture(async () => {
         await runner.query(`CREATE TABLE event_invoices (id int PRIMARY KEY, amount decimal(10,2),
             status enum('NEW','APPROVED','CLOSED') NOT NULL DEFAULT 'NEW')`);
         await runner.query("INSERT INTO event_invoices VALUES (1, 10.50, 'APPROVED')");
@@ -494,14 +566,117 @@ describe('historical migration schema transitions', () => {
         const after = await snapshotMigrationDatabase(runner);
         await migration.up(runner);
         expect(await snapshotMigrationDatabase(runner)).toEqual(after);
+        await expectPreservingRefusal(() => migration.down(runner));
+
+        // Independently protect correction evidence on an otherwise representable invoice status.
+        await runner.query("UPDATE event_invoices SET status = 'APPROVED' WHERE id = 2");
+        await expectPreservingRefusal(() => migration.down(runner));
+        await runner.query('DELETE FROM event_invoices WHERE id = 2');
         await migration.down(runner);
         expect(await runner.query('SELECT * FROM event_invoices ORDER BY id')).toEqual([
-            {id: 1, amount: '10.50', status: 'APPROVED'}, {id: 2, amount: '12.75', status: 'NEW'},
+            {id: 1, amount: '10.50', status: 'APPROVED'},
         ]);
         expect(await runner.hasColumn('event_invoices', 'corrected_amount')).toBe(false);
-    });
+    }));
 
-    it('upgrades every historical tracking table while preserving stored times and restores the prior precision', async () => {
+    it('introduces financial factors on their actual predecessor without rewriting shares or paid markers', withIntegrationDatabaseFixture(async () => {
+        await runner.query("CREATE TABLE event_invoice_pools (id int PRIMARY KEY, status enum('OPEN','CLOSED') NOT NULL, payload varchar(50))");
+        await runner.query('CREATE TABLE event_invoice_assignments (id int PRIMARY KEY, pool_id int, payload varchar(50))');
+        await runner.query('CREATE TABLE event_invoice_shares (id int PRIMARY KEY, pool_id int, share_amount decimal(10,2), is_paid tinyint)');
+        await runner.query("INSERT INTO event_invoice_pools VALUES (1, 'CLOSED', 'retained pool'), (2, 'OPEN', 'uncalculated pool')");
+        await runner.query("INSERT INTO event_invoice_assignments VALUES (3, 1, 'retained assignment')");
+        await runner.query('INSERT INTO event_invoice_shares VALUES (7, 1, 12.75, 1), (8, 1, 3.25, 0)');
+        const shares = await runner.query('SELECT * FROM event_invoice_shares ORDER BY id');
+        const migration = new AddInvoicePoolFactors1789344000000();
+        await migration.up(runner);
+        expect(await runner.query('SELECT id, status, calculation_revision, needs_recalculation FROM event_invoice_pools ORDER BY id')).toEqual([
+            {id: 1, status: 'CLOSED', calculation_revision: 0, needs_recalculation: 1},
+            {id: 2, status: 'OPEN', calculation_revision: 0, needs_recalculation: 0},
+        ]);
+        expect(await runner.query('SELECT id, factor, payload FROM event_invoice_assignments')).toEqual([
+            {id: 3, factor: '1.0000', payload: 'retained assignment'},
+        ]);
+        const introduced = await snapshotMigrationDatabase(runner);
+        await migration.up(runner);
+        expect(await snapshotMigrationDatabase(runner)).toEqual(introduced);
+        expect(await runner.query('SELECT * FROM event_invoice_shares ORDER BY id')).toEqual(shares);
+        await expectPreservingRefusal(() => migration.down(runner));
+
+        // A never-calculated default pool is a separate admitted control; no meaningful financial evidence is reset.
+        await runner.query('DELETE FROM event_invoice_pools WHERE id = 1');
+        await runner.query('UPDATE event_invoice_assignments SET factor = 1.5');
+        await expectPreservingRefusal(() => migration.down(runner));
+        await runner.query('DELETE FROM event_invoice_assignments');
+        await migration.down(runner);
+        expect(await runner.query('SELECT * FROM event_invoice_pools')).toEqual([{id: 2, status: 'OPEN', payload: 'uncalculated pool'}]);
+        expect(await runner.query('SELECT * FROM event_invoice_shares ORDER BY id')).toEqual(shares);
+    }));
+
+    it('introduces settlement defaults from an actual predecessor and refuses each retained credit or preference', withIntegrationDatabaseFixture(async () => {
+        await runner.query('CREATE TABLE event_invoice_pools (id int PRIMARY KEY, payload varchar(50))');
+        await runner.query('CREATE TABLE event_invoice_shares (id int PRIMARY KEY, share_amount decimal(10,2), is_paid tinyint)');
+        await runner.query("INSERT INTO event_invoice_pools VALUES (1, 'retained pool')");
+        await runner.query('INSERT INTO event_invoice_shares VALUES (7, 12.75, 1), (8, 3.25, 0)');
+        const predecessor = await snapshotMigrationDatabase(runner);
+        const migration = new AddInvoiceSettlementSnapshots1789430400000();
+        await migration.up(runner);
+        expect(await runner.query('SELECT * FROM event_invoice_pools')).toEqual([
+            {id: 1, payload: 'retained pool', send_calculation_emails: 1, calculation_snapshot: null},
+        ]);
+        expect(await runner.query('SELECT * FROM event_invoice_shares ORDER BY id')).toEqual([
+            {id: 7, share_amount: '12.75', is_paid: 1, payment_credit_amount: '0.00'},
+            {id: 8, share_amount: '3.25', is_paid: 0, payment_credit_amount: '0.00'},
+        ]);
+        const introduced = await snapshotMigrationDatabase(runner);
+        await migration.up(runner);
+        expect(await snapshotMigrationDatabase(runner)).toEqual(introduced);
+        await migration.down(runner);
+        expect(await snapshotMigrationDatabase(runner)).toEqual(predecessor);
+        await migration.up(runner);
+
+        // Each independent retiring owner must stop the complete rollback before the first pool-column drop.
+        await runner.query('UPDATE event_invoice_shares SET payment_credit_amount = 3.25 WHERE id = 8');
+        await expectPreservingRefusal(() => migration.down(runner));
+        await runner.query('DELETE FROM event_invoice_shares WHERE id = 8');
+        await runner.query('UPDATE event_invoice_pools SET send_calculation_emails = 0');
+        await expectPreservingRefusal(() => migration.down(runner));
+        await runner.query("INSERT INTO event_invoice_pools VALUES (2, 'saved snapshot', 1, '{}')");
+        await runner.query('DELETE FROM event_invoice_pools WHERE id = 1');
+        await expectPreservingRefusal(() => migration.down(runner));
+    }));
+
+    it('retains rounding choices and admits only the reconstructible introduction default', withIntegrationDatabaseFixture(async () => {
+        await runner.query(`CREATE TABLE event_invoice_pools (id int PRIMARY KEY, status enum('OPEN','CLOSED'),
+            needs_recalculation tinyint NOT NULL DEFAULT 0, calculation_revision int NOT NULL DEFAULT 0)`);
+        await runner.query("INSERT INTO event_invoice_pools VALUES (1, 'CLOSED', 0, 4), (2, 'OPEN', 0, 0)");
+        const migration = new AddInvoiceShareRounding1789516800000();
+        await migration.up(runner);
+        expect(await runner.query('SELECT * FROM event_invoice_pools ORDER BY id')).toEqual([
+            {id: 1, status: 'CLOSED', needs_recalculation: 1, calculation_revision: 5, round_up_shares: 1},
+            {id: 2, status: 'OPEN', needs_recalculation: 0, calculation_revision: 0, round_up_shares: 1},
+        ]);
+        const introduced = await snapshotMigrationDatabase(runner);
+        await migration.up(runner);
+        expect(await snapshotMigrationDatabase(runner)).toEqual(introduced);
+        await runner.query('UPDATE event_invoice_pools SET round_up_shares = 0 WHERE id = 1');
+        await expectPreservingRefusal(() => migration.down(runner));
+        await runner.query('DELETE FROM event_invoice_pools WHERE id = 1');
+        await migration.down(runner);
+        expect(await runner.query('SELECT * FROM event_invoice_pools')).toEqual([
+            {id: 2, status: 'OPEN', needs_recalculation: 0, calculation_revision: 0},
+        ]);
+    }));
+
+    it('refuses collation aliases and nullable tracking evidence instead of coercing them during downgrade', withIntegrationDatabaseFixture(async () => {
+        await runner.query('CREATE TABLE event_invoice_pools (id int PRIMARY KEY, distribution_method varchar(20) COLLATE utf8mb4_general_ci) CHARACTER SET utf8mb4');
+        await runner.query("INSERT INTO event_invoice_pools VALUES (1, 'equal')");
+        await expectPreservingRefusal(() => new AddNightBasedInvoiceDist1785039317554().down(runner));
+        await runner.query('CREATE TABLE users (id int PRIMARY KEY, created_at timestamp(6) NULL)');
+        await runner.query('INSERT INTO users VALUES (1, NULL)');
+        await expectPreservingRefusal(() => new UpdateTracking1785614240136().down(runner));
+    }));
+
+    it('retains every tracking timestamp, refuses populated evidence, and reverses only empty tracking owners', withIntegrationDatabaseFixture(async () => {
         const both = ['guests', 'users', 'drivers_items', 'drivers_assignments', 'drivers_lists', 'packing_items',
             'packing_assignments', 'packing_lists', 'event_reg_links', 'events', 'activity_slots',
             'activity_assignment_recommendations', 'activity_plan_requirement_overrides', 'activity_plan_text_fields',
@@ -514,6 +689,7 @@ describe('historical migration schema transitions', () => {
             ...['activity_slots', 'activity_plan_requirement_overrides',
                 'activity_plan_text_fields', 'activity_plans', 'activity_assignment_roles'].flatMap(table => [`${table}.created_at`, `${table}.updated_at`])]);
         const original = new Map<string, unknown>();
+
         // Model the preceding timestamp definitions explicitly; entity synchronization
         // would conceal whether the historical ALTER statements actually work.
         for (const table of [...both, ...createdOnly, ...absent]) {
@@ -527,21 +703,29 @@ describe('historical migration schema transitions', () => {
         const before = await snapshotMigrationDatabase(runner);
         const migration = new UpdateTracking1785614240136();
         await migration.up(runner);
+
         // Retry must retain real six-digit evidence, not merely replay ALTERs on
         // zero-fraction values that a lossy implementation could reproduce.
         await runner.query("UPDATE `users` SET created_at = '2020-01-02 03:04:05.123456', updated_at = '2020-01-02 03:04:05.654321' WHERE id = 1");
         await migration.up(runner);
         expect(await runner.query('SELECT CAST(created_at AS CHAR) AS created, CAST(updated_at AS CHAR) AS updated FROM `users` WHERE id = 1'))
             .toEqual([{created: '2020-01-02 03:04:05.123456', updated: '2020-01-02 03:04:05.654321'}]);
-        // Restore the deliberately added precision before the original exact
-        // predecessor/down preservation comparison across every historical table.
-        await runner.query("UPDATE `users` SET created_at = '2020-01-02 03:04:05', updated_at = '2020-01-02 03:04:05' WHERE id = 1");
+
+        // The older precision cannot represent these microseconds; refusal must occur before the first earlier-table ALTER.
+        await expectPreservingRefusal(() => migration.down(runner));
         for (const table of [...both, ...createdOnly, ...absent]) {
             const fields = both.includes(table) ? ['created_at', 'updated_at'] : createdOnly.includes(table) ? ['created_at'] : [];
-            expect(await runner.query(`SELECT id, payload${fields.length ? ', ' + fields.join(', ') : ''} FROM \`${table}\``)).toEqual(original.get(table));
+            if (table !== 'users') expect(await runner.query(`SELECT id, payload${fields.length ? ', ' + fields.join(', ') : ''} FROM \`${table}\``)).toEqual(original.get(table));
             expect(Number((await physicalColumn(table, 'created_at')).fractionalDigits)).toBe(6);
         }
+
+        // Removing the fractional fixture alone still leaves real timestamps in retiring columns, which must also refuse.
+        await runner.query('DELETE FROM users');
+        await expectPreservingRefusal(() => migration.down(runner));
+
+        // A separate empty-owner control restores the complete predecessor schema, without nulling or rounding saved evidence.
+        for (const table of [...both, ...createdOnly, ...absent]) await runner.query(`DELETE FROM \`${table}\``);
         await migration.down(runner);
-        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
-    }, 120_000);
+        expect(await snapshotMigrationDatabase(runner)).toEqual(before.map(table => ({...table, rows: []})));
+    }), 120_000);
 });

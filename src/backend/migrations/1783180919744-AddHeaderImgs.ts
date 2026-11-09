@@ -15,13 +15,14 @@
  */
 
 import {MigrationInterface, QueryRunner} from 'typeorm';
-import {addColumnIfNotExists, dropColumnIfExists} from '../modules/database/utils/migration-helper';
+import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migration-helper';
 
 export class AddHeaderImgs1783180919744 implements MigrationInterface {
     name = 'AddHeaderImgs1783180919744'
 
     /** Add optional header storage to the five existing entity roots. */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
         // Keep the historical table order; conditional addition also tolerates a
         // column already installed by an earlier schema preparation.
         const tables = [
@@ -37,9 +38,10 @@ export class AddHeaderImgs1783180919744 implements MigrationInterface {
         }
     }
 
-    /** Remove the header columns in the original reverse feature order. */
+    /** Remove unused header columns only when every feature root can retain all saved data. */
     public async down(queryRunner: QueryRunner): Promise<void> {
-        // This migration changes metadata only; stored image cleanup is outside it.
+
+        // Check every root before the first drop; a later populated feature must not leave a partially reversed schema.
         const tables = [
             "surveys",
             "activity_plans",
@@ -47,6 +49,11 @@ export class AddHeaderImgs1783180919744 implements MigrationInterface {
             "packing_lists",
             "drivers_lists",
         ];
+
+        await assertMigrationRollbackPreservesData(queryRunner, tables.map(table => ({
+            table, column: 'header_img', predicate: '`header_img` IS NOT NULL',
+            reason: 'saved header references require this schema',
+        })));
 
         for (const table of tables) {
             await dropColumnIfExists(queryRunner, table, "header_img");

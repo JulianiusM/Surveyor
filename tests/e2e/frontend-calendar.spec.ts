@@ -1,11 +1,15 @@
-import type {CalendarRangeFixture as CalendarRange, ActivityCalendarFixture as CalendarFixture, CalendarWording} from '../../src/types/TestDomainTypes';
+import type {
+    CalendarRangeFixture as CalendarRange, ActivityCalendarFixture as CalendarFixture, CalendarWording,
+} from '../../src/types/TestDomainTypes';
 import type {components} from '../../src/types/api/v1';
 import type {Locale} from '../../src/types/LocalizationTypes';
 import {expect, test, type Locator, type Page, type TestInfo} from '@playwright/test';
 import {createTranslator} from '../../src/common/localization/translator';
 import {captureActivityPresentation} from '../keywords/frontendActivityE2EKeywords';
 import {updateEntityMetadataForE2E} from '../keywords/e2eCoreKeywords';
-import {createAdvancedActivityForE2E, readActivityRecommendationsForE2E} from '../keywords/frontendActivityAdvancedE2EKeywords';
+import {
+    createAdvancedActivityForE2E, readActivityRecommendationsForE2E,
+} from '../keywords/frontendActivityAdvancedE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 
@@ -30,6 +34,7 @@ async function expectedCalendarWording(page: Page, range: CalendarRange, locale:
         const short = new Intl.DateTimeFormat(source.locale, {timeZone: 'UTC'});
         const weekday = new Intl.DateTimeFormat(source.locale, {weekday: 'short', timeZone: 'UTC'});
         const instant = new Date(source.deadline!);
+
         // These are separate display contracts: UTC protects civil day identity,
         // while omitting timeZone intentionally preserves the viewer's instant.
         const timestamps = new Intl.DateTimeFormat(source.locale, {year: 'numeric', month: 'numeric', day: 'numeric',
@@ -55,6 +60,7 @@ async function expectActivityCalendar(surface: Locator, range: CalendarRange, wo
     for (const [index, week] of range.weeks.entries()) {
         const cells = tables.nth(index).locator('thead th');
         const labels = week.days.map(day => wording.days.find(value => value.day === day)!);
+
         // innerText records the painted line break between weekday and date.
         // Normalize whitespace only; retain every word, number and punctuation.
         await expect.poll(() => cells.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).innerText.replace(/\s+/gu, ' ').trim())))
@@ -75,6 +81,7 @@ async function inspectActivityCalendars(page: Page, info: TestInfo, fixture: Cal
     {
         const prefix = 'vue';
         const path = fixture.path;
+
         // A clean copied form exercises the actual creation renderer without
         // introducing another persisted plan or accepting a dirty departure.
         await page.goto(`${path}/duplicate?locale=${locale}`, {waitUntil: 'domcontentloaded'});
@@ -137,6 +144,7 @@ async function inspectEventCalendar(page: Page, info: TestInfo, fixture: Calenda
                 await expect(row.locator('td').nth(2).locator('div')).toHaveText(wording.days[0]!.short + ' → ' + wording.days[2]!.short);
             }
         }
+
         // One full Event original includes the summary, saved attendance and
         // disclosed roster; separate screenshots would repeat the same content.
         await captureActivityPresentation(page, info, 'vue-calendar-event', page.locator('main'),
@@ -150,6 +158,7 @@ async function inspectEventCalendar(page: Page, info: TestInfo, fixture: Calenda
     const row = links.locator(`[data-link-id="${link.id}"]`);
     await expect(row.locator('td').nth(1)).toHaveText(wording.linkCreated);
     await expect(row.locator('td').nth(2)).toHaveText(wording.linkExpires);
+
     // On mobile the token fills the initial local table viewport. Reveal the
     // actual timestamp columns through ordinary scrolling before preserving
     // pixels; a text assertion alone does not make those dates visually reviewed.
@@ -160,6 +169,7 @@ async function inspectEventCalendar(page: Page, info: TestInfo, fixture: Calenda
 for (const range of calendarRanges) {
     test.describe(`civil calendar in ${range.zone}`, () => {
         test.use({timezoneId: range.zone});
+
         // Cover both actual DST zones, locales and layouts without repeating
         // every persisted journey for the independent formatter crossproduct.
         for (const {locale, width} of [range]) {
@@ -167,6 +177,7 @@ for (const range of calendarRanges) {
                 test.use({locale, viewport: {width, height: 900}});
                 test('keeps saved days and clipped Monday weeks across DST in Activity and Event', async ({page}, info) => {
                     test.setTimeout(90_000);
+
                     // All data goes through the integrated application and its
                     // existing real fixture operations on the prepared E2E DB.
                     const fixture = await createAdvancedActivityForE2E(page.request, {recommendation: true,

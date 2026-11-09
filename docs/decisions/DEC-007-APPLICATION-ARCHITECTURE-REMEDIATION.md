@@ -224,3 +224,30 @@ own the general engineering standards. Under the explicit 2026-10-30 universal-p
 approvals and preserved exceptions now belong to the corresponding
 [architecture-remediation profile](../architecture-remediation/PROFILE.md#recorded-architecture-and-convention-authority). This resolves the named owner/source-preservation conflicts without
 changing unrelated lifecycle decisions or the permanent rehearsal deferral above; approval is not execution evidence.
+
+## Retained architecture and convention boundaries
+
+**Classification correction (2026-11-08):** the maintainer explicitly prohibits profiles as completed-work ledgers.
+The following existing approved scopes retain their original decision status here; the architecture profile now
+contains only their current application rules. This relocation grants no new authority or retrospective acceptance.
+
+| Original decision | Retained scope and limits |
+|---|---|
+| 26 October R3 | Equivalent architecture repairs IMP-137–146 and IMP-148–158 and retirement of the unused ARCH-005 Session validator; actual caller adoption and independent/root review remain required. Equivalent refactor/readability authority expires with that recorded work and does not approve changed security, identity, persistence or lifetime behavior. |
+| 26 October R4 | Lift only IMP-070's matching administrator/default orchestration deferral. Packing, Drivers, Event and Activity reuse the shared administration controller with feature admission and existing DBAL manager/lock ownership. Later permission-feature business placement supersedes controller-owned business, preserving grants, private projections, comparison and omitted/zero behavior. The rejected patch remains unaccepted. |
+| 26 October renewed direction | Implement IMP-159–174 and incomplete original remedies; R5 covers shared frontend validation and IMP-154 covers every feature contract plus root OpenAPI operation ownership. Consolidate actual existing owners, including specifically reviewed identifier/ORM corrections; no forwarding/copying or blanket redesign. |
+| 27 October R6 / IMP-175 | Shared UUID identity handling across confirmed scope, lookup, ordering, submitted references and Activity job paths, preserving grants, foreign/missing rows, locks, numeric IDs and exact opaque evidence. The generic job coordinator keeps its distinct responsibility. |
+| 27 October R7 / IMP-176 | Existing recommendation resolution may use assignment detail when the submitted row ID is unknown, preserving saved provenance and legitimate new proposals. Current-plan containment remains mandatory; unknown IDs grant no access to another plan's rows. |
+| 27 October R1–R20 | The then-preceding complete plan's IMP-177–191, ARCH-005 retained-export actor repair and separately approved IMP-013/016/079, including the reviewed proof ledger/entity/migration and offline historical reconciliation tooling. R2 preserves complete empty role removal on client and server; R3/R7–20 require shared established ownership and actual caller adoption. No real release, installed-file action or broader Session/flash redesign. These are that answer's identifiers only. |
+| 27 October R21 / IMP-192 | Add FormField's separate controlled boolean checked channel and adopt both Event flags and dietary choices. Preserve the string API, native names/defaults/unchecked omission, submitted values, layout, labels/icons, disabling and feature drafts. No unrelated form/backend change. |
+| 29 October convention R1/R2/R4 | Runtime TypeORM-first/structured-query persistence, short bound expressions where needed, explicit guarded QueryRunner migration writes and four-space/single-quote import conventions. The OrganizerInvoices keep-unchanged exception is lifted only for equivalent style conversion, preserving its identity, statements, attributes, data, tracking, FKs, triggers, retries and refusals. No applied-history replay/archive rewrite or new delivery gate. General standards remain policy-owned. |
+| 29 October convention R3 | entityArchival owns locked personal-visibility membership/write decisions; userController owns admission/response, preserving callback, manager, target lock, membership guard, precommit receipt and existing direct-call completion. |
+| 29 October convention R5 | identity owns account-profile ownership and explicit-default/oldest selection; controllers retain Session replacement, rotation, save/completion and transition callback. Preserve supplied manager/query order/errors/empty roster and account/guest distinction; no additional identity transaction. |
+| 29 October convention R6 | permissionEngine owns remaining administrator/default-grant business logic, superseding only the 26 October retained-controller placement. Shared controller decoding/admission/comparison and separate item-request coordination remain, with omitted/zero values, validation order, managers, locks and rollback unchanged. |
+| 29 October rollback R7 | Correct three `evente` targets to `events` in AddRegistrationDeadlineSettings. Invoked rollback deliberately removes the three registration date/cancellation/dietary settings columns and values; preserve Event/Activity rows, unrelated schema/data, the other rollback statement, migration identity/guards and unrelated evente sentinel. Verify disposable up/down; no applied replay or installed archive rewrite. |
+| 14 October fixture | Actual Express/Vite middleware, shared SSR and HTTP assets establish database-free server integration without an irrelevant schema reset. This is not a mocked-HTTP or built-E2E classification exception. |
+
+The 28 October completed-frontend-cutover decision requires current-source review without a former-frontend
+comparison. It does not assert every later subsystem has completed migration or prohibit genuinely relevant
+historical migration evidence. The profile's source/decision chronology is consolidated at the current repair's
+existing history owner with recoverable original source provenance; none of these choices is execution evidence.

@@ -1,7 +1,9 @@
 import type {EntityTarget, ObjectLiteral, QueryRunner} from 'typeorm';
 import type {TestValueCallback, TestValueFactory} from '../../src/types/TestTypes';
-import type {TestPermissionIdentityStoredColumn, TestPermissionIdentityReference,
-    TestPermissionResourceColumnMetadata, TestPermissionSourceProjectionCollation} from '../../src/types/TestPermissionTypes';
+import type {
+    TestPermissionIdentityStoredColumn, TestPermissionIdentityReference, TestPermissionResourceColumnMetadata,
+    TestPermissionSourceProjectionCollation,
+} from '../../src/types/TestPermissionTypes';
 import {expect} from 'vitest';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
@@ -32,6 +34,7 @@ export async function readPermissionIdentityColumnStorage(runner: QueryRunner, t
 export function withPermissionIdentityTextStorage(action: TestValueCallback<QueryRunner, Promise<void>>,
     collation: TestPermissionSourceProjectionCollation = 'utf8mb4_bin',
     parents: readonly EntityTarget<ObjectLiteral>[] = [PermissionGroup]): Promise<void> {
+
     /** Own one complete encoding fixture; callers share it across related assertions instead of resetting schemas. */
     async function run(): Promise<void> {
         const runner = AppDataSource.createQueryRunner();
@@ -75,6 +78,7 @@ export async function preparePermissionIdentityTextStorage(runner: QueryRunner,
         const childId = child?.findColumnByName(owner.column);
         if (!parent || !child || !parentId || !childId) throw new Error('Permission fixture requires actual parent and child columns');
         const keys = child.foreignKeys.filter(key => key.referencedTableName === parent.name);
+
         // Refuse an earlier fixture's incomplete FK removal before changing either side.
         expect(keys).toHaveLength(1);
         expect(keys[0]).toMatchObject({columnNames: [owner.column], referencedColumnNames: ['id'],
@@ -89,6 +93,7 @@ export async function preparePermissionIdentityTextStorage(runner: QueryRunner,
     const originalStorage = new Map<TestPermissionIdentityStoredColumn, TestPermissionResourceColumnMetadata>();
     const originalForeignKeys = new Map(tables.map(table => [table.name,
     table.foreignKeys.map(key => key.clone()).sort((left, right) => (left.name ?? '').localeCompare(right.name ?? ''))]));
+
     // Preserve exact native/text definitions, character attributes and all existing rows.
     for (const table of tables) {
         const identifier = runner.dataSource.driver.escape(table.name);
@@ -100,6 +105,7 @@ export async function preparePermissionIdentityTextStorage(runner: QueryRunner,
     for (const original of originals) originalStorage.set(original,
         await readPermissionIdentityColumnStorage(runner, original.table.name, original.column.name));
     async function restore(): Promise<void> {
+
         // Remove any recreated FK before restoring every changed column, including partially completed setup.
         for (const {table, key} of dropped) {
             const current = await runner.getTable(table.name);
@@ -128,6 +134,7 @@ export async function preparePermissionIdentityTextStorage(runner: QueryRunner,
         }
     }
     try {
+
         // Real FK metadata and matching physical columns remain authoritative throughout the fixture.
         for (const reference of references) {
             await runner.dropForeignKey(reference.table.name, reference.key);
@@ -136,6 +143,7 @@ export async function preparePermissionIdentityTextStorage(runner: QueryRunner,
         for (const original of originals) {
             const table = runner.dataSource.driver.escape(original.table.name);
             const column = runner.dataSource.driver.escape(original.column.name);
+
             // Native changeColumn drops/re-adds a changed type; MODIFY preserves retained IDs and tracking.
             await runner.query(`ALTER TABLE ${table} MODIFY ${column} varchar(36) CHARACTER SET utf8mb4 COLLATE ${collation} NOT NULL`);
             changed.push(original);

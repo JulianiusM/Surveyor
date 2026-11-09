@@ -1,11 +1,13 @@
-import type {PermissionWinnerChoice, PermissionPairVisitor} from '../../../types/PermissionResolutionTypes';
-import type {PermissionAudience, PermissionPair, PermissionPairValidationOptions, PermissionPolicyTarget,
-    PermissionRecipient, PermissionResourceType, PermissionSourcePosition} from '../../../types/PermissionPolicyTypes';
+/** Share exact permission identities, recipient eligibility and precedence algebra across direct, compiled and SQL evaluation. */
+
 import type {
-    PermissionDecisionAlgebra, PermissionDecisionInput, PermissionEffectiveResolutionFacts,
-    PermissionEventResolutionFacts, PermissionLocalResolutionFacts, PermissionResolutionInputs,
-    PermissionResolutionSlot, PermissionSourceSelector, PermissionEventResolution
-} from '../../../types/PermissionResolutionTypes';
+    PermissionWinnerChoice, PermissionPairVisitor, PermissionAudience, PermissionPair,
+    PermissionPairValidationOptions, PermissionPolicyTarget, PermissionRecipient, PermissionResourceType,
+    PermissionSourcePosition, PermissionDecisionAlgebra, PermissionDecisionInput,
+    PermissionEffectiveResolutionFacts, PermissionEventResolutionFacts, PermissionLocalResolutionFacts,
+    PermissionResolutionInputs, PermissionResolutionSlot, PermissionSourceSelector, PermissionEventResolution,
+} from '../../../types/PermissionTypes';
+
 import {isUuidIdentity, sameUuid, uuidKey} from '../lib/util';
 import {getPermissionPairs, isPermissionPairApplicable, PERMISSION_CATALOGUE} from './catalogue';
 import {PERMISSION_AUDIENCES} from './values';
@@ -44,6 +46,7 @@ export function permissionAudienceQualification(audience: PermissionAudience, re
  * Registration remains a live fact, never inferred from headers, assignment or ownership. */
 export function permissionRecipientSources(recipient: PermissionRecipient): readonly PermissionSourceSelector[] {
     return PERMISSION_SOURCE_POSITIONS.map(position => {
+
         // Personal and direct-group queries select only this recipient's identity;
         // the source owner still reads their actual rows and membership relationships.
         if (position === 'personal' || position === 'group') {
@@ -55,7 +58,7 @@ export function permissionRecipientSources(recipient: PermissionRecipient): read
     });
 }
 
-/** IH05 places broad Event winners at Participant, retaining group/named equivalence. */
+/** Place broad Event winners at Participant while retaining the group and named specificity of narrower sources. */
 export function permissionInheritedPosition(position: PermissionSourcePosition): PermissionSourcePosition {
     return position === 'personal' || position === 'group' ? position : 'participant';
 }
@@ -69,7 +72,8 @@ export function isMandatoryPermissionPair(pair: PermissionPair): boolean {
 // over Event inputs. Both direct evaluation and SQL compile this exact order.
 export const PERMISSION_RESOLUTION_SLOTS: readonly PermissionResolutionSlot[] = Object.freeze([
     ...PERMISSION_SOURCE_POSITIONS.flatMap(position => {
-        // Derive inherited positions and local order from the same IH05 mapping.
+
+        // Derive inherited positions and local order from the shared Event specificity mapping.
         // Equivalent Event inputs are visited first so local explicit values win.
         const inherited = PERMISSION_SOURCE_POSITIONS.some(source => permissionInheritedPosition(source) === position);
         const local: PermissionResolutionSlot = {position, origin: 'local'};
@@ -89,6 +93,7 @@ export const PERMISSION_BOOLEAN_ALGEBRA: PermissionDecisionAlgebra<boolean> = Ob
  * expression merely to decide whether a resource belongs in a result set. */
 export function resolvePermissionAllow<T>(inputs: readonly PermissionDecisionInput<T>[], algebra: PermissionDecisionAlgebra<T>): T {
     let allowed = algebra.falseValue;
+
     // Each more-specific Allow sets its bit, and any Deny clears that bit afterwards.
     // This preserves the lower decision for absence and lets equal-origin Deny win,
     // without expanding a conditional's repeated inputs in the SQL algebra.
@@ -100,11 +105,12 @@ export function resolvePermissionAllow<T>(inputs: readonly PermissionDecisionInp
 
 /** Select the winning source class without expanding one mask per losing source.
  * The caller retains that class's actual source identities; this is transient
- * provenance for IH05 and explanations, never a stored rank or authority hierarchy. */
+ * provenance for Event source qualification and explanations, never a stored rank or authority hierarchy. */
 export function resolvePermissionWinner<T, Result>(inputs: readonly PermissionDecisionInput<T>[],
     algebra: PermissionDecisionAlgebra<T>, chooseIndex: PermissionWinnerChoice<T, Result>,
     empty: Result): Result {
     let winner = empty;
+
     // Higher explicit classes replace lower ones in the identical shared order
     // used by the Allow fold. Absence retains the previous source or empty marker.
     for (const [index, input] of inputs.entries()) {
@@ -139,6 +145,7 @@ export function resolvePermissionEvent<T, Winner>(recipient: PermissionRecipient
 export function resolvePermissionInputs<T>(recipient: PermissionRecipient, facts: PermissionLocalResolutionFacts<T>,
     algebra: PermissionDecisionAlgebra<T>): PermissionResolutionInputs<T> {
     const sources = permissionRecipientSources(recipient);
+
     /** An accepted optional input is qualified by its actual upstream winner and genuine Event registration. */
     function inherited(position: PermissionSourcePosition, allow: boolean): T {
         if (recipient.profileId === null) return algebra.falseValue;
@@ -196,9 +203,11 @@ export function visitPermissionPairs(type: PermissionResourceType, pairs: readon
     consume?: PermissionPairVisitor,
     options: PermissionPairValidationOptions = {invalid: 'Invalid permission selection', repeated: 'Repeated permission selection'}): void {
     const seen = new Set<number>();
+
     // Empty selections remain scoped to a real application root as well.
     getPermissionPairs(type);
     for (const pair of pairs) {
+
         // Reject missing runtime cells through the same guard while retaining each
         // caller's established error class, without copying the validation itself.
         if (!pair) {
@@ -209,6 +218,7 @@ export function visitPermissionPairs(type: PermissionResourceType, pairs: readon
         if (!isPermissionPairApplicable(type, {capability, responsibility})) {
             throw new RangeError(options.invalid);
         }
+
         // Applicability already proved this exact pair exists in the immutable catalogue.
         // Its permanent identity avoids allocating a tuple string for every requested cell.
         const key = PERMISSION_CATALOGUE.pair(capability, responsibility)!.id;

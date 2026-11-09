@@ -15,6 +15,7 @@ export function deploymentView(): components['schemas']['DeploymentView'] {
     }
     const packaged = path.resolve(__dirname, '../../../public/app/.vite/manifest.json');
     const manifest = fs.existsSync(packaged) ? packaged : path.resolve(__dirname, '../../../../dist/public/app/.vite/manifest.json');
+
     // Only the installed release is read. No old asset directory or operator-managed retention is needed.
     installed = {buildId: createHash('sha256').update(fs.readFileSync(manifest)).digest('hex').slice(0, 24), apiCompatibility};
     return installed;

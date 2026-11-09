@@ -11,6 +11,7 @@ const action = useActionState({blocked: () => props.disabled});
 /** Guard deliberate and programmatic activation without changing feature state.
  * The existing action owner retires admission before initialization or disposal. */
 function activate(source: MouseEvent): void {
+
     // Synthetic clicks cannot bypass the same disabled boundary as the DOM.
     if (action.isAvailable()) emit('click', source);
 }

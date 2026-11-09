@@ -1,6 +1,8 @@
 import type {TestVoidCallback} from '../../src/types/TestTypes';
 import {getRecommendations, applyRecommendations} from '../../src/backend/modules/activity/recommendations';
-import {buildPlanRecommendationContext, saveGeneratedRecommendations} from '../../src/backend/modules/activity/autoAssignment';
+import {
+    buildPlanRecommendationContext, saveGeneratedRecommendations,
+} from '../../src/backend/modules/activity/autoAssignment';
 
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
@@ -16,14 +18,13 @@ import * as recommendationService from '../../src/backend/modules/database/servi
 import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
 import {createStayRequirementSchedule} from '../factories/activityRequirementFactory';
 import {
-    assignActivitySlot,
-    createActivityPlanWithSlot,
-    createEventActivityPlan,
-    createIntegrationEvent,
-    persistIntegrationProfile,
-    registerEventAttendance,
+    assignActivitySlot, createActivityPlanWithSlot, createEventActivityPlan, createIntegrationEvent,
+    persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let previousParticipant: Profile;
@@ -178,6 +179,7 @@ describe('activity property and relationship integrity', () => {
         let announceLocked!: TestVoidCallback;
         const locked = new Promise<void>(function captureLocked(resolve) { announceLocked = resolve; });
         const release = new Promise<void>(function captureRelease(resolve) { releaseLink = resolve; });
+
         // Hold the same DBAL root lock as the production controller. The earlier relink case
         // exercises the complete command; this fixture isolates a generated result queued
         // behind the write without adding a test hook to production authorization.

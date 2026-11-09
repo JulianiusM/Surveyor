@@ -12,6 +12,7 @@ permissions:
   contents: write
 
 jobs:
+
   # 1) Full CI verification on the selected branch/commit
   ci:
     name: Run full CI on selected branch

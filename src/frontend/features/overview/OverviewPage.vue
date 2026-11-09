@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type {OverviewPageCollectionCountsTotalHidden, OverviewRegion as Region, FrontendOverviewCountRead} from '../../../types/FrontendOverviewTypes';
+import type {
+    OverviewPageCollectionCountsTotalHidden, OverviewRegion as Region, FrontendOverviewCountRead,
+} from '../../../types/FrontendOverviewTypes';
 import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import type {LocationQuery} from 'vue-router';
 import type {components} from '../../../types/api/v1';
@@ -29,6 +31,7 @@ watch(entry, followAdmission, {immediate: true});
 /** Warm navigation uses the same admitted identity and Login/notice delivery as
  * the document route. No collection mounts or sends a private read beforehand. */
 async function followAdmission(outcome: components['schemas']['PageEntryOutcome'] | null): Promise<void> {
+
     // A leaving component can observe the destination's route before unmount.
     // Never reinterpret that later visit as another Dashboard return URL.
     if (context.browser && outcome?.kind === 'redirect'
@@ -37,6 +40,7 @@ async function followAdmission(outcome: components['schemas']['PageEntryOutcome'
 usePageTitle(() => messages.value.t('overview.documentTitle'), true);
 const hidden = ref<Record<string, boolean>>({});
 const open = ref<Record<string, boolean>>({participant: true, owner: true});
+
 // Retain only admission receipts. Numeric membership remains owned by QueryClient,
 // so denial/eviction cannot leave a second server snapshot alive in the parent.
 const countSources = ref<Partial<Record<Region['collection'], Partial<Record<Region['region'], FrontendOverviewCountRead>>>>>({});
@@ -73,6 +77,7 @@ function seedInitialCounts(): void {
  * errors retain readable cached data; denial or eviction removes that source. An
  * independently admitted sibling remains usable, while missing authority stays unknown. */
 function collectionCounts(): Partial<Record<Region['collection'], OverviewPageCollectionCountsTotalHidden>> {
+
     // Cache notifications make the otherwise nonreactive QueryClient lookup observable.
     void cacheRevision.value;
     const result: Partial<Record<Region['collection'], OverviewPageCollectionCountsTotalHidden>> = {};
@@ -99,6 +104,7 @@ watch(() => route.query, receiveHiddenNavigation, {immediate: true});
 
 /** Saved hidden-region links admit disclosure independently of main-region counts. */
 function receiveHiddenNavigation(query: LocationQuery): void {
+
     // Each collection owns its own URL fields; a selected hidden event opens its region.
     for (const collection of ['participant', 'owner']) {
         hidden.value[collection] = query[collection + '_hidden_open'] === '1'
@@ -111,12 +117,14 @@ function receiveHiddenNavigation(query: LocationQuery): void {
 function updateCounts(collection: Region['collection'], region: Region['region'],
     source: FrontendOverviewCountRead | null, scope: FrontendRequestScope): void {
     if (!context.isCurrent(scope, true)) return;
+
     // Store a reference to source authority, never the server's numeric membership.
     const sources = countSources.value[collection] ?? {};
     if (source) sources[region] = source;
     else delete sources[region];
     countSources.value[collection] = sources;
 }
+
 /** A disclosed region has an ordinary saved URL as well as an enhanced current-tab action. */
 async function toggleHidden(event: MouseEvent, collection: string): Promise<void> {
     if (!isOrdinaryNavigation(event)) return;
@@ -142,6 +150,7 @@ function hiddenHref(collection: string): string {
 </script>
 <template>
     <section v-if="entry?.kind === 'render'" class="card bg-dark text-white mb-3">
+
         <!-- The greeting belongs inside this italic wrapper. Its
              trailing margin belongs after the greeting, rather than between icon/text. -->
         <h1 class="card-header text-center">
@@ -163,6 +172,7 @@ function hiddenHref(collection: string): string {
                     v-for="collection in ['participant', 'owner'] as const"
                     :key="collection"
                 >
+
                     <!-- The shared accordion owns the collection spacing; adding
                          another section margin would change the dashboard layout rhythm. -->
                     <h2 class="text-center">
@@ -222,6 +232,7 @@ function hiddenHref(collection: string): string {
                                             <span v-if="counts[collection]" class="badge bg-secondary ms-2">{{
                                                 counts[collection].total
                                             }}</span>
+
                                             <!-- Unknown counts are not empty membership. The region announces
                                                  loading; keep this inline placeholder free of another live status. -->
                                             <span v-else class="badge bg-secondary ms-2" aria-hidden="true">…</span>
@@ -230,6 +241,7 @@ function hiddenHref(collection: string): string {
                                     </h2>
                                 </template>
                                 <template #default>
+
                                     <!-- An explicitly opened hidden region may start before main-region
                                          counts arrive. Confirmed membership retains the empty rule. -->
                                     <div v-if="counts[collection]?.total || (!counts[collection] && hidden[collection])" class="mt-4">

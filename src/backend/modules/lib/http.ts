@@ -19,6 +19,7 @@ export function requestLocale(req: Request): string {
 
 /** Preserve the full existing access-log format while projecting only URL secrets. */
 export function createAccessLogger(options?: AccessLogOptions<Request, Response>): RequestHandler {
+
     // Morgan still owns method, status, length, timing and ordinary log delivery.
     // The same token covers normal, rejected and unmatched requests at app entry.
     logger.token<Request>('url', req => redactAccessLogUrl(req.originalUrl ?? req.url));
@@ -84,6 +85,7 @@ function inspectLogUrl(url: MappedUrl, secrets: UrlSpan[], pending: MappedUrl[])
                 || reset && name === 'token' || event && name === 'regToken') {
                 addSecretSpan(url, valueStart, fieldEnd, secrets);
             } else if (name === 'next' || name === 'returnTo') {
+
                 // Decode only the nested value, carrying each character's raw
                 // offset forward so masking cannot rewrite its harmless siblings.
                 pending.push(decodeLogQuery(url, valueStart, fieldEnd));
@@ -105,6 +107,7 @@ function addSecretSpan(url: MappedUrl, start: number, end: number, secrets: UrlS
 function decodeLogQuery(url: MappedUrl, start: number, end: number): MappedUrl {
     const raw = url.value.slice(start, end);
     const unchanged = {value: raw, source: url.source, offset: url.offset + start};
+
     // Raw nested next URLs share their existing mapping view. Rebuilding a
     // per-character map at every smaller suffix would allocate quadratically.
     if (!raw.includes('%') && !raw.includes('+')) return unchanged;
@@ -113,6 +116,7 @@ function decodeLogQuery(url: MappedUrl, start: number, end: number): MappedUrl {
         let width = 1;
         let decoded = url.value[index] === '+' ? ' ' : url.value[index]!;
         if (url.value[index] === '%' && /^[\da-f]{2}$/iu.test(url.value.slice(index + 1, index + 3))) {
+
             // Decode a UTF-8 code point at a time. Grouping all adjacent escapes
             // would let a secret mask consume neighboring nonsecret URL bytes.
             const first = Number.parseInt(url.value.slice(index + 1, index + 3), 16);
@@ -125,6 +129,7 @@ function decodeLogQuery(url: MappedUrl, start: number, end: number): MappedUrl {
             } catch { /* Keep this malformed fragment without hiding adjacent diagnostics. */ }
         }
         if (!result && decoded !== url.value.slice(index, index + width)) {
+
             // Copy preceding mapping references only after an actual decode.
             // A malformed escape that stays literal retains the shared view.
             result = {value: url.value.slice(start, index),

@@ -12,14 +12,16 @@ import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory
 export const driversFlow = createGuestFlow<'drivers', DriversList>({
     entityType: 'drivers', parameter: 'listId', apiPath: '/api/v1/drivers-lists',
     loadRoot: service.getDriversListById,
+
     /** Keep Drivers page admission on its existing root/membership/grant snapshot. */
     withRoot(id, operation) {
+
         // The same manager crosses the argument-order adapter; no extra read boundary is introduced.
         return service.withDriversReadSnapshot(id, (manager, root) => operation(root, manager));
     },
     pageAdmission(root, actor, manager) { return getEntityViewAdmission('drivers', root, actor, manager); },
     detailAddress: 'stored', guestAddress: 'stored',
-    profiles: {duplicate: false, header: true},
+    profiles: {detail: true, duplicate: false, header: true},
     formContext: controller.driversFormContext,
     readCreateContext: controller.readDriversCreateContext,
     requireCreation: controller.requireDriversCreation,

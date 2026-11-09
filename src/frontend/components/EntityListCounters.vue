@@ -1,4 +1,5 @@
 <script setup lang="ts">
+
 // Matching list pages supply admitted counts and their existing feature wording.
 // This owner renders the common panel only: it does not count memberships,
 // infer capacity/assignment policy or retain a second copy of the list data.
@@ -8,6 +9,7 @@ defineProps<EntityListCountersProps>();
 </script>
 
 <template>
+
     <!-- Badge margins own the counter gaps. Keep labels and adjacent
          badges together so template whitespace introduces no extra spacing.
          This root replaces the existing panel without another layout wrapper. -->

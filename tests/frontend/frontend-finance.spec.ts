@@ -13,11 +13,13 @@ import FinanceShares from '../../src/frontend/features/finance/FinanceShares.vue
 import FinanceHistory from '../../src/frontend/features/finance/FinanceHistory.vue';
 import FinanceBreakdown from '../../src/frontend/features/finance/FinanceBreakdown.vue';
 import StatusNotice from '../../src/frontend/components/StatusNotice.vue';
-import {ApiFailure} from '../../src/frontend/app/transport';
+import {ApiFailure} from '../../src/frontend/app/apiFailure';
 import {eventKeys} from '../../src/frontend/app/queryKeys';
 import {createFrontendEventSession, frontendEventId as eventId} from '../factories/frontendEventFactory';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
-import {frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
+import {
+    frontendEventButton as button, frontendEventJson as json, mountFrontendEvent,
+} from '../keywords/frontendUiKeywords';
 
 beforeAll(() => prepareFrontendInputContracts([
     'getEventFinance',
@@ -206,6 +208,7 @@ describe('P7 finance saved reads and participant invoices', () => {
         const dialog = new DOMWrapper(document.querySelector<HTMLElement>('[role="dialog"]')!);
         expect(dialog.get('.modal-title').text()).toBe('Confirm invoice action');
         expect(dialog.get('p.fw-semibold').text()).toBe('Invoice #12');
+
         // The selected row and confirmation present the same counted amount;
         // opening/canceling still has no persistence effect.
         expect(dialog.text()).toContain(`Close this accepted invoice for ${displayedAmount}`);
@@ -217,6 +220,7 @@ describe('P7 finance saved reads and participant invoices', () => {
 
         await button(row, 'Close').trigger('click');
         const reopened = new DOMWrapper(document.querySelector<HTMLElement>('[role="dialog"]')!);
+
         // A new saved row can move ahead in the ledger while the selected
         // confirmation retains invoice12 and its own participant command.
         mounted.context.queryClient.setQueryData([...eventKeys.finance(mounted.context.session.value?.context, eventId), 'en'],
@@ -246,6 +250,7 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(mounted.wrapper.get('[data-finance-history-empty]').text()).toBe(emptyText);
 
         if (admin) {
+
             // Local history paging belongs to this actual consumer, not repeated
             // multipart uploads in E2E. Every admitted row remains mounted while
             // only 25 are visible; exercise both paging and the real status/search
@@ -461,6 +466,7 @@ describe('P7 finance saved reads and participant invoices', () => {
         }, {eventId, share: {...share, needsRecalculation: !savedStale}, admin});
         cleanups.push(mounted.dispose);
         for (const locale of !admin && savedStale ? ['en', 'de'] : ['en']) {
+
             // Supply the selected locale as fixture state; only the same protected
             // explanation GET may repeat for its independently localized cache key.
             if (locale === 'de') mounted.context.locale.value = 'de';
@@ -497,6 +503,7 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(document.body.textContent).toContain('<Saved participant>');
         const explanation = new DOMWrapper(document.querySelector<HTMLElement>('[role="dialog"]')!);
         expect(explanation.get('p.text-warning').text()).toBe('Recalculation required. These amounts and calculation inputs are from the saved calculation.');
+
         // Read-only selection follows the current admitted row after refresh,
         // while the explanation itself participates in explicit Refresh.
         current = {...current, shares: [{...share, poolName: 'Renamed saved pool'}]};
@@ -588,6 +595,7 @@ describe('P7 finance saved reads and participant invoices', () => {
         await (source === 'section' ? refresh : ledgerRefresh).trigger('click');
         await vi.waitFor(() => expect(finishBreakdown).toBeTypeOf('function'));
         try {
+
             // The section GET has already settled. Only the current saved
             // explanation remains in flight; no artificial command lease is used.
             expect(sectionReads).toBe(2);
@@ -642,6 +650,7 @@ describe('P7 finance saved reads and participant invoices', () => {
             expect(disclosure.element.open, variant.id).toBe(variant.open);
             expect(disclosure.get('summary').text()).toBe(variant.invoiceStatus === 'NEW' ? 'Invoices (1) · 1 awaiting review' : 'Invoices (1)');
         }
+
         // One actual reader-open closed ledger retains its native node and local
         // controls when the shared projection refreshes all three saved pools.
         const disclosure = wrapper.get<HTMLDetailsElement>('[data-finance-pool="' + poolId + '"] [data-finance-invoice-disclosure]');
@@ -706,6 +715,7 @@ describe('P7 finance saved reads and participant invoices', () => {
         const {wrapper, context, request} = await mountFinance(async () => json({...organizer, invoices: saved
                 ? [...organizer.invoices, {...invoice, id: '13', status: 'APPROVED', organizerRecorded: true}]
                 : organizer.invoices}), true);
+
         // XHR upload delivery has its own transport tests. This presentation
         // scenario retains the real form, command and following admitted GET.
         const upload = vi.spyOn(context.api, 'uploadJson').mockImplementation(async (operation, path) => {
@@ -750,6 +760,7 @@ describe('P7 finance saved reads and participant invoices', () => {
         expect(settlement.get('h4').text()).toBe('Shares & settlement');
         expect(settlement.get('p.text-warning').text()).toBe(context.messages.value.t('finance.recalculationRequiredTheseAreThePreviousCalculatedAmountsYou'));
         const priorContext = context.messages.value.t('finance.previouslySettledRecordsPaymentsReceivedPositiveOrRefundsPaid');
+
         // A saved summary can retain this component when opposite payer credits
         // cancel. Neither that net amount nor a negative balance selects it.
         expect(settlement.text().includes(priorContext)).toBe(expected);

@@ -43,7 +43,7 @@ import {
     getActivityRequirementAnalysis, saveGeneratedRecommendations,
 } from '../../src/backend/modules/activity/autoAssignment';
 import {collectAssignmentWarnings, toAssignmentCandidate} from '../../src/backend/modules/activity/availability';
-import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationJobs';
+import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationFingerprint';
 import {
     addActivityRole, assignActivityAssignmentRole, unassignActivityAssignmentRole,
 } from '../../src/backend/modules/activity/slots';
@@ -52,8 +52,8 @@ import * as recommendationService from '../../src/backend/modules/database/servi
 import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
 import {persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
 import {
-    closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
-    initializeIntegrationDatabase, withIntegrationDatabaseFixture,
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
 } from '../support/database';
 import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
 
@@ -80,6 +80,7 @@ async function createActivityFixture() {
     ], eventId);
     const slots = await activityService.getActivitySlotsFlat(planId);
     await assignActivityAssignmentRole(slots[0].id, participant.id);
+
     // The role list deliberately excludes the automatic default signup role.
     // Seed a real named role so the source comparison proves that list is populated.
     const plan = await activityService.getActivityPlanById(planId);
@@ -91,6 +92,7 @@ describe('canonical UUID permission and domain workflows', () => {
     beforeAll(async () => {
         await drainIntegrationDatabaseFixtures();
         await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+
             // Canonical workflows share schema preparation; every scenario owns its
             // roots and actors, with no historical column or FK rewrite.
             await initializeIntegrationDatabase();
@@ -352,6 +354,7 @@ describe('canonical UUID permission and domain workflows', () => {
             startDate: '2027-06-01', endDate: '2027-06-03'};
         await repository.insert(retained);
         if (type === 'event' || type === 'packing') {
+
             // Preserve the actual existing default row when ordinary PK
             // enforcement rejects a second creation of that same generated ID.
             await admin.updatePerms(type, canonicalId, {public: 0});
@@ -362,6 +365,7 @@ describe('canonical UUID permission and domain workflows', () => {
         const relevantTable = (name: string) => evidenceTables.has(name) || name.startsWith('permission_');
         const before = await snapshotMigrationDatabase(runner, relevantTable);
         let completed = false;
+
         // Control only external randomness. The real app generator, creator,
         // TypeORM queries, transaction, constraints and completion path remain intact.
         const random = vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce(canonicalId);
@@ -371,6 +375,7 @@ describe('canonical UUID permission and domain workflows', () => {
         const observed = vi.spyOn(logger, 'logQuery').mockImplementation((query, parameters, queryRunner) => {
             if (/^\s*(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE)\b/i.test(query)) {
                 const insert = /^\s*INSERT\s+INTO\s+(?:`[^`]+`\.)?`([^`]+)`/i.exec(query);
+
                 // Only the real rejected root INSERT is expected. Catch any
                 // update, child/default write or unrelated DDL outside that guard.
                 if (insert?.[1] !== table) unexpectedWrites.push(query);
@@ -418,6 +423,7 @@ describe('canonical UUID permission and domain workflows', () => {
             startDate: '2027-06-01', endDate: '2027-06-03'});
         const input = {title: 'Created with actual parent', description: '', eventId: event.id,
             defaultPermissions: {public: 0, guest: 0, authenticated: 0, participant: 0}};
+
         // Exercise actual admission/controllers, creation, parent FK and defaults
         // on the declared schema without a wider physical-Root discovery promise.
         const created = type === 'packing' ? await packingController.createPackingList({...input, items: []}, undefined, session)
@@ -441,6 +447,7 @@ describe('canonical UUID permission and domain workflows', () => {
         const analysis = await getActivityRequirementAnalysis(planId);
         expect(analysis.allRoles).toEqual([expect.objectContaining({id: role.id, title: 'Setup lead'})]);
         expect(analysis.calculation.assignedShiftCounts[`profile:${participant.id}`]).toBe(1);
+
         // The actual controller retains populated requirement sources when the
         // long plan's bounded page becomes read-only.
         await AppDataSource.getRepository(ActivityPlanRequirement).save({entity: {id: planId}, role: {id: role.id}, requiredShifts: 1});
@@ -485,6 +492,7 @@ describe('canonical UUID permission and domain workflows', () => {
         expect((await recommendationService.getRecommendationsForPlans([planId])).map(row => row.id).sort()).toEqual(selected);
         expect(await recommendationService.getRecommendationsForPlans([])).toEqual([]);
         const context = await buildPlanRecommendationContext(planId);
+
         // Worker memory exposes the operation facts used by calculation.
         expect(context.existingRecommendations).toHaveLength(3);
         for (const [status, manual] of [['PENDING', false], ['PENDING', true], ['APPROVED', false]] as const) {
@@ -595,6 +603,7 @@ describe('canonical UUID permission and domain workflows', () => {
                 overrides: [{id: override.id, requiredShifts: 3}], stayRequirements: [{stayDays: 1, requiredShifts: 2}]});
         await requirementService.replaceRoleRequirements(planId, []);
         await requirementService.replaceRequirementOverrides(planId, []);
+
         // A plan with no optional child rows remains a real settings row;
         // another Plan's rows cannot make either LEFT JOIN mandatory.
         expect(await requirementService.getRequirementConfiguration(planId))

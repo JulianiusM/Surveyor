@@ -6,12 +6,12 @@ import {requireApiContext} from '../../../modules/api/session';
 import {ApiProblem, declaredApiProblem} from '../../../modules/api/problem';
 import {requestLocale} from '../../../modules/lib/http';
 import {
-    decodeApiMultipartData, prepareValidatedJson, receiveApiUpload, sendPreparedJson,
-    sendStoredApiBinary, sendValidatedJson, validateOperationRequest,
+    decodeApiMultipartData, prepareValidatedJson, receiveApiUpload, sendPreparedJson, sendStoredApiBinary,
+    sendValidatedJson, validateOperationRequest,
 } from '../../../modules/api/transport';
 import {asyncHandler} from '../../../modules/lib/asyncHandler';
 import {prepareFileUploader} from '../../../modules/lib/fileCommons';
-import {APIError} from '../../../modules/lib/errors';
+import {APIError} from '../../../modules/lib/apiError';
 import settings from '../../../modules/settings';
 import {allocateInvoiceProofUpload, finishInvoiceProofRequest} from '../../../modules/invoice/proofs';
 import type {components} from '../../../../types/api/v1';
@@ -51,6 +51,7 @@ router.post('/pools/:poolId/invoices/organizer', asyncHandler(/** Admit organize
         const actor = await requireApiContext(req, res, true);
         const event = await invoiceController.admitEventFinanceOrganizer(String(req.params.eventId), actor, true);
         try {
+
             // The closed multipart schema distinguishes optional bytes from client-supplied filenames and unknown parts.
             await receiveApiUpload(req, res, uploadProof);
             validateOperationRequest(req, 'recordEventOrganizerInvoice', body => decodeApiMultipartData(body, req.file, 'proof'));
@@ -58,6 +59,7 @@ router.post('/pools/:poolId/invoices/organizer', asyncHandler(/** Admit organize
             await invoiceController.recordEventOrganizerInvoice(event, String(req.params.poolId), req.body.data, actor, req.file);
             sendPreparedJson(req, res, reply);
         } finally {
+
             // The same owner handles partial uploads, structural/business rejection
             // and uncertain commit. A cleanup failure cannot reject a saved invoice.
             await finishInvoiceProofRequest(req);
@@ -68,9 +70,11 @@ router.post('/pools/:poolId/invoices/organizer', asyncHandler(/** Admit organize
 function registerInvoiceReview(path: string, operation: InvoiceReviewApiOperation,
     action: Parameters<typeof invoiceController.reviewEventFinanceInvoice>[3]): void {
     router.post(`/pools/:poolId/invoices/:invoiceId/${path}`, asyncHandler(async function reviewInvoice(req, res) {
+
         // Only retroactive review requires an invoice actor; existing initial review accepts the independent method grant.
         const actor = await requireApiContext(req, res, action === 'revise' || action === 'reject');
         validateOperationRequest(req, operation);
+
         // Prepare the fixed receipt before any shared operation writes; sending cannot introduce a new admission failure.
         const reply = prepareValidatedJson(req, operation, 200, {changed: true});
         await invoiceController.reviewEventFinanceInvoice(String(req.params.eventId), String(req.params.poolId), String(req.params.invoiceId), action, req.body, actor);
@@ -114,6 +118,7 @@ function registerTakeoverCommand(organizer: boolean): void {
     router.post(`/pools/:poolId/takeovers${organizer ? '/manage' : ''}`, asyncHandler(async function saveCoverage(req, res) {
         const actor = await requireApiContext(req, res, !organizer);
         validateOperationRequest(req, operation);
+
         // Both commands retain a fixed prevalidated receipt and invoke the shared operation exactly once.
         const reply = prepareValidatedJson(req, operation, 200, {changed: true});
         await invoiceController.updateEventFinanceTakeovers(String(req.params.eventId), String(req.params.poolId), req.body, actor, organizer);
@@ -139,6 +144,7 @@ function registerCalculationCommand(recalculate: boolean): void {
     router.post(`/pools/:poolId/${recalculate ? 'recalculate' : 'close'}`, asyncHandler(async function calculatePool(req, res) {
         const actor = await requireApiContext(req, res);
         validateOperationRequest(req, operation);
+
         // Prepare the fixed receipt before entering shared persistence and its postcommit notification behavior.
         const reply = prepareValidatedJson(req, operation, 200, {changed: true});
         await invoiceController.calculateEventFinancePool(String(req.params.eventId), String(req.params.poolId), req.body, actor, recalculate);
@@ -204,20 +210,24 @@ router.post('/pools/:poolId/invoices', asyncHandler(/** Admit participant submis
         const actor = await requireApiContext(req, res, true);
         const event = await invoiceController.admitEventInvoiceSubmission(String(req.params.eventId), actor);
         try {
+
             // The generated multipart schema validates the data object and actual uploaded proof descriptor together.
             await receiveApiUpload(req, res, uploadProof);
             validateOperationRequest(req, 'submitEventInvoice', body => decodeApiMultipartData(body, req.file, 'proof'));
             const reply = prepareValidatedJson(req, 'submitEventInvoice', 200, {changed: true});
+
             // The existing business operation repeats pool state/assignment checks and owns its recorded behavior.
             try {
                 await invoiceController.submitInvoice(event, String(req.params.poolId), req.body.data, actor, req.file);
             } catch (error) {
+
                 // Its exposed conflicts are locked precommit rejections, so retain a definite result instead of unknown delivery.
                 if (error instanceof APIError && error.status === 409) throw declaredApiProblem(error) ?? new ApiProblem('RESOURCE_CONFLICT');
                 throw error;
             }
             sendPreparedJson(req, res, reply);
         } finally {
+
             // Finishing a request releases ownership, never blindly unlinks bytes:
             // the shared proof owner checks durable state and all live references.
             await finishInvoiceProofRequest(req);

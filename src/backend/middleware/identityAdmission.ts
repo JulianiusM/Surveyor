@@ -2,10 +2,11 @@ import {createHmac, randomBytes} from 'node:crypto';
 import rateLimit, {ipKeyGenerator, MemoryStore} from 'express-rate-limit';
 import type {Request, Response} from 'express';
 import type {AugmentedRequest} from 'express-rate-limit';
-import type {IdentityAdmission, IdentityAdmissionLimits, IdentityLoginAdmission} from '../../types/IdentityAdmissionTypes';
+import type {
+    IdentityAdmission, IdentityAdmissionLimits, IdentityLoginAdmission, AdmissionRule, FailureReservation,
+} from '../../types/IdentityTypes';
 import {ApiProblem} from '../modules/api/problem';
 import settings from '../modules/settings';
-import type {AdmissionRule, FailureReservation} from '../../types/IdentityAdmissionTypes';
 
 let sharedAdmission: IdentityAdmission | undefined;
 
@@ -66,6 +67,7 @@ export function createIdentityAdmission(limits: IdentityAdmissionLimits): Identi
         async function finish(error?: unknown): Promise<void> {
             if (finished) return;
             finished = true;
+
             // Unknown accounts and wrong passwords have the same existing cause.
             // A blocked account, store fault or later identity failure spends no
             // failed-credential reservation beyond actual attempted verification.
@@ -91,12 +93,15 @@ export function createIdentityAdmission(limits: IdentityAdmissionLimits): Identi
     /** Reserve before token replacement or mail preparation, including unknown recipients. */
     async function mail(request: Request, response: Response, recipient: string): Promise<void> {
         await admit(rules.mailClient, request, response, clientKey(request));
+
         // Matching email spellings share delivery pressure without changing the
         // submitted value used by the existing identity or mail operation.
         await admit(rules.mailRecipient, request, response, opaque('mail:' + recipient.trim().toLowerCase()));
     }
+
     /** Release this owner's installed expiry timers together at its own disposal. */
     function dispose(): void {
+
         // Store shutdown owns timer cleanup; no second counter or expiry job survives.
         for (const rule of Object.values(rules)) rule.store.shutdown();
     }
@@ -108,11 +113,13 @@ function createRule(limit: number, minutes: number): AdmissionRule {
     const store = new MemoryStore();
     const keys = new WeakMap<Request, string>();
     const handler = rateLimit({limit, windowMs: minutes * 60_000, store, legacyHeaders: false, standardHeaders: false,
+
         // This one process owner initializes lazily after settings. It does not
         // recreate a limiter for each request; retain every other library check.
         validate: {creationStack: false},
         keyGenerator: request => keys.get(request)!,
         handler(request, response, next, options) {
+
             // Use the library's actual deadline without publishing opaque keys or
             // account-found information through separate per-account headers.
             const reset = (request as AugmentedRequest).rateLimit?.resetTime?.getTime();
@@ -128,6 +135,7 @@ async function admit(rule: AdmissionRule, request: Request, response: Response, 
     rule.keys.set(request, key);
     try {
         return await new Promise<number | undefined>(function completeAdmission(resolve, reject) {
+
             // Capture this increment's own immutable deadline in the middleware
             // callback. A later store read could already belong to a new window.
             const result = rule.handler(request, response, error => error ? reject(error)
@@ -145,16 +153,19 @@ async function reserve(rule: AdmissionRule, request: Request, response: Response
     try {
         reset = await admit(rule, request, response, key);
     } catch (error) {
+
         // A blocked check never reached credentials. Leave the exhausted history
         // intact without increasing it for this unperformed password check.
         await releaseCurrentWindow(rule, key, (request as AugmentedRequest).rateLimit?.resetTime?.getTime());
         throw error;
     }
     let active = true;
+
     /** Release this lease once, without touching failures in a successor window. */
     async function release(): Promise<void> {
         if (!active) return;
         active = false;
+
         // Slow password work cannot decrement a successor window's attempts.
         await releaseCurrentWindow(rule, key, reset);
     }
@@ -165,6 +176,7 @@ async function reserve(rule: AdmissionRule, request: Request, response: Response
 async function releaseCurrentWindow(rule: AdmissionRule, key: string, reset: number | undefined): Promise<void> {
     if (reset === undefined || Date.now() >= reset) return;
     const current = await rule.store.get(key);
+
     // MemoryStore decrements synchronously before its promise resolves. Recheck
     // time and identity after the awaited read, then call it without another gap.
     if (Date.now() < reset && current?.resetTime?.getTime() === reset) await rule.store.decrement(key);

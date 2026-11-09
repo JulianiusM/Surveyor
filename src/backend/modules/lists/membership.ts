@@ -1,11 +1,12 @@
-import type {ListMembershipTransport} from '../../../types/ListMembershipTypes';
-import type {ListPersistenceType} from '../../../types/ListPersistenceTypes';
-import type {ListMembershipSnapshot, ListMembershipReference} from '../../../types/ListMembershipTypes';
+import type {
+    ListType, ListMembershipTransport, ListMembershipSnapshot, ListMembershipReference,
+} from '../../../types/ListTypes';
+
 import {unassignPackingItem} from '../database/services/PackingService';
 import {unassignDriversItem} from '../database/services/DriverService';
 import {insertListAssignment} from '../database/services/ListService';
 import {ApiProblem} from '../api/problem';
-import {APIError} from '../lib/errors';
+import {APIError} from '../lib/apiError';
 import {sameUuid, uuidKey} from '../lib/util';
 
 /** Mark the current actor's signups by UUID value in an already-loaded page. */
@@ -21,10 +22,11 @@ export function listSelfAssignedItemIds(
  * a locked snapshot, preserve idempotency before capacity and keep nullable
  * historical capacity unrestricted. DBAL still owns every query and transaction.
  */
-export async function applyListMembership<Type extends ListPersistenceType>(type: Type,
+export async function applyListMembership<Type extends ListType>(type: Type,
     itemId: string, profileId: string, assigned: boolean, snapshot?: ListMembershipSnapshot<Type>,
     transport: ListMembershipTransport = 'direct'): Promise<number> {
     if (!assigned) {
+
         // Remove every historical duplicate through its original feature DBAL.
         // Only versioned callers need the remaining count from the locked snapshot.
         const removeMembership = type === 'packing' ? unassignPackingItem : unassignDriversItem;

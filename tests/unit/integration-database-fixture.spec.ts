@@ -21,6 +21,7 @@ describe('integration database fixture lifetime', () => {
         const draining = drainIntegrationDatabaseFixtures().then(completedDrain);
         let laterOperation: Promise<void> | undefined;
         try {
+
             // A timed-out caller no longer awaits its operation. Hooks still own
             // that complete lifetime and cannot advance after only its body ends.
             body.resolve();

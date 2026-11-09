@@ -1,6 +1,10 @@
+/** Run an explicitly selected TypeORM CLI operation with the application's initialized database settings.
+ * This administrative wrapper forwards arguments and the child exit status; callers must verify a safe target before schema-changing commands. */
+
 import settings from '../src/backend/modules/settings';
 import {spawn} from 'node:child_process';
 
+/** Load effective settings, transfer database inputs to the CLI datasource and propagate command completion. */
 async function main() {
     try {
         if (!settings.value.initialized) await settings.read();

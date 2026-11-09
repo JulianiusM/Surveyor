@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type {AudiencePermissionsProps, AudiencePermissionsEmits} from '../../../types/FrontendEntityAccessTypes';
+import type {AudiencePermissionsProps, AudiencePermissionsEmits} from '../../../types/FrontendEntityTypes';
 import {ref} from 'vue';
 import {useFrontend} from '../../app/context';
 import AppAccordionButton from '../AppAccordionButton.vue';
@@ -23,6 +23,7 @@ const expanded = ref(false);
                     <i class="bi bi-shield-lock me-2" aria-hidden="true"></i>{{ messages.t('packing.groupPermissions') }}
                 </AppAccordionButton>
             </h2>
+
             <!-- Closing preserves the actual audience selector and checkbox nodes.
                  The matrix has no required/invalid hidden fields; its feature-owned
                  masks remain submitted even when this presentation is collapsed. -->

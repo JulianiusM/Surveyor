@@ -15,6 +15,7 @@ export const proofFileAccept = proofMimeTypes.join(',');
 /** Preserve each uploader's existing image/PDF switches, including neither.
  * Extensions and MIME types are independent admissions over the same descriptor. */
 export function uploadFileMedia(allowImages: boolean, allowPdf: boolean) {
+
     // Preserve image-before-PDF selection for both independent parser checks.
     const admitted = [...allowImages ? imageMedia : [], ...allowPdf ? [pdfMedia] : []];
     return {mimeTypes: admitted.map(media => media.mime), extensions: admitted.flatMap(media => media.extensions)};

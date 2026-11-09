@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist the participant identity independently of its optional User or Guest controller.
+ * Domain relationships retain this UUID after control is detached; migration credentials and default selection stay identity-feature owned. */
+
 import {Column, Entity, JoinColumn, ManyToOne, OneToOne, RelationId} from 'typeorm';
-import {UuidBase} from '../abstract/TrackedBase';
+import {UuidBase} from '../abstract/UuidBase';
 import {Guest} from './Guest';
 import {User} from './User';
 

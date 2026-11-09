@@ -16,15 +16,15 @@
 
 import rateLimit from 'express-rate-limit';
 import type {Request, RequestHandler, Response, Router} from 'express';
-import type {AdminApiCommand, AdminApiInput, AdminApiOperation, AdminApiRead, AdminApiResult,
-    EntityAdminApiConfiguration, EntityArchiveApiConfiguration, EntityPropertyApiConfiguration,
-    UserSearchApiConfiguration} from '../../types/AdminApiTypes';
+import type {AdminApiCommand, AdminApiInput, AdminApiOperation, AdminApiRead, AdminApiResult, EntityAdminApiConfiguration, EntityArchiveApiConfiguration, EntityPropertyApiConfiguration, UserSearchApiConfiguration} from '../../types/ApiServerTypes';
 import type {SessionLike} from '../../types/PermissionTypes';
 import type {EntityType} from '../../types/UtilTypes';
 import {requireApiContext} from '../modules/api/session';
-import {executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest} from '../modules/api/transport';
+import {
+    executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
+} from '../modules/api/transport';
 import {asyncHandler} from '../modules/lib/asyncHandler';
-import {APIError} from '../modules/lib/errors';
+import {APIError} from '../modules/lib/apiError';
 
 /** Administrator discovery shares one per-IP search budget across feature routes.
  * This is a transport limit, not a permission decision. Routes admit their
@@ -35,6 +35,7 @@ export const searchLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
     handler: function handleSearchRateLimit(req, res, next, options) {
+
         // All retained callers use the existing Problem classifier/localization owner.
         next(new APIError('Search rate limit exceeded', {}, options.statusCode));
     },
@@ -49,8 +50,10 @@ function operationInput<Operation extends AdminApiOperation>(request: Request, p
 
 /** Read only the selected controller projection before validating conditional delivery. */
 function readHandler<Operation extends AdminApiOperation>(parameter: string, configuration: AdminApiRead<Operation>): RequestHandler {
+
     /** Preserve context and generated-address admission before controller authority/projection. */
     async function readProjection(request: Request, response: Response): Promise<void> {
+
         // A transport profile prerequisite is separate from the controller's method grant.
         const actor = await requireApiContext(request, response, configuration.requireProfile);
         validateOperationRequest(request, configuration.operation);
@@ -67,9 +70,11 @@ function readHandler<Operation extends AdminApiOperation>(parameter: string, con
  */
 function commandHandler<Operation extends AdminApiOperation>(parameter: string,
     configuration: AdminApiCommand<Operation>): RequestHandler {
+
     /** Admit, decode and deliver one existing command without replay or postcommit reads. */
     async function executeCommand(request: Request, response: Response): Promise<void> {
         const actor = await requireApiContext(request, response, configuration.requireProfile);
+
         // Feature normalization retains its original position before generated body validation.
         validateOperationRequest(request, configuration.operation, configuration.normalize);
         const input = operationInput<Operation>(request, parameter, actor);
@@ -104,6 +109,7 @@ function commandHandler<Operation extends AdminApiOperation>(parameter: string,
 export function createEntityAdminApiRouter<Type extends Exclude<EntityType, 'survey'>>(router: Router,
     configuration: EntityAdminApiConfiguration<Type>): void {
     const root = `/:${configuration.parameter}/admins`;
+
     // Baselines are the current transport companion to the historical three commands.
     router.get(`${root}/:profileId/edit-baseline`, readHandler(configuration.parameter, configuration.baseline));
     router.post(root, commandHandler(configuration.parameter, configuration.add));
@@ -115,6 +121,7 @@ export function createEntityAdminApiRouter<Type extends Exclude<EntityType, 'sur
 export function createEntityArchiveApiRouter<Type extends EntityType>(router: Router,
     configuration: EntityArchiveApiConfiguration<Type>): void {
     const root = `/:${configuration.parameter}`;
+
     // Permanent deletion belongs to the guest-flow composer, never this lifecycle family.
     router.post(`${root}/archive`, commandHandler(configuration.parameter, configuration.archive));
     router.post(`${root}/restore`, commandHandler(configuration.parameter, configuration.restore));
@@ -125,6 +132,7 @@ export function createEntityArchiveApiRouter<Type extends EntityType>(router: Ro
 export function createEntityPropertyApiRouter<Type extends Exclude<EntityType, 'event'>>(router: Router,
     configuration: EntityPropertyApiConfiguration<Type>): void {
     const root = `/:${configuration.parameter}`;
+
     // Survey has no Event association, and Event retains its distinct metadata adapter.
     router.get(`${root}/metadata`, readHandler(configuration.parameter, configuration.read));
     router.patch(`${root}/metadata`, commandHandler(configuration.parameter, configuration.update));
@@ -135,15 +143,19 @@ export function createEntityPropertyApiRouter<Type extends Exclude<EntityType, '
 export function createUserSearchApiRouter<Type extends Exclude<EntityType, 'survey'>>(router: Router,
     configuration: UserSearchApiConfiguration<Type>): void {
     const search = configuration.search;
+
     /** Context and generated query validation must precede any limiter response. */
     const admitSearch = asyncHandler(async function admitSearch(request, response, next) {
+
         // Capture once; the search below uses this same admitted actor after rate limiting.
         await requireApiContext(request, response, search.requireProfile);
         validateOperationRequest(request, search.operation);
         next();
     });
+
     /** Let the existing controller enforce resource scope before returning only its profile options. */
     const searchProfiles = asyncHandler(async function searchProfiles(request, response) {
+
         // No second identity capture or unscoped user enumeration is introduced.
         const result = await search.read(operationInput(request, configuration.parameter, request.apiActor!));
         sendValidatedJson<AdminApiOperation, 200>(request, response, search.operation, 200, result.data, result.etag);

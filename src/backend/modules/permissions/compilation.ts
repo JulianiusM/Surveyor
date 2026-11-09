@@ -1,25 +1,38 @@
+/** Compile canonical policy cells at writes and decode complete stored bit vectors through the shared permission algebra. */
+
+import {PermissionCompiledFrameError} from './PermissionCompiledFrameError';
 import {createHash} from 'node:crypto';
-import type {CanonicalPolicyDocument, CompiledPermissionFrame, PermissionCompiledInputStorage,
-    PermissionCompiledSourceStorage, PermissionSelectionMask, PreparedPermissionMask, PreparedPolicyRecord} from '../../../types/PermissionCompiledTypes';
-import type {PermissionPair, PermissionPolicyTarget, PermissionRecipient, PermissionResourceType} from '../../../types/PermissionPolicyTypes';
-import type {PermissionHistoricalDecision} from '../../../types/PermissionStorageTypes';
-import type {PermissionDecisionAlgebra} from '../../../types/PermissionResolutionTypes';
+import type {
+    CanonicalPolicyDocument, CompiledPermissionFrame, PermissionCompiledInputStorage,
+    PermissionCompiledSourceStorage, PermissionSelectionMask, PreparedPermissionMask, PreparedPolicyRecord,
+    PermissionPair, PermissionPolicyTarget, PermissionRecipient, PermissionResourceType,
+    PermissionHistoricalDecision, PermissionDecisionAlgebra,
+} from '../../../types/PermissionTypes';
+
 import {ENTITIES, isEntityType, isUuidIdentity, sameUuid, uuidKey} from '../lib/util';
-import {getPermissionCapabilities, getPermissionCapability, PERMISSION_CATALOGUE, readStoredPermissionPairs} from './catalogue';
+import {
+    getPermissionCapabilities, getPermissionCapability, PERMISSION_CATALOGUE, readStoredPermissionPairs,
+} from './catalogue';
 import {PERMISSION_AUDIENCES, PERMISSION_RESPONSIBILITIES, PERMISSION_RESPONSIBILITY_DEFINITIONS} from './values';
 import {PERMISSION_POLICY_ENCODING} from '../database/utils/permissionPolicyEncoding';
-import {assertPermissionPairs, assertPermissionRecipient, capturePermissionRecipient, isMandatoryPermissionPair, permissionAudiencePosition,
-    permissionAudienceQualification, PERMISSION_RESOLUTION_SLOTS, PERMISSION_SOURCE_POSITIONS,
-    resolvePermissionEvent, resolvePermissionInputs, resolvePermissionEffective, visitPermissionPairs} from './resolution';
+import {
+    assertPermissionPairs, assertPermissionRecipient, capturePermissionRecipient, isMandatoryPermissionPair,
+    permissionAudiencePosition, permissionAudienceQualification, PERMISSION_RESOLUTION_SLOTS,
+    PERMISSION_SOURCE_POSITIONS, resolvePermissionEvent, resolvePermissionInputs, resolvePermissionEffective,
+    visitPermissionPairs,
+} from './resolution';
 
 /** Static bit meaning is shared by writers, read decoding and relational pair selectors. */
 export const PERMISSION_COMPILED_PAIRS: readonly PermissionPair[] = Object.freeze(
     PERMISSION_CATALOGUE.pairs.map(({capability, responsibility}) => Object.freeze({capability, responsibility})));
 export const PERMISSION_WORD_COUNT = Math.ceil(PERMISSION_CATALOGUE.bitLength / 32);
+
 /** The feature supplies its current declared extent to DBAL before any compiled BLOB is materialized. */
 export const PERMISSION_MAX_COMPILED_BYTES = PERMISSION_WORD_COUNT * 4;
+
 // Stored encoding identity is independent of catalogue growth. Missing suffix bytes/words remain zero.
 export const PERMISSION_COMPILED_LAYOUT = PERMISSION_POLICY_ENCODING;
+
 // RAM results depend on the current catalogue meaning, unlike each persisted policy's format.
 export const PERMISSION_RUNTIME_CATALOGUE_KEY = createHash('sha256').update(JSON.stringify({
     format: PERMISSION_COMPILED_LAYOUT, pairs: PERMISSION_CATALOGUE.pairs,
@@ -29,14 +42,6 @@ export const PERMISSION_RUNTIME_CATALOGUE_KEY = createHash('sha256').update(JSON
     mandatory: PERMISSION_COMPILED_PAIRS.filter(isMandatoryPermissionPair),
 })).digest('hex');
 
-/** Missing or incompatible writer-produced evidence is unavailable, never an empty policy. */
-export class PermissionCompiledFrameError extends TypeError {
-    constructor(message: string) {
-        super(message);
-        this.name = 'PermissionCompiledFrameError';
-    }
-}
-
 /** Locate an exact finite pair; no UUID or stored JSON is involved in a requested-mask lookup. */
 export function permissionPairIndex(pair: PermissionPair): number {
     const definition = PERMISSION_CATALOGUE.pair(pair.capability, pair.responsibility);
@@ -44,6 +49,7 @@ export function permissionPairIndex(pair: PermissionPair): number {
     return definition.id;
 }
 
+/** Allocate a fresh zero vector for the current catalogue extent without changing persisted identity. */
 function emptyWords(): number[] { return Array<number>(PERMISSION_WORD_COUNT).fill(0); }
 
 /** Set one allocated unsigned bit without leaking JS's signed bitwise representation into stored words. */
@@ -52,6 +58,7 @@ function setIndex(words: number[], index: number): void {
     words[word] = ((words[word] ?? 0) | (1 << (index % 32))) >>> 0;
 }
 
+/** Resolve a validated tuple to its permanent bit and set it through the unsigned word owner. */
 function setPair(words: number[], pair: PermissionPair): void {
     setIndex(words, permissionPairIndex(pair));
 }
@@ -118,8 +125,10 @@ export function compilePermissionPolicy(type: PermissionResourceType, cells: rea
     const ordered = [...canonical.cells].sort((left, right) => PERMISSION_CATALOGUE.allocation(left.capability, left.responsibility)!.id
         - PERMISSION_CATALOGUE.allocation(right.capability, right.responsibility)!.id);
     const allow = emptyWords(), deny = emptyWords();
+
     // Inherit is absent from canonical data; compilation never needs actor/member/owner facts.
     for (const cell of ordered) {
+
         // Actual writes preserve the complete recognized canonical value and its matching derived bits.
         // Active read masks ignore retired slots; an unrelated edit must not erase their retained evidence.
         setIndex(cell.value === 'allow' ? allow : deny, PERMISSION_CATALOGUE.allocation(cell.capability, cell.responsibility)!.id);
@@ -137,6 +146,7 @@ export function validateCompiledPermissionFrame(type: PermissionResourceType, fr
         throw new PermissionCompiledFrameError('Incomplete permission compilation');
     }
     for (let word = 0; word < Math.max(frame.allow.length, frame.deny.length); word++) {
+
         // A missing suffix is zero. A hole/undefined within a provided array is malformed evidence.
         const allow = word < frame.allow.length ? frame.allow[word]! : 0;
         const deny = word < frame.deny.length ? frame.deny[word]! : 0;
@@ -173,6 +183,7 @@ function sourceInputs(input: PermissionCompiledInputStorage, recipient: Permissi
         || input.ownerProfileId !== null && !isUuidIdentity(input.ownerProfileId)
         || input.eventId !== null && (typeof input.eventId !== 'string' || !input.eventId.length) || !Array.isArray(input.policies)
         || typeof participant !== 'boolean') throw new TypeError('Incomplete compiled source facts');
+
     // Acceptance is complete evidence even when its current relationship contributes no requested pair.
     const accepted = readStoredPermissionPairs(input.resource.resourceType, input.acceptedPairs);
     assertPermissionPairs('event', accepted);
@@ -186,10 +197,12 @@ function sourceInputs(input: PermissionCompiledInputStorage, recipient: Permissi
         identities.add(identity);
         validateCompiledPermissionFrame(input.resource.resourceType, policy.compiled);
         const qualification = policy.target.kind === 'audience' ? permissionAudienceQualification(policy.target.audience, recipient) : 'always';
+
         // Select the actual account branch, but leave Participant qualification to the shared resolution owner.
         if (qualification === 'never') continue;
         const values = classes[position]!;
         const applicable = supportedPermissionWords(input.resource.resourceType);
+
         // Membership selection belongs to the source DBAL. This fold never scans a Group roster per pair.
         for (let word = 0; word < PERMISSION_WORD_COUNT; word++) {
             values.allow[word] = (values.allow[word]! | ((policy.compiled.allow[word] ?? 0) & applicable[word]!)) >>> 0;
@@ -218,6 +231,7 @@ function eventInputs(input: PermissionCompiledInputStorage, recipient: Permissio
             owner: owner ? supportedPermissionWords('event')[word]! : 0,
             participant: participant ? 0xffffffff : 0, applicable: supportedPermissionWords('event')[word]!},
         wordAlgebra, (condition, position, previous) => {
+
             // A more-specific winning bit clears only that bit from earlier source classes.
             for (let index = 0; index < previous.length; index++) previous[index] = (previous[index]! & ~condition) >>> 0;
             previous[position] = (previous[position]! | condition) >>> 0;

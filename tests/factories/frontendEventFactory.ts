@@ -1,4 +1,5 @@
 import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
+import type {TestEventActionView} from '../../src/types/TestFrontendTypes';
 import type {components} from '../../src/types/api/v1';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 
@@ -15,7 +16,7 @@ export function createFrontendEventSession(): components['schemas']['SessionView
 }
 
 /** Keep deliberate test variants sparse while the normal bounded Event shape stays valid. */
-export function createFrontendEventView(overrides: Partial<components['schemas']['EventView']> = {}): components['schemas']['EventView'] {
+export function createFrontendEventView(overrides: Partial<TestEventActionView> = {}): TestEventActionView {
     return {id: frontendEventId, title: 'Event fixture', description: null, headerUrl: null, headerVersion: null,
         startDate: '2027-06-01', endDate: '2027-06-03', location: null, bindingDeadline: null,
         timezone: 'UTC', maxParticipants: null, requireDietaryInfo: true, allowDietComment: true,

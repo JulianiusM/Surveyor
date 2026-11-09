@@ -11,9 +11,11 @@ export interface FrontendInputField {
 
 /** A notice presents an existing operation's action without owning its admission or retry policy. */
 export interface FrontendNoticeAction {
+
     /** Omitted when the existing action uses only shared initialization and its handler's guards. */
     state?: FrontendActionState;
     label: string;
+
     /** Existing callers distinguish ordinary and compact notice buttons. */
     class?: string;
 }
@@ -49,6 +51,7 @@ export interface FrontendCommandPresentation {
     uncertain: Readonly<Ref<boolean>>;
     errorReadError: Readonly<Ref<Error | null>>;
     noticeReadError: Readonly<Ref<Error | null>>;
+
     /** Read recovery uses the same command owner and never repeats a write or
      * acknowledges an uncertain creation. Ordinary feature actions remain explicit. */
     readRecoveryAction: FrontendActionState;
@@ -117,16 +120,19 @@ export type CommandFeedbackEmits = {
 export type PageMessageProps = {
     kind: 'info' | 'success' | 'warning' | 'error';
     message: string;
+
     // Some message severities supply a heading without an alert body.
     // The admitted presenter selects that shape without changing notice lifetimes.
     displayMessage?: boolean;
     transient?: boolean;
     renewal?: unknown;
+
     // Recoverable admission reads can keep this Error/Home layout while
     // the same notice owns their safe diagnostic and server retry deadline.
     retryAt?: number;
     readError?: Error | null;
     action?: FrontendNoticeAction;
+
     // Common document messages return Home to the landing page. Existing feature
     // outcomes retain their established Overview destination unless explicitly supplied.
     homeUrl?: string;
@@ -148,24 +154,30 @@ export type StatusNoticeProps = {
     noMargin?: boolean;
     marginBottom?: 0 | 3 | 4;
     transient?: boolean;
+
     // The shell's own initial receipts already occupy its shared host on SSR.
     // Descendant commands use notification to reach their nearest injected host.
     placement?: 'content' | 'notification' | 'hosted';
     disabled?: boolean;
     renewal?: unknown;
     notice?: MessageKey | null;
+
     // Only a retained, readable projection supplies this successful-read receipt.
     // Pending/failed reads and command confirmation never manufacture freshness.
     lastUpdatedAt?: number;
+
     // The read owner passes its existing server deadline only while retry is closed.
     // This notice presents that decision without starting another timer or request.
     retryAt?: number;
+
     // A current read can add its validated issue to the generic stale/cold warning.
     // The transport remains the trust boundary; arbitrary exception text is hidden.
     readError?: Error | null;
+
     // Existing plain notices may deliberately omit a live-region role. Undefined
     // keeps the shared feedback default; null preserves that caller's semantics.
     role?: 'alert' | 'status' | null;
+
     // The caller retains dispatch, admission and cooldown. Only the repeated
     // in-notice action layout belongs here, before the read diagnostics below.
     action?: FrontendNoticeAction;

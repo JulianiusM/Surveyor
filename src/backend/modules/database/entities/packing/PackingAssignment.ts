@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist one Profile's shared packing responsibility with its actual item and list relations.
+ * This row is separate from a browser's personal Packed checklist; feature transactions enforce containment and contribution rules. */
+
 import {Entity, JoinColumn, ManyToOne, RelationId,} from 'typeorm';
-import {DefaultNumericEntityItemAssignment} from '../abstract/ProfileEntityItemAssignment';
+import {DefaultNumericEntityItemAssignment} from '../abstract/DefaultNumericEntityItemAssignment';
 import {PackingItem} from './PackingItem';
 import {PackingList} from './PackingList';
 

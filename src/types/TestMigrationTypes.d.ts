@@ -87,8 +87,9 @@ export type TestPermissionStorageLegacyProfileMigrationKind = 'audience' | 'grou
 
 export type TestBuiltDatabaseExercise<Result> = (datasource: DataSource, requireBuilt: ReturnType<typeof createRequire>) => Promise<Result>;
 
-
 export type HistoricalParticipationSourceRow = {profileId: string; resourceId: string};
 
-
 export type TestSqlQueryMatcher = (query: string, parameters: readonly unknown[] | undefined) => boolean;
+
+/** Exercise one downgrade against the already owned historical fixture. */
+export type TestMigrationRollback = () => Promise<void>;

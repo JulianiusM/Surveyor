@@ -1,11 +1,17 @@
 import type {FrontendQueryUpdateEvent, FrontendQuerySuccessAction} from '../../types/FrontendAppTypes';
-import type {FrontendContext, FrontendQueryAdmission, FrontendQueryReadPolicy, FrontendQueryRefreshOptions, FrontendRetainedQuery, FrontendAsyncOperation, FrontendQueryEligibility, FrontendQueryReadObserver, FrontendValueGetter, FrontendVoidCallback} from '../../types/FrontendUiTypes';
+import type {
+    FrontendContext, FrontendQueryAdmission, FrontendQueryReadPolicy, FrontendQueryRefreshOptions,
+    FrontendRetainedQuery, FrontendAsyncOperation, FrontendQueryEligibility, FrontendQueryReadObserver,
+    FrontendValueGetter, FrontendVoidCallback,
+} from '../../types/FrontendUiTypes';
 import type {QueryCacheNotifyEvent, QueryClient, QueryFilters} from '@tanstack/vue-query';
 import type {ComputedRef} from 'vue';
 import {hashKey, matchQuery, QueryObserver} from '@tanstack/vue-query';
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {belongsToQueryFamily} from './queryKeys';
-import {ApiFailure, isReadDenial, UnconfirmedResponseError} from './transport';
+import {isReadDenial} from './transport';
+import {ApiFailure} from './apiFailure';
+import {UnconfirmedResponseError} from './unconfirmedResponseError';
 
 /** Retain a caller-selected registered Query while its replacement waits/fails.
  * A disabled observer prevents inactive GC without reading or copying a DTO.
@@ -16,6 +22,7 @@ export function useQuerySnapshotRetention<T>(client: QueryClient,
     const revision = ref(0);
     let disposeLease: FrontendVoidCallback | undefined;
     const unsubscribe = client.getQueryCache().subscribe(receiveRetainedState);
+
     // Query.state is not Vue state. Cache updates invalidate these projections;
     // the registered Query still supplies every displayed value and receipt.
     const data = computed(() => currentQuery()?.state.data);
@@ -43,12 +50,14 @@ export function useQuerySnapshotRetention<T>(client: QueryClient,
 
     /** Reuse one cache lease; it has no request function or recurring read policy. */
     function retain(query: FrontendRetainedQuery<T>): boolean {
+
         // Reject retired scopes before allocating an observer; repeated placeholder
         // evaluation of the same registered Query must not accumulate leases.
         if (!mayRetain(query)) { release(); return false; }
         if (retained.value === query) return true;
         release();
         retained.value = query;
+
         // The cache owns the response. This observer prevents GC only and cannot
         // dispatch a read or become an eligible command-refresh dependency.
         const lease = new QueryObserver(client, {queryKey: query.queryKey, enabled: false});
@@ -70,6 +79,7 @@ export function useQuerySnapshotRetention<T>(client: QueryClient,
     function receiveRetainedState(event: QueryCacheNotifyEvent): void {
         if (!retained.value || event.query !== retained.value
             || event.type !== 'removed' && event.type !== 'updated') return;
+
         // Invalidate derived values for live updates, or release before another
         // render can consume a removed/denied Query through its old observer.
         if (event.type === 'removed' || !mayRetain(retained.value)) release();
@@ -96,6 +106,7 @@ export function useQueryInvalidation(client: QueryClient, key: ComputedRef<reado
     }
 
     return computed(() => {
+
         // Cache events invalidate this projection; every evaluation reads the
         // library's actual state instead of mirroring its flag into Vue state.
         void revision.value;
@@ -109,10 +120,12 @@ export function useQueryInvalidation(client: QueryClient, key: ComputedRef<reado
  * query without reopening hidden, retired or differently scoped consumers. */
 export function useQueryAdmission(context: FrontendContext, key: ComputedRef<readonly unknown[]>,
     eligible: ComputedRef<boolean>): FrontendQueryAdmission {
+
     // A second observer can join an already dispatched/paused read without another
     // fetch action. That real pending operation consumes this visit's first admission.
     const dispatched = ref(hasPendingRead());
     let active = true;
+
     // Reactive session objects can recreate an equal tuple during a locale command.
     // Only the logical key starts another visit; an equal machine key keeps its failure policy.
     watch(() => hashKey(key.value), beginVisit, {flush: 'sync'});
@@ -136,6 +149,7 @@ export function useQueryAdmission(context: FrontendContext, key: ComputedRef<rea
     }
 
     function mayRead(requestedKey: readonly unknown[]): boolean {
+
         // A key transition can retain old observer options until Vue settles them.
         // Those options never authorize another read of the retired key.
         return active && eligible.value && context.mayRead() && hashKey(requestedKey) === hashKey(key.value);
@@ -158,6 +172,7 @@ export function observeQueryReads<T>(client: QueryClient, key: FrontendValueGett
     receive: FrontendQueryReadObserver<T>): FrontendVoidCallback {
     return client.getQueryCache().subscribe(function receiveRead(event): void {
         if (!isNetworkReadSuccess(event) || !matchQuery({queryKey: key(), exact: true}, event.query)) return;
+
         // The feature's validated query function owns this key's data contract.
         // Capture this success action, rather than a later manual cache alias.
         receive(event.action.data as T, event.query.state.dataUpdatedAt);
@@ -174,15 +189,18 @@ export async function refetchFreshQuery<T>(client: QueryClient, key: readonly un
     const filter = {queryKey: key, exact: true};
     const previous = client.getQueryCache().find(filter)?.promise;
     await client.cancelQueries(filter);
+
     // Cancellation yields. The feature's captured actor/resource/lifecycle must
     // still admit dispatch; an observer may now belong to a different current key.
     if (!mayRead()) throw new UnconfirmedResponseError();
     const observerRead = refetch();
+
     // Capture synchronously after dispatch. A warm replacement can reuse fetching
     // status without a new fetch action, but its public promise still changes.
     const current = client.getQueryCache().find(filter)?.promise;
     const [, data] = await Promise.all([observerRead, current]);
     if (!current || current === previous || data === undefined) throw new UnconfirmedResponseError();
+
     // The feature's validated query function supplies this key's data contract.
     // Use its successful result, never the observer's possibly retained snapshot.
     return data as T;
@@ -196,11 +214,13 @@ export async function refetchFreshQuery<T>(client: QueryClient, key: readonly un
 export async function refetchFreshQueries(client: QueryClient, filter: QueryFilters, mayRead: FrontendValueGetter<boolean>,
     options: FrontendQueryRefreshOptions = {}): Promise<void> {
     const reads: Promise<unknown>[] = [];
+
     // TanStack's active filter excludes a terminal-paused observer. Inspect its
     // existing observer metadata instead; a closed region remains ineligible.
     const selectedFamily = filter.type === 'active' ? {...filter, type: 'all' as const} : filter;
     for (const query of client.getQueryCache().findAll(selectedFamily)) {
         if (!mayRefreshQuery(query, filter.type === 'active')) continue;
+
         // A sibling can retire during cancellation. Preserve the caller's active
         // filter at dispatch instead of resurrecting that inactive cached observer.
         const selected = {...filter, queryKey: query.queryKey, exact: true};
@@ -209,6 +229,7 @@ export async function refetchFreshQueries(client: QueryClient, filter: QueryFilt
         /** Explicit dependency reads use the already-authored query function even
          * when terminal suspension disabled its automatic observer. */
         function refetchSelectedQuery(): Promise<unknown> {
+
             // Query-level options belong to the last writer. Select the actually
             // eligible observer so a hidden/retired sibling's queryFn is never used.
             const observer = eligibleReadObserver(query);
@@ -219,6 +240,7 @@ export async function refetchFreshQueries(client: QueryClient, filter: QueryFilt
             return mayRead() && (filter.type !== 'active' && !query.isDisabled() || hasEligibleReadObserver(query));
         }
     }
+
     // An empty/disabled family has performed no authority read. Required recovery
     // must not acknowledge an unknown command merely because Promise.all([])
     // resolves. Optional refresh is for a caller whose own required read succeeded.
@@ -226,6 +248,7 @@ export async function refetchFreshQueries(client: QueryClient, filter: QueryFilt
     try {
         await Promise.all(reads);
     } catch (error) {
+
         // Preserve the first observed failure, but keep the initiating action
         // pending until every already-dispatched dependent read has settled.
         await Promise.allSettled(reads);
@@ -238,6 +261,7 @@ export async function refetchFreshQueries(client: QueryClient, filter: QueryFilt
  * or inactive snapshots cannot close a mounted consumer's unrelated recovery. */
 export function queryFamilyReadError(client: QueryClient, families: readonly (readonly unknown[])[]): Error | null {
     let failure: Error | null = null;
+
     // Inspect actual query state rather than copying errors into a navigation
     // receipt. Terminal-paused but eligible mounted readers still participate.
     for (const query of client.getQueryCache().getAll()) {
@@ -268,6 +292,7 @@ function belongsToSelectedFamily(query: Parameters<typeof belongsToQueryFamily>[
  * observer options avoids the query's last-writer metadata overriding another mounted
  * consumer. Existing enabled observers retain their ordinary QueryClient contract. */
 function eligibleReadObserver(query: Parameters<typeof matchQuery>[1]): Parameters<typeof matchQuery>[1]['observers'][number] | undefined {
+
     // Select from actual observer options: the query-level metadata may belong
     // to a later hidden consumer, and legacy enabled observers still participate.
     for (const observer of query.observers) {
@@ -294,6 +319,7 @@ export async function invalidateQueryFamilies(client: QueryClient, families: rea
         return belongsToSelectedFamily(query, families);
     }
     const filter = {predicate: belongsToAffectedFamily};
+
     // Both mutations begin in this turn. Cancellation reverts a held fetch before
     // invalidation, and invalidation never launches a GET outside read admission.
     const cancellation = client.cancelQueries(filter);
@@ -307,6 +333,7 @@ export async function invalidateQueryFamilies(client: QueryClient, families: rea
  * The caller owns the denial decision and retires its presentation/read generation first. */
 export async function retireQueryFamily(client: QueryClient, family: readonly unknown[], error: Error,
     preservedKey?: readonly unknown[]): Promise<void> {
+
     // A typed denial may itself be a successful response inside this family. Preserve
     // that producing query: canceling it here would discard its decision and recovery read.
     function isRetiredQuery(query: Parameters<typeof belongsToQueryFamily>[0]): boolean {
@@ -327,6 +354,7 @@ export async function retireQueryFamily(client: QueryClient, family: readonly un
         query.setState({data: undefined, dataUpdatedAt: 0, error, errorUpdatedAt: Date.now(),
             fetchFailureCount: 1, fetchFailureReason: error, fetchStatus: 'idle', status: 'error'});
     }
+
     // Await cancellation only after retirement; no later cache mutation can erase a
     // newly admitted response or another actor's replacement of this family.
     await cancellation;
@@ -340,8 +368,10 @@ export async function retireQueryFamily(client: QueryClient, family: readonly un
 export async function evictQueryFamilies(client: QueryClient, families: readonly (readonly unknown[])[],
     type: NonNullable<QueryFilters['type']> = 'all',
     preservedFamily?: readonly unknown[]): Promise<void> {
+
     /** Match only caller-selected resource families, preserving unrelated actors and endpoints. */
     function belongsToAffectedFamily(query: Parameters<typeof belongsToQueryFamily>[0]): boolean {
+
         // A producing denial belongs to the admission owner. Removing a paused
         // observer here would lose that receipt before its subtree can render it.
         if (preservedFamily && belongsToQueryFamily(query, preservedFamily)) return false;
@@ -349,6 +379,7 @@ export async function evictQueryFamilies(client: QueryClient, families: readonly
     }
 
     const filter = {predicate: belongsToAffectedFamily, type};
+
     // Inactive snapshots must leave in the denial turn, before a cold observer can
     // consume them. Active owners first retire their controls/read generation; allow
     // their reactive disabled/unmounted state to settle before removing those queries.

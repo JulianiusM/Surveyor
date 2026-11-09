@@ -12,6 +12,7 @@ const route = useRoute();
 
 const initialDocument = context.initialDocumentFor(route.fullPath);
 const quickCreateTypes = ['survey', 'event', 'activity', 'packing', 'drivers'] as const;
+
 // The admitted document captures its random suggestion before SSR. Hydration reuses
 // that value; a later client visit chooses once without changing on locale/refresh.
 const quickCreate = initialDocument?.landing?.quickCreate
@@ -29,6 +30,7 @@ const loginUrl = computed(() => '/users/login?next=' + encodeURIComponent(route.
 const registerUrl = computed(() => '/users/register?next=' + encodeURIComponent(route.fullPath));
 const signedInPoints = ['landing.signedOverview', 'landing.signedCreate', 'landing.signedPacking', 'landing.signedRights'] as const;
 const publicPoints = ['landing.plan', 'landing.share', 'landing.link', 'landing.dashboard'] as const;
+
 // Account/guest admission changes the copy and actions, not the welcome layout.
 // Keep the repeated list in one feature-owned presentation without copying state.
 const welcomePoints = computed(() => session.value?.activeProfile ? signedInPoints : publicPoints);
@@ -92,6 +94,7 @@ function chooseQuickCreate(): FrontendLandingQuickCreate {
             <i class="bi bi-diagram-3 me-2" aria-hidden="true"></i>{{ messages.t('app.title') }}
         </h1>
         <div class="card-body">
+
             <!-- Account and guest profiles share the welcome presentation.
                  Identity remains application-owned; no private profile copy is retained here. -->
             <div class="text-center mb-4">
@@ -131,6 +134,7 @@ function chooseQuickCreate(): FrontendLandingQuickCreate {
                     {{ messages.t('landing.whatYouCanCreate') }}
                 </span>
             </div>
+
             <!-- Translated text remains escaped data. Card order and responsive
                  geometry are retained instead of introducing another card/control system. -->
             <div v-for="(row, index) in featureRows" :key="index" :class="row.classes">

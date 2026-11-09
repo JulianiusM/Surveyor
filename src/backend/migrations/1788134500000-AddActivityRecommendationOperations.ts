@@ -6,15 +6,9 @@
 
 import {MigrationInterface, QueryRunner} from 'typeorm';
 import {
-    addColumnIfNotExists,
-    createConstraintIfNotExists,
-    dropColumnIfExists,
-    dropFkConstraint,
-    dropFkConstraintIfExists,
-    getMigrationColumnEncoding,
-    migrationUuidStorageDefinition,
-    sameMigrationColumnStorage,
-    tableExists,
+    addColumnIfNotExists, assertMigrationRollbackPreservesData, createConstraintIfNotExists, dropColumnIfExists, dropFkConstraint,
+    dropFkConstraintIfExists, getMigrationColumnEncoding, migrationUuidStorageDefinition,
+    sameMigrationColumnStorage, tableExists,
 } from '../modules/database/utils/migration-helper';
 
 const TABLE = "activity_assignment_recommendations";
@@ -26,6 +20,7 @@ async function alignSourceItemIdWithActivitySlot(queryRunner: QueryRunner): Prom
     const slotId = await getMigrationColumnEncoding(queryRunner, SLOT_TABLE, 'id');
     if (!slotId) throw new Error('Activity slot ID metadata is missing');
     const definition = migrationUuidStorageDefinition(slotId, 'Activity slot');
+
     // Preserve the existing no-DDL path for already matching physical metadata.
     const sourceItemId = await getMigrationColumnEncoding(queryRunner, TABLE, 'source_item_id');
     if (sourceItemId && sameMigrationColumnStorage(sourceItemId, slotId, true)) return;
@@ -68,6 +63,14 @@ export class AddActivityRecommendationOperations1788134500000 implements Migrati
     /** Remove source-slot constraints before removing the operation/source columns. */
     public async down(queryRunner: QueryRunner): Promise<void> {
         if (!await tableExists(queryRunner, TABLE)) return;
+
+        // Only the original assignment operation with no source can be reconstructed by the predecessor.
+        await assertMigrationRollbackPreservesData(queryRunner, [
+            {table: TABLE, column: 'operation', predicate: "`operation` IS NULL OR BINARY `operation` <> 'ASSIGN'",
+                reason: 'saved recommendation operations require this schema'},
+            {table: TABLE, column: 'source_item_id', predicate: '`source_item_id` IS NOT NULL',
+                reason: 'saved recommendation source attribution requires this schema'},
+        ]);
 
         // Discover actual source-column constraints as well as the recorded name,
         // so column removal follows the original dependency order on each schema.

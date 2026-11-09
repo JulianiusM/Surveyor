@@ -5,26 +5,40 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
-import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
-import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
+import {
+    PermissionAudiencePolicy,
+} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
+import {
+    PermissionPersonalPolicy,
+} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import {readCompiledPermissionInputsOnManager, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {
+    readCompiledPermissionInputsOnManager, withLockedPermissionWrite,
+} from '../../src/backend/modules/database/services/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migration-helper';
 import {loadFullPermissionSourcesForTest} from '../keywords/permissionSourceKeywords';
-import {evaluatePermissionBatch, evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
+import {
+    evaluatePermissionBatch, evaluatePermissions, withPermissionQuery,
+} from '../../src/backend/modules/permissions/evaluator';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/compilation';
-import type {PermissionCompiledSourceRead, PermissionCompiledSourceTransportRow} from '../../src/types/PermissionCompiledTypes';
+import type {
+    PermissionCompiledSourceRead, PermissionCompiledSourceTransportRow, PermissionRecipient,
+    PermissionResourceReference, PermissionSourceLoad,
+} from '../../src/types/PermissionTypes';
 import settings from '../../src/backend/modules/settings';
-import type {PermissionRecipient, PermissionResourceReference, PermissionSourceLoad} from '../../src/types/PermissionPolicyTypes';
+
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {createPackingItemEntity} from '../factories/integrationEntityFactory';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 const read = {capability: 'resource.read' as const, responsibility: 'use' as const};
 
@@ -91,6 +105,7 @@ describe('complete permission source loading', () => {
         ] as const;
 
         let nativeUuidRefusalVerified = false;
+
         // Run before deliberately malformed later fixtures: each SQL completeness scope sees only its own case.
         for (const uppercase of [false, true]) {
             for (const testCase of cases) {
@@ -151,8 +166,10 @@ describe('complete permission source loading', () => {
                 }
 
                 try {
+
                     // Native UUID storage rejects malformed accents itself; retained text storage needs read parity.
                     if (!uppercase && await hasNativeUuidColumn(testCase.table, testCase.column)) {
+
                         // One physical UUID rejection establishes the driver's
                         // admission boundary. Every actual uppercase source path
                         // and every retained text-CI malformed path still runs.
@@ -197,6 +214,7 @@ describe('complete permission source loading', () => {
                         expect(sql).toEqual({status: 'complete', value: allowed ? 1 : 0});
                     }
                 } finally {
+
                     // Remove only this case's rows before the next complete SQL source scan.
                     for (const id of groups) await AppDataSource.getRepository(PermissionGroup).delete({id});
                     for (const id of policies) await AppDataSource.getRepository(PermissionAudiencePolicy).delete({id});
@@ -304,6 +322,7 @@ describe('complete permission source loading', () => {
                             } else expect(row.policyId).toBeNull();
                         }
                         chunkHeaders.push(rows.filter(row => row.kind === 'personal' || row.kind === 'audience'));
+
                         // Exercise both supported raw representations even when a driver chooses only one.
                         // The exact persisted-ID oracle above establishes safe conversion before injection.
                         (result as QueryResult).records = rows.map(row => ({...row, policyId: row.policyId === null ? null
@@ -336,6 +355,7 @@ describe('complete permission source loading', () => {
             expect(batch.entries[index]!.resource).toEqual(request.resource);
             expect(batch.entries[index]!.results.map(result => result.effectiveValue)).toEqual(['allow', 'unavailable']);
         }
+
         // Point/batch wiring is witnessed by an associated child, an independent
         // host and the repeated Event in the tail; ordering above covers every entry.
         for (const index of [0, types.indexOf('survey'), requests.length - 1]) {
@@ -351,6 +371,7 @@ describe('complete permission source loading', () => {
         const child = await resource('packing', owner.id, event.resourceId);
         const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: viewer.id};
         const old = await AppDataSource.transaction('REPEATABLE READ', async manager => {
+
             // Pin a real consistent read before a second connection commits both changing source families.
             await loadFullPermissionSourcesForTest([child], recipient, manager);
             await register(event.resourceId, viewer.id);
@@ -380,6 +401,7 @@ describe('complete permission source loading', () => {
         await expect(AppDataSource.query('UPDATE permission_audience_policies SET policy_allow = ? WHERE id = ?', [null, policy.id]))
             .rejects.toBeInstanceOf(QueryFailedError);
         expect(await repository.findOneByOrFail({id: policy.id})).toEqual(beforeNull);
+
         // Required fields prevent a NULL placeholder. Non-NULL overlapping vectors
         // still remain unavailable evidence and readers must never repair them.
         await repository.update(policy.id, {policyData: {...data, allow: Buffer.from([1]), deny: Buffer.from([1])}});
@@ -392,6 +414,7 @@ describe('complete permission source loading', () => {
     it('returns unavailable when a complete snapshot cannot be read, with no empty-success fallback', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const root = await resource('packing', owner.id);
+
         // No active source snapshot is an actual boundary failure, not a mocked database response.
         expect(await loadFullPermissionSourcesForTest([root], {accountKind: 'fullAccount', profileId: owner.id}, AppDataSource.manager))
             .toEqual([{status: 'failed', resource: root, reason: 'unavailable'}]);
@@ -422,6 +445,7 @@ describe('complete permission source loading', () => {
             const physical = await getMigrationColumnStorage(runner, 'permission_groups', 'resource_type');
             if (!physical) throw new Error('Expected physical group resource type column');
             const original = table.findColumnByName('resource_type')!.clone();
+
             // Driver metadata can omit default character attributes. Keep their
             // physical values so restoration preserves the actual fixture schema.
             original.charset = physical.characterSet ?? undefined;
@@ -462,6 +486,7 @@ describe('complete permission source loading', () => {
         const runner = AppDataSource.createQueryRunner();
         await runner.connect();
         try {
+
             // Construct corruption only on this guarded disposable connection, then roll it back.
             await runner.query('SET FOREIGN_KEY_CHECKS = 0');
             await runner.startTransaction('REPEATABLE READ');

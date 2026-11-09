@@ -21,6 +21,7 @@ function selectionFixture(t) {
         assert.equal(path.dirname(resolved), temporaryRoot);
         assert.ok(path.basename(resolved).startsWith('surveyor-test-suites-'));
         if (unconfirmedFixtureWriters.has(resolved)) {
+
             // A failed invocation may leave grandchildren. The outer process
             // owner must prove their drain before this exact root can retire.
             t.diagnostic('Fixture retained until managed descendant drain: ' + JSON.stringify(resolved));
@@ -30,6 +31,7 @@ function selectionFixture(t) {
     });
     writeFixture(directory, 'scripts/run-tests.mjs', fs.readFileSync(path.join(repository, 'scripts/run-tests.mjs')));
     writeFixture(directory, 'tests/suites.json', JSON.stringify(suitePolicy));
+
     // Include every discovery root, one exact reviewed exclusion and new files
     // whose names resemble excluded coverage without being that existing file.
     for (const file of [
@@ -59,6 +61,7 @@ function writeFixture(directory, filename, content) {
 
 /** Invoke public orchestration with real Node argument/environment handling and no shell. */
 function invoke(directory, arguments_, environment = {}) {
+
     // This is a fresh external CLI. Node's test driver otherwise treats its
     // later --test child as recursive and silently declines the selected files.
     const externalEnvironment = {...process.env, ...environment};
@@ -196,8 +199,6 @@ test('MySQL compatibility uses the actual driver and retained engine witnesses i
     assert.equal(fs.readFileSync(observed.log, 'utf8').trim().split('\n').length, 1);
 });
 
-
-
 test('complete execution overrides inherited CI selection and generates once for a pure feature', t => {
     const directory = selectionFixture(t);
     const observed = observeRunnerCommands(directory);
@@ -307,6 +308,7 @@ test('opposite-authentication execution preserves forwarded flags and both repor
     const directory = selectionFixture(t);
     writeFixture(directory, 'tests/e2e/frontend-authentication-disabled.spec.ts', '// Inert opposite-login inventory fixture.\n');
     const log = path.join(directory, 'browser-commands.jsonl');
+
     // Only executable delivery is replaced. The public orchestrator still
     // chooses and serially launches each real configuration and environment.
     writeFixture(directory, 'node_modules/@playwright/test/cli.js', "const fs = require('node:fs');\n"
@@ -348,6 +350,7 @@ test('complete orchestration preserves each browser layer and opposite-login rep
     const observed = observeRunnerCommands(directory);
     writeFixture(directory, 'node_modules/@playwright/test/cli.js', "const fs = require('node:fs');\n"
         + "fs.appendFileSync(process.env.SUITE_FIXTURE_LOG, JSON.stringify({phase: 'browser', args: process.argv.slice(2), tier: process.env.SURVEYOR_TEST_TIER, junit: process.env.PLAYWRIGHT_JUNIT_OUTPUT, html: process.env.PLAYWRIGHT_HTML_OUTPUT_DIR, sourceManaged: process.env.SURVEYOR_MANAGED_SOURCE_TEST}) + '\\n');\n");
+
     // Offline tooling is another explicit executable boundary in this fixture.
     // No copied application or maintained tooling case is executed here.
     for (const file of [...suitePolicy.tooling, ...suitePolicy.nightlyTooling]) {
@@ -382,6 +385,7 @@ test('complete orchestration preserves each browser layer and opposite-login rep
     }
     for (const report of browser.map(command => command.html)) {
         assert.ok(report && report !== 'playwright-report');
+
         // No later reporter may own a parent directory of earlier reports.
         assert.ok(browser.every(command => command.html === report || !report.startsWith(command.html + '/')));
     }
@@ -402,6 +406,7 @@ test('complete execution partitions private database lanes and drains every runn
     const log = path.join(directory, 'parallel-events.jsonl');
     const markers = path.join(directory, 'markers');
     fs.mkdirSync(markers);
+
     // Only framework delivery is inert. The actual public runner owns target
     // admission, process scheduling, complete file assignment and report paths.
     const common = `

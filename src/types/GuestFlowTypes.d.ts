@@ -1,5 +1,5 @@
 import type {EntityType} from './UtilTypes';
-import type {ApiOperationId, PreparedApiJsonResponse} from './ApiTransportTypes';
+import type {ApiOperationId, PreparedApiJsonResponse} from './ApiTypes';
 import type {Request, Response} from 'express';
 import type {components, operations} from './api/v1';
 import type {EntityBase, EntityViewAdmission} from './UserTypes';
@@ -88,7 +88,9 @@ export interface GuestFlowConfig<Type extends EntityType, Root extends EntityBas
     adminAdmission?(root: Root, actor: SessionLike, manager?: EntityManager): Promise<boolean>;
     detailAddress: 'stored' | 'requested';
     guestAddress: 'stored' | 'requested';
-    profiles: {duplicate: boolean; header: boolean};
+
+    /** Transport identity prerequisites are separate from each operation's actual permission admission. */
+    profiles: {detail: boolean; duplicate: boolean; header: boolean};
     formContext(): GuestFlowSchemas[Type]['context'];
     readCreateContext?(actor: SessionLike): GuestFlowSchemas[Type]['context'];
     requireCreation(actor: SessionLike): void;

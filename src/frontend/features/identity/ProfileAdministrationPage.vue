@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import type {FrontendResponseStatus} from '../../../types/FrontendTypes';
+
 import type {
-    ProfileAdministrationPageRetireEntryProjection_entryStatus,
-    ProfileAdministrationProfile as Profile,
-    ProfileAdministrationProjection as Projection,
-    FrontendProfileAdministrationView
+    ProfileAdministrationProfile as Profile, ProfileAdministrationProjection as Projection,
+    FrontendProfileAdministrationView,
 } from '../../../types/IdentityPresentationTypes';
 import type {QueryFunctionContext} from '@tanstack/vue-query';
 import type {components} from '../../../types/api/v1';
@@ -41,6 +41,7 @@ const mode = computed(() => route.meta.profileMode as FrontendProfileAdministrat
 const fields = reactive({name: '', isDefault: false});
 const baseline = shallowRef<Profile | null>(null);
 const finished = ref(false);
+
 // Alternate between two local observer slots after confirmed saves. The old
 // family is evicted first, so repeated saves cannot accumulate stale snapshots.
 const projectionSlot = ref(false);
@@ -74,6 +75,7 @@ const projection = useQuery({
     },
     refetchIntervalInBackground: false,
 });
+
 // Validated denial removes protected content. Ordinary refresh failures retain the
 // last admitted form/roster and its local draft instead of replacing focused input.
 const denied = computed(() => isReadDenial(projection.error.value));
@@ -92,6 +94,7 @@ const title = computed(() => mode.value === 'edit'
     : messages.value.t(mode.value === 'manage' ? 'profile.manageTitle' : 'profile.createTitle'));
 const remoteChanged = computed(() => !!baseline.value && !!profile.value
     && (baseline.value.name !== profile.value.name || baseline.value.isDefault !== profile.value.isDefault));
+
 // Browser titles differ from these visible form headings. The existing
 // title owner still follows the admitted profile and reactive interface locale.
 usePageTitle(() => mode.value === 'edit'
@@ -108,7 +111,8 @@ async function readEntry(scope: FrontendRequestScope, signal: AbortSignal) {
 }
 
 /** Admission denial removes all private administration snapshots for this actor, not the entry receipt. */
-async function retireEntryProjection(_entry: ProfileAdministrationPageRetireEntryProjection_entryStatus, scope: FrontendRequestScope): Promise<void> {
+async function retireEntryProjection(_entry: FrontendResponseStatus, scope: FrontendRequestScope): Promise<void> {
+
     // Private queries may have been cached by another administration visit. Retire
     // them without canceling the read that owns this new admission decision.
     fields.name = '';
@@ -124,6 +128,7 @@ function entryFailureText(): string | undefined {
     if (entry?.kind === 'denied') {
         return messages.value.t(isPlainMessageKey(entry.messageKey) ? entry.messageKey : 'common.error');
     }
+
     // A failed locale/bootstrap recheck retains a previously admitted draft.
     return pageAdmission.error.value && entry?.kind !== 'render' ? messages.value.t('state.loadFailed') : undefined;
 }
@@ -131,6 +136,7 @@ function entryFailureText(): string | undefined {
 /** A confirmed read denial retires private fields/cache while keeping the command's outcome protected. */
 function retireDeniedProfile(failure: Error | null): void {
     if (!isReadDenial(failure)) return;
+
     // No private draft or prior query value remains usable after admission is lost.
     // The shared command owner independently retains any unresolved delivery status.
     fields.name = '';
@@ -155,6 +161,7 @@ function isDirty(): boolean {
 /** Fresh snapshots update clean fields only; a dirty form keeps its original values for review. */
 function receiveProfile(current: Profile | null): void {
     if (mode.value !== 'edit' || !current || finished.value || isDirty()) return;
+
     // Copy the admitted baseline instead of editing QueryClient's readonly projection.
     baseline.value = {...current};
     fields.name = current.name;
@@ -174,6 +181,7 @@ function resetVisit(): void {
 
 /** A deliberate read certifies current admission without posting or replaying an uncertain command. */
 async function refreshProjection(): Promise<void> {
+
     // Capture before cancellation yields; a retired actor cannot resume this read.
     const scope = context.capture();
     const currentKey = key.value;
@@ -207,6 +215,7 @@ function releaseConfirmedEditor(): void {
 /** Explicitly discard local edits before adopting another tab's latest profile settings. */
 function reloadProfile(): void {
     if (blocked.value || !profile.value || isDirty() && !window.confirm(messages.value.t('draft.discard'))) return;
+
     // Discard was accepted. Release the old baseline before the normal clean-form adoption.
     baseline.value = null;
     receiveProfile(profile.value);
@@ -249,11 +258,13 @@ function saveProfile(scope: FrontendRequestScope): Promise<components['schemas']
 /** Reuse the existing profile switch; ownership and resulting session remain server decisions. */
 async function switchProfile(id: string): Promise<void> {
     if (blocked.value || !context.mayChangeIdentity()) return;
+
     // Keep only the selected handle; the existing operation checks account ownership.
     switchTarget = id;
     const origin = route.fullPath;
     const result = await command.run(changeProfile, false);
     if (!result) return;
+
     // Bootstrap and private-cache retirement follow the same path as login and logout.
     finished.value = true;
     await completeIdentityEntry(context, router, result,
@@ -283,6 +294,7 @@ function changeProfile(scope: FrontendRequestScope): Promise<components['schemas
             <template #actions><RefreshButton v-if="mode !== 'create'" :state="resourceRecovery" @refresh="recover" /></template>
         </PageHeading>
         <div class="card-body">
+
             <!-- Read and command receipts retain independent recovery, pending and uncertainty lifetimes. -->
             <StatusNotice v-if="pageAdmission.error.value" kind="warning" :read-error="pageAdmission.error.value"
                 :retry-at="entryRetryAt" :last-updated-at="pageAdmission.admittedAt.value"
@@ -302,6 +314,7 @@ function changeProfile(scope: FrontendRequestScope): Promise<components['schemas
             </CommandFeedback>
             <LoadingSkeleton v-if="!data && !projection.error.value" v-bind="route.meta.loadingSkeleton" />
             <template v-if="data">
+
                 <!-- The account roster is projected explicitly; each action adopts the existing switch command. -->
                 <ul v-if="mode === 'manage'" class="list-group">
                     <li v-for="owned in profiles" :key="owned.id" class="list-group-item frontend-action-row justify-content-between align-items-start">
@@ -318,6 +331,7 @@ function changeProfile(scope: FrontendRequestScope): Promise<components['schemas
                             <ActionButton variant="outline-light" :disabled="blocked" @click="reloadProfile">{{ messages.t('profile.reloadSettings') }}</ActionButton>
                         </template>
                     </StatusNotice>
+
                     <!-- Feature-owned text and checkbox values survive reads; confirmation releases both together. -->
                     <form class="row gy-3 justify-content-center" @submit.prevent="submit">
                         <FormField id="name" v-model="fields.name" class="col-md-6" required :disabled="blocked"
@@ -346,6 +360,7 @@ function changeProfile(scope: FrontendRequestScope): Promise<components['schemas
                         </template>
                     </form>
                 </template>
+
                 <!-- Ordinary application entry stays in the SPA. RouterLink retains
                      real hrefs for modified clicks and new browser documents. -->
                 <div v-if="mode === 'manage'" class="mt-2 row justify-content-center">

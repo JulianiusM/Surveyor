@@ -1,10 +1,8 @@
 <script setup lang="ts">
+import {listCapacityState} from '../../../common/lib/listCapacity';
 import type {
-    PackingPageFreshItemTitle,
-    PackingApiItem as Item,
-    FrontendListPendingControl,
-    FrontendListQuickAddValues,
-    PackingInlineField
+    PackingPageFreshItemTitle, PackingApiItem as Item, FrontendListPendingControl, FrontendListQuickAddValues,
+    PackingInlineField,
 } from '../../../types/FrontendListTypes';
 import {computed, onBeforeUnmount, onMounted, onUpdated, reactive, ref, shallowRef, watch} from 'vue';
 import {useRoute} from 'vue-router';
@@ -35,6 +33,7 @@ import FormField from '../../components/FormField.vue';
 
 const route = useRoute();
 const context = useFrontend();
+
 // Personal failure fallback still belongs to this mounted actor, even though its
 // successfully persisted keys deliberately remain independent of profile.
 const packedScope = context.capture();
@@ -44,6 +43,7 @@ const listId = computed(() => String(route.params.listId).toLowerCase());
 const key = computed(() => packingKeys.detail(context.session.value?.context, listId.value));
 const editorOpen = ref(false);
 const packed = ref<Record<string, boolean>>({});
+
 // Values stay in the existing personal checklist. This set records only which
 // explicit changes could not be persisted; it is not another copy of those values.
 const pendingPackedWrites = reactive(new Set<string>());
@@ -51,15 +51,18 @@ const packedReadFailed = ref(false);
 const packedStorageUnavailable = computed(() => packedReadFailed.value || pendingPackedWrites.size > 0);
 const editing = ref(0);
 const freshItem = reactive<FrontendListQuickAddValues & PackingPageFreshItemTitle>({title: '', description: '', maxAssignees: 1});
+
 // Presentation identity only: request authority and completion remain with the
 // shared command. A disabled sibling must never claim this initiator's focus.
 const pendingControl = ref<FrontendListPendingControl | null>(null);
+
 // The raw Everyone switch retains its exact row markup. Capture only the actual
 // initiating node; no row value or command result is mirrored here.
 const requiredControl = shallowRef<HTMLInputElement | null>(null);
 const quickAddDirty = computed(
     () => !!freshItem.title || !!freshItem.description || freshItem.maxAssignees !== 1,
 );
+
 // Packing and Drivers share request lifetime and recovery. Personal packed state
 // and the feature's denied-query policy remain owned by this mounted page.
 const {list, data, denied, refresh: refreshCurrentList, isActive} = useListDetail({
@@ -67,6 +70,7 @@ const {list, data, denied, refresh: refreshCurrentList, isActive} = useListDetai
     resourceFamily: () => packingKeys.resource(context.session.value?.context, listId.value),
     read: api.packing.bind(api), denied: revokeAccess,
 });
+
 // Shared detail retirement closes admission first; Packing separately releases
 // its temporary browser-preference fallback without introducing another lifetime.
 onBeforeUnmount(resetPacked);
@@ -76,6 +80,7 @@ const items = computed(() =>
         (a, b) => Number(b.requiredByAll) - Number(a.requiredByAll) || a.position - b.position,
     ),
 );
+
 // The shared displayed header owns binary lifetime/recovery. Packing still
 // supplies its admitted version, exact detail key and generated image operation.
 const readHeader = api.header.bind(api);
@@ -84,6 +89,7 @@ const {command, blocked, readAction, retryAt, refresh, retireSettingsAccess, rev
     active: isActive, denied: () => denied.value, reading: () => list.isFetching.value,
     error: () => list.error.value, refresh: refreshCurrentList,
 }, {
+
     // Descendant Settings and inline editors delegate their global guards here.
     // The command owner combines all mounted input into one departure decision.
     dirty: () => quickAddDirty.value,
@@ -92,10 +98,12 @@ const {command, blocked, readAction, retryAt, refresh, retireSettingsAccess, rev
 });
 const {assign, removeItem, removeAssignment, addItem} = useListActions({
     command, pendingControl,
+    available: () => !!data.value?.capabilities,
     assign: (itemId, assigned, scope) => api.assign(listId.value, itemId, assigned, scope),
     removeItem: (itemId, scope) => api.deleteItem(listId.value, itemId, scope),
     removeAssignment: (assignmentId, scope) => api.removeAssignment(listId.value, assignmentId, scope),
     addItem(scope) {
+
         // Keep Packing's raw Quick Add fields and optional blank-capacity default.
         // Collection-row trimming belongs to the separate root-creation workflow.
         return api.addItem(listId.value, {title: freshItem.title, description: freshItem.description,
@@ -107,6 +115,7 @@ const {assign, removeItem, removeAssignment, addItem} = useListActions({
 });
 const changingRequired = computed(() => command.pending.value && pendingControl.value?.kind === 'required');
 usePendingFocus({element: requiredControl, pending: changingRequired, isAvailable: command.action.isAvailable});
+
 // Marker settlement precedes shared nextTick restoration, so keep the live node
 // through finally. Actual row removal or actor/resource retirement releases it.
 onUpdated(retireDetachedRequiredControl);
@@ -128,6 +137,7 @@ function storage(): Storage | undefined {
         return undefined;
     }
 }
+
 /** Reconcile admitted rows with readable storage while retaining only current-tab failure fallback.
  * Healthy missing keys remain unchecked; outstanding failed writes keep the user's explicit value. */
 function loadPacked(): void {
@@ -169,6 +179,7 @@ function resetPacked(): void {
 /** Admit personal preference work only for this live actor and currently rendered list/row.
  * Detached DOM listeners can run after navigation, deletion or unmount without a visible notice. */
 function mayChangePacked(itemId?: string): boolean {
+
     // Retained same-resource content stays usable during ordinary server-read
     // failure. Actual actor retirement or denied/foreign data closes local mutation.
     if (!context.browser || !isActive() || !context.isCurrent(packedScope) || data.value?.id !== listId.value) return false;
@@ -190,6 +201,7 @@ function mayChangePackedFrom(event: Event, itemId?: string): boolean {
  * It makes no HTTP request and leaves the durable warning in place for any remaining failure. */
 function retryPackedStorage(event: MouseEvent): void {
     if (!mayChangePackedFrom(event)) return;
+
     // A pending DOM update may have removed a row since the last checklist watch.
     // Prune through current admitted data before any failed preference is retried.
     loadPacked();
@@ -208,6 +220,7 @@ function retryPackedStorage(event: MouseEvent): void {
     loadPacked();
 }
 watch(listId, () => {
+
     // The route guard has accepted leaving this resource. An unknown command belongs to
     // its previous list and must not block a fresh quick-add or assignment on the new list.
     command.acknowledge();
@@ -218,17 +231,21 @@ watch(listId, () => {
 });
 function revokeAccess(failure: Error): void {
     editorOpen.value = false;
+
     // A denied resource retires temporary personal choices immediately, before
     // a later admitted recovery can restore only its actual persisted keys.
     resetPacked();
+
     // This feature owns the containing projections to retire. Cache lifetime is
     // shared, without teaching its generic owner any Packing or Overview policy.
     const actor = context.capture().context;
+
     // Preserve observed error-only queries so same-route recovery remains attached.
     // Removing the current Query would leave its disabled observer's Refresh stale.
     void retireQueryFamily(context.queryClient, packingKeys.resource(actor, listId.value), failure);
     void evictQueryFamilies(context.queryClient, [packingKeys.events(actor), overviewKeys.all(actor)]);
 }
+
 /** Retire settings authority independently of detail admission. A fresh list read
  * decides which page/self-membership actions remain available; cancellation and
  * route/actor checks prevent this retired editor from refreshing another list. */
@@ -239,6 +256,7 @@ async function settingsAccessLost(): Promise<void> {
         families: [packingKeys.editors(actor, listId.value)]});
 }
 onMounted(loadPacked);
+
 /** Apply the personal checkbox immediately, retaining failed persistence as visible pending work. */
 function togglePacked(itemId: string, event: Event): void {
     if (!mayChangePackedFrom(event, itemId)) return;
@@ -251,10 +269,9 @@ function togglePacked(itemId: string, event: Event): void {
     if (writePacked(storage(), listId.value, itemId, selected)) pendingPackedWrites.delete(itemId);
     else pendingPackedWrites.add(itemId);
 }
-/** Preserve the treatment of historical null capacities (IMP-025). */
-function isFull(item: Item): boolean {
-    return item.assignedCount >= (item.maxAssignees ?? 0);
-}
+
+
+
 /** Adapt one reviewed inline field without replacing unrelated item values.
  * The editor supplies its captured token; raw capacity input is deliberately
  * left to the shared server/SQL boundary instead of coerced by this component. */
@@ -264,6 +281,7 @@ async function patch(
     value: string,
     token: string,
 ): Promise<boolean> {
+
     // Inline editing permits an empty item title. Only clearing the optional
     // description uses null; creating a new item still requires its title. Capacity
     // keeps the number control's raw draft: Number('') would silently save zero and
@@ -286,27 +304,29 @@ async function patch(
 async function toggleRequired(item: Item, event: Event): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
     const value = input.checked;
+    const token = item.editToken;
 
     // Retain the last admitted item value while the requested change is pending,
     // rejected or uncertain. The captured DOM choice is command input only.
     input.checked = item.requiredByAll;
-    if (!command.action.isAvailable()) return;
+    if (!command.action.isAvailable() || !item.capabilities?.editRequired || !token) return;
     requiredControl.value = input;
     pendingControl.value = {kind: 'required', id: item.id};
     try {
         await command.run((scope) =>
-            api.updateItem(listId.value, item.id, {requiredByAll: value}, item.editToken, scope),
+            api.updateItem(listId.value, item.id, {requiredByAll: value}, token, scope),
             true, false, {success: 'common.updated'},
         );
     } finally { pendingControl.value = null; }
 }
 
 const reorder = useListReorder({
-    available: () => !!data.value?.capabilities.reorder && !blocked.value && !editing.value,
+    available: () => !!data.value?.capabilities?.reorder && !!data.value.orderToken && !blocked.value && !editing.value,
     ids: () => items.value.map(item => item.id), token: () => data.value?.orderToken,
     submit: (ids, token) => command.run(scope => api.reorder(listId.value, ids, token, scope), true, false,
         {success: 'common.orderSaved'}),
 });
+
 </script>
 
 <template>
@@ -320,13 +340,14 @@ const reorder = useListReorder({
             :read-image="readHeader"
             :image-enabled="!!data && !denied"
             :parent-url="data?.currentEventUrl"
-            :settings-available="!!data?.capabilities.manageSettings"
+            :settings-available="!!data?.capabilities?.manageSettings"
             :settings-disabled="blocked"
             @settings="editorOpen = true"
         >
             <template #actions><RefreshButton :state="readAction" @refresh="refresh" /></template>
         </EntityHeader>
         <div class="card-body">
+
             <!-- Item/assignment commands present transient feedback in the
                  shared page alert host; durable reconciliation stays beside the list. -->
             <CommandFeedback :feedback="command.feedback" :disabled="command.pending.value || command.recovering.value"
@@ -335,6 +356,7 @@ const reorder = useListReorder({
             <EntityDetailReadState :denied="denied" :error="list.error.value" :has-data="!!data" :pending="list.isPending.value" :refreshing="list.isFetching.value"
                 :last-updated-at="list.data.value ? list.dataUpdatedAt.value : undefined" :retry-at="retryAt" :skeleton="route.meta.loadingSkeleton" />
             <template v-if="data">
+
                 <!-- Storage failures are durable and cannot expire into silent loss.
                      Retry touches only personal checks, keeping server commands independent. -->
                 <StatusNotice v-if="packedStorageUnavailable" kind="warning" data-packed-storage-warning>
@@ -354,6 +376,7 @@ const reorder = useListReorder({
                     :open="data.counters.open" :empty="data.counters.empty" :participants-label="messages.t('packing.participants')"
                     :items-label="messages.t('packing.items')" :open-label="messages.t('packing.open')" :empty-label="messages.t('packing.unassigned')" />
             </template>
+
             <!-- The scrolling container retains its editing hint and table;
                  Refresh stays in the entity heading independently of data. -->
             <div class="table-responsive">
@@ -387,7 +410,7 @@ const reorder = useListReorder({
                                 v-for="item in items"
                                 :key="item.id"
                                 :data-item-id="item.id"
-                                :draggable="data.capabilities.reorder && !blocked && !editing"
+                                :draggable="!!data.orderToken && !!data.capabilities?.reorder && !blocked && !editing"
                                 :class="[packed[item.id] ? 'table-success' : item.requiredByAll ? 'table-info' : '', reorder.classes(item.id)]"
                                 @dragstart="reorder.begin(item.id, $event)"
                                 @dragend="reorder.reset"
@@ -410,20 +433,21 @@ const reorder = useListReorder({
                                         ><i class="bi bi-people-fill me-1" aria-hidden="true"></i
                                         >{{ messages.t('packing.everyone') }}</span
                                     >
-                                    <EntityAssignees v-else :assignees="item.assignees"
+                                    <EntityAssignees v-else-if="item.assignees" :assignees="item.assignees"
                                         :hidden-count="item.hiddenParticipantCount"
-                                        :removable="item.capabilities.removeAssignments" :disabled="blocked"
+                                        :removable="!!item.capabilities?.removeAssignments" :disabled="blocked"
                                         :pending-assignment-id="command.pending.value && pendingControl?.kind === 'assignment' ? pendingControl.id : null"
                                         :remove-label="messages.t('packing.removeAssignment')" @remove="removeAssignment" />
                                 </td>
+
                                 <!-- Item editors have no HTML length caps. Their
                                      generated command shape remains independent of the
                                      root metadata editor's explicit limits. -->
                                 <InlineCell
                                     :value="item.title"
                                     :token="item.editToken"
-                                    :editable="item.capabilities.editTitle"
-                                    :write-admission="item.capabilities.editTitle"
+                                    :editable="!!item.editToken && !!item.capabilities?.editTitle"
+                                    :write-admission="!!item.capabilities?.editTitle"
                                     :disabled="blocked"
                                     :label="messages.t('packing.title')"
                                     :save="(value, token) => patch(item, 'title', value, token)"
@@ -433,7 +457,7 @@ const reorder = useListReorder({
                                 <InlineCell
                                     :value="item.description"
                                     :token="item.editToken"
-                                    :editable="item.capabilities.editDescription"
+                                    :editable="!!item.editToken && !!item.capabilities?.editDescription"
                                     :disabled="blocked"
                                     :label="messages.t('packing.description')"
                                     :save="(value, token) => patch(item, 'description', value, token)"
@@ -443,8 +467,8 @@ const reorder = useListReorder({
                                     class="text-center"
                                     :value="item.maxAssignees"
                                     :token="item.editToken"
-                                    :editable="item.capabilities.editCapacity"
-                                    :write-admission="item.capabilities.editCapacity"
+                                    :editable="!!item.editToken && !!item.capabilities?.editCapacity"
+                                    :write-admission="!!item.capabilities?.editCapacity"
                                     :disabled="blocked"
                                     :label="messages.t('packing.capacity')"
                                     numeric
@@ -456,9 +480,10 @@ const reorder = useListReorder({
                                 </InlineCell>
                                 <td class="text-center">
                                     <div
-                                        v-if="item.capabilities.editRequired"
+                                        v-if="item.editToken && item.capabilities?.editRequired"
                                         class="form-check form-switch d-flex align-items-center justify-content-center me-2"
                                     >
+
                                         <!-- Match browser-restoration policy;
                                              the admitted shared flag owns this switch. -->
                                         <input
@@ -473,17 +498,18 @@ const reorder = useListReorder({
                                         />
                                         <span class="ms-1 small">{{ messages.t('common.all') }}</span>
                                     </div>
+
                                     <!-- Shared personal controls follow current method
                                          availability; server admission still owns every
                                          assignment command. Everyone retains its badge. -->
-                                    <EntityAssignmentActions :available="data.capabilities.selfAssign"
-                                        :assigned="item.selfAssigned" :full="isFull(item)" :disabled="blocked"
+                                    <EntityAssignmentActions :available="!!data.capabilities?.selfAssign"
+                                        :assigned="item.selfAssigned" :full="listCapacityState(item.assignedCount, item.maxAssignees).full" :disabled="blocked"
                                         :pending="command.pending.value && pendingControl?.kind === 'assign' && pendingControl.id === item.id"
                                         :everyone="item.requiredByAll ? messages.t('packing.everyone') : undefined"
                                         :assign-label="messages.t('packing.assign')" :remove-label="messages.t('packing.unassign')"
                                         :full-label="messages.t('packing.full')" @toggle="assign(item)" />
                                     <ActionButton
-                                        v-if="item.capabilities.removeItem"
+                                        v-if="item.capabilities?.removeItem"
                                         class="btn-sm ms-1"
                                         variant="outline-danger"
                                         :pending="command.pending.value && pendingControl?.kind === 'delete' && pendingControl.id === item.id"
@@ -499,15 +525,15 @@ const reorder = useListReorder({
                 </template>
             </div>
             <template v-if="data">
-                <template v-if="data.capabilities.addItem">
+                <template v-if="data.capabilities?.addItem || data.capabilities === undefined && (quickAddDirty || pendingControl?.kind === 'add')">
                     <hr />
                     <EntityQuickAdd v-model:description="freshItem.description" v-model:capacity="freshItem.maxAssignees"
                         :pending="command.pending.value && pendingControl?.kind === 'add'"
-                        :disabled="blocked" @submit="addItem">
+                        :disabled="blocked || !data.capabilities?.addItem" @submit="addItem">
                         <FormField id="quick-title" v-model="freshItem.title" class="col-md-4" :name="null"
                             :pending="command.pending.value && pendingControl?.kind === 'add'"
                             :label="messages.t('packing.title')" :placeholder="messages.t('packing.itemExample')"
-                            required :disabled="blocked" />
+                            required :disabled="blocked || !data.capabilities?.addItem" />
                     </EntityQuickAdd>
                 </template>
             </template>
@@ -518,7 +544,7 @@ const reorder = useListReorder({
         :key="listId"
         :list-id="listId"
         :list-title="data?.title"
-        :metadata-available="!!(data?.capabilities.editTitle || data?.capabilities.editDescription)"
+        :metadata-available="!!(data?.capabilities?.editTitle || data?.capabilities?.editDescription)"
         @close="editorOpen = false"
         @saved="refresh"
         @access-lost="settingsAccessLost"

@@ -1,9 +1,16 @@
-import {expect, test, type APIRequestContext, type Locator, type Page, type Response, type Route, type TestInfo} from '@playwright/test';
+import {
+    expect, test, type APIRequestContext, type Locator, type Page, type Response, type Route, type TestInfo,
+} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {createE2EActivityPlan, createE2EDriversList, createE2EEvent, createE2ELogin, createE2EPackingList, createE2ESurvey} from '../factories/e2eCoreFactory';
-import {createProfileForE2E, createResourceViaForm, expectMobileOverviewActionRows, expectUsableFrontendLayout, loginForE2E,
-    readVisiblePresentation, selectProfileForE2E} from '../keywords/e2eCoreKeywords';
+import {
+    createE2EActivityPlan, createE2EDriversList, createE2EEvent, createE2ELogin, createE2EPackingList,
+    createE2ESurvey,
+} from '../factories/e2eCoreFactory';
+import {
+    createProfileForE2E, createResourceViaForm, expectMobileOverviewActionRows, expectUsableFrontendLayout,
+    loginForE2E, readVisiblePresentation, selectProfileForE2E,
+} from '../keywords/e2eCoreKeywords';
 import {frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {createBrowserReadGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import type {components} from '../../src/types/api/v1';
@@ -39,6 +46,7 @@ async function mixedOverview(request: APIRequestContext, withImages = false,
         const endpoint = `/api/v1/${plural}/${resource.id}`;
         resources.push({...resource, type, endpoint});
         if (!withImages) continue;
+
         // Surveys retain their deliberate owner-only last-write header contract;
         // other families capture a field-specific comparison before replacement.
         let token: string | undefined;
@@ -67,6 +75,7 @@ async function mixedOverview(request: APIRequestContext, withImages = false,
  * remains independently inspectable; parity does not require identical pixels. */
 async function captureCards(page: Page, info: TestInfo, label: string, region: Locator, resources: Awaited<ReturnType<typeof mixedOverview>>['resources']) {
     await page.evaluate(() => document.fonts.ready);
+
     // Compare the same resting pointer state; a prior Refresh/search click can
     // otherwise leave the stationary cursor over a later scrolled card action.
     await page.mouse.move(0, 0);
@@ -122,6 +131,7 @@ async function holdOverviewRead(page: Page, collection = 'participant', defaultO
             await released.promise;
             await route.fulfill({response});
         } catch (error) {
+
             // Surface the actual failed read instead of stranding the fixture's
             // receipt/teardown promises until the entire test times out.
             failure = error;
@@ -151,11 +161,13 @@ for (const width of [390]) {
         const emptyParticipation = page.locator('[data-collection="participant"][data-region="main"]');
         await expect(emptyParticipation).toContainText('You are not participating anywhere');
         await expect(emptyParticipation.getByRole('searchbox')).toHaveCount(0);
+
         // Main-region Refresh lives beside its collection accordion toggle,
         // outside the content section that owns the empty-membership message.
         const participationHeading = page.getByRole('heading', {level: 2})
             .filter({has: page.locator('button[aria-controls="overview-participant"]')});
         const refreshEmpty = participationHeading.getByRole('button', {name: 'Refresh', exact: true});
+
         // A rendered projection can precede its mount-time revalidation. Arm the
         // response gate only after the real control is ready, otherwise that
         // initial read can be held while click waits for the same read to finish.
@@ -185,6 +197,7 @@ for (const width of [390]) {
         await expect(search).toBeFocused();
         const migrated = await captureCards(page, info, 'vue', owner, fixture.resources);
         for (const [index, presentation] of migrated.entries()) {
+
             // Persisted entity identity and available actions remain direct
             // assertions after retirement of the live native comparator.
             expect(presentation.content.text).toContain(fixture.resources[index]!.title);
@@ -356,6 +369,7 @@ test('reconciles confirmed root deletion at the same Overview URL and from a fil
     const {resources, child} = await mixedOverview(page.request, false, ['event', 'packing', 'drivers']);
     await page.goto('/users/dashboard?locale=en', {waitUntil: 'domcontentloaded'});
     await waitForFrontendHydration(page);
+
     // Commit the exact default destination through existing SPA navigation. Its
     // admitted projection is also the warm return target for the second deletion.
     await page.locator('header').getByRole('button', {name: 'Overview', exact: true}).click();
@@ -376,6 +390,7 @@ test('reconciles confirmed root deletion at the same Overview URL and from a fil
 
     for (const [index, resource] of selected.entries()) {
         if (index > 0) {
+
             // Search uses the real region form and leaves the previously admitted
             // default cache intact. Returning after deletion reconciles that key.
             await owner.getByRole('searchbox').fill(resource.title);
@@ -388,6 +403,7 @@ test('reconciles confirmed root deletion at the same Overview URL and from a fil
         await expect(card).toBeVisible();
         const deleted = page.waitForResponse(response => response.request().method() === 'DELETE'
             && new URL(response.url()).pathname === resource.endpoint);
+
         // Require the deletion's immediate reconciliation; the ordinary 30-second
         // Overview poll must not make a missing follow-up read appear correct.
         const reconciled = page.waitForResponse(readDeletedDefault, {timeout: 5000});

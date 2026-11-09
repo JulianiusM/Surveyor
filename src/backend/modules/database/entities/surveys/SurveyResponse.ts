@@ -14,9 +14,12 @@
  * limitations under the License.
  */
 
+/** Persist a Profile's Yes/No/Maybe answer to one recurring Survey combination.
+ * Both numeric combination and UUID Survey relations are stored; response admission and containment remain Survey-feature work. */
+
 import {Column, Entity, JoinColumn, ManyToOne, RelationId,} from 'typeorm';
 import type {SurveyAnswer} from '../../../../../types/SurveyTypes';
-import {DefaultNumericEntityItemAssignment} from '../abstract/ProfileEntityItemAssignment';
+import {DefaultNumericEntityItemAssignment} from '../abstract/DefaultNumericEntityItemAssignment';
 import {Survey} from './Survey';
 import {SurveyCombination} from './SurveyCombination';
 

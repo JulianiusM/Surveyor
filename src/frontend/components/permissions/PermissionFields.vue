@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type {MessageKey} from '../../../types/LocalizationTypes';
-import type {PermissionFieldsProps, PermissionFieldsEmits, PermissionFieldsPermissionGroupsCategoryPermissions} from '../../../types/FrontendEntityAccessTypes';
+import type {
+    PermissionFieldsProps, PermissionFieldsEmits, PermissionFieldsPermissionGroupsCategoryPermissions,
+} from '../../../types/FrontendEntityTypes';
 import type {components} from '../../../types/api/v1';
 import {computed} from 'vue';
 import {permissionLabel} from '../../../common/localization/permissionLabels';

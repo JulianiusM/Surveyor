@@ -26,15 +26,19 @@ import {createHourlyJob} from '../lib/util';
 
 /** Select expired invoices, enforce the proof directory boundary, and delete records under each pool lock. */
 export async function purgeExpiredInvoices(retentionMonths: number, now: Date = new Date()): Promise<number> {
+
     // Validate the retention setting before deriving the existing calendar-date cutoff.
     if (!Number.isInteger(retentionMonths) || retentionMonths < 0) throw new Error(invoiceText('invoiceRetentionMonthsMustBeANonNegativeInteger'));
     const cutoffDate = format(subMonths(now, retentionMonths), 'yyyy-MM-dd');
+
     // The DBAL selects candidates; filesystem deletion obeys the configured invoice-directory boundary.
     const expired = await invoiceService.getExpiredInvoices(cutoffDate);
+
     // Preserve imported/legacy ownership before any row disappears. File removal
     // belongs strictly after the corresponding pool transaction has committed.
     await rememberInvoiceProofs(expired);
     const expiredById = new Map(expired.map(invoice => [invoice.id, invoice]));
+
     // Group deletions by their owning pool so each mutation shares the same lock as invoice workflows.
     const groups = new Map<string, number[]>();
     for (const invoice of expired) {
@@ -43,14 +47,17 @@ export async function purgeExpiredInvoices(retentionMonths: number, now: Date = 
         groups.set(invoice.pool.id, ids);
     }
     for (const [poolId, ids] of groups) {
+
         /** Evaluate this operation and apply its writes while the DBAL holds the pool’s root lock. */
         async function purgeLocked(manager: EntityManager, row: EventInvoicePool | null): Promise<void> {
+
             // Retention removes only selected records; saved shares and numeric provenance remain intact.
             const pool = requireLockedPool(row);
             await invoiceService.deleteInvoices(ids, manager);
             await savePoolChange(manager, pool, false);
         }
         await invoiceService.withLockedPool(poolId, purgeLocked);
+
         // An unlink failure remains durable retry work and cannot reject this
         // already committed removal. Other pools' live/shared references protect bytes.
         for (const id of ids) await deleteInvoiceProof(expiredById.get(id)?.proofPath);
@@ -64,6 +71,7 @@ export async function runInvoiceRetentionCleanup(now: Date = new Date()): Promis
     if (deleted > 0) {
         console.log(invoiceText('retentionDeleted', {count: deleted}));
     }
+
     // This also discovers cascaded invoices and uploads abandoned by a previous
     // process. The proof owner bounds work and retains durable failures for retry.
     await cleanupInvoiceProofs(100, now);

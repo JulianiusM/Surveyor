@@ -1,8 +1,11 @@
+import {contractValidator} from '../../src/backend/modules/api/contracts';
+import {readPermissionEventView, readPermissionEventParticipantsView} from '../../src/backend/modules/event/reading';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
-import type {PermissionCell} from '../../src/types/PermissionDraftTypes';
-import type {PermissionHeaderTarget} from '../../src/types/PermissionStorageTypes';
-import type {PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
+import type {
+    PermissionCell, PermissionHeaderTarget, PermissionResourceReference,
+} from '../../src/types/PermissionTypes';
+
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import type {components} from '../../src/types/api/v1';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
@@ -18,23 +21,36 @@ import {EventInvoice} from '../../src/backend/modules/database/entities/event/Ev
 import {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
 import {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
-import {ActivityPlanStayRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement';
-import {ActivityPlanRequirementOverride} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
+import {
+    ActivityPlanStayRequirement,
+} from '../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement';
+import {
+    ActivityPlanRequirementOverride,
+} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
 import {ActivityPlanTextField} from '../../src/backend/modules/database/entities/activity/ActivityPlanTextField';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
-import {readPermissionListContent} from '../../src/backend/modules/lists/reading';
+import {readPermissionListContent, readPermissionListView} from '../../src/backend/modules/lists/reading';
 import {readPermissionDescription, readPermissionRootMetadata} from '../../src/backend/modules/permissions/metadata';
-import {readPermissionActivityContent, readPermissionActivityExport, readPermissionActivityText} from '../../src/backend/modules/activity/reading';
-import {readPermissionEventAttachmentCards, readPermissionEventContent, readPermissionEventInformation,
-    readPermissionEventParticipantExport} from '../../src/backend/modules/event/reading';
-import {projectPermissionInvoiceFinanceInformation, readPermissionOwnInvoice, readPermissionOwnInvoiceProof} from '../../src/backend/modules/invoice/reading';
+import {
+    readPermissionActivityContent, readPermissionActivityExport, readPermissionActivityText, readPermissionActivityView,
+} from '../../src/backend/modules/activity/reading';
+import {
+    readPermissionEventAttachmentCards, readPermissionEventThingsToDo, readPermissionEventContent, readPermissionEventInformation,
+    readPermissionEventParticipantExport,
+} from '../../src/backend/modules/event/reading';
+import {
+    projectPermissionInvoiceFinanceInformation, readPermissionOwnInvoice, readPermissionOwnInvoiceProof,
+    readPermissionEventFinance,
+} from '../../src/backend/modules/invoice/reading';
 import {withPermissionActorRead} from '../../src/backend/modules/permissions/reading';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 const reading: PermissionCell = {capability: 'resource.read', responsibility: 'use', value: 'allow'};
 const descriptions: PermissionCell = {capability: 'description.read', responsibility: 'use', value: 'allow'};
@@ -75,6 +91,7 @@ describe('permission-scoped source information', () => {
         await AppDataSource.getRepository(PermissionAcceptance).save({...root, capability: reading.capability, responsibility: reading.responsibility});
         await AppDataSource.getRepository(EventRegistration).save({event: {id: event.resourceId}, profile: {id: viewer.id},
             arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+
         // Item ownership supplies no Packing-wide participant shortcut. Duplicate assignments and equal names
         // remain distinct occupancy rows but only two distinct hidden Profiles in this exact item roster.
         const item = await AppDataSource.getRepository(PackingItem).save({id: randomUUID(), entity: {id: root.resourceId},
@@ -97,6 +114,19 @@ describe('permission-scoped source information', () => {
         for (const secret of [hiddenA.id, hiddenB.id, hiddenA.name, hiddenA.user!.email, 'Private root description']) {
             expect(payload).not.toContain(secret);
         }
+
+        // The actual generated page representation preserves those same omissions and has no invented command context.
+        const ordinaryView = await readPermissionListView('packing', root.resourceId, session(viewer));
+        expect(contractValidator('PackingListView')(ordinaryView)).toBe(true);
+        expect(ordinaryView.items.find(row => row.id === item.id)).toMatchObject({assignedCount: 4,
+            assignees: [{name: viewer.name}], hiddenParticipantCount: 2});
+        expect(Object.hasOwn(ordinaryView.items.find(row => row.id === everyone.id)!, 'assignees')).toBe(false);
+        for (const field of ['description', 'capabilities', 'orderToken', 'currentEventId', 'inheritedArchived']) {
+            expect(Object.hasOwn(ordinaryView, field)).toBe(false);
+        }
+        expect(JSON.stringify(ordinaryView)).not.toContain('assignmentId');
+        expect(JSON.stringify(ordinaryView)).not.toContain('editToken');
+
         // A named same-pair Event grant admits the unregistered helper without opening the hidden roster.
         await write(event, {kind: 'personal', profileId: outsider.id}, [reading]);
         expect((await readPermissionListContent('packing', root.resourceId, session(outsider))).items).toHaveLength(2);
@@ -131,6 +161,15 @@ describe('permission-scoped source information', () => {
         const outsiderView = await readPermissionListContent('drivers', root.resourceId, session(outsider));
         expect(outsiderView.items[0]!.participants).toEqual({rows: [], hiddenCount: 3});
         expect(outsiderView.counters).toEqual({open: 0, empty: 0});
+
+        const ordinaryView = await readPermissionListView('drivers', root.resourceId, session(outsider));
+        expect(contractValidator('DriversListView')(ordinaryView)).toBe(true);
+        expect(ordinaryView.items[0]).toMatchObject({assignedCount: 3, assignees: [], hiddenParticipantCount: 3});
+        expect(Object.hasOwn(ordinaryView.items[0]!, 'driverName')).toBe(false);
+        expect(Object.hasOwn(ordinaryView, 'currentEventId')).toBe(false);
+        expect(Object.hasOwn(ordinaryView, 'inheritedArchived')).toBe(false);
+        expect(Object.hasOwn(ordinaryView, 'capabilities')).toBe(false);
+        expect(JSON.stringify(ordinaryView)).not.toContain(peer.name);
     }));
 
     it('omits denied root descriptions and distinguishes admitted empty values from missing information', withIntegrationDatabaseFixture(async () => {
@@ -197,6 +236,15 @@ describe('permission-scoped source information', () => {
         expect(Object.hasOwn(own, 'dateTotals')).toBe(false);
         expect(Object.hasOwn(own, 'dietary')).toBe(false);
         expect(JSON.stringify(own)).not.toContain(hidden.name);
+
+        // The actual roster wire owner keeps own attendance/dietary while denied contacts, summaries and other identities stay absent.
+        const ownRoster = await readPermissionEventParticipantsView(event.resourceId, session(viewer));
+        expect(contractValidator('EventParticipants')(ownRoster)).toBe(true);
+        expect(ownRoster.participants).toEqual([{id: String(registrations[0]!.id), profileId: viewer.id, name: viewer.name,
+            arrivalDate: '2027-06-01', departureDate: '2027-06-02', dietary: [{choice: 'MEAT', additionalInfo: null}]}]);
+        expect(ownRoster.hiddenParticipantCount).toBe(1);
+        for (const family of ['totals', 'dateTotals', 'allergies', 'comments']) expect(Object.hasOwn(ownRoster, family)).toBe(false);
+        expect(Number.isFinite(Date.parse(ownRoster.generatedAt))).toBe(true);
         await AppDataSource.getRepository(Event).update(event.resourceId, {maxParticipants: 2, location: 'Actual Event location',
             bindingDeadline: '2027-05-01T12:00:00Z', timezone: 'Europe/Berlin', requireDietaryInfo: true});
         const page = await readPermissionEventContent(event.resourceId, session(viewer));
@@ -209,6 +257,17 @@ describe('permission-scoped source information', () => {
         expect(Object.hasOwn(page, 'registrationCount')).toBe(false);
         expect(Object.hasOwn(page, 'capabilities')).toBe(false);
         expect(JSON.stringify(page)).not.toContain(hidden.name);
+
+        // The actual generated page DTO shares the source boundary and never fabricates command or finance evidence.
+        const ordinaryView = await readPermissionEventView(event.resourceId, session(viewer));
+        expect(contractValidator('EventView')(ordinaryView)).toBe(true);
+        expect(ordinaryView).toMatchObject({id: event.resourceId, isFull: true,
+            registration: {id: String(registrations[0]!.id), dietary: ['MEAT']}, hasInvoicePools: false,
+            information: {participants: false, attachments: false}});
+        for (const field of ['description', 'registrationCount', 'capabilities', 'resource']) {
+            expect(Object.hasOwn(ordinaryView, field)).toBe(false);
+        }
+        expect(JSON.stringify(ordinaryView)).not.toContain(hidden.name);
         await write(event, {kind: 'audience', audience: 'everyone'}, [reading]);
         const anonymousPage = await readPermissionEventContent(event.resourceId, {});
         expect(anonymousPage).toMatchObject({isFull: true, registration: null});
@@ -218,6 +277,14 @@ describe('permission-scoped source information', () => {
         const contact = contacts.participants.rows.find(row => row.profileId === hidden.id)!;
         expect(contact).toEqual({registrationId: registrations[1]!.id, profileId: hidden.id, name: hidden.name, email: hidden.user!.email});
         expect(Object.hasOwn(contacts, 'dateTotals')).toBe(false);
+
+        // Contact information grants contextual names without granting another person's attendance or dietary values.
+        const contactRoster = await readPermissionEventParticipantsView(event.resourceId, session(viewer));
+        expect(contractValidator('EventParticipants')(contactRoster)).toBe(true);
+        expect(contactRoster.participants.find(person => person.profileId === hidden.id)).toEqual({id: String(registrations[1]!.id),
+            profileId: hidden.id, name: hidden.name, email: hidden.user!.email});
+        expect((await readPermissionEventView(event.resourceId, session(viewer))).information)
+            .toEqual({participants: true, attachments: false});
         await write(event, target, [{capability: 'event.attendance.read', responsibility: 'use', value: 'allow'},
             {capability: 'event.dietary.read', responsibility: 'use', value: 'allow'},
             {capability: 'event.contacts.read', responsibility: 'use', value: 'deny'}]);
@@ -226,6 +293,16 @@ describe('permission-scoped source information', () => {
         expect(information.dietary).toEqual({totals: {JUST_MEAT: 1, MEAT_OR_FISH: 1, ALLERGIES: 1, COMMENT: 1},
             allergies: ['nuts', 'sesame'], comments: ['Saved private food note']});
         expect(information.participants.rows.every(row => !Object.hasOwn(row, 'email'))).toBe(true);
+
+        // Specialized complete summaries flow through the shared real DTO assembler without a visible-roster recount.
+        const informationRoster = await readPermissionEventParticipantsView(event.resourceId, session(viewer));
+        expect(contractValidator('EventParticipants')(informationRoster)).toBe(true);
+        expect(informationRoster.dateTotals).toEqual([{date: '2027-06-01', count: 2}, {date: '2027-06-02', count: 2}, {date: '2027-06-03', count: 0}]);
+        expect(informationRoster.totals).toEqual([{key: 'JUST_MEAT', count: 1}, {key: 'MEAT_OR_FISH', count: 1},
+            {key: 'ALLERGIES', count: 1}, {key: 'COMMENT', count: 1}]);
+        expect(informationRoster.allergies).toEqual(['nuts', 'sesame']);
+        expect(informationRoster.comments).toEqual(['Saved private food note']);
+        expect(informationRoster.participants.every(person => !Object.hasOwn(person, 'email'))).toBe(true);
         await write(event, target, [{capability: 'resource.export', responsibility: 'use', value: 'allow'}]);
         await expect(readPermissionEventParticipantExport(event.resourceId, session(viewer))).rejects.toMatchObject({status: 403});
         await write(event, target, [{capability: 'participants.read', responsibility: 'use', value: 'allow'},
@@ -288,6 +365,19 @@ describe('permission-scoped source information', () => {
         expect(exported.slots[0]!.assignedCount).toBe(3);
         expect(exported.participants.rows.every(row => !Object.hasOwn(row, 'attendanceDays') && !Object.hasOwn(row, 'attendance'))).toBe(true);
         expect(exported.participants.rows[0]!.workload).toEqual(content.participants.rows[0]!.workload);
+
+        // Actual wire assembly retains canonical occupancy/workload while excluding denied source information and all controls.
+        const ordinaryView = await readPermissionActivityView(plan.resourceId, session(viewer));
+        expect(contractValidator('ActivityView')(ordinaryView)).toBe(true);
+        expect(ordinaryView.slots[0]).toMatchObject({assignedCount: 3, assignees: [{name: viewer.name}], hiddenParticipantCount: 1});
+        expect(ordinaryView.participants?.[0]).toMatchObject({assignedShifts: 1, requiredShifts: 9, remainingShifts: 8});
+        for (const field of ['description', 'capabilities', 'orderToken', 'canSelfAssign', 'currentEventId', 'inheritedArchived', 'textFields', 'allRoles']) {
+            expect(Object.hasOwn(ordinaryView, field)).toBe(false);
+        }
+        expect(ordinaryView.participants?.every(person => !Object.hasOwn(person, 'attendance') && !Object.hasOwn(person, 'attendanceDays'))).toBe(true);
+        expect(JSON.stringify(ordinaryView)).not.toContain('assignmentId');
+        expect(JSON.stringify(ordinaryView)).not.toContain('editToken');
+        expect(JSON.stringify(ordinaryView)).not.toContain(eventOnly.name);
         await write(plan, target, [{capability: 'participants.read', responsibility: 'use', value: 'allow'}]);
         const readableRoster = await readPermissionActivityContent(plan.resourceId, session(viewer));
         expect(readableRoster.participants).toMatchObject({hiddenCount: 0});
@@ -317,11 +407,18 @@ describe('permission-scoped source information', () => {
         await write(event, target, [reading, {capability: 'event.attachments.read', responsibility: 'use', value: 'allow'}]);
         await write(readable, target, [reading]);
         await write(foreign, target, [reading]);
-        // This is an unregistered viewer with independent named grants, which PN03 expressly permits.
+
+        // This is an unregistered viewer with independent named grants, independent of Event registration.
         const cards = await readPermissionEventAttachmentCards(event.resourceId, session(viewer));
         expect(cards).toEqual([{resource: readable, title: 'packing content'}]);
         expect(JSON.stringify(cards)).not.toContain(hidden.resourceId);
         expect(JSON.stringify(cards)).not.toContain(foreign.resourceId);
+        const ordinaryThings = await readPermissionEventThingsToDo(event.resourceId, session(viewer));
+        expect(contractValidator('EventThingsToDo')(ordinaryThings)).toBe(true);
+        expect(ordinaryThings.items.map(card => card.id)).toEqual([readable.resourceId]);
+        expect(Object.hasOwn(ordinaryThings.items[0]!, 'capabilities')).toBe(false);
+        expect(Object.hasOwn(ordinaryThings.items[0]!, 'inheritedArchived')).toBe(false);
+        expect(JSON.stringify(ordinaryThings)).not.toContain(hidden.resourceId);
         await write(readable, target, [descriptions]);
         expect((await readPermissionEventAttachmentCards(event.resourceId, session(viewer)))[0]!.description).toBe('Private root description');
         await write(event, target, [{capability: 'event.attachments.read', responsibility: 'use', value: 'deny'}]);
@@ -336,6 +433,7 @@ describe('permission-scoped source information', () => {
         const outsider = await persistIntegrationProfile();
         const event = await resource('event', owner);
         const foreignEvent = await resource('event', owner);
+
         // Retained binary text schemas keep this spelling; native UUID storage canonicalizes it. The caller
         // still submits the equivalent lowercase UUID, so every downstream prepared read needs actual keys.
         const storedEventId = event.resourceId.toUpperCase();
@@ -348,6 +446,7 @@ describe('permission-scoped source information', () => {
             recordedByProfile: {id: outsider.id}, amount: '12.34', description: 'Saved own amount', status: 'NEW'});
         const target = {kind: 'personal' as const, profileId: viewer.id};
         await write(event, target, [{...reading, value: 'deny'}]);
+
         /** Exercise the internal information adapter's admitted-finance input, not a new organizer entry route.
          * Actual source identities and saved amounts are loaded on its one held manager; the adapter must
          * retain financial data while removing every contact family before transport or client search. */
@@ -388,13 +487,27 @@ describe('permission-scoped source information', () => {
         expect(Object.hasOwn(privateContacts.pools[0]!.coverageChoices![0]!, 'email')).toBe(false);
         expect(privateContacts.invoices[0]!.amount).toBe('12.34');
         expect(JSON.stringify(privateContacts)).not.toContain(viewer.user!.email);
+
+        // The real finance assembly uses the same audience, accounting and roster
+        // owners as the live controller, without requiring ordinary Event entry.
+        const finance = await readPermissionEventFinance(event.resourceId, session(viewer));
+        expect(contractValidator('FinanceView')(finance)).toBe(true);
+        expect(finance.invoices).toHaveLength(1);
+        expect(finance.invoices[0]).toMatchObject({id: String(invoice.id), amount: '12.34', canRetract: true});
+        expect(Object.hasOwn(finance.invoices[0]!, 'participantEmail')).toBe(false);
+        expect(Object.hasOwn(finance.pools[0]!.coverageChoices![0]!, 'email')).toBe(false);
+        expect(JSON.stringify(finance)).not.toContain(viewer.user!.email);
+        await expect(readPermissionEventFinance(event.resourceId, session(outsider))).rejects.toMatchObject({code: 'FORBIDDEN'});
+
         await write(event, target, [{capability: 'event.contacts.read', responsibility: 'use', value: 'allow'}]);
         expect((await readPermissionOwnInvoice(event.resourceId, pool.id.toLowerCase(), invoice.id, session(viewer))).participant.email).toBe(viewer.user!.email);
         const contacts = await financeProjection();
         expect(contacts.participants![0]!.email).toBe(viewer.user!.email);
         expect(contacts.invoices[0]!.participantEmail).toBe(viewer.user!.email);
         expect(contacts.pools[0]!.coverageChoices![0]!.email).toBe(viewer.user!.email);
+        expect((await readPermissionEventFinance(event.resourceId, session(viewer))).pools[0]!.coverageChoices![0]!.email).toBe(viewer.user!.email);
         await expect(financeProjection(foreignEvent.resourceId)).rejects.toMatchObject({status: 503});
+
         // Recorder identity alone supplies no personal financial right or proof ownership.
         await expect(readPermissionOwnInvoice(event.resourceId, pool.id, invoice.id, session(outsider))).rejects.toMatchObject({status: 403});
         await expect(readPermissionOwnInvoiceProof(event.resourceId, pool.id, invoice.id, session(outsider))).rejects.toMatchObject({status: 403});

@@ -1,5 +1,11 @@
-import type {FrontendActionState, FrontendCheckboxChoice, FrontendEntityCardInteraction, FrontendLoadingSkeleton, FrontendEventPickerSelection, FrontendEventPickerSource} from './FrontendUiTypes';
+import type {
+    FrontendActionState, FrontendCheckboxChoice, FrontendEntityCardInteraction, FrontendLoadingSkeleton,
+    FrontendEventPickerSelection, FrontendEventPickerSource, FrontendRequestScope, FrontendPlainMessageKey,
+} from './FrontendUiTypes';
 import type {components} from './api/v1';
+import type {MessageKey} from './LocalizationTypes';
+
+/** Frontend Component contracts. */
 
 /** Private frontend component contracts, kept separate from runtime implementations. */
 export type ActionButtonProps = {
@@ -31,6 +37,7 @@ export type AppDialogProps = {
     subtitle?: string;
     pending?: boolean;
     compact?: boolean;
+
     // Feature dialogs preserve geometry/type without replacing this
     // shared focus, pending-dismissal and portal owner. Defaults retain Settings.
     standard?: boolean;
@@ -60,6 +67,7 @@ export type AppNavigationDropdownProps = {
     icon?: string;
     alignEnd?: boolean;
     navigation?: boolean;
+
     // Menu markup follows the caller's presentation independently of whether
     // this disclosure belongs to navigation, a card, or an ordinary filter form.
     menuTag?: 'ul' | 'div';
@@ -243,13 +251,15 @@ export type FormFieldEmits = {
 
 export type InlineCellProps = {
     value: string | number | null;
-    token: string;
+    token?: string;
     editable: boolean;
+
     // Field affordance can be broader than its browser write guard.
     // The feature supplies that distinction; this component derives no grants.
     writeAdmission?: boolean;
     label: string;
     numeric?: boolean;
+
     // Input presentation does not define a feature's accepted values. Callers opt
     // into constraints only where their editor already enforces them.
     required?: boolean;
@@ -313,4 +323,87 @@ export type TimezonePickerProps = {
     disabled?: boolean;
     reference?: string | null;
     mode?: 'inline' | 'modal';
+};
+
+/** Frontend Creation contracts. */
+
+/** Creation features retain their fields and collection rules. This contract
+ * supplies only admission, command delivery and the confirmed destination. */
+export interface FrontendCreationOptions<Result> {
+    dirty(): boolean;
+    eligible(): boolean;
+    readEntry(scope: FrontendRequestScope, returnTo: string): Promise<components['schemas']['PageEntryOutcome']>;
+    navigateEntry(outcome: components['schemas']['PageEntryOutcome'], scope: FrontendRequestScope, origin: string): Promise<boolean>;
+    destination(result: Result): string;
+    success: FrontendPlainMessageKey;
+    unknownMessage: FrontendPlainMessageKey;
+}
+
+/** Collect only after fresh admission. A feature can report local validation and
+ * return no operation without creating an uncertain command or releasing input. */
+export type FrontendCreationCollector<Result> = () => ((scope: FrontendRequestScope) => Promise<Result>) | undefined;
+
+/** Admission feedback is presentation supplied by the actual read owner. A
+ * successful receipt and retry state never come from the form's local draft. */
+export interface FrontendCreationAdmissionNotice {
+    error: Error | null | undefined;
+    lastUpdatedAt?: number;
+    retryAt?: number;
+    action: FrontendActionState;
+    stale?: boolean;
+    kind?: 'warning' | 'danger';
+}
+
+/** Root forms share only these two warnings. Page denial, ordinary command
+ * errors, uncertainty and confirmed navigation retain their own placement. */
+export interface FrontendCreationAdmissionNoticesProps {
+    read: FrontendCreationAdmissionNotice;
+    submission: FrontendCreationAdmissionNotice;
+}
+
+export type EventCreation = components['schemas']['EventCreateEntry'] & {values?: components['schemas']['EventCreateInput']; sourceId?: string | null};
+
+export type PackingRow = Omit<components['schemas']['PackingDuplicateItem'], 'maxAssignees' | 'description'>
+    & {key: number; maxAssignees: string; description: string};
+
+export type SurveysCreation = components['schemas']['SurveyCreateEntry'] & {values?: components['schemas']['SurveyDuplicate']; sourceId?: string | null};
+
+/** Admission can qualify a new submission or an explicit recovery read, never replay it. */
+
+export type FrontendCreationAdmissionPurpose = 'submission' | 'recovery';
+
+export type CreationAdmissionNoticesEmits = {
+    retryRead: [
+    ];
+    retrySubmission: [
+    ];
+};
+
+/** Frontend Guest Entry contracts. */
+
+/** A feature owns admission, query identity and canonical destination. The shared
+ * guest page owns only the repeated identity choices, draft and presentation. */
+export interface FrontendGuestEntryProps {
+    entry?: components['schemas']['GuestEntry'];
+    resourceId: string;
+    destination: string;
+    titleKey: MessageKey;
+
+    /** Select contextual guidance and confirmation; features still own admission and commands. */
+    presentation?: 'generic' | 'event';
+    queryKey: readonly unknown[];
+    readEntry: (scope: FrontendRequestScope, signal?: AbortSignal) => Promise<components['schemas']['GuestEntry']>;
+    registerGuest: (input: components['schemas']['GuestRegistrationInput'], scope: FrontendRequestScope) => Promise<components['schemas']['IdentityResult']>;
+}
+
+/** Shared editor lifecycle: closing, confirmed saving and loss of current access. */
+export type FrontendEditorEmits = {
+    close: [];
+    saved: [];
+    accessLost: [];
+};
+
+/** A presentation-only close event carries no mutation or permission state. */
+export type FrontendCloseEmits = {
+    close: [];
 };

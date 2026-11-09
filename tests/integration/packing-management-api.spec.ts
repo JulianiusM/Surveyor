@@ -1,9 +1,11 @@
 
-import type {PackingManagementApiRemovalsPathPersisted, PackingManagementApiCasesValueSaved} from '../../src/types/TestFrontendTypes';
+import type {
+    PackingManagementApiRemovalsPathPersisted, PackingManagementApiCasesValueSaved,
+} from '../../src/types/TestFrontendTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import type {components} from '../../src/types/api/v1';
 import type {SessionLike} from '../../src/types/PermissionTypes';
-import type {EntityMutationOutcome} from '../../src/types/EntityPropertyTypes';
+import type {EntityMutationOutcome} from '../../src/types/EntityTypes';
 import {readEventLinkSelection} from '../../src/backend/modules/event/linkage';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import fs from 'node:fs';
@@ -26,9 +28,14 @@ import {QueryFailedError, type EntityManager} from 'typeorm';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {DEFAULT_PERM, PERM} from '../../src/backend/modules/lib/permissions';
 import {createApiRequest} from '../factories/apiActionFactory';
-import {createEventActivityPlan, createIntegrationEvent, createPackingListWithItem, createSurveyWithCombinations, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    createEventActivityPlan, createIntegrationEvent, createPackingListWithItem, createSurveyWithCombinations,
+    persistIntegrationProfile,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let editor: Profile;
@@ -92,9 +99,10 @@ afterAll(async () => {
 
 describe('complete versioned packing management', () => {
     it('preserves actual native tied-position order through detail, duplicate and order-baseline reads', withIntegrationDatabaseFixture(async function nativeTiedPositionParity() {
+
         // Exercise the native collector and creation hooks. Their inherited
         // position/pos mismatch intentionally leaves these three positions zero;
-        // the migration must compare that reference rather than repair IMP-023.
+        // this transport comparison retains that existing creation-order behavior.
         const body = {
             title: 'Native tied-position reference', description: '', event_id: '',
             defaultPerms: {public: ['ACCESS_VIEW'], guest: []},
@@ -180,9 +188,7 @@ describe('complete versioned packing management', () => {
         expect((await packingFlow.readCreateEntry({}, undefined, allowed)).selectedEvent).toBeNull();
     }));
 
-
-
-    it('commits creation order and audience defaults together and denies an unauthorized parent without partial rows', withIntegrationDatabaseFixture(async () => {
+it('commits creation order and audience defaults together and denies an unauthorized parent without partial rows', withIntegrationDatabaseFixture(async () => {
         const before = await AppDataSource.getRepository(PackingList).count();
         const forbiddenEvent = await createIntegrationEvent(editor.id, 'Private target');
         await expect(packing.createPackingList(creation(forbiddenEvent), undefined, actor(owner))).rejects.toMatchObject({status: 403});
@@ -216,6 +222,7 @@ describe('complete versioned packing management', () => {
             const session = actor(owner);
             const metadata = await packing.readPackingMetadata(id, session);
             const settings = await packing.readPackingSettings(id, session);
+
             // Exercise actual controller projections, including private access-field
             // hashes. These usable baselines exceed the retired request-only limit.
             expect(metadata.etag.length).toBeGreaterThan(512);
@@ -224,6 +231,7 @@ describe('complete versioned packing management', () => {
             expect(contractValidator('FieldComparisonToken')(settings.settingsToken)).toBe(true);
             await expect(packing.patchPackingMetadata(id, {title: 'Shared token accepted'}, metadata.etag, session)).resolves.toBeDefined();
             await expect(packing.updatePackingDefaults(id, {guest: PERM.ACCESS_VIEW}, session, settings.settingsToken)).resolves.toEqual({changed: true});
+
             // Oversized comparison evidence remains a 412 after authorization, with
             // no persisted change. Missing evidence retains its separate 428 outcome.
             await expect(packing.patchPackingMetadata(id, {title: 'Must not save'}, 'x'.repeat(4097), session)).rejects.toMatchObject({status: 412});
@@ -243,6 +251,7 @@ describe('complete versioned packing management', () => {
         view = (await packing.readPackingList(id, actor(editor))).data;
         expect(view.items[0].capabilities).toMatchObject({showTitleEdit: false, showCapacityEdit: false,
             editTitle: false, editCapacity: false, editDescription: false, editRequired: false});
+
         // Display-only grants expose readable values, while both editor
         // availability and mutation retain the actual metadata method grant.
         await expect(packing.updatePackingItem(id, first.id, {title: 'Display grant only'}, view.items[0].editToken, actor(editor)))
@@ -329,13 +338,12 @@ describe('complete versioned packing management', () => {
         expect((await packing.readPackingList(id, actor(owner))).data.items.map(item => item.id)).toEqual(reviewed.items.map(item => item.id));
     }));
 
-
-
-    it('retains raw native Everyone persistence and its omitted-flag and vanished-row outcomes', withIntegrationDatabaseFixture(async () => {
+it('retains raw native Everyone persistence and its omitted-flag and vanished-row outcomes', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
         const item = (await packing.readPackingList(id, actor(owner))).data.items[0];
         await expect(packing.updateRequired(item.id, {})).resolves.toBe('Requirement updated');
         expect(Boolean((await packingService.getPackingItemById(item.id))!.requiredByAll)).toBe(false);
+
         // The native writer forwards raw values to a tinyint column. Textual
         // booleans are not JSON booleans and retain MariaDB's scalar rejection.
         await expect(packing.updateRequired(item.id, {flag: 'false'})).rejects.toBeInstanceOf(QueryFailedError);
@@ -355,7 +363,10 @@ describe('complete versioned packing management', () => {
         const item = (await packing.readPackingList(id, actor(owner))).data.items[0];
         await packing.setPackingSelfAssignment(id, item.id, true, actor(editor));
         expect((await packing.readPackingList(id, actor(editor))).data.items[0].assignees).toEqual([{name: editor.name, assignmentId: null}]);
-        const assignment = (await packing.readPackingList(id, actor(owner))).data.items[0].assignees[0].assignmentId!;
+        const roster = (await packing.readPackingList(id, actor(owner))).data.items[0].assignees;
+        expect(roster).toBeDefined();
+        if (!roster) throw new Error('The admitted named item must retain its actual participant roster.');
+        const assignment = roster[0].assignmentId!;
         await expect(packing.deletePackingAssignment(foreign, assignment, actor(owner))).rejects.toMatchObject({status: 404});
         await expect(packing.deletePackingAssignment(id, assignment, actor(editor))).rejects.toMatchObject({status: 403});
         await packing.deletePackingAssignment(id, assignment, actor(owner));
@@ -395,6 +406,7 @@ describe('complete versioned packing management', () => {
         await packing.updatePackingDefaults(id, {guest: PERM.ITEM_ADD}, actor(owner), settings.settingsToken);
         await packing.updatePackingDefaults(id, {participant: PERM.ACCESS_VIEW}, actor(owner), settings.settingsToken);
         await expect(packing.updatePackingDefaults(id, {guest: 0}, actor(owner), settings.settingsToken)).rejects.toMatchObject({status: 412});
+
         // An independent ACL edit never invalidates a header or another administrator's mask.
         await packing.setPackingHeader(id, undefined, actor(owner), settings.settingsToken);
         await packing.setPackingAdmin(id, editor.id, PERM.EDIT_TITLE, actor(owner), settings.settingsToken);
@@ -403,6 +415,7 @@ describe('complete versioned packing management', () => {
             (await packing.readPackingSettings(id, actor(owner))).settingsToken);
         await packing.setPackingAdmin(id, editor.id, PERM.EDIT_DESC, actor(owner), adminBaseline.editToken);
         await expect(packing.setPackingAdmin(id, editor.id, PERM.EDIT_TITLE, actor(owner), adminBaseline.editToken)).rejects.toMatchObject({status: 412});
+
         // A stale add cannot silently replace an independently added grant, even if desired masks match.
         await expect(packing.setPackingAdmin(id, editor.id, PERM.EDIT_DESC, actor(owner), settings.settingsToken)).rejects.toMatchObject({status: 412});
     }));
@@ -489,6 +502,7 @@ describe('complete versioned packing management', () => {
             {value: '-2147483649'}, {value: '2147483648'},
             {value: 0, saved: 0}, {value: -1.5, saved: -2},
         ];
+
         // Two independent rows expose shared JS coercion mistakes as literal SQL outcomes.
         // Native persistence and the v1 transaction remain real; no SQL boundary is mocked.
         // Blank/overflow rejection requires the supported strict-SQL test environment.
@@ -520,6 +534,7 @@ describe('complete versioned packing management', () => {
             .rejects.toMatchObject({status: 412});
         const current = (await packing.readPackingList(id, actor(editor))).data.items[0];
         await packing.updatePackingItem(id, current.id, {description: 'Frontend edit'}, current.editToken, actor(editor));
+
         // Legacy item endpoints ignore extra expectedValue fields. A versioned
         // token must protect the API without silently adding native preconditions.
         await packing.updateItemDescription(current.id, {description: 'Stale native edit', expectedValue: current.description});
@@ -532,6 +547,7 @@ describe('complete versioned packing management', () => {
         const entity = (await packingService.getPackingListById(id))!;
         const metadata = await packing.readPackingMetadata(id, actor(owner));
         await packing.patchPackingMetadata(id, {title: 'Frontend setup edit'}, metadata.etag, actor(owner));
+
         // Unlike item endpoints, original native properties reject unsupported
         // body keys through Joi. Their unchanged error is validation, not a new412.
         await expect(packing.updateProperties(entity, {title: 'Stale native setup', expectedValues: {title: entity.title}}))
@@ -561,6 +577,7 @@ describe('complete versioned packing management', () => {
         await adminService.addAdmin('packingItem', item.id, editor.id, PERM.EDIT_DESC);
         await expect(packing.readPackingList(id, actor(editor))).rejects.toMatchObject({status: 403});
         const entity = (await packingService.getPackingListById(id))!;
+
         // Native route middleware owns field grants; these original controller
         // hooks must not add the v1 detail-page admission check as a second policy.
         await packing.updateProperties(entity, {title: 'Native title-only grant'});
@@ -648,6 +665,7 @@ describe('complete versioned packing management', () => {
         expect(baseline).toEqual({id: first.id, values: {description: 'Shared shelter'},
             editableFields: ['description'], editToken: expect.any(String)});
         expect(contractValidator('PackingItemEditBaseline')(baseline)).toBe(true);
+
         // Hashing a hidden, guessable field would disclose evidence even without its
         // raw value. Assert the actual public token payload contains only visible hashes.
         const payload = JSON.parse(Buffer.from(baseline.editToken.slice(6, -1), 'base64url').toString('utf8'));
@@ -914,12 +932,7 @@ describe('complete versioned packing management', () => {
 
 describe('frontend mixed overview projection', () => {
 
-
-
-
-
-
-    it('keeps event containers, private placement and actor membership in the shared overview path', withIntegrationDatabaseFixture(async () => {
+it('keeps event containers, private placement and actor membership in the shared overview path', withIntegrationDatabaseFixture(async () => {
         const isolatedOwner = await persistIntegrationProfile({name: 'Scoped overview owner'});
         const isolatedParticipant = await persistIntegrationProfile({name: 'Scoped overview participant'});
         const session = actor(isolatedOwner);
@@ -930,8 +943,9 @@ describe('frontend mixed overview projection', () => {
         expect(contractValidator('OverviewRegion')(overview)).toBe(true);
         expect(overview.items.map(card => [card.type, card.id])).toEqual([['event', eventId]]);
         const children = await readOverview({collection: 'owner', region: 'main', eventId}, session);
+
         // The selected Event encloses the child collection as a complete migrated
-        // card. Its destination and permitted owner actions use the same P2 projection
+        // card. Its destination and permitted owner actions use the same shared projection
         // as the main Overview; child membership and private placement stay independent.
         expect(contractValidator('OverviewRegion')(children)).toBe(true);
         expect(children.parent).toMatchObject({id: eventId, type: 'event', title: 'Container for packing',
@@ -963,6 +977,7 @@ describe('frontend mixed overview projection', () => {
         await setOverviewVisibility('packing', id, {visibility: 'default'}, participantSession);
         const search = await readOverview({collection: 'participant', region: 'main', q: 'missing', page: '999'}, participantSession);
         expect(search).toMatchObject({page: 1, items: [], matchingEntities: 0, hasNext: false, hasPrevious: false});
+
         // "Shown" is an explicit preference even for an active card. Later shared archival
         // must keep that card in this profile's main region without pretending it was restored.
         expect(await setOverviewVisibility('packing', id, {visibility: 'shown'}, participantSession))
@@ -987,7 +1002,8 @@ describe('frontend mixed overview projection', () => {
         expect(contractValidator('OverviewRegion')(surveyOnly)).toBe(true);
         expect(surveyOnly).toMatchObject({type: 'all', availableTypes: ['survey'], totalEntities: 1,
             matchingEntities: 1, totalCards: 1});
-        // P4 Survey and P5 Activity destinations stay inside the frontend even
+
+        // Survey and Activity destinations stay inside the frontend even
         // when discovered through the mixed Overview or its Event children.
         expect(surveyOnly.items).toMatchObject([{id: surveyId, type: 'survey', url: `/survey/${surveyId}`}]);
 

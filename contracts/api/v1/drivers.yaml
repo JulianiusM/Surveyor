@@ -6,6 +6,7 @@ schemas:
   DriversAssignee:
     $ref: ./common.yaml#/schemas/ListAssignee
   DriversItemView:
+    description: Readable offer content with independently supplied editing context and visible participant names.
     type: object
     additionalProperties: false
     required:
@@ -16,8 +17,6 @@ schemas:
       - assignedCount
       - selfAssigned
       - assignees
-      - capabilities
-      - editToken
     properties:
       id:
         $ref: ./common.yaml#/schemas/Uuid
@@ -74,6 +73,7 @@ schemas:
         type: string
         description: Visible name of the profile that offered this ride; stored title does not substitute for the driver identity.
   DriversListView:
+    description: Ordinary ride-list content. Action capabilities and comparison tokens are optional independent context.
     type: object
     additionalProperties: false
     required:
@@ -82,11 +82,8 @@ schemas:
       - title
       - headerUrl
       - archived
-      - inheritedArchived
-      - capabilities
       - counters
       - items
-      - orderToken
       - headerVersion
     properties:
       entityType:

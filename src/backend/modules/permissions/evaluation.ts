@@ -1,25 +1,30 @@
-import type {PermissionFactsIndexer} from '../../../types/PermissionResolutionTypes';
+/** Resolve detailed effective decisions from complete source facts while keeping protected provenance out of public output. */
+
 import type {
-    PermissionEvaluationRequest, PermissionEvaluationResult, PermissionExplanation, PermissionPair,
-    PermissionPairResult, PermissionPolicyTarget, PermissionSourceDecision, PermissionSourceFacts,
-    PermissionSourceLoad, PermissionSourceReference,
-} from '../../../types/PermissionPolicyTypes';
-import type {PermissionFactsEvaluationInput, PermissionSourceDisclosure} from '../../../types/PermissionResolutionTypes';
-import type {PermissionStoredDecision} from '../../../types/PermissionStorageTypes';
+    PermissionFactsIndexer, PermissionEvaluationRequest, PermissionEvaluationResult, PermissionExplanation,
+    PermissionPair, PermissionPairResult, PermissionPolicyTarget, PermissionSourceDecision, PermissionSourceFacts,
+    PermissionSourceLoad, PermissionSourceReference, PermissionFactsEvaluationInput, PermissionSourceDisclosure,
+    PermissionStoredDecision, PermissionEvaluationScope, PermissionEvaluationBudget,
+} from '../../../types/PermissionTypes';
+
 import {isUuidIdentity, sameUuid, uuidKey} from '../lib/util';
-import {assertPermissionPairs, assertPermissionRecipient, PERMISSION_BOOLEAN_ALGEBRA,
-    PERMISSION_RESOLUTION_SLOTS, isMandatoryPermissionPair, permissionAudiencePosition, permissionAudienceQualification,
-    permissionInheritedPosition, resolvePermissionAllow, resolvePermissionWinner} from './resolution';
+import {
+    assertPermissionPairs, assertPermissionRecipient, PERMISSION_BOOLEAN_ALGEBRA, PERMISSION_RESOLUTION_SLOTS,
+    isMandatoryPermissionPair, permissionAudiencePosition, permissionAudienceQualification,
+    permissionInheritedPosition, resolvePermissionAllow, resolvePermissionWinner,
+} from './resolution';
 import {PERMISSION_AUDIENCES} from './values';
-import type {PermissionEvaluationScope, PermissionEvaluationBudget} from '../../../types/PermissionResolutionTypes';
+
 import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
 
+/** Compare resource kind and logical UUID value while retaining physical spelling in source provenance. */
 function sameResource(left: PermissionSourceFacts['resource'], right: PermissionSourceFacts['resource']): boolean {
     return left.resourceType === right.resourceType && sameUuid(left.resourceId, right.resourceId);
 }
 
 /** Canonical identity is only an in-memory lookup key; original policy spellings remain provenance. */
 function policyKey(policy: PermissionPolicyTarget, identities?: Map<string, string>): string {
+
     // Preserve distinct policy namespaces and reject coercible runtime objects.
     if (policy.kind === 'audience') {
         if (typeof policy.audience !== 'string' || !PERMISSION_AUDIENCES.includes(policy.audience)) {
@@ -31,6 +36,7 @@ function policyKey(policy: PermissionPolicyTarget, identities?: Map<string, stri
     const id = policy.kind === 'personal' ? policy.profileId : policy.groupId;
     if (typeof id !== 'string' || !id.length) throw new Error('Invalid stored policy subject');
     if (policy.kind === 'personal' && !isUuidIdentity(id)) throw new Error('Invalid stored Profile identity');
+
     // Normalize each spelling once within the index, retaining original IDs in results.
     let key = identities?.get(id);
     if (key === undefined) {
@@ -40,6 +46,7 @@ function policyKey(policy: PermissionPolicyTarget, identities?: Map<string, stri
     return `${policy.kind}:${key}`;
 }
 
+/** Use the shared punctuation-safe tuple encoding for in-memory decision indexes. */
 function pairKey(pair: PermissionPair): string {
     return permissionPairKey(pair.capability, pair.responsibility);
 }
@@ -64,11 +71,13 @@ function decisionBuckets() {
 
 /** Validate every selected logical Group ID before membership lookup, including groups without cells. */
 function directGroupKeys(ids: readonly string[], identities: Map<string, string>): ReadonlySet<string> {
+
     // An arbitrary iterable is not a complete membership collection. Public
     // caller data must retain the array shape supplied by the source loader.
     if (!Array.isArray(ids)) throw new Error('Invalid stored Group collection');
     const groups = new Set<string>();
     for (const id of ids) {
+
         // Retained opaque IDs are exact nonempty text, including spaces. A
         // coercible object or empty owner cannot become authority by absence.
         if (typeof id !== 'string' || !id.length) throw new Error('Invalid stored Group identity');
@@ -77,6 +86,7 @@ function directGroupKeys(ids: readonly string[], identities: Map<string, string>
             key = uuidKey(id);
             identities.set(id, key);
         }
+
         // These facts contain logical membership IDs, not physical-parent
         // witnesses. UUID aliases repeat one membership; DBAL proves competing
         // physical parents before it materializes these logical facts.
@@ -90,6 +100,7 @@ function directGroupKeys(ids: readonly string[], identities: Map<string, string>
 function indexFacts(facts: PermissionSourceFacts, selected: ReadonlySet<string>) {
     assertPermissionRecipient(facts.recipient);
     assertPermissionPairs(facts.resource.resourceType, []);
+
     // Public facts may bypass DBAL materialization. Malformed source scalars
     // cannot select an audience or reach the protected-owner shortcut.
     if (typeof facts.resource.resourceId !== 'string' || !facts.resource.resourceId.length
@@ -97,6 +108,7 @@ function indexFacts(facts: PermissionSourceFacts, selected: ReadonlySet<string>)
         throw new Error('Invalid stored source scalars');
     }
     if (facts.ownerProfileId !== null && !isUuidIdentity(facts.ownerProfileId)) throw new Error('Invalid stored owner identity');
+
     // Source collections retain their declared array shape. An empty iterable
     // must not hide malformed evidence, and optional inspection absence stays absent.
     const localPolicies = facts.localPolicies ?? [];
@@ -108,8 +120,11 @@ function indexFacts(facts: PermissionSourceFacts, selected: ReadonlySet<string>)
     const validPairs = new Map<string, Map<string, string>>();
     const policyScopes = new Map<string, PermissionEvaluationScope>();
     const resourceScopes = new Set<PermissionSourceFacts['resource']>();
+
     // The shared tuple validator still owns applicability. A distinct vocabulary
     // cell needs that check once, while duplicate detection remains per policy.
+
+    /** Validate each distinct vocabulary pair once while checking every cell's explicit value. */
     function validateCell(cell: PermissionStoredDecision): string {
         if (typeof cell.capability !== 'string' || typeof cell.responsibility !== 'string') throw new Error('Invalid stored permission pair');
         let responsibilities = validPairs.get(cell.capability);
@@ -123,6 +138,7 @@ function indexFacts(facts: PermissionSourceFacts, selected: ReadonlySet<string>)
         if (cell.value !== 'allow' && cell.value !== 'deny') throw new Error('Invalid stored explicit value');
         return key;
     }
+
     // Each source keeps its own real identity. No already-inherited row may be
     // smuggled into local evidence or acquire another specificity through metadata.
     const sourceDecisions: readonly PermissionSourceDecision[] = facts.decisions;
@@ -142,6 +158,7 @@ function indexFacts(facts: PermissionSourceFacts, selected: ReadonlySet<string>)
         const target = policyKey(policy as PermissionPolicyTarget, identities);
         let scope = policyScopes.get(target);
         if (!scope) {
+
             // policyKey already folds actual UUIDs. Opaque subjects remain exact
             // for duplicate detection, matching membership and inspection.
             scope = {seen: new Set(), active: applies(source, facts, groups, identities),
@@ -150,6 +167,7 @@ function indexFacts(facts: PermissionSourceFacts, selected: ReadonlySet<string>)
         }
         if (scope.seen.has(key)) throw new Error('Repeated stored decision');
         scope.seen.add(key);
+
         // Completeness checks above cover all cells. Only requested pairs need
         // value/provenance indexes; a one-pair check does not build 184 results.
         if (!selected.has(key)) continue;
@@ -165,6 +183,7 @@ function indexFacts(facts: PermissionSourceFacts, selected: ReadonlySet<string>)
             buckets[scope.slot]![decision.value].push(decision);
         }
     }
+
     // Inspection facts are separate from recipient activation. Their presence never
     // adds a source; duplicate cells or invalid values must not become Inherit.
     const inspections = new Map<string, Map<string, PermissionStoredDecision>>();
@@ -178,6 +197,7 @@ function indexFacts(facts: PermissionSourceFacts, selected: ReadonlySet<string>)
             seen.add(key);
             if (selected.has(key)) cells.set(key, cell);
         }
+
         // Preserve the first explicitly loaded scope just as the former find did;
         // every later scope is nevertheless validated before any authority result.
         const key = policyKey(scope.policy, identities);
@@ -196,11 +216,13 @@ function ordinaryWinners(groups: ReturnType<typeof decisionBuckets> | undefined)
     const winner = resolvePermissionWinner(inputs, PERMISSION_BOOLEAN_ALGEBRA,
         (condition, index, otherwise) => condition ? index : otherwise, -1);
     const value = resolvePermissionAllow(inputs, PERMISSION_BOOLEAN_ALGEBRA) ? 'allow' : 'deny';
+
     // Provenance follows the same winning class that determines the value, rather
     // than reviving a losing source merely because its recipient qualifies elsewhere.
     return winner < 0 ? [] : groups[winner]![value];
 }
 
+/** Construct protected authority only for the already validated actual resource owner. */
 function ownerDecision(facts: PermissionSourceFacts, pair: PermissionPair): PermissionSourceDecision {
     return {...pair, value: 'allow', source: {origin: 'local', resource: facts.resource,
         position: 'personal', policy: {kind: 'owner'}, inheritance: 'none'}};
@@ -219,6 +241,7 @@ function localWinners(index: ReturnType<typeof indexFacts>, pair: PermissionPair
 
 /** Freeze derived Event provenance before sharing it among multiple child results. */
 function inheritedDecision(cell: PermissionSourceDecision, mandatory: boolean): PermissionSourceDecision {
+
     // These copies protect the shared derived result even when the public facts
     // API receives mutable caller-owned source/reference objects.
     const source: PermissionSourceReference = Object.freeze({...cell.source,
@@ -238,6 +261,7 @@ function eventInputs(facts: PermissionSourceFacts, pair: PermissionPair, event: 
     const previous = event.inheritedWinners.get(key);
     if (previous) return previous;
     const winners = localWinners(event, pair);
+
     // These positive Use inputs are independent of optional selections and ordinary
     // specificity. They never grant content Read, Share, Appoint or Pass.
     const mandatory = isMandatoryPermissionPair(pair);
@@ -277,6 +301,7 @@ function localSetting(index: ReturnType<typeof indexFacts>, pair: PermissionPair
 /** Evaluate a complete admitted source snapshot without business-operation prerequisites or persistence.
  * This is internal authority evidence: callers must project explanations before sending source identities. */
 export function evaluatePermissionFacts(request: PermissionEvaluationRequest, load: PermissionSourceLoad): PermissionEvaluationResult {
+
     // A public standalone call always starts a fresh validation lifetime, even
     // when its caller mutates and resubmits the same facts object later.
     return evaluatePermissionFactsBatch([{request, load}])[0]!;
@@ -294,10 +319,12 @@ export function evaluatePermissionFactsBatch(entries: readonly PermissionFactsEv
         assertPermissionPairs(request.resource.resourceType, request.pairs);
         for (const pair of request.pairs) selected.add(pairKey(pair));
     }
+
     // Count only structural object references, before inspecting their content.
     // A malformed load/getter is still an ordinary controlled source failure;
     // request validation above retains its existing throwing contract.
     const malformed = new Set<number>();
+
     /** Capture one entry's source roles without moving malformed access outside controlled failure. */
     function retainSources(entry: PermissionFactsEvaluationInput, index: number): PermissionSourceFacts[] {
         const sources: PermissionSourceFacts[] = [];
@@ -306,6 +333,7 @@ export function evaluatePermissionFactsBatch(entries: readonly PermissionFactsEv
             const facts = entry.load.facts;
             const event = facts?.eventSource?.event;
             const pairs = entry.request.pairs.map(pairKey);
+
             // Retain the requested mask for each role, including an Event shared
             // by children with different selections. No source content is trusted here.
             for (const source of [facts, event]) {
@@ -322,9 +350,12 @@ export function evaluatePermissionFactsBatch(entries: readonly PermissionFactsEv
         return sources;
     }
     const references = entries.map(retainSources);
+
     // The same Event can supply many children. Its complete validation and local
     // pair winners are retained until their last use; single-use local indexes
     // stay ephemeral instead of accumulating for a thousand-resource batch.
+
+    /** Share validated source indexes only until the final dependent entry in this invocation finishes. */
     function indexed(facts: PermissionSourceFacts): ReturnType<typeof indexFacts> {
         if (invalidSources.has(facts)) throw new Error('Incomplete shared permission source');
         let index = indexes.get(facts);
@@ -334,6 +365,7 @@ export function evaluatePermissionFactsBatch(entries: readonly PermissionFactsEv
                 index = indexFacts(facts, usage?.selected ?? selected);
                 if (usage && usage.remaining > 1) indexes.set(facts, index);
             } catch (error) {
+
                 // A malformed Event remains failure for every child, without
                 // repeatedly validating its entire large source collection.
                 if (usage && usage.remaining > 1) invalidSources.add(facts);
@@ -347,6 +379,7 @@ export function evaluatePermissionFactsBatch(entries: readonly PermissionFactsEv
             return malformed.has(position) ? {status: 'failed' as const, reason: 'incomplete' as const}
                 : evaluateEntry(entry.request, entry.load, indexed);
         } finally {
+
             // Releasing a source drops indexes, failed-source memoization and
             // its requested-pair set together. Result provenance remains intact.
             for (const source of references[position]!) {
@@ -372,9 +405,11 @@ function evaluateEntry(request: PermissionEvaluationRequest, load: PermissionSou
         if (status !== 'complete') throw new Error('Invalid permission source status');
         const facts = load.facts;
         const eventSource = facts.eventSource;
+
         // Absence is explicitly null. Falsey or unsupported association values
         // cannot bypass complete Event evidence before an independent Allow.
         if (eventSource !== null && typeof eventSource !== 'object') throw new Error('Invalid stored Event source');
+
         // Validate the complete source even for owners and unselected inherited
         // pairs. A broken lookup cannot become absence through an early success.
         if (!sameResource(facts.resource, request.resource) || !sameRecipient(facts, request)
@@ -397,6 +432,7 @@ function evaluateEntry(request: PermissionEvaluationRequest, load: PermissionSou
     }
 }
 
+/** Require exact account branch and logical Profile agreement between a request and its loaded facts. */
 function sameRecipient(facts: PermissionSourceFacts, request: PermissionEvaluationRequest): boolean {
     return facts.recipient.accountKind === request.recipient.accountKind
         && (facts.recipient.profileId === null ? request.recipient.profileId === null
@@ -416,6 +452,7 @@ function resolvePair(index: ReturnType<typeof indexFacts>, event: ReturnType<typ
     else if (mandatory.length) winners = mandatory;
     else {
         const local = index.activePairs.get(pairKey(pair));
+
         // Copy only the bounded slot array. Local buckets remain shared; Event
         // buckets are collected once, including large equal-origin group ties.
         const buckets = local ? [...local] : decisionBuckets();
@@ -437,6 +474,7 @@ function resolvePair(index: ReturnType<typeof indexFacts>, event: ReturnType<typ
 /** Preserve the actual result while withholding all attribution if any winning source is protected.
  * Without an independently admitted disclosure check the safe result is always limited. */
 export function explainPermissionResult(result: PermissionPairResult, disclose?: PermissionSourceDisclosure): PermissionExplanation {
+
     // Admission is a synchronous boolean contract. Runtime misuse must not turn
     // a truthy object or pending asynchronous check into disclosure authority.
     const visible = disclose !== undefined && result.winners.every(source => admittedDisclosure(source, disclose));
@@ -449,6 +487,7 @@ export function explainPermissionResult(result: PermissionPairResult, disclose?:
 function admittedDisclosure(source: PermissionSourceReference, disclose: PermissionSourceDisclosure): boolean {
     const admitted: unknown = disclose(source);
     if (admitted && typeof (admitted as PromiseLike<unknown>).then === 'function') {
+
         // Observe a rejected callback without waiting for it or changing this
         // result. A later resolution cannot authorize the current explanation.
         void Promise.resolve(admitted).catch(() => {});

@@ -1,6 +1,8 @@
-import type {InputDiagnosticTranslator} from '../../types/InputValidationTypes';
+import type {
+    InputDiagnosticTranslator, FieldDiagnostic, InputDiagnostic, ScalarParameterResult,
+} from '../../types/InputValidationTypes';
 import type {ErrorObject} from 'ajv';
-import type {FieldDiagnostic, InputDiagnostic, ScalarParameterResult} from '../../types/InputValidationTypes';
+
 import type {LocalizationContext, MessageKey} from '../../types/LocalizationTypes';
 import {formatCivilDate} from '../lib/civilDate';
 import {isPlainMessageKey} from './translator';
@@ -142,6 +144,7 @@ export function fieldDiagnosticInput(diagnostic: FieldDiagnostic): InputDiagnost
  * an actual row/day, while sharing this one localized rule presentation. */
 export function formatInputDiagnostic(messages: LocalizationContext, diagnostic: InputDiagnostic): string {
     const {field, rule, limit, type} = diagnostic;
+
     // Labels must be complete plain messages. A future invalid identity falls
     // back to Form rather than exposing a key or unresolved catalog parameters.
     const plain = messages.t as InputDiagnosticTranslator;

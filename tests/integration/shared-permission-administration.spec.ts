@@ -1,4 +1,6 @@
-import type {SharedPermissionAdministrationPermissionFeature as PermissionFeature} from '../../src/types/TestPermissionTypes';
+import type {
+    SharedPermissionAdministrationPermissionFeature as PermissionFeature,
+} from '../../src/types/TestPermissionTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import type {components} from '../../src/types/api/v1';
 import type {SessionLike} from '../../src/types/PermissionTypes';
@@ -19,9 +21,14 @@ import {DriversItem} from '../../src/backend/modules/database/entities/drivers/D
 import {DriversAssignment} from '../../src/backend/modules/database/entities/drivers/DriversAssignment';
 import {buildPermBundle, evaluateEntities, entityPermissionKey} from '../../src/backend/modules/permissionEngine';
 import {PERM} from '../../src/backend/modules/lib/permissions';
-import {createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent,
-    createPackingListWithItem, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
+    persistIntegrationProfile,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 const features: PermissionFeature[] = ['packing', 'drivers', 'event', 'activity'];
 let owner: Profile;
@@ -170,6 +177,7 @@ describe('shared permission administration through actual feature controllers', 
         const before = await AppDataSource.getRepository(PackingList).findOneByOrFail({id});
         const queries = vi.spyOn(AppDataSource.logger, 'logQuery');
         try {
+
             // Unchanged parent choices retain their existing no-op before stale
             // expected-parent/token checks; the real DBAL still holds its locks.
             const result = await packing.changePackingEvent(id.toUpperCase(),
@@ -244,7 +252,8 @@ describe('shared permission administration through actual feature controllers', 
         const baseline = await readDefaults(type, id, session);
         const upperId = id.toUpperCase();
         const upper = await readDefaults(type, upperId, session);
-        // R6 aligns typed resource components across full/narrow producers and writes;
+
+        // Typed resource components align across full/narrow producers and writes;
         // unrelated field changes still do not invalidate a sparse header comparison.
         expect(upper.editToken).toBe(baseline.editToken);
         const full = await readSettings(type, upperId, session);
@@ -326,6 +335,7 @@ describe('shared permission administration through actual feature controllers', 
         await expect(setAdmin(type, upperId, upperProfileId, null, session, zeroUpperProfile.editToken))
             .rejects.toMatchObject({status: 412});
         if (type === 'packing' || type === 'drivers') {
+
             // The former separate full-settings fixture is the same committed
             // grant journey. Compare both root spellings to its narrow command
             // token, then retain the exact changed-mask/stale-token assertions.

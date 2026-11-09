@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist a dated Activity slot with ordering, optional times/capacity and assignment/role relations.
+ * Saved item ownership comes from the shared base; allocation and authority are evaluated by Activity features. */
+
 import {Column, Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import {UuidDefaultEntityItem} from '../abstract/ProfileEntityItem';
+import {UuidDefaultEntityItem} from '../abstract/UuidDefaultEntityItem';
 import {ActivityAssignment} from './ActivityAssignment';
 import {ActivityPlan} from './ActivityPlan';
 import {ActivitySlotRole} from './ActivitySlotRole';

@@ -1,3 +1,8 @@
+import type {
+    EventDateReference, EntityContextInvalidation, ReviewedEventContextValidation, EventLinkOption,
+    EventLinkOptionsQuery, EventLinkOptionsResult, EventPropertyDateInput,
+} from '../../../types/EventTypes';
+
 /*
  * Copyright 2026 Julian Malovanij
  *
@@ -14,15 +19,22 @@
  * limitations under the License.
  */
 
-import type {EntityContextInvalidation, ReviewedEventContextValidation} from '../../../types/EventTypes';
 import Joi from 'joi';
+import {presentEventPickerOption, presentEventPickerOptions} from './presentation';
 import crypto from 'node:crypto';
 import settings from '../settings';
 import type {EntityManager} from 'typeorm';
 import type {Event} from '../database/entities/event/Event';
-import type {EventLinkOption, EventLinkOptionsQuery, EventLinkOptionsResult, EventPropertyDateInput} from '../../../types/EventTypes';
-import type {EntityDescriptor, PermView, SessionLike} from '../../../types/PermissionTypes';
-import type {EntityEventChangeResult, EntityMutationCompletion, EntityPropertyPresentation} from '../../../types/EntityPropertyTypes';
+
+import type {
+    EntityDescriptor, PermView, SessionLike, PermissionAssociationBaseline, PermissionAssociationChange,
+    PermissionAssociationOutcome, PermissionInheritanceBaseline, PermissionInheritanceChange,
+    PermissionInheritanceOutcome, PermissionAdministrationContext, PermissionPair, PermissionPairResult,
+    PermissionResourceReference, PermissionStoredPair,
+} from '../../../types/PermissionTypes';
+import type {
+    EntityEventChangeResult, EntityMutationCompletion, EntityPropertyPresentation,
+} from '../../../types/EntityTypes';
 import type {EntityBase, EntityViewAdmission} from '../../../types/UserTypes';
 import type {EntityType} from '../../../types/UtilTypes';
 import type {LockedArchiveContext} from '../../../types/ArchiveTypes';
@@ -32,22 +44,19 @@ import {
 } from '../permissionEngine';
 import {rewriteISOToZone, sameUuid, uuidKey, validateCalendarDate} from '../lib/util';
 import {requireSessionProfileId} from '../lib/session';
-import {APIError} from '../lib/errors';
+import {APIError} from '../lib/apiError';
 import * as eventService from '../database/services/EventService';
 import * as lifecycleService from '../database/services/EntityLifecycleService';
 import {clearPermissionAcceptedPairs} from '../database/services/PermissionStorageService';
 import {invalidateGeneratedRecommendations} from '../database/services/ActivityRecommendationService';
 import {archiveKey} from '../archive/policy';
 import {getArchivePresentations, requireLockedArchiveRoot} from '../entityArchival';
-import type {EventLinkageDateReference} from '../../../types/EventTypes';
-import type {PermissionAssociationBaseline, PermissionAssociationChange, PermissionAssociationOutcome,
-    PermissionInheritanceBaseline, PermissionInheritanceChange, PermissionInheritanceOutcome} from '../../../types/PermissionAssociationTypes';
-import type {PermissionAdministrationContext} from '../../../types/PermissionAdministrationTypes';
-import type {PermissionPair, PermissionPairResult, PermissionResourceReference} from '../../../types/PermissionPolicyTypes';
-import type {PermissionStoredPair} from '../../../types/PermissionStorageTypes';
+
 import {comparisonToken, requireFieldComparison} from '../api/transport';
-import {capturePermissionAdministrationSession, loadPermissionAuthority, permissionAuthorityAllows,
-    qualifiesPermissionInspection, requirePermissionCellAuthority, withPermissionAdministration} from '../permissions/administration';
+import {
+    capturePermissionAdministrationSession, loadPermissionAuthority, permissionAuthorityAllows,
+    qualifiesPermissionInspection, requirePermissionCellAuthority, withPermissionAdministration,
+} from '../permissions/administration';
 import {assertPermissionPairs, isMandatoryPermissionPair} from '../permissions/resolution';
 import {readStoredPermissionPairs} from '../permissions/catalogue';
 import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
@@ -58,9 +67,11 @@ import {replacePermissionAcceptedPairs} from '../database/services/PermissionSto
 /** Save admitted Event properties against current dates and timezone under the existing root lock. */
 export async function saveEventProperties(eventId: string, patch: Partial<Event>, dates: EventPropertyDateInput,
     manager?: EntityManager): Promise<void> {
+
     /** Merge the sparse patch with its locked date/zone context before writing;
      * omitted deadlines stay unchanged and supplied invalid deadlines reject. */
     async function updateLocked(manager: EntityManager, prepared?: Event | null): Promise<void> {
+
         // An earlier request row cannot choose omitted dates or timezone after
         // another editor has committed a change.
         const current = prepared === undefined ? await eventService.lockEvent(manager, eventId) : prepared;
@@ -68,6 +79,7 @@ export async function saveEventProperties(eventId: string, patch: Partial<Event>
         const startDate = patch.startDate ?? current.startDate;
         const endDate = patch.endDate ?? current.endDate;
         if (startDate > endDate) throw new APIError('Start date must be before end date', {}, 400, {cause: 'EVENT_START_AFTER_END'});
+
         // An omitted deadline is never rewritten. A supplied local deadline uses
         // the submitted zone or the locked row's current zone, as before.
         if (dates.bindingDeadline !== undefined) {
@@ -79,10 +91,12 @@ export async function saveEventProperties(eventId: string, patch: Partial<Event>
                 throw new APIError('Invalid binding deadline or time zone.', {}, 400, {cause: 'EVENT_DEADLINE_INVALID'});
             }
         }
+
         // Persist only the already normalized sparse patch after every range
         // and deadline check has completed on this transaction's context.
         await eventService.updateEventProperties(current.id, patch, manager);
     }
+
     // Versioned metadata supplies its existing lock/field comparison transaction.
     // Direct callers retain the original service-managed transaction unchanged.
     if (manager) await updateLocked(manager);
@@ -91,14 +105,14 @@ export async function saveEventProperties(eventId: string, patch: Partial<Event>
 
 /** JSON Event selectors use explicit null descriptions; domain selection retains its optional value contract. */
 export function projectEntityEventOption(event: EventLinkOption) {
-    return {...event, description: event.description ?? null};
+    return presentEventPickerOption({...event, description: event.description ?? null});
 }
 
 /** Adapt the one authorized Event search to the shared list-selector representation. */
 export async function searchEntityEvents(query: unknown, session: SessionLike) {
     const result = await getEventLinkOptions(query, session);
-    return {items: result.items.map(projectEntityEventOption),
-        selected: result.selected ? projectEntityEventOption(result.selected) : null, nextCursor: result.nextCursor};
+    return presentEventPickerOptions(result.items.map(projectEntityEventOption),
+        result.selected ? projectEntityEventOption(result.selected) : null, result.nextCursor);
 }
 
 // A grant can be revoked between candidate discovery and evaluation. Cursor positions may
@@ -107,7 +121,7 @@ export async function searchEntityEvents(query: unknown, session: SessionLike) {
 const eventCursorKey = crypto.randomBytes(32);
 
 /** Authenticate both the seek position and the profile/filter scope as one opaque token. */
-function encodeEventCursor(position: EventLinkageDateReference, scope: string): string {
+export function encodeEventCursor<Position>(position: Position, scope: string): string {
     const iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv('aes-256-gcm', eventCursorKey, iv);
     const encrypted = Buffer.concat([cipher.update(JSON.stringify({position, scope}), 'utf8'), cipher.final()]);
@@ -115,19 +129,22 @@ function encodeEventCursor(position: EventLinkageDateReference, scope: string): 
 }
 
 /** Reject changed filters, another profile's token, and modified bytes before querying. */
-function decodeEventCursor(token: string, scope: string): EventLinkageDateReference {
+export function decodeEventCursor<Position>(token: string, scope: string): Position {
     try {
+
         // Reassemble the original IV/tag/ciphertext envelope. GCM must authenticate
         // the bytes before their decoded seek position can become query input.
         const bytes = Buffer.from(token, 'base64url');
         const decipher = crypto.createDecipheriv('aes-256-gcm', eventCursorKey, bytes.subarray(0, 12));
         decipher.setAuthTag(bytes.subarray(12, 28));
         const decoded = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8'));
+
         // A valid process-local token still belongs to its captured actor/filter
         // scope; another search must restart rather than adopt that position.
         if (decoded.scope !== scope) throw new Error('Cursor scope changed');
         return decoded.position;
     } catch {
+
         // Malformed, tampered and stale-scope tokens share the existing bounded
         // reset diagnostic; cryptographic/parser details stay private.
         throw new APIError('Search expired or changed. Reset filters and try again.', {}, 400, {cause: 'EVENT_SEARCH_EXPIRED'});
@@ -204,12 +221,14 @@ export async function getEventLinkOptions(query: unknown, session: SessionLike):
         {cause: !error ? 'EVENT_SEARCH_RANGE_INVALID' : undefined});
     const {cursor, selectedId, ...filters} = value as EventLinkOptionsQuery;
     const scope = JSON.stringify({profileId, ...filters});
-    let position = cursor ? decodeEventCursor(cursor, scope) : undefined;
+    let position = cursor ? decodeEventCursor<EventDateReference>(cursor, scope) : undefined;
     const result: EventLinkOptionsResult = {items: [], nextCursor: null};
     if (selectedId) {
+
         // An unauthorized formerly selected event is omitted, never echoed with a title.
         result.selected = await readEventLinkSelection(selectedId, session);
     }
+
     // SQL prefilters the engine's exact one-bit eligibility inputs before LIMIT. Thousands
     // of denied rows therefore do not become empty user-facing pages. A final evaluation is
     // still required because grants may change between SQL discovery and this batch read.
@@ -228,6 +247,7 @@ export async function getEventLinkOptions(query: unknown, session: SessionLike):
                 position = {startDate: event.startDate, id: event.id};
                 continue;
             }
+
             // Read one authorized lookahead result. Only then emit a continuation after the
             // last displayed item, avoiding a misleading Next page button on a terminal page.
             if (result.items.length === 25) {
@@ -251,6 +271,7 @@ export function getAuthorizedEventUrl(eventId: string, permissions: PermView): s
 export async function readAuthorizedEventUrl(event: Pick<Event, 'id' | 'ownerId'> | null | undefined,
     session: SessionLike, manager?: EntityManager): Promise<string | null> {
     if (!event) return null;
+
     // Evaluate only this parent's descriptor on the supplied read connection.
     const views = await evaluateEntities([{entityType: 'event', entityId: event.id,
         ownerId: event.ownerId, eventId: event.id}], session, manager);
@@ -311,6 +332,7 @@ export function changeEntityEvent<Result>(type: EntityType, entity: EntityBase, 
 export async function changeEntityEvent<Result>(type: EntityType, entity: EntityBase, body: unknown, session: SessionLike,
     invalidateContext?: EntityContextInvalidation, validateReviewedContext?: ReviewedEventContextValidation,
     completion?: EntityMutationCompletion<Result>): Promise<EntityEventChangeResult | Result> {
+
     // Admit the existing profile/feature contract and normalize the explicit
     // relationship command before asking the DBAL to choose its parent locks.
     requireSessionProfileId(session);
@@ -323,6 +345,7 @@ export async function changeEntityEvent<Result>(type: EntityType, entity: Entity
     /** Decide against this transaction's locked relationship and current grants;
      * persistence and any recommendation invalidation use the same manager. */
     async function changeLocked(manager: EntityManager, context: LockedArchiveContext) {
+
         // Source and destination authority remain independent. A selected event
         // must exist and permit attachment even for an unchanged relationship.
         const root = requireLockedArchiveRoot(context);
@@ -345,10 +368,12 @@ export async function changeEntityEvent<Result>(type: EntityType, entity: Entity
 
             // Versioned adapters can require a reviewed settings token inside these same locks.
             await validateReviewedContext?.(manager);
+
             // Invalidating under the plan lock prevents an old job from surviving A-to-B-to-A.
             // If persistence later rolls back, conservative cancellation cannot corrupt saved work.
             invalidateContext?.(root.id);
             await lifecycleService.updateEventAssociation(manager, {type, id: root.id}, eventId);
+
             // The real relationship feature owns this consequence. Both writes
             // remain on its locked transaction, so an old selection cannot revive.
             await clearPermissionAcceptedPairs(manager, {resourceType: type, resourceId: root.id});
@@ -367,11 +392,13 @@ export async function changeEntityEvent<Result>(type: EntityType, entity: Entity
     // The DBAL commits only after the locked action and any explicit receipt
     // preparation finish. Direct callers retain their existing later projection.
     const {changed, root, prepared} = await lifecycleService.withLockedArchiveTarget(reference, changeLocked, value.eventId ? [value.eventId] : []);
+
     // The supplied callback has already prepared its exact result, including a
     // legitimate undefined result. No later query can reject that completed write.
     if (completion) return prepared as Result;
 
     const archive = (await getArchivePresentations([reference], session)).get(archiveKey(reference));
+
     // Re-evaluate the resulting relationship, including unlink, using the same admission
     // contract as the page route. Stored old-event grants no longer describe the new page.
     const redirectUrl = await canAccessEntityView(type, root, session) ? undefined : '/users/dashboard';
@@ -385,11 +412,13 @@ export async function changeEntityEvent<Result>(type: EntityType, entity: Entity
  */
 export async function getEntityViewAdmission(type: EntityType, entity: Pick<EntityBase, 'id' | 'ownerId' | 'eventId'>,
     session: SessionLike, manager?: EntityManager, knownPermissions?: PermView): Promise<EntityViewAdmission> {
+
     // The linked-event rejection deliberately precedes guest registration. A missing
     // profile must not turn an attached entity's document 400 into a standalone login redirect.
     if (!session.profile) return entity.eventId ? 'event-registration-required' : 'guest';
     if (!entity.eventId) return 'render';
     if (await eventService.isRegisteredForEvent(session.profile.id, entity.eventId, manager)) return 'render';
+
     // Snapshot callers reuse their existing permission view and transaction, preventing
     // admission from combining a projection with membership from a different DB snapshot.
     const permissions = knownPermissions ?? await evaluateSubject({kind: 'entity', entity: {
@@ -423,7 +452,8 @@ function comparePermissionStoredPairs(left: PermissionStoredPair, right: Permiss
 
 /** Bind private values before the existing field-hash wrapper; neither reader can guess the other's fields. */
 function privatePermissionAssociationValue(context: PermissionAdministrationContext, field: string, value: unknown): string {
-    // AD can inspect optional choices without connection identity; connection Read can inspect identity without
+
+    // Qualified policy managers can inspect optional choices without connection identity; connection Read can inspect identity without
     // policy choices. Blinding both values prevents dictionary probes in either protected baseline.
     return crypto.createHmac('sha256', settings.value.sessionSecret).update(JSON.stringify({
         domain: `permission-association-${field}`,
@@ -434,6 +464,7 @@ function privatePermissionAssociationValue(context: PermissionAdministrationCont
 
 /** Association and whole-set selection comparisons reuse the existing current-value owner. */
 function permissionAssociationToken(context: PermissionAdministrationContext): string {
+
     // Stable configured-key reuse preserves changed-then-restored current values and ordinary restarts.
     const association = context.write.root?.eventId ? uuidKey(context.write.root.eventId) : null;
     return comparisonToken(`permission-association:${context.resource.resourceType}`, uuidKey(context.resource.resourceId), context.session,
@@ -473,7 +504,7 @@ function changedOptionalPermissionPairs(current: readonly PermissionPair[], prop
 }
 
 /** Read only connection identifiers after current actor/source admission, independently of ordinary Read.
- * This dormant P4 baseline does not replace live legacy endpoints before assessment/cutover adoption. */
+ * This dormant guarded baseline does not replace live legacy endpoints before assessment/cutover adoption. */
 export async function readPermissionAssociation(resource: PermissionResourceReference,
     session: SessionLike): Promise<PermissionAssociationBaseline> {
     return withPermissionAdministration(resource, session, [], async (manager, context) => {
@@ -481,6 +512,7 @@ export async function readPermissionAssociation(resource: PermissionResourceRefe
         if (!permissionAuthorityAllows(context.authority, permissionConnectionUses[0]!)) {
             throw new APIError('Not allowed to inspect this Event connection.', {}, 403);
         }
+
         // The DBAL selects no description, contacts, dates or ordinary contents. A
         // connection title is deliberately visible even when business entry is denied.
         const connection = await readPermissionConnection(manager, context.resource);
@@ -490,11 +522,12 @@ export async function readPermissionAssociation(resource: PermissionResourceRefe
     });
 }
 
-/** Policy source choices retain AD's separate owner/management inspection qualification. */
+/** Policy source choices retain separate owner/management inspection qualification. */
 export async function readPermissionInheritance(resource: PermissionResourceReference,
     session: SessionLike): Promise<PermissionInheritanceBaseline> {
     return withPermissionAdministration(resource, session, [], async (_manager, context) => {
         if (!qualifiesPermissionInspection(context.authority)) throw new APIError('Not allowed to inspect permission settings.', {}, 403);
+
         // Retired stored pairs remain part of the comparison baseline but do not
         // become editable active choices or get silently rewritten during a read.
         const optionalPairs = readStoredPermissionPairs(context.resource.resourceType, context.access.acceptedPairs)
@@ -503,7 +536,7 @@ export async function readPermissionInheritance(resource: PermissionResourceRefe
     });
 }
 
-/** Compose IH08 relationship changes inside the caller's already admitted ordinary Save.
+/** Compose independently authorized relationship changes inside the caller's already admitted ordinary Save.
  * All authority comes from the pre-change context; a new Event or selection cannot authorize itself. */
 export async function applyPermissionAssociation(manager: EntityManager, context: PermissionAdministrationContext,
     input: PermissionAssociationChange): Promise<PermissionAssociationOutcome> {
@@ -534,9 +567,10 @@ async function applyPermissionAssociationOperation(manager: EntityManager, conte
     }
 
     // Only a real relationship change selects the attach/replace/unlink matrix.
-    // Optional-only changes retain their D01-M scope without extra connection rights.
+    // Optional-only changes retain their per-cell management scope without extra connection rights.
     if (changed) {
         if (eventId) {
+
             // Require this known child's independent consent before exposing a
             // destination's missing/existing distinction through command errors.
             const independent = await loadPermissionAuthority(manager, context.resource, context.recipient, true);
@@ -554,8 +588,9 @@ async function applyPermissionAssociationOperation(manager: EntityManager, conte
                 {resourceType: 'event', resourceId: event.id}, context.recipient));
         } else requirePermissionConnections(context.authority);
     }
+
     // Optional choices for a new source are deliberate new selections. Ending a
-    // source itself follows IH08 and does not require per-recipient revocation powers.
+    // source itself follows connection authority and does not require per-recipient revocation powers.
     if (desired) requirePermissionCellAuthority(context.authority, changed ? desired : optionalChanges);
     if (changed || optionalChanges.length) {
         const fields = changed ? ['association', 'accepted'] : ['accepted'];
@@ -565,6 +600,7 @@ async function applyPermissionAssociationOperation(manager: EntityManager, conte
         }
     }
     if (changed) {
+
         // The existing linkage owner owns both relationship persistence and its
         // optional-pair/recommendation consequences on this exact transaction.
         await lifecycleService.updateEventAssociation(manager,
@@ -574,6 +610,7 @@ async function applyPermissionAssociationOperation(manager: EntityManager, conte
     }
     if (desired && (changed || optionalChanges.length)) {
         if (!eventId) throw new APIError('Optional inheritance requires a linked Event.', {}, 400);
+
         // Active edits on the same association preserve historical/mandatory raw
         // evidence outside the editor. A replaced association retains none of it.
         const active = new Set(currentOptional.map(pair => permissionPairKey(pair.capability, pair.responsibility)));
@@ -596,11 +633,12 @@ export function capturePermissionAssociationChange(resource: PermissionResourceR
         ...(input.optionalPairs !== undefined ? {optionalPairs: captureOptionalPermissionPairs(resource, input.optionalPairs)} : {})};
 }
 
-/** Capture one complete relationship request, then enter the shared R7/parent/root transaction. */
+/** Capture one complete relationship request, then enter the shared identity, parent and root transaction. */
 export async function changePermissionAssociation(resource: PermissionResourceReference, input: PermissionAssociationChange,
     session: SessionLike): Promise<PermissionAssociationOutcome> {
     const captured = capturePermissionAssociationChange(resource, input);
     const actor = capturePermissionAdministrationSession(session);
+
     // Both proposed and reviewed parents are declared before root coordination.
     // The common entry also refuses discovery/current-parent movement before reads.
     const eventIds = [captured.eventId, captured.expectedEventId].filter((id): id is string => id !== null);
@@ -619,6 +657,7 @@ export async function replacePermissionInheritance(resource: PermissionResourceR
         if (!eventId) throw new APIError('Optional inheritance requires a linked Event.', {}, 400);
         const result = await applyPermissionAssociationOperation(manager, context,
             {eventId, expectedEventId: eventId, optionalPairs, editToken}, false);
+
         // Editing local source choices never grants connection Read or reveals the protected Event UUID.
         return {changed: result.changed};
     });

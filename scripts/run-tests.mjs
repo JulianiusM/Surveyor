@@ -14,6 +14,7 @@ const browserControls = new Set(['--workers', '--retries', '--output']);
 
 /** Assign each file to one test concern; unmatched/new files stay in the infrastructure bundle. */
 export function featureForTest(filename) {
+
     // Ordered concerns give shared files one owner rather than duplicating them across bundles.
     const name = path.basename(filename);
     for (const [feature, fragments] of Object.entries(suitePolicy.features)) {
@@ -25,12 +26,14 @@ export function featureForTest(filename) {
 /** Discover authored cases only; browser and persistence layers remain explicit in the resulting inventory. */
 export function testInventory() {
     const entries = [];
+
     /** Walk only authored test roots and assign the existing runner/fixture boundary to each file. */
     function visit(directory) {
         for (const entry of fs.readdirSync(path.join(repository, directory), {withFileTypes: true})) {
             const filename = directory + '/' + entry.name;
             if (entry.isDirectory()) visit(filename);
             else if (entry.isFile() && filename.endsWith('.spec.ts')) {
+
                 // Persistence-free HTTP fixtures remain explicit exceptions to the integration directory.
                 const layer = filename.startsWith('tests/e2e/') ? 'e2e'
                     : filename.startsWith('tests/frontend/browser/') ? 'client-browser'
@@ -38,6 +41,7 @@ export function testInventory() {
                             : filename.startsWith('tests/integration/') && !suitePolicy.databaseFreeIntegration.includes(filename)
                                 ? 'integration' : 'database-free';
                 const nightlyReason = suitePolicy.nightlyVitest[filename];
+
                 // Exact exclusions preserve new files, including nested files with a familiar basename.
                 const ci = layer === 'e2e' ? !suitePolicy.nightlyE2E.includes(filename.slice('tests/e2e/'.length))
                     : !nightlyReason;
@@ -52,6 +56,7 @@ export function testInventory() {
 
 /** Selection never drops an unknown/new Vitest file; only exact reviewed nightly entries leave routine CI. */
 export function selectTests({tier = 'full', feature, group, layers, complete = false} = {}) {
+
     // Reject misspelled selection before it can produce a misleading successful empty run.
     if (!testTiers.has(tier)) throw new RangeError('Test tier must be ci or full');
     if (feature && !Object.hasOwn(suitePolicy.features, feature)) throw new RangeError('Unknown test feature: ' + feature);
@@ -97,6 +102,7 @@ async function runNode(label, arguments_, environment, execution) {
     return new Promise(function ownChildCompletion(resolve) {
         let child;
         let launchError;
+
         /** Record failure only after the child and inherited output have closed. */
         function complete(code, signal) {
             const stage = {label, command: ['node', ...arguments_], startedAt, finishedAt: new Date().toISOString(),
@@ -118,6 +124,7 @@ async function runNode(label, arguments_, environment, execution) {
             complete(null, null);
             return;
         }
+
         // Node emits close after a failed spawn as well. Retain that lifetime;
         // an error event must not release a slot while a started child can write.
         child.once('error', error => { launchError = error; });
@@ -144,6 +151,7 @@ function npmArguments(command) {
 function parseArguments(arguments_) {
     const options = {mode: arguments_[0] ?? 'list', tier: 'full', prepared: false, forward: []};
     for (let index = 1; index < arguments_.length; index++) {
+
         // Consume only the orchestrator vocabulary, keeping runner-specific arguments together.
         const argument = arguments_[index];
         if (['--tier', '--feature', '--group'].includes(argument)) {
@@ -166,6 +174,7 @@ function browserArguments(options, layer) {
     let output = 'test-results';
     const arguments_ = [];
     for (let index = 0; index < options.forward.length; index++) {
+
         // Treat a caller-provided output as a root for separately owned browser lifetimes.
         const argument = options.forward[index];
         if (argument === '--output') output = options.forward[++index];
@@ -271,6 +280,7 @@ function integrationTargets(environment) {
         const browser = JSON.stringify([browserHost.toLowerCase(), String(Number(browserPort)), browserDatabase]);
         const databaseName = target.database.toLowerCase();
         const accountName = target.user.toLowerCase();
+
         // Host aliases must not turn the same physical schema/account into two
         // concurrent owners. Global folded names are deliberately conservative.
         if (identities.has(identity) || accounts.has(account) || identity === browser
@@ -378,6 +388,7 @@ function finishExecution(execution, results) {
 
 /** Run all selected files once across bounded independent owners, then replay their Vitest blobs without executing tests. */
 async function runCompleteExecution(options, selection, environment, execution, reportDirectory, targets) {
+
     // Reserve the browser alongside the two client, three schema and one tooling
     // workers; it must not wait for an unrelated disk-heavy schema lane to finish.
     const capacity = createWorkerCapacity(7);
@@ -392,6 +403,7 @@ async function runCompleteExecution(options, selection, environment, execution, 
     execution.lanes = []; execution.maximumFrameworkWorkers = 7;
     execution.ownedRuntimeDirectories = []; execution.advisoryReports = []; execution.advisoryChecks = [];
     execution.cacheDirectories = [];
+
     // Windows complete runs use fresh private parents. Avoid publishing their
     // disposable module files; the existing IPC pool retains actual transforms
     // and isolation, trading the warm disk snapshot for per-module delivery.
@@ -430,6 +442,7 @@ async function runCompleteExecution(options, selection, environment, execution, 
         }
     }
     const blobs = [];
+
     /** Keep each native verdict and coverage/blob output private before later replay. */
     async function runVitestLane(label, project, files, childEnvironment, workers) {
         if (!files.length) return true;
@@ -463,6 +476,7 @@ async function runCompleteExecution(options, selection, environment, execution, 
         });
     });
     const vitestFinished = Promise.allSettled([databaseFree, ...integration]);
+
     // Keep required and advisory Node/content work in one reserved lane. Source
     // serving still waits for every cache writer, including these children.
     const tooling = lane('tooling and advisory content', 1, async function executeToolingAndContent() {
@@ -497,11 +511,13 @@ async function runCompleteExecution(options, selection, environment, execution, 
     });
     const browsers = lane('browsers', 1, async function executeBrowserLane() {
         const results = await runBrowserLayer(options, 'client-browser', selection, safeEnvironment, execution, reportDirectory);
+
         // Without independently declared targets, preserve the old resetter
         // serialization even if dotenv would otherwise select the same schema.
         if (!targets) await Promise.allSettled(integration);
         results.push(...await runBrowserLayer(options, 'e2e', selection, safeEnvironment, execution, reportDirectory));
         if (advisoryLayers.has('documentation-browser')) await runAdvisoryMode('--browser', reportRoot, safeEnvironment, execution);
+
         // Source-serving Vite must not share live transform/cache writers with
         // the Vitest children or their no-reexecution coverage replay.
         await vitestFinished;
@@ -518,6 +534,7 @@ async function runCompleteExecution(options, selection, environment, execution, 
 async function main(arguments_) {
     const options = parseArguments(arguments_);
     if (!testTiers.has(options.tier)) throw new RangeError('Test tier must be ci or full');
+
     // A complete run cannot inherit or explicitly select a smaller CI tier.
     if (options.mode === 'all') options.tier = 'full';
     const selection = selectTests({...options, complete: ['list', 'all', 'feature', 'tooling'].includes(options.mode)})
@@ -542,6 +559,7 @@ async function main(arguments_) {
         throw new Error('Unknown test mode: ' + options.mode);
     }
     const projects = [];
+
     // Narrow discovery before deciding whether this selection needs installed SSR preparation.
     for (let index = 0; index < options.forward.length; index++) {
         const argument = options.forward[index];
@@ -552,6 +570,7 @@ async function main(arguments_) {
         throw new Error('A whole run cannot narrow features, groups or projects; use a feature or layer command.');
     }
     if (options.mode === 'all' || options.mode === 'feature' && projects.length === 0) {
+
         // Reject mixed-run filters before preparation or any test starts. An
         // aggregate named whole must never quietly report a smaller selection.
         for (let index = 0; index < options.forward.length; index++) {
@@ -588,6 +607,7 @@ async function main(arguments_) {
     fs.mkdirSync(reportDirectory, {recursive: true});
     persistExecution(execution);
     console.log('Execution report: ' + execution.reportFile);
+
     // One build supplies every installed-server/browser phase; focused pure features only need generation.
     if (!options.prepared && !['tooling'].includes(options.mode)) {
         const command = options.mode === 'all' || featureBrowsers && selection.some(entry => ['e2e', 'client-browser', 'source-browser'].includes(entry.layer))
@@ -606,6 +626,7 @@ async function main(arguments_) {
     }
     const results = [];
     if (options.mode === 'mysql') {
+
         // Run the same retained engine-sensitive cases on the second driver.
         // The complete first-engine run still exercises every case in these files.
         if (!selection.length) throw new Error('No MySQL compatibility witnesses selected');

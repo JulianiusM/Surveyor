@@ -1,6 +1,11 @@
 <script setup lang="ts">
-import type {EventThingsToDoProps, EventThingsToDoDeletingChildTypeId, EventThingsToDoPendingMenuTypeId, FrontendEventCard as Card, FrontendEventChildType as ChildType} from '../../../types/FrontendEventTypes';
-import type {FrontendEntityCardInteraction, FrontendRequestScope, FrontendAsyncOperation} from '../../../types/FrontendUiTypes';
+import type {
+    EventThingsToDoProps, EventThingsToDoDeletingChildTypeId, EventThingsToDoPendingMenuTypeId,
+    FrontendEventCard as Card, FrontendEventChildType as ChildType,
+} from '../../../types/FrontendEventTypes';
+import type {
+    FrontendEntityCardInteraction, FrontendRequestScope, FrontendAsyncOperation,
+} from '../../../types/FrontendUiTypes';
 import {computed, reactive, ref, shallowRef, useId, watch} from 'vue';
 import {RouterLink} from 'vue-router';
 import {useActionState, useFrontend} from '../../app/context';
@@ -38,9 +43,11 @@ const section = useEventSection(key, readThings, computed(() => props.active !==
 const command = useCommand(section.refresh);
 const destination = useConfirmedNavigation();
 const removal = useEntityRemoval(command, destination);
+
 // The single child command blocks the section. A delete spinner belongs only
 // to the selected child, independently of shared lifecycle/dropdown commands.
 const deletingChild = ref<EventThingsToDoDeletingChildTypeId | null>(null);
+
 // Card menus dismiss after a gesture, while this same section command keeps
 // running. This selection carries no draft, authority or copied pending state.
 const pendingMenu = shallowRef<EventThingsToDoPendingMenuTypeId | null>(null);
@@ -83,13 +90,17 @@ function matches(card: Card, value: string): boolean {
     const needle = value.trim().toLowerCase();
     return !needle || `${card.title} ${card.description ?? ''}`.toLowerCase().includes(needle);
 }
+
 /** Organizer groups partition the existing projection, without discovering members. */
 function groupItems(type: ChildType): Card[] {
+
     // Counts include every admitted item of this child family before local search.
     return items.value.filter(card => card.type === type);
 }
+
 /** Administration searches only child titles within each independent group. */
 function groupRows(type: ChildType): Card[] {
+
     // Keep a group's query separate from participant-card title/description search.
     return groupItems(type).filter(card => card.title.toLowerCase().includes(adminSearch[type].trim().toLowerCase()));
 }
@@ -122,9 +133,10 @@ function childType(card: Card): ChildType | null {
 /** Shared archival never changes personal placement or deletes a child. Every
  * child reuses the same confirmation owner and its parent-scoped backend adapter. */
 async function archive(card: Card, restore: boolean): Promise<void> {
-    if (!available.isAvailable()) return;
+    if (!available.isAvailable() || !card.capabilities?.[restore ? 'restore' : 'archive']) return;
     const lifecycle = createChildLifecycle(card);
     if (!lifecycle) return;
+
     // The shared owner selects the scheduled-restore warning from the
     // current admitted projection; this host keeps only child/API ownership.
     await presentMenuCommand(card, () => lifecycle.archive(card.id, restore, card.inheritedArchived, undefined, !!card.automation));
@@ -136,6 +148,7 @@ async function automate(card: Card, paused: boolean): Promise<void> {
     if (!available.isAvailable() || !card.automation?.canManage) return;
     const lifecycle = createChildLifecycle(card);
     if (!lifecycle) return;
+
     // The server rechecks schedule eligibility; presentation never infers dates.
     await presentMenuCommand(card, () => lifecycle.automate(card.id, paused));
 }
@@ -179,6 +192,7 @@ async function deleteChild(card: Card): Promise<void> {
     const childId = card.id;
     const success = type === 'packing' ? 'packing.deleted'
         : type === 'activity' ? 'event.organizer.activityDeleted' : 'event.organizer.driversDeleted';
+
     // Shared removal retains sibling-draft consent, confirmation and delivery;
     // this tag selects only its current visible initiating child control.
     deletingChild.value = {type, id: childId};
@@ -197,6 +211,7 @@ async function refresh(): Promise<void> {
 </script>
 
 <template>
+
     <!-- The same admitted related projection has participant cards or
          organizer list groups. Local filtering never changes membership/authority. -->
     <section data-entity-section>
@@ -222,6 +237,7 @@ async function refresh(): Promise<void> {
         </StatusNotice>
 
         <template v-if="section.data.value">
+
             <!-- Organizer groups keep independent title filters and their existing
                  owner actions. Other detail links use document navigation. -->
             <div v-if="admin" class="row">
@@ -283,12 +299,12 @@ async function refresh(): Promise<void> {
                                             <i class="bi me-2" :class="group.itemIcon" aria-hidden="true"></i>{{ card.title }}
                                         </component>
                                         <div
-                                            v-if="card.capabilities.duplicate || card.capabilities.remove"
+                                            v-if="card.capabilities?.duplicate || card.capabilities?.remove"
                                             class="d-inline btn-group ms-2"
                                         >
                                             <component
                                                 :is="RouterLink"
-                                                v-if="card.capabilities.duplicate"
+                                                v-if="card.capabilities?.duplicate"
                                                 class="btn btn-sm btn-outline-info"
                                                 :to="card.url + '/duplicate'"
                                                 :href="card.url + '/duplicate'"
@@ -296,7 +312,7 @@ async function refresh(): Promise<void> {
                                                 <i class="bi bi-files me-1" aria-hidden="true"></i>{{ messages.t('common.duplicate') }}
                                             </component>
                                             <ActionButton
-                                                v-if="card.capabilities.remove"
+                                                v-if="card.capabilities?.remove"
                                                 type="button"
                                                 class="btn-sm"
                                                 variant="outline-danger"
@@ -310,6 +326,7 @@ async function refresh(): Promise<void> {
                                         </div>
                                     </div>
                                 </div>
+
                                 <!-- The shared spacing input preserves empty-card spacing. -->
                                 <StatusNotice v-else kind="info" no-margin>{{ messages.t(group.empty) }}</StatusNotice>
                             </div>

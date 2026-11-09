@@ -19,9 +19,10 @@ import type {TokenEndpointResponse} from 'openid-client';
 import type {Guest} from '../backend/modules/database/entities/user/Guest';
 import type {Profile} from '../backend/modules/database/entities/user/Profile';
 import type {User} from '../backend/modules/database/entities/user/User';
-import type {ApiActor} from './ApiTypes';
+import type {ApiActor} from './ApiServerTypes';
 
 declare module "express" {
+
     // Inject additional properties on express.Request
     interface Request {
         resource?: Record<string, any>;
@@ -31,6 +32,7 @@ declare module "express" {
 declare module "express-serve-static-core" {
     interface Request {
         apiActor?: ApiActor;
+
         /** Admission observed an existing server record; disappearance cannot become a new-session candidate. */
         apiSessionStored?: boolean;
     }

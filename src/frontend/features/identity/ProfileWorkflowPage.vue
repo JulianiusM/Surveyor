@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type {
-    ProfileWorkflowWorkflowKind as WorkflowKind,
-    ProfileWorkflowPresentation as Presentation
+    ProfileWorkflowWorkflowKind as WorkflowKind, ProfileWorkflowPresentation as Presentation,
 } from '../../../types/IdentityPresentationTypes';
 import type {FrontendCommonPage} from '../../../types/FrontendTypes';
 import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
@@ -49,6 +48,7 @@ const finished = ref(false);
 let active = true;
 let acceptingInput = false;
 let previewController: AbortController | undefined;
+
 // This nonsecret navigation flag represents an actual Show token click. Consume
 // it before dispatch so Back/Forward cannot issue another token or retry a failure.
 let requestedToken = consumeTokenIntent() && !issuedToken.value;
@@ -62,6 +62,7 @@ const admissionRetryAt = useReadRetryAt(() => admission.error.value, admission.r
 const sessionRetryAvailable = useReadRetry(() => context.sessionRead.value.error);
 const command = useCommand(refreshAdmission, true, {dirty: isDirty, busy: () => reading.value,
     unknownMessage: 'auth.leaveUnknown', problemKey: workflowProblemKey, recoveryEligible: mayRecoverWorkflow});
+
 // Authority Refresh shares the existing recovery admission and lease. A sibling
 // token/destructive command only blocks it; that command never owns its spinner.
 const refreshAction = useActionState({eligible: () => command.recoveryAction.isAvailable(),
@@ -69,6 +70,7 @@ const refreshAction = useActionState({eligible: () => command.recoveryAction.isA
 const previewAction = useActionState({eligible: mayReadPreview, pending: () => reading.value});
 const workflowAction = useActionState({eligible: maySubmitWorkflow,
     pending: () => reading.value || command.pending.value,
+
     // Session verification can finish before the fresh workflow entry read.
     // Keep the command owner's recovery fence visible throughout that gap.
     blocked: () => finished.value || command.recovering.value || command.uncertain.value || completion.target.value !== null});
@@ -163,6 +165,7 @@ function maySubmitWorkflow(): boolean {
     return active && !finished.value && context.mayRead() && admission.outcome.value?.kind === 'render'
         && !command.pending.value && !command.uncertain.value && !reading.value;
 }
+
 /** Recovery needs both existing read deadlines, but may itself restore session
  * admission. Keep this predicate on the command so direct recovery and toolbar
  * presentation share it without restricting ordinary workflow commands. */
@@ -203,6 +206,7 @@ async function submitWorkflow(event: Event): Promise<void> {
     try {
         const result = await command.run(performWorkflow, false);
         if (!result) return;
+
         // Only confirmation releases entered values. A partial legacy failure or
         // lost response remains unknown and cannot fall through to this completion.
         finished.value = true;
@@ -211,15 +215,18 @@ async function submitWorkflow(event: Event): Promise<void> {
         issuedToken.value = '';
         command.acknowledge();
         if (result.redirect) {
+
             // The existing provider logout destination is the sole external handoff.
             window.location.assign(result.redirect);
             return;
         }
+
         // Keep the semantic notice receipt so the shared shell can translate its
         // exact completion detail without renewing feedback or replaying work.
         await completeIdentityEntry(context, router, {session: {context: result.resultingContext}, personalLink: null},
             {kind: 'redirect', url: result.destination, notice: result.notice}, origin, completion);
     } finally {
+
         // Shared confirmed navigation retains its own receipt after failure or
         // actor remount. This originating consent is idempotent and is never replay.
         releaseDeparture();
@@ -229,16 +236,20 @@ async function submitWorkflow(event: Event): Promise<void> {
 /** Refresh only authority after an unknown result; unchanged reads cannot prove
  * that a transfer, deletion, token issuance or mail operation failed. */
 async function refreshAdmission(): Promise<void> {
+
     // Cookie-changing legacy operations can have completed despite lost delivery.
     // Let the sole authoritative session reader retire that actor before recovery.
     await context.refreshSession(true);
+
     // Reopening session admission can already resume the entry GET. Its UI Retry
     // state cannot certify recovery; the shared owner requires a fresh scoped read.
     await admission.readFreshAdmission();
 }
+
 /** Healthy Refresh and unknown-result recovery recheck current authority only.
  * The shared read lease never replaces an issued token, private preview or draft. */
 async function refreshWorkflowAuthority(): Promise<void> {
+
     // Reading cannot prove that an irreversible legacy operation failed. Keep
     // uncertainty until deliberate guarded departure; never reopen submission here.
     await command.recover();
@@ -256,6 +267,7 @@ async function requestPreview(): Promise<void> {
     reading.value = true;
     readError.value = null;
     try {
+
         // Remove an expired public marker before recording another explicit preview.
         if (route.hash === previewHash.value && !preview.value) await router.replace(origin);
         if (!ownsPreviewRead(scope, controller, origin)) return;
@@ -279,6 +291,7 @@ function ownsPreviewRead(scope: FrontendRequestScope, controller: AbortControlle
 </script>
 
 <template>
+
     <!-- Warm router visits have no document-owned secret or POST result. Offer an
          explicit real request rather than issuing a token or repeating a preview. -->
     <PageMessage v-if="admission.outcome.value?.kind === 'denied'" kind="error" :message="messages.t('common.notAllowed')" :renewal="admission.outcome.value" />
@@ -287,6 +300,7 @@ function ownsPreviewRead(scope: FrontendRequestScope, controller: AbortControlle
     <LoadingSkeleton v-else-if="!workflow" v-bind="route.meta.loadingSkeleton" page />
     <CommonPage v-else-if="denialPage" :page="denialPage" />
     <template v-else-if="workflow">
+
         <!-- A temporary authority-read failure retains the admitted form and its
              local secret/input nodes. Only the entry owner's denial or actor/
              visit retirement can release them; Retry repeats the read alone. -->
@@ -325,6 +339,7 @@ function ownsPreviewRead(scope: FrontendRequestScope, controller: AbortControlle
                     <template v-else-if="workflow.kind === 'preview'">
                         <p class="lead text-center">{{ messages.t('profile.previewIntro') }}</p>
                         <p class="text-center">{{ messages.t('profile.previewOwnerWarning') }}</p>
+
                         <!-- The token holder sees exactly the explicit owner
                              projection. Plain interpolation escapes every supplied field. -->
                         <div class="row gy-3 justify-content-center">
@@ -340,6 +355,7 @@ function ownsPreviewRead(scope: FrontendRequestScope, controller: AbortControlle
                         </div>
                     </template>
                     <p v-else class="lead text-center mb-4"><i class="bi bi-exclamation-diamond-fill me-1" aria-hidden="true"></i>{{ messages.t(workflow.kind === 'deactivate' ? 'profile.deactivateIntro' : 'profile.deleteAccountIntro') }}</p>
+
                     <!-- Field names and layout stay mounted; JSON commands retain the same mounted document. -->
                     <form id="forgotForm" class="row gy-3 justify-content-center" @submit="submitWorkflow">
                         <div v-if="workflow.kind === 'preview'" class="col-md-6">

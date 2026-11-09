@@ -1,13 +1,16 @@
 import {computed, onBeforeUnmount, shallowRef, watch} from 'vue';
 import {useQuery, type QueryFunctionContext} from '@tanstack/vue-query';
-import type {FrontendListCommandSource, FrontendListSettingsRetirement, FrontendListSettingsRetirementSource,
-    FrontendListSource} from '../../types/FrontendListTypes';
+import type {
+    FrontendListCommandSource, FrontendListSettingsRetirement, FrontendListSettingsRetirementSource,
+    FrontendListSource,
+} from '../../types/FrontendListTypes';
 import type {FrontendCommandDraft, FrontendPlainMessageKey, FrontendRead} from '../../types/FrontendUiTypes';
 import type {components} from '../../types/api/v1';
 import {refreshInterval, useActionState, useFrontend} from '../app/context';
 import {belongsToQueryFamily} from '../app/queryKeys';
 import {evictQueryFamilies, refetchFreshQuery, useQueryAdmission, useQuerySnapshotRetention} from '../app/queryCache';
-import {isReadDenial, ObsoleteRequestError} from '../app/transport';
+import {isReadDenial} from '../app/transport';
+import {ObsoleteRequestError} from '../app/obsoleteRequestError';
 import {useCommand} from './command';
 import {useReadRetry, useReadRetryAt} from './feedback';
 
@@ -36,6 +39,7 @@ export function useListDetail<T>(source: FrontendListSource<T>) {
                 previous.release();
                 return undefined;
             }
+
             // TanStack releases placeholders after terminal failure. The shared
             // cache lease preserves only this actor/resource's registered Query.
             return value;
@@ -78,6 +82,7 @@ export function useListDetail<T>(source: FrontendListSource<T>) {
     }
     watch(list.error, failure => {
         if (!isReadDenial(failure)) return;
+
         // Feature policy retires its settings/overview and personal state only
         // after the shared read owner has synchronously closed stale fallback.
         revoked.value = true;
@@ -98,6 +103,7 @@ export function useSettingsAccessRetirement(source: FrontendListSettingsRetireme
      * cooldown and merge owner after the private editor reads have been canceled. */
     return async function retireSettingsAccess(selection: FrontendListSettingsRetirement): Promise<void> {
         const scope = context.capture();
+
         // Cancellation/removal finishes before recovery can admit related data.
         // Resource/actor changes make this continuation obsolete.
         await evictQueryFamilies(context.queryClient, selection.families);
@@ -116,6 +122,7 @@ export function useListCommands(source: FrontendListCommandSource, draft: Fronte
     const retryAt = useReadRetryAt(source.error, retryAvailable);
     const command = useCommand(refreshAfterCommand, false, draft);
     const blocked = computed(() => command.action.disabled.value);
+
     // Fresh query delivery can settle before reconciliation releases the command
     // recovery lock. Keep the initiating read pending through that whole lifetime.
     const readAction = useActionState({eligible: mayRefresh, pending: () => source.reading() || command.recovering.value,
@@ -127,6 +134,7 @@ export function useListCommands(source: FrontendListCommandSource, draft: Fronte
     /** A confirmed write can settle after a concurrent denial/unmount. Preserve
      * its outcome without starting a private follow-up for that retired view. */
     async function refreshAfterCommand(): Promise<void> {
+
         // Explicit recovery below can regain access. Automatic post-command
         // reads must first retain the current mounted resource's admission.
         if (!source.active() || source.denied()) return;
@@ -140,6 +148,7 @@ export function useListCommands(source: FrontendListCommandSource, draft: Fronte
         try {
             return await command.reconcile(source.refresh);
         } catch (failure) {
+
             // A failed GET supplies no evidence about a previously sent write.
             // An ordinary manual read already has its query-owned stale/denied
             // surface. Only an existing confirmed-write warning needs the new
@@ -153,6 +162,7 @@ export function useListCommands(source: FrontendListCommandSource, draft: Fronte
      * explicit review of that current collection before releasing uncertainty. */
     async function reviewUnknownCreation(confirmation: FrontendPlainMessageKey): Promise<void> {
         const reconciled = await refresh();
+
         // Keep input/status protected unless a fresh read succeeded and the user
         // deliberately acknowledges it. No creation is inferred or replayed.
         if (reconciled && !source.error() && window.confirm(context.messages.value.t(confirmation))) command.acknowledge();
@@ -162,6 +172,7 @@ export function useListCommands(source: FrontendListCommandSource, draft: Fronte
      * A visible title/capacity affordance is distinct from current write authority;
      * shared feedback retains the receipt and expiry without moving the viewport. */
     function denyInlineEdit(): void {
+
         // No operation, status lease or HTTP request is created for this local
         // guard. Server authorization still protects every actual field save.
         command.setError('packing.inlineMetadataDenied', 'transient');

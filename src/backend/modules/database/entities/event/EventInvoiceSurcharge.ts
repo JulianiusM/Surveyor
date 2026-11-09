@@ -15,7 +15,7 @@
  */
 
 import {Column, Entity, JoinColumn, ManyToOne, RelationId} from 'typeorm';
-import {NumericBase} from '../abstract/TrackedBase';
+import {NumericBase} from '../abstract/NumericBase';
 import {EventInvoicePool} from './EventInvoicePool';
 import {EventRegistration} from './EventRegistration';
 

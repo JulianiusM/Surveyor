@@ -1,3 +1,9 @@
+import {projectEntityHeader} from '../modules/lib/util';
+import type {
+    ListType, ListItemEditFieldPredicate, ListRootRows, ListItemRows, ListReadRoot, ListReadItem,
+    ListItemEditProjection, ListMutationOutcome, ListItemSet,
+} from '../../types/ListTypes';
+
 /*
  * Copyright 2026 Julian Malovanij
  *
@@ -15,21 +21,24 @@
  */
 
 // src/backend/controller/entityAdminController.ts
-import type {EntityPropertyFieldScope} from '../../types/EntityPropertyTypes';
-import type {ListItemEditFieldPredicate} from '../../types/ListMetadataTypes';
+import type {
+    EntityPropertyFieldScope, ListItemCommandOperations, BasicEntityPropertyPatch, EntityPropertyField,
+    EntityPropertyPresentation, EntityDefaultReviewOptions, EntityAdministratorReviewOptions, ListReadOperations,
+} from '../../types/EntityTypes';
+
 import Joi from 'joi';
 import {listMetadataProjection, listMetadataResult, listPermissions} from '../modules/lists/metadata';
-import {coerceLimit, getHeaderImageVersion, maskEmail, SQL_ALLOW_LIST, sameUuid, uuidKey, resolveCompleteUuidOrder} from '../modules/lib/util';
+import {
+    coerceLimit, getHeaderImageVersion, maskEmail, SQL_ALLOW_LIST, sameUuid, uuidKey, resolveCompleteUuidOrder,
+} from '../modules/lib/util';
 import type {
     UserInfo, EntityBase,
 } from '../../types/UserTypes';
-import {comparisonActor, comparisonToken, requireComparisonToken, requireFieldComparison} from '../modules/api/transport';
+import {
+    comparisonActor, comparisonToken, requireComparisonToken, requireFieldComparison,
+} from '../modules/api/transport';
 import {getLockedListAssignment} from '../modules/database/services/ListService';
-import type {ListPersistenceType, ListRootRows, ListItemRows} from '../../types/ListPersistenceTypes';
-import type {
-    ListItemCommandOperations, BasicEntityPropertyPatch, EntityPropertyField, EntityPropertyPresentation,
-    EntityDefaultReviewOptions, EntityAdministratorReviewOptions, ListReadOperations,
-} from '../../types/EntityPropertyTypes';
+
 import type {components} from '../../types/api/v1';
 import {ApiProblem} from '../modules/api/problem';
 import {requireApiProfileId} from '../modules/api/session';
@@ -42,14 +51,19 @@ import * as entityAdminService from '../modules/database/services/EntityAdminSer
 import * as eventService from '../modules/database/services/EventService';
 import * as lifecycleService from '../modules/database/services/EntityLifecycleService';
 import * as userService from '../modules/database/services/UserService';
-import {APIError} from '../modules/lib/errors';
+import {APIError} from '../modules/lib/apiError';
 import {getInitialPerms, getPresetMask, PERM, toMask} from '../modules/lib/permissions';
 import {requireSessionProfileId} from '../modules/lib/session';
-import {assertEditableEntityFields, entityMethodPermission, entityPropertyFields, entityPropertyPermission, permissionDefinitions, evaluateEntities, evaluateSubject, isOwner, entityPermissionKey, applyEntityAdministrator, saveReviewedEntityAdministrator, saveReviewedEntityDefaults} from '../modules/permissionEngine';
-import type {EntityAdministratorGrantReview, EntityAdministratorOutcome, PermView, SessionLike} from '../../types/PermissionTypes';
+import {
+    assertEditableEntityFields, entityMethodPermission, entityPropertyFields, entityPropertyPermission,
+    permissionDefinitions, evaluateEntities, evaluateSubject, isOwner, entityPermissionKey,
+    applyEntityAdministrator, saveReviewedEntityAdministrator, saveReviewedEntityDefaults,
+} from '../modules/permissionEngine';
+import type {
+    EntityAdministratorGrantReview, EntityAdministratorOutcome, PermView, SessionLike,
+    AdministratorProfileReference,
+} from '../../types/PermissionTypes';
 import type {CombEntityType, EntityType} from '../../types/UtilTypes';
-import type {ListType, ListReadRoot, ListReadItem, ListItemEditProjection, ListMutationOutcome, ListItemSet} from '../../types/ListMetadataTypes';
-import type {AdministratorProfileReference} from '../../types/PermissionTypes';
 
 /** Select only canonical item fields admitted by the feature's existing method policy.
  * Keep value and editable-field order aligned for disclosure and comparison tokens. */
@@ -58,6 +72,7 @@ export function projectListItemEditValues<Values extends object>(current: Values
     ListItemEditProjection<Values> {
     const values: Partial<Values> = {};
     const editableFields: (keyof Values & string)[] = [];
+
     // Feature-owned literal values define the complete ordered field set. No
     // request keys or display-only capability flags expand this projection.
     for (const field of Object.keys(current) as (keyof Values & string)[]) {
@@ -70,7 +85,7 @@ export function projectListItemEditValues<Values extends object>(current: Values
 
 /** Patch only freshly authorized fields of a locked, root-scoped item.
  * Feature callbacks retain their field set, disclosure/token owner and sparse persistence rules. */
-export async function updateListItem<Type extends ListPersistenceType, Patch extends object, Values extends object>(
+export async function updateListItem<Type extends ListType, Patch extends object, Values extends object>(
     itemId: string, body: Patch, token: string | undefined, session: SessionLike,
     manager: EntityManager, list: ListRootRows[Type], operations: ListItemCommandOperations<Type, Patch, Values>,
 ): Promise<ListMutationOutcome> {
@@ -91,12 +106,13 @@ export async function updateListItem<Type extends ListPersistenceType, Patch ext
 }
 
 /** Delete one locked item only after its actual method grant, retaining the feature's existing cascades. */
-export async function deleteListItem<Type extends ListPersistenceType, Patch extends object, Values extends object>(
+export async function deleteListItem<Type extends ListType, Patch extends object, Values extends object>(
     itemId: string, session: SessionLike, manager: EntityManager,
     list: ListRootRows[Type], operations: ListItemCommandOperations<Type, Patch, Values>,
 ): Promise<ListMutationOutcome> {
     const {item} = await getLockedListAssignment(operations.type, manager, itemId, session.profile?.id);
     if (!item || !sameUuid(item.entityId, list.id)) throw new ApiProblem('NOT_FOUND');
+
     // The root relationship supplies scope, while the item's effective grants supply deletion authority.
     if (!operations.capabilities(await listItemPermissions(operations.type, manager, list, item, session)).removeItem) throw new ApiProblem('FORBIDDEN');
     await operations.deleteItem(item.id, manager);
@@ -105,11 +121,12 @@ export async function deleteListItem<Type extends ListPersistenceType, Patch ext
 
 /** Compare one complete locked order before the feature's existing per-row write operation.
  * Unchanged reviewed orders perform no timestamp-only write; direct partial ordering stays separate. */
-export async function reorderListItems<Type extends ListPersistenceType, Patch extends object, Values extends object>(
+export async function reorderListItems<Type extends ListType, Patch extends object, Values extends object>(
     body: ListItemSet, token: string | undefined, session: SessionLike, manager: EntityManager,
     list: ListRootRows[Type], permissions: PermView, operations: ListItemCommandOperations<Type, Patch, Values>,
 ): Promise<ListMutationOutcome> {
     if (!operations.mayPerform(permissions, 'reorderItems')) throw new ApiProblem('FORBIDDEN');
+
     // Hold every compared child lock through the same root-coordinated write sequence.
     const items = await operations.items(manager, list.id, true);
     requireComparisonToken(token, operations.orderToken(list, items, session));
@@ -128,12 +145,13 @@ export function requireListAssignmentHandle(assignmentId: string): void {
 }
 
 /** Remove a root-scoped assignment after locking its actual item and checking the feature's removal grant. */
-export async function deleteListAssignment<Type extends ListPersistenceType, Patch extends object, Values extends object>(
+export async function deleteListAssignment<Type extends ListType, Patch extends object, Values extends object>(
     assignmentId: string, session: SessionLike, manager: EntityManager,
     list: ListRootRows[Type], operations: ListItemCommandOperations<Type, Patch, Values>,
 ): Promise<ListMutationOutcome> {
     const assignment = await operations.assignment(Number(assignmentId), manager);
     if (!assignment || !sameUuid(assignment.item.entityId, list.id)) throw new ApiProblem('NOT_FOUND');
+
     // A membership on another root supplies neither scope nor item authority.
     const {item} = await getLockedListAssignment(operations.type, manager, assignment.itemId, session.profile?.id);
     if (!item || !operations.capabilities(await listItemPermissions(operations.type, manager, list, item, session)).removeAssignments) throw new ApiProblem('FORBIDDEN');
@@ -145,9 +163,11 @@ export async function deleteListAssignment<Type extends ListPersistenceType, Pat
 export function normalizeListMetadataPatch(body: unknown): unknown {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
     const fields = {...body} as Record<string, unknown>;
+
     // JSON cannot carry undefined, so v1 treats these keys as omitted. The separate
     // direct adapter retains its original own-key validation.
     for (const [key, value] of Object.entries(fields)) if (value === undefined) delete fields[key];
+
     // Keep the existing form semantics: trim titles and interpret an empty description as an explicit clear.
     if (typeof fields.title === 'string') fields.title = fields.title.trim();
     if (fields.description === '') fields.description = null;
@@ -172,11 +192,7 @@ export function listItemPermissions(type: ListType, manager: EntityManager, list
             ownerId: list.ownerId, eventId: list.eventId}}, session, caches, manager);
 }
 
-/** Project authorized header addresses and opaque versions, never stored filesystem paths. */
-export function listHeaderProjection(type: ListType, list: EntityBase) {
-    return {headerUrl: list.headerImg ? `/api/v1/${type}-lists/${encodeURIComponent(list.id)}/header` : null,
-        headerVersion: getHeaderImageVersion(list.headerImg)};
-}
+
 
 /** Settings admission preserves independent ownership and account-only duplication without exposing ACL data. */
 export function mayOpenListSettings(type: ListType, list: EntityBase, permissions: PermView, session: SessionLike): boolean {
@@ -205,11 +221,12 @@ export function listHeaderToken(type: ListType, list: EntityBase, session: Sessi
 
 /** Read one independently authorized item baseline without requiring a profile
  * or detail-page admission. The feature retains row, field and token policy. */
-export async function readListItemEditBaseline<Type extends ListPersistenceType, Patch extends object, Values extends object>(
+export async function readListItemEditBaseline<Type extends ListType, Patch extends object, Values extends object>(
     id: string, itemId: string, session: SessionLike,
     reads: Pick<ListReadOperations<ListRootRows[Type], ListItemRows[Type], unknown>, 'withSnapshot' | 'requireRoot'>,
     operations: ListItemCommandOperations<Type, Patch, Values>) {
     comparisonActor(session);
+
     /** Resolve root/item scope before checking the current editable-field projection. */
     async function readSnapshot(manager: EntityManager, row: ListRootRows[Type] | null) {
         const list = reads.requireRoot(row);
@@ -217,6 +234,7 @@ export async function readListItemEditBaseline<Type extends ListPersistenceType,
         if (!item || !sameUuid(item.entityId, list.id)) throw new ApiProblem('NOT_FOUND');
         const permissions = await listItemPermissions(operations.type, manager, list, item, session);
         const projection = operations.projectItem(item, permissions);
+
         // No assignment evidence or unrelated root fields enter this response.
         if (!projection.editableFields.length) throw new ApiProblem('FORBIDDEN');
         return {id: item.id, ...projection, editToken: operations.itemToken(list, item, session, projection.values)};
@@ -229,6 +247,7 @@ export async function readListHeaderBaseline<Root extends ListReadRoot, Item ext
     type: ListType, id: string, session: SessionLike, operations: ListReadOperations<Root, Item, Description>) {
     async function readHeaderVersion(manager: EntityManager, row: Root | null) {
         const list = operations.requireRoot(row);
+
         // Method-only authority never implies access to the actual image bytes.
         if (!operations.mayPerform(await listPermissions(type, manager, list, session), 'editHeader')) throw new ApiProblem('FORBIDDEN');
         return {editToken: listHeaderToken(type, list, session)};
@@ -241,6 +260,7 @@ export async function readListHeaderPath<Root extends ListReadRoot, Item extends
     type: ListType, id: string, session: SessionLike, operations: ListReadOperations<Root, Item, Description>): Promise<string> {
     async function readHeaderPath(manager: EntityManager, row: Root | null): Promise<string> {
         const list = operations.requireRoot(row);
+
         // Reuse the existing admission owner on this same read snapshot.
         await authorizeListRead(type, manager, list, session);
         if (!list.headerImg) throw new ApiProblem('NOT_FOUND');
@@ -253,6 +273,7 @@ export async function readListHeaderPath<Root extends ListReadRoot, Item extends
  * Independent editors receive their permitted baseline; noneditors retain page admission. */
 export async function readListMetadata<Type extends ListType, Root extends ListReadRoot, Item extends ListReadItem, Description>(
     type: Type, id: string, session: SessionLike, operations: ListReadOperations<Root, Item, Description>) {
+
     // Mixed metadata retains its profile requirement before any database read.
     operations.requireProfile(session);
 
@@ -260,6 +281,7 @@ export async function readListMetadata<Type extends ListType, Root extends ListR
     async function readSnapshot(manager: EntityManager, row: Root | null) {
         const list = operations.requireRoot(row);
         const permissions = await listPermissions(type, manager, list, session);
+
         // A separately granted editor does not need the linked detail page.
         if (!listMetadataProjection(type, list, permissions).editableFields.length) await authorizeListRead(type, manager, list, session);
         return listMetadataResult(type, list, permissions, session);
@@ -271,6 +293,7 @@ export async function readListMetadata<Type extends ListType, Root extends ListR
  * The feature's existing projector supplies the same token used by its metadata writer. */
 export async function readListDescription<Root extends ListReadRoot, Item extends ListReadItem, Description>(
     type: ListType, id: string, session: SessionLike, operations: ListReadOperations<Root, Item, Description>): Promise<Description> {
+
     /** Resolve the root and current method grant before projecting this one field. */
     async function readDescription(manager: EntityManager, row: Root | null) {
         const list = operations.requireRoot(row);
@@ -285,6 +308,7 @@ export async function readListDescription<Root extends ListReadRoot, Item extend
  * Its existing item query and read/write token owner retain ordering and identity semantics. */
 export async function readListOrderBaseline<Root extends ListReadRoot, Item extends ListReadItem, Description>(
     type: ListType, id: string, session: SessionLike, operations: ListReadOperations<Root, Item, Description>) {
+
     /** Keep scope, current authority and ordered items inside the same read snapshot. */
     async function readSnapshot(manager: EntityManager, row: Root | null) {
         const list = operations.requireRoot(row);
@@ -307,6 +331,7 @@ export function entityCreationPermissionContext(type: Exclude<EntityType, 'surve
  * Callers retain grants/snapshots and explicitly select their existing token identity. */
 export async function readEntitySettingsAccess(type: Exclude<EntityType, 'survey'>, id: string, session: SessionLike,
     manager?: EntityManager, comparisonId = id): Promise<components['schemas']['EntityAccess']> {
+
     // Keep both reads on the caller's optional manager. Activity deliberately
     // retains its direct path rather than acquiring a list/Event snapshot here.
     const admins = await entityAdminService.listAdmins(type, id, manager);
@@ -332,6 +357,7 @@ export async function readEntitySettingsAccess(type: Exclude<EntityType, 'survey
  * their independent privacy checks and the original request/stored ID spellings. */
 export async function readListSettings<Root extends ListReadRoot, Item extends ListReadItem, Description>(
     type: ListType, id: string, session: SessionLike, operations: ListReadOperations<Root, Item, Description>) {
+
     // Public writers use narrow baselines; the full setup remains profile-only.
     operations.requireProfile(session);
 
@@ -369,13 +395,14 @@ export async function readListSettings<Root extends ListReadRoot, Item extends L
             id,
             title: list.title,
             settingsToken: await listSettingsToken(type, manager, list, session, operations.mayPerform(permissions, 'managePermissions')),
-            ...listHeaderProjection(type, list),
+            ...projectEntityHeader(type, list),
             editableFields: listMetadataProjection(type, list, permissions).editableFields,
             capabilities: {
                 editHeader: operations.mayPerform(permissions, 'editHeader'),
                 linkEvent: operations.mayPerform(permissions, 'changeEvent'),
                 managePermissions: operations.mayPerform(permissions, 'managePermissions'),
                 duplicate: Boolean(session.auth?.user && operations.mayPerform(permissions, 'duplicate')),
+
                 // Deletion is profile-owned, including guest owners.
                 remove: owner,
                 manageArchive: archive.canManage,
@@ -410,6 +437,7 @@ export function defaultPermissionValues(defaults: components['schemas']['Permiss
 /** Read already admitted permission data; feature owners retain their page/method checks and snapshots. */
 export async function readEntityDefaultsBaseline(type: EntityType, id: string, session: SessionLike,
     manager?: EntityManager, comparison: EntityDefaultReviewOptions = {}) {
+
     // Read masks first; Event's explicit token callback retains its subsequent full-settings read.
     const defaultPermissions = completeDefaults(await entityAdminService.getDefaultPerms(type, id, manager));
     const editToken = comparison.prepareToken ? await comparison.prepareToken()
@@ -421,6 +449,7 @@ export async function readEntityDefaultsBaseline(type: EntityType, id: string, s
 export async function updateEntityDefaults(type: EntityType, id: string,
     defaults: components['schemas']['PermissionDefaultsPatch'], session: SessionLike, token?: string,
     manager?: EntityManager, comparison: EntityDefaultReviewOptions = {}) {
+
     // Omitted audiences retain their original values and never enter the comparison.
     const current = completeDefaults(await entityAdminService.getDefaultPerms(type, id, manager));
     const currentToken = comparison.prepareToken ? await comparison.prepareToken()
@@ -435,6 +464,7 @@ export async function updateEntityDefaults(type: EntityType, id: string,
 /** Keep existing zero grants distinct from an absent row in every feature's comparison scope. */
 export function entityAdministratorToken(type: EntityType, id: string, profileId: string,
     mask: number | null, session: SessionLike): string {
+
     // Normalize resource/profile references before hashing; submitted token bytes
     // and captured actor/context evidence retain their exact comparison semantics.
     return mask === null ? comparisonToken(`${type}-settings`, uuidKey(id), session, {newAdmin: null})
@@ -445,6 +475,7 @@ export function entityAdministratorToken(type: EntityType, id: string, profileId
 export async function readEntityAdministratorBaseline(type: EntityType, id: string,
     profileId: string, session: SessionLike, manager?: EntityManager,
     comparison: Pick<EntityAdministratorReviewOptions, 'comparisonId'> = {}) {
+
     // A missing profile precedes grant disclosure. An existing zero mask remains a real baseline.
     if (!await userService.getProfileById(profileId, manager)) throw new ApiProblem('NOT_FOUND');
     const current = await entityAdminService.getAdminGrant(type, id, profileId, manager);
@@ -460,6 +491,7 @@ export async function readEntityAdministratorBaseline(type: EntityType, id: stri
 export async function updateEntityAdministrator(type: EntityType, id: string, profileId: string,
     mask: number | null, session: SessionLike, token?: string, manager?: EntityManager,
     comparison: EntityAdministratorReviewOptions = {}) {
+
     /** Compare exactly the existing row or new-grant marker at the feature's selected stage. */
     const reviewGrant: EntityAdministratorGrantReview = (previousMask, exists) => {
         requireFieldComparison(token, entityAdministratorToken(type, comparison.comparisonId ?? id, profileId, previousMask, session),
@@ -475,11 +507,13 @@ export async function updateEntityAdministrator(type: EntityType, id: string, pr
 /** Render a valid instant as edit-parser wall time, falling back to UTC for an
  * unsupported zone. Missing/invalid instants have no input value and return null. */
 export function deadlineInputValue(value: unknown, timezone: unknown): string | null {
+
     // Missing/invalid instants have no edit value. Formatting never turns them
     // into a default date or rewrites the persisted deadline.
     if (!value) return null;
     const date = new Date(value as string | Date);
     if (!Number.isFinite(date.getTime())) return null;
+
     // Use the selected zone when Intl accepts it; the existing UTC fallback
     // keeps a valid instant editable even if its stored zone is unsupported.
     let formatter: Intl.DateTimeFormat;
@@ -490,6 +524,7 @@ export function deadlineInputValue(value: unknown, timezone: unknown): string | 
         formatter = new Intl.DateTimeFormat('en-CA', {timeZone: 'UTC', hourCycle: 'h23',
             year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'});
     }
+
     // Build the datetime-local wall value from named parts, independent of
     // locale punctuation or the server's own display zone.
     const parts = new Map(formatter.formatToParts(date).map(part => [part.type, part.value]));
@@ -507,6 +542,7 @@ export function normalizeBasicProperties(body: unknown): BasicEntityPropertyPatc
         .min(1).unknown(false).required();
     const {value, error} = schema.validate(body, {abortEarly: false});
     if (error) {
+
         // Preserve shared validation while identifying only the authored field
         // and rule for an actionable, value-free versioned explanation.
         const detail = error.details[0];
@@ -541,6 +577,7 @@ export async function getEntityPropertyPresentation(type: EntityType, entity: En
     const owner = isOwner(session, entity.ownerId);
     const editableFields: EntityPropertyField[] = [];
     const values: EntityPropertyPresentation['values'] = {};
+
     // Project each individually admitted field, preserving Survey ownership and
     // the distinction between page controls and independently granted method baselines.
     const source = entity as EntityBase & Record<string, unknown>;
@@ -553,6 +590,7 @@ export async function getEntityPropertyPresentation(type: EntityType, entity: En
         if (key === 'bindingDeadline') values[key] = deadlineInputValue(value, source.timezone);
         if (key === 'deadlineTz') values[key] = (value as string) || 'UTC';
     }
+
     // The saved relationship supplies identity only. Parent labels/navigation
     // require the parent's own permission view on this same optional manager.
     const canLinkEvent = !!session.profile && ['activity', 'packing', 'drivers'].includes(type) && permissions.has(entityMethodPermission('changeEvent'));
@@ -572,6 +610,7 @@ export async function getEntityPropertyPresentation(type: EntityType, entity: En
     else if (type === 'event' && permissions.has('DATA_EXPORT') && permissions.has('ACCESS_PARTICIPANTS')) {
         exportUrl = `/event/${entity.id}/export/participants`;
     }
+
     // Capabilities retain their distinct actor/method requirements; having one
     // editable value does not imply export, deletion, duplication or ACL authority.
     return {
@@ -653,10 +692,12 @@ export async function removeAdmin(entityType: CombEntityType, entityId: string, 
 
 /** Admit the existing search shape and project safe account-only choices in one business owner. */
 export async function searchUsers(q: string, limit = 10): Promise<UserInfo[]> {
+
     // Preserve trimming, the existing minimum/character rule and bounded limit before SQL.
     const query = String(q || '').trim();
     if (!query || !SQL_ALLOW_LIST.test(query)) return [];
     const rows = await userService.queryUserProfiles(query, coerceLimit(limit, 10, 25));
+
     // Account candidates retain the legacy masked-mail fallback without exposing full ORM records.
     return rows.map(profile => {
         const email = profile.user?.email || profile.guest?.email;
@@ -668,6 +709,7 @@ export async function searchUsers(q: string, limit = 10): Promise<UserInfo[]> {
 
 /** Project the same admitted account search into feature options without exposing even masked email fields. */
 export async function searchEntityProfiles(query: string): Promise<components['schemas']['EntityAdministratorProfileOptions']> {
+
     // Retain the established search and masking work; only this shared wire projection removes the unused address.
     return (await searchUsers(query)).map(profile => ({profileId: profile.id, name: profile.name,
         username: profile.username, isGuest: false}));

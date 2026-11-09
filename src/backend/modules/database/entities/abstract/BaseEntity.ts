@@ -14,17 +14,14 @@
  * limitations under the License.
  */
 
-import type {EntityItemAssignment, DefaultRelationEntity} from '../../../../../types/EntityRelationTypes';
-
-
 import {Column, JoinColumn, ManyToOne, RelationId} from 'typeorm';
 import type {EntityBase} from '../../../../../types/UserTypes';
 import {Profile} from '../user/Profile';
-import {BaseEntityItem} from './BaseEntityItem';
+import {UuidBase} from './UuidBase';
 
-import {UuidBase} from './TrackedBase';
-
+/** Provides shared root metadata, archive state and cascading owner attribution. */
 export abstract class BaseEntity extends UuidBase implements EntityBase {
+
     /**
      * The root's own archival timestamp; NULL means no direct archival.
      * A linked event's archival is derived when read instead of copied here, so
@@ -53,9 +50,4 @@ export abstract class BaseEntity extends UuidBase implements EntityBase {
     })
     @JoinColumn([{name: "owner_id", referencedColumnName: "id"}])
     owner!: Profile;
-}
-
-export abstract class DefaultEntity extends BaseEntity implements DefaultRelationEntity {
-    abstract assignments: EntityItemAssignment[];
-    abstract items: BaseEntityItem[];
 }

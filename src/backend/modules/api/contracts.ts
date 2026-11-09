@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {ValidateFunction} from 'ajv';
-import type {ApiOperationId, ApiOperationContract, ApiProblemContract, ApiContractManifest} from '../../../types/ApiTransportTypes';
+import type {
+    ApiOperationId, ApiOperationContract, ApiProblemContract, ApiContractManifest,
+} from '../../../types/ApiTypes';
 
 // Source execution uses the normal generated artifacts; a release uses its packaged copy.
 // Neither environment compiles schemas at startup or downloads a contract from the network.
@@ -32,6 +34,7 @@ export function contractValidator(schemaName: string): ValidateFunction {
  * problem code. Missing declarations are implementation/configuration failures;
  * a caller cannot introduce a new wire error through an arbitrary code. */
 export function problemContract(code: string): ApiProblemContract {
+
     // The generated manifest owns problem policy; adapters consume that same
     // declaration rather than maintaining another status/message mapping.
     const problem = apiContract.problems.find(candidate => candidate.code === code);

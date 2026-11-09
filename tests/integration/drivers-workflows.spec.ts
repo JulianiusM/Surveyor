@@ -7,22 +7,22 @@ import {DriversAssignment} from '../../src/backend/modules/database/entities/dri
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {createDriversItemEntity} from '../factories/integrationEntityFactory';
-import {assignDriversItem, createDriversListWithItem, createIntegrationEvent, persistIntegrationProfile,
-    unassignDriversItem} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    assignDriversItem, createDriversListWithItem, createIntegrationEvent, persistIntegrationProfile, prepareIntegrationProfileFixture,
+    unassignDriversItem,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let participant: Profile;
 let secondParticipant: Profile;
 
-async function prepareDriversFixture(): Promise<void> {
-    await initializeIntegrationDatabase();
-    owner = await persistIntegrationProfile();
-    participant = await persistIntegrationProfile();
-    secondParticipant = await persistIntegrationProfile();
-}
-beforeAll(async () => { await withIntegrationDatabaseFixture(prepareDriversFixture)(); });
+beforeAll(async function prepareWorkflowActors() {
+    ({owner, participant, secondParticipant} = await prepareIntegrationProfileFixture());
+});
 beforeEach(drainIntegrationDatabaseFixtures);
 afterEach(drainIntegrationDatabaseFixtures);
 afterAll(async () => {
@@ -79,6 +79,7 @@ describe('drivers list user stories', () => {
         expect(await driverService.getDriversAssignmentCounts(listId)).toEqual({[item.id]: 2});
         await unassignDriversItem(item.id, participant.id);
         expect(await driverService.getDriversAssignments(listId, participant.id)).toEqual([]);
+
         // Re-add the removed participant so item deletion must retire actual
         // membership rows; an empty visible item list alone cannot prove cascade.
         await assignDriversItem(item.id, participant.id);

@@ -5,7 +5,9 @@ import {randomUUID} from 'node:crypto';
 import * as eventController from '../../src/backend/controller/eventController';
 import * as packingController from '../../src/backend/controller/packingController';
 import * as surveyController from '../../src/backend/controller/surveyController';
-import {getEntityPropertyPresentation, requireEntityPropertyUpdate} from '../../src/backend/controller/entityAdminController';
+import {
+    getEntityPropertyPresentation, requireEntityPropertyUpdate,
+} from '../../src/backend/controller/entityAdminController';
 import {canAccessEntityView, changeEntityEvent} from '../../src/backend/modules/event/linkage';
 import {archiveEntity} from '../../src/backend/modules/entityArchival';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
@@ -21,7 +23,9 @@ import * as surveyService from '../../src/backend/modules/database/services/Surv
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {buildPermBundle} from '../../src/backend/modules/permissionEngine';
 import type {SessionLike} from '../../src/types/PermissionTypes';
-import {createIntegrationEvent, createPackingListWithItem, createSurveyWithCombinations, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {
+    createIntegrationEvent, createPackingListWithItem, createSurveyWithCombinations, persistIntegrationProfile,
+} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
@@ -145,6 +149,7 @@ describe('authorized event discovery and reassociation', () => {
         const registrations: Array<Partial<EventRegistration>> = [];
         const expectedIds: string[] = [];
         const deniedIds: string[] = [];
+
         // Reuse one identity per distinct denial/cursor boundary. Checking every
         // denied row would repeat the same privacy oracle thousands of times.
         const deniedBoundaryIndices = [
@@ -154,6 +159,7 @@ describe('authorized event discovery and reassociation', () => {
             99, // View-only administrator immediately before authorized rows.
             172, // Last ungranted row beyond the authorized cursor range.
         ];
+
         // One entire raw candidate batch is denied before 72 authorized roots.
         // The actual candidate-query observations below distinguish SQL filtering
         // from silently scanning extra batches in application memory.
@@ -173,6 +179,7 @@ describe('authorized event discovery and reassociation', () => {
                 const audiences = {2: 'public', 3: 'authenticated', 4: 'guest', 5: 'participant', 6: 'participant'} as const;
                 defaults.push({entityType: 'event', entityId: id, audience: audiences[grant as keyof typeof audiences], perms: PERM.MANAGE_ASSIGNMENTS});
             }
+
             // Participant defaults alone do not qualify: the adjacent grant=6 rows have
             // the same bit but no registration. This catches an overly broad SQL prefilter.
             if (grant === 5) registrations.push({event: {id} as Event, profile: editor,
@@ -186,6 +193,7 @@ describe('authorized event discovery and reassociation', () => {
         const received: string[] = [];
         let cursor: string | undefined;
         const pageSizes: number[] = [];
+
         // Spy without a replacement implementation: each observation is the
         // production query's actual database result, before final authorization.
         const candidateQueries = vi.spyOn(eventService, 'getEventLinkCandidates');
@@ -201,12 +209,14 @@ describe('authorized event discovery and reassociation', () => {
                 expect(candidates.map(candidate => candidate.id)).toEqual(expectedIds.slice(received.length));
                 const serializedPage = JSON.stringify(page);
                 expect(serializedPage).not.toContain('Scale picker private');
+
                 // Representative denied identities must be absent from the entire
                 // response, including cursor metadata, not only the visible items.
                 for (const deniedId of deniedIds) expect(serializedPage).not.toContain(deniedId);
                 pageSizes.push(page.items.length);
                 received.push(...page.items.map(item => item.id));
                 if (!cursor && page.nextCursor) {
+
                     // Tokens bind navigation to the original filter/profile and disclose no
                     // plaintext candidate identity, including when a private ID shares its date.
                     expect(page.nextCursor).not.toContain(expectedIds[24]);
@@ -219,6 +229,7 @@ describe('authorized event discovery and reassociation', () => {
             expect(pageSizes).toEqual([25, 25, 22]);
             expect(received).toEqual(expectedIds);
             expect(new Set(received).size).toBe(received.length);
+
             // Reuse the same denied rows to protect an empty authorized result and
             // terminal cursor, without a second expensive sparse-discovery fixture.
             const previousQueries = candidateQueries.mock.results.length;
@@ -314,6 +325,7 @@ describe('authorized event discovery and reassociation', () => {
         const ordinary = await buildPermBundle({entityType: 'packing', entityId: id, ownerId: owner.id, eventId}, [], sessionFor(editor));
         expect(ordinary.entity.has('EDIT_META')).toBe(true);
         expect((await getEntityPropertyPresentation('packing', list, sessionFor(editor))).canLinkEvent).toBe(true);
+
         // The write evaluates the same authority in its transaction's batched evaluator.
         // Without the ownership input, the modal would offer a change which its API denies.
         expect(await changeEntityEvent('packing', list, {eventId: null, expectedEventId: eventId}, sessionFor(editor)))

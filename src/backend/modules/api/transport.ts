@@ -1,26 +1,32 @@
-import type {ApiParameterDiagnosticCode} from '../../../types/ApiTransportTypes';
-import type {ApiBodyNormalizer, ApiJsonPreparation, ApiCapturedExecution} from '../../../types/ApiTransportTypes';
+import type {
+    ApiParameterDiagnosticCode, ApiBodyNormalizer, ApiJsonPreparation, ApiCapturedExecution, ApiOperationId,
+    ApiSuccessStatus, ApiResponseBody, PreparedApiJsonResponse, PreparedApiCommand, ApiParameterGroups,
+    ApiSchemaType, ApiComparisonContext, ApiFieldComparisonContext, ApiUntrustedComparisonContext,
+} from '../../../types/ApiTypes';
+
 import type {Request, RequestHandler, Response} from 'express';
 import fs from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import type {SessionLike} from '../../../types/PermissionTypes';
-import type {ApiOperationId, ApiSuccessStatus, ApiResponseBody, PreparedApiJsonResponse, PreparedApiCommand} from '../../../types/ApiTransportTypes';
+
 import {contractValidator, operationContract} from './contracts';
 import {ApiProblem} from './problem';
 import {requestLocale} from '../lib/http';
 import type {ErrorObject} from 'ajv';
 import {decodeScalarParameter, fieldDiagnostic} from '../../../common/localization/inputValidation';
 import {resolveStoredFile} from '../lib/fileCommons';
-import {UploadRejectionError} from '../lib/errors';
+import {UploadRejectionError} from '../lib/uploadRejectionError';
 import {MulterError} from 'multer';
-import type {ApiParameterGroups, ApiSchemaType, ApiComparisonContext, ApiFieldComparisonContext, ApiUntrustedComparisonContext} from '../../../types/ApiTransportTypes';
 
 /** Await the caller's uploader without changing its filename, byte or type policy.
  * Parser diagnostics stay private; routes retain admission and upload cleanup. */
 export async function receiveApiUpload(req: Request, res: Response, upload: RequestHandler): Promise<void> {
+
     // Only the existing bounded upload categories cross the versioned boundary.
+
     /** Settle parser completion before the route validates or consumes its uploaded bytes. */
     await new Promise<void>(function receiveUpload(resolve, reject) {
+
         // The injected parser retains its own storage policy; expose only bounded completion categories.
         upload(req, res, error => {
             if (!error) resolve();
@@ -34,6 +40,7 @@ export async function receiveApiUpload(req: Request, res: Response, upload: Requ
  * the shared Problem owner records only this bounded category and correlation. */
 function uploadProblem(error: unknown): ApiProblem {
     if (error instanceof MulterError && error.code === 'LIMIT_FILE_SIZE') return new ApiProblem('PAYLOAD_TOO_LARGE');
+
     // Multer's declared structural/limit errors and our explicit media checks
     // belong to the client. Busboy's closed malformed-input diagnostics do too.
     const malformedMultipart = new Set(['Unexpected end of form', 'Unexpected end of file',
@@ -66,6 +73,7 @@ export function decodeApiMultipartData(body: unknown, file?: Express.Multer.File
 
 /** Decode only the serialization subset declared in the contract; JSON request bodies stay untouched. */
 function scalarParameter(value: unknown, type: unknown, pointer: string): unknown {
+
     // Invalid scalar syntax receives the same field vocabulary as generated body
     // errors. Only the declared type/path enters feedback, never its raw value.
     const decoded = decodeScalarParameter(value, type);
@@ -76,6 +84,7 @@ function scalarParameter(value: unknown, type: unknown, pointer: string): unknow
 /** Decode declared scalar path/query/header values without transforming JSON body arrays.
  * Unknown parameter names remain present for the generated closed-schema validator to reject. */
 export function decodeApiParameters(operationId: ApiOperationId, input: ApiParameterGroups) {
+
     // Work on transport copies: request values and later body normalization retain
     // their own owners, while undeclared names still reach structural validation.
     const decoded: Record<string, Record<string, unknown>> = {path: {...input.path}, query: {...input.query}, header: {...input.header}};
@@ -106,6 +115,7 @@ export function validateApiInput(operationId: ApiOperationId, value: unknown): v
  * Submitted values, parser messages and schema locations are never retained. */
 function validationProblem(errors: readonly ErrorObject[] | null | undefined): ApiProblem {
     const problem = new ApiProblem('VALIDATION_FAILED');
+
     // Required errors identify their missing field rather than only the parent.
     // Unknown-field errors keep the parent pointer and never echo an unknown key.
     problem.fieldErrors = (errors ?? []).slice(0, 20).map(error => {
@@ -126,6 +136,7 @@ function validationProblem(errors: readonly ErrorObject[] | null | undefined): A
 export function validateOperationRequest(req: Request, operationId: ApiOperationId, normalizeBody?: ApiBodyNormalizer): void {
     const operation = operationContract(operationId);
     const header: Record<string, string> = {};
+
     // Context/CSRF/preconditions have dedicated admission owners; the generated
     // transport validator handles only the remaining declared scalar headers here.
     for (const parameter of operation.parameters) {
@@ -172,6 +183,7 @@ function jsonResponseContract(operationId: ApiOperationId, status: number, data:
 export function prepareValidatedJson<Operation extends ApiOperationId, Status extends ApiSuccessStatus<NoInfer<Operation>>>(
     req: Request, operationId: Operation, status: Status, data: ApiResponseBody<NoInfer<Operation>, NoInfer<Status>>,
     context: string | null | undefined = req.apiActor?.context): PreparedApiJsonResponse {
+
     // Generated shape/status admission precedes serialization. Locale/context
     // are captured with this receipt rather than resolved from a later session.
     const operation = jsonResponseContract(operationId, status, data);
@@ -185,6 +197,7 @@ export function prepareValidatedJson<Operation extends ApiOperationId, Status ex
 export async function executePreparedJson<Data, Result>(prepare: ApiJsonPreparation<Data>,
     execute: ApiCapturedExecution<Data, Result>): Promise<PreparedApiCommand<Result>> {
     let prepared: PreparedApiJsonResponse | undefined;
+
     /** Preserve every preparation call, including its failure and last-receipt semantics. */
     function capture(data: Data): void { prepared = prepare(data); }
 
@@ -202,6 +215,7 @@ export function prepareValidatedJsonVariants<Variant extends string, Operation e
         variants: Readonly<Record<Variant, ApiResponseBody<NoInfer<Operation>, NoInfer<Status>>>>,
         context: string | null | undefined = req.apiActor?.context): Readonly<Record<Variant, PreparedApiJsonResponse>> {
     const prepared = {} as Record<Variant, PreparedApiJsonResponse>;
+
     // Enumeration order belongs to the explicit caller-supplied alternatives;
     // a failed variant prevents the entire transaction from committing.
     for (const variant of Object.keys(variants) as Variant[]) {
@@ -212,6 +226,7 @@ export function prepareValidatedJsonVariants<Variant extends string, Operation e
 
 /** Deliver a prepared commit receipt without another read, validation or serialization. */
 export function sendPreparedJson(req: Request, res: Response, prepared: PreparedApiJsonResponse): void {
+
     // Only HTTP delivery remains fallible. An interrupted response cannot undo
     // the transaction and must not create a second command or identity check.
     privateResponse(req, res, prepared.locale);
@@ -234,6 +249,7 @@ export function sendValidatedBinary<Operation extends ApiOperationId>(req: Reque
  * Feature admission precedes this helper; path/read failures reveal no filesystem details. */
 export async function sendStoredApiBinary<Operation extends ApiOperationId>(req: Request, res: Response, operationId: Operation,
     status: ApiSuccessStatus<NoInfer<Operation>>, directory: string, storedPath: string): Promise<void> {
+
     // Preserve the existing application-relative confinement policy before I/O.
     const fullPath = resolveStoredFile(directory, storedPath);
     if (!fullPath) throw new ApiProblem('NOT_FOUND');
@@ -248,11 +264,13 @@ export async function sendStoredApiBinary<Operation extends ApiOperationId>(req:
 export function sendValidatedJson<Operation extends ApiOperationId, Status extends ApiSuccessStatus<NoInfer<Operation>>>(
     req: Request, res: Response, operationId: Operation, status: Status,
     data: ApiResponseBody<NoInfer<Operation>, NoInfer<Status>>, etag?: string): void {
+
     // Admit the declared status/media/payload before setting response metadata.
     const operation = jsonResponseContract(operationId, status, data);
     privateResponse(req, res);
     if (etag) {
         res.set('ETag', etag);
+
         // Only an exact listed tag on GET suppresses this already validated
         // representation; writes still receive their ordinary JSON receipt.
         if (req.method === 'GET' && req.get('If-None-Match')?.split(',').map(value => value.trim()).includes(etag)) {
@@ -286,6 +304,7 @@ export function comparisonActor(session: SessionLike): string | ApiComparisonCon
  * projections also bind their available field set; tokens never grant authority.
  */
 export function comparisonToken(scope: string, id: string, session: SessionLike, values: Record<string, unknown>): string {
+
     // Only field hashes leave the owner, never the underlying private values.
     const actor = comparisonActor(session);
     const context = entityTag(scope, {id, actor,
@@ -304,6 +323,7 @@ export function requireFieldComparison(expected: string | undefined, current: st
 
     /** Decode only the bounded generated envelope and its private hash shape. */
     function decode(token: string): ApiFieldComparisonContext | null {
+
         // Validate before allocating decoded bytes; request and response bounds
         // come from the same authored contract rather than a second limit.
         if (!contractValidator('FieldComparisonToken')(token)) return null;

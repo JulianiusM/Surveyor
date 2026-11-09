@@ -22,6 +22,7 @@ export function createUpdateCoordinator(initial: components['schemas']['Deployme
      * Only automatic attempts require a persisted marker: deliberate recovery is
      * a new user action, never permission to bypass another owner's live guard. */
     function reloadWhenAllowed(deliberate: boolean): boolean {
+
         // Startup can register a DOM-draft guard before the component tree exists.
         // Mounted guards and admitted commands keep their existing lifetime too.
         // Route policy additionally limits automatic replacement to shared live
@@ -39,6 +40,7 @@ export function createUpdateCoordinator(initial: components['schemas']['Deployme
             sessionStorage.setItem(marker, '1');
         } catch {
             if (!deliberate) return false;
+
             // The user can deliberately retry even when no marker can be stored.
             // Guards were checked above; no automatic attempt is queued here.
         }
@@ -65,6 +67,7 @@ export function createUpdateCoordinator(initial: components['schemas']['Deployme
         nextBuild = deployment.buildId;
         incompatible.value = deployment.apiCompatibility !== initial.apiCompatibility;
         available.value = nextBuild !== initial.buildId || incompatible.value;
+
         // The last command may still be rendering its result. Queue a clean reload after that turn.
         if (available.value) queueMicrotask(requestReload);
     }
@@ -72,6 +75,7 @@ export function createUpdateCoordinator(initial: components['schemas']['Deployme
     /** Register one mounted owner's departure decision and return its cleanup.
      * Removing that owner never implies consent from any remaining draft guard. */
     function registerGuard(guard: FrontendValueGetter<boolean>): FrontendVoidCallback {
+
         // Retain the live decision, not a captured clean/dirty result, until its
         // owner retires. Set removal makes repeated cleanup harmless.
         guards.add(guard);
@@ -83,12 +87,14 @@ export function createUpdateCoordinator(initial: components['schemas']['Deployme
     /** Hold automatic release reloads for one admitted command until its owner
      * finishes delivery. The returned completion releases this lease only once. */
     function commandStarted(): FrontendVoidCallback {
+
         // Count the operation before dispatch so a detected release cannot replace
         // the document while the command or its confirmed-result delivery is pending.
         commands++;
         let finished = false;
 
         return function finishCommand(): void {
+
             // Recovery/finally paths can share this completion. Duplicate calls
             // must not release another command's outstanding protection.
             if (finished) return;

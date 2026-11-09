@@ -20,6 +20,7 @@ afterEach(() => {
 /** Only visible notice inputs are supplied. The real shared notice, Teleport,
  * lifecycle and per-application presentation owner remain production code. */
 async function mounted(initialError: Error | null, ready = true) {
+
     // Happy DOM has no layout. Supply visible geometry while the production
     // helper still checks hidden/disclosed ancestors independently.
     vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
@@ -65,6 +66,7 @@ describe('Common read-failure presentation ownership', () => {
         const {wrapper, readError, common} = await mounted(new Error('First failed GET'));
         readError.value = new Error('First failed GET');
         await flushPromises();
+
         // Equal text or error category cannot join independently failed reads.
         expect(wrapper.find('.local-read').exists()).toBe(true);
         expect(wrapper.find('.common-read').exists()).toBe(true);
@@ -84,6 +86,7 @@ describe('Common read-failure presentation ownership', () => {
         host.element.hidden = false;
         await flushPromises();
         expect(wrapper.find('.local-read').exists()).toBe(false);
+
         // Happy DOM does not compute display geometry; aria-hidden exercises
         // the production ancestor check independently of the hidden attribute.
         host.element.setAttribute('aria-hidden', 'true');

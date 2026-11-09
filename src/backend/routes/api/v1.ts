@@ -1,3 +1,6 @@
+/** Mount version-one feature routers and their shared structured-error boundary.
+ * Domain routers own endpoint implementations; unmatched operations become the same version-specific NOT_FOUND problem. */
+
 import {Router} from 'express';
 import {ApiProblem, handleApiProblem} from '../../modules/api/problem';
 import sessionRouter from './v1/session';

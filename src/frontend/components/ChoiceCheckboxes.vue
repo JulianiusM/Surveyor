@@ -25,6 +25,7 @@ function changeChoice(choice: FrontendCheckboxChoice<Value>, checked: boolean): 
 </script>
 
 <template>
+
     <!-- Values are fully controlled by the caller, including after rejected or
          recovered commands. Reused DOM controls always reflect that same draft. -->
     <div class="frontend-choice-grid">

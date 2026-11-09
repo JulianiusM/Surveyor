@@ -426,6 +426,7 @@ components:
   schemas:
     PublicProfileReference:
       $ref: ./common.yaml#/schemas/PublicProfileReference
+
     # Historical generated aliases retain source compatibility at this boundary.
     currentEvent:
       $ref: ./common.yaml#/schemas/NullableEntityCurrentEvent
@@ -953,6 +954,7 @@ components:
       $ref: ./events.yaml#/schemas/EventPickerOption
     EventPickerOptions:
       $ref: ./events.yaml#/schemas/EventPickerOptions
+
     # Keep the existing backend declaration names during its separately reviewed
     # relocation. These aliases have no independent wire definition; selectors and
     # new feature consumers use the shared EventPicker owner above.

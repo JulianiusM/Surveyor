@@ -1,3 +1,5 @@
+import {deferredResponse} from '../support/frontendAsync';
+
 // @vitest-environment happy-dom
 import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/TestTypes';
 import type {TestFrontendPageEntryDecision} from '../../src/types/TestFrontendTypes';
@@ -38,12 +40,6 @@ const privateList: components['schemas']['PackingListView'] = {
         reorder: false, manageSettings: false},
     counters: {participants: 0, open: 0, empty: 0}, items: [],
 };
-
-function deferredResponse() {
-    let resolveResponse!: TestValueConsumer<Response>;
-    const response = new Promise<Response>(function captureResponse(resolve) { resolveResponse = resolve; });
-    return {response, resolve: resolveResponse};
-}
 
 function json(value: unknown, status = 200, responseContext = session.context): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
@@ -132,6 +128,7 @@ describe('server-owned page entry and canonical navigation', () => {
                 if (holdEnglish && request.headers.get('X-Surveyor-Locale') === 'en') return heldEnglish.response;
                 return json({entry: denied ? deniedEntry : {kind: 'render'}, guest: null});
             }
+
             // Keep the separate detail denial path out of the assertion: typed entry
             // admission must retire its old private DTO without that fallback firing.
             if (denied) return new Promise<Response>(function holdDetail() {});
@@ -146,6 +143,7 @@ describe('server-owned page entry and canonical navigation', () => {
         context.queryClient.setQueryData(otherDetail, {data: {...privateList, id: secondId}});
         context.queryClient.setQueryData(copiedDuplicate, {title: 'Independent copied draft'});
         context.queryClient.setQueryData(admittedCopy, {title: 'Already admitted copy'});
+
         // An observed copy represents its independent creation owner. Missing source
         // retirement evicts only cold future admissions, never that owner's snapshot.
         const copyObserver = new QueryObserver(context.queryClient, {queryKey: admittedCopy, staleTime: Infinity,
@@ -255,6 +253,7 @@ describe('server-owned page entry and canonical navigation', () => {
                 notice, false, [family]);
             await flushPromises();
             try {
+
                 // One confirmed result is visible immediately. Its pending read
                 // must not make that successful action look eligible for Retry.
                 const success = visit.wrapper.get('[data-frontend-notices] .alert-success');
@@ -514,6 +513,7 @@ describe('server-owned page entry and canonical navigation', () => {
                 if (input.method === 'POST' && pathname.endsWith('/guest')) {
                     registrations++;
                     if (denied) throw new TypeError('Fixture stale registration response lost');
+
                     // A confirmed validation rejection isolates dispatch admission
                     // from the identity-completion journeys covered below.
                     return json({type: 'about:blank', title: 'Rejected', status: 400, detail: 'Fixture input rejected.',
@@ -539,6 +539,7 @@ describe('server-owned page entry and canonical navigation', () => {
             const actor = context.capture();
 
             if (retireForm) {
+
                 // A same-actor authoritative 404 closes the form independently of
                 // ordinary departure guards while the external lookup is still held.
                 denied = true;

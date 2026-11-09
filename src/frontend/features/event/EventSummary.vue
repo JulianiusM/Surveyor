@@ -22,6 +22,7 @@ function tick(): void { now.value = Date.now(); }
  * This presentation never changes stored values or registration eligibility. */
 function deadline(zone?: string): string {
     if (!props.event.bindingDeadline) return '';
+
     // The selected language changes wording; an omitted zone still follows the
     // browser's existing zone rather than changing the represented instant.
     return new Date(props.event.bindingDeadline).toLocaleString(messages.value.locale, {dateStyle: 'full', timeStyle: 'full', ...(zone ? {timeZone: zone} : {})});
@@ -32,6 +33,7 @@ function deadlineCountdown(): string {
     if (!props.event.bindingDeadline) return '';
     const milliseconds = Date.parse(props.event.bindingDeadline) - now.value;
     if (milliseconds <= 0) return messages.value.t('event.closed');
+
     // The timer never grants or removes action capability at the deadline edge.
     const seconds = Math.floor(milliseconds / 1000);
     return messages.value.t('event.countdown', {days: Math.floor(seconds / 86400), hours: Math.floor((seconds % 86400) / 3600), minutes: Math.floor((seconds % 3600) / 60)});
@@ -39,6 +41,7 @@ function deadlineCountdown(): string {
 </script>
 
 <template>
+
     <!-- Both page intents use this same admitted summary. Optional fields
          retain their conditions; description lines render as escaped text. -->
     <div class="card mb-3 bg-dark text-white border-secondary-subtle">
@@ -68,6 +71,7 @@ function deadlineCountdown(): string {
 
                 <div class="col-md-6" v-if="event.description">
                     <span class="form-label d-inline-block">{{ messages.t('event.descriptionLabel') }}</span>
+
                     <!-- Event keeps its labeled column and ordinary paragraph
                          margins; only escaped line rendering is shared with lists. -->
                     <EntityDescription :description="event.description" :paragraph-id="null" paragraph-class="" />
@@ -76,7 +80,7 @@ function deadlineCountdown(): string {
 
             <!-- The feature capability grants navigation presentation only;
                  the destination's own entry owner rechecks admission. -->
-            <div v-if="admin || event.capabilities.admin" class="row">
+            <div v-if="admin || event.capabilities?.admin" class="row">
                 <div class="col-12 frontend-action-row justify-content-end">
                     <RouterLink class="btn btn-primary"
                         :to="`/event/${event.id}${admin ? '' : '/admin'}`"><i class="bi me-1" :class="admin ? 'bi-calendar2-event' : 'bi-check2-circle'" aria-hidden="true"></i>{{ messages.t(admin ? 'event.eventPage' : 'event.admin') }}</RouterLink>

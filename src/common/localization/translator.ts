@@ -3,7 +3,10 @@ import {createInstance} from 'i18next';
 import type {i18n, TFunction} from 'i18next';
 import resources from './generated/resources.json';
 import manifest from './generated/manifest.json';
-import type {Locale, LocaleDefinition, LocalizationContext, MessageKey, RichMessageContent, RichMessageKey, RichTranslator, Translator} from '../../types/LocalizationTypes';
+import type {
+    Locale, LocaleDefinition, LocalizationContext, MessageKey, RichMessageContent, RichMessageKey, RichTranslator,
+    Translator,
+} from '../../types/LocalizationTypes';
 
 /** Public names and available languages come from discovery, never a second manually maintained registry. */
 export const localeManifest: readonly LocaleDefinition[] = Object.freeze(manifest.locales.map(locale => Object.freeze({...locale})) as LocaleDefinition[]);
@@ -43,6 +46,7 @@ export function helpSourceDirectory(requestedLocale?: string | null): string {
 export function resolveSupportedLocale(value?: string | null): Locale | undefined {
     try {
         if (typeof value === 'string' && value) {
+
             // Match an exact regional catalog first, then its supported script or
             // language. All candidates use the same generated registry.
             const requested = new Intl.Locale(value);
@@ -53,6 +57,7 @@ export function resolveSupportedLocale(value?: string | null): Locale | undefine
             }
         }
     } catch {
+
         // Invalid browser hints are harmless. Preference mutations validate membership separately.
     }
     return undefined;
@@ -88,6 +93,7 @@ export function resolvePreferredLocale(values: readonly string[]): Locale {
 export function createLocalizationInstance(requestedLocale?: string | null): i18n {
     const locale = resolveLocale(requestedLocale);
     const instance = createInstance();
+
     // A Vue binding can update its resources during development. Keep its writable store
     // separate from concurrent server requests and other applications using this module.
     void instance.init({resources: structuredClone(resources), lng: locale, fallbackLng: 'en', defaultNS: 'ui', ns: Object.keys(resources.en),
@@ -105,6 +111,7 @@ export function createTranslator(requestedLocale?: string | null, translation?: 
 
     /** Both text and node messages retain the same scalar/option-injection guard. */
     function checkedParameters(key: MessageKey, parameters: Record<string, unknown>): Record<string, string | number | boolean> {
+
         // Reject unknown keys/names and missing required values before looking
         // up individual scalar contracts or passing anything to interpolation.
         if (!Object.hasOwn(manifest.messages, key)) throw new Error(`Unknown translation key: ${key}`);
@@ -116,6 +123,7 @@ export function createTranslator(requestedLocale?: string | null, translation?: 
         for (const name of contract.required) {
             if (!Object.hasOwn(parameters, name)) throw new Error(`Missing translation parameter: ${name}`);
         }
+
         // Copy only admitted primitive values; numeric parameters must be finite,
         // and integer placeholders do not silently accept fractional numbers.
         for (const [name, type] of Object.entries(contract.parameters)) {

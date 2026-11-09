@@ -23,9 +23,11 @@ import {EventRegBypassLink} from './EventRegBypassLink';
 import {EventRegistration} from './EventRegistration';
 
 @Entity("events", {schema: "surveyor"})
+
 // The sweep filters archive/pause state and advances through (endDate, id) batches.
 @Index("idx_events_auto_archive", ["archivedAt", "autoArchivePaused", "endDate", "id"])
 export class Event extends BaseEntity {
+
     /**
      * Explicit organizer override; date changes do not silently clear it.
      * Manual restoration sets the pause in the same write as clearing archivedAt,

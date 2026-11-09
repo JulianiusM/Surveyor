@@ -1,6 +1,9 @@
 import type {TestValueFactory, TestValueConsumer} from '../../src/types/TestTypes';
-import type {TestSharedEntityRoutingStage, SharedEntityRoutingSavedNameMime, SharedEntityRoutingObservedIdActor, SharedEntityRoutingCallsActorBody} from '../../src/types/TestDomainTypes';
-import type {ApiActor} from '../../src/types/ApiTypes';
+import type {
+    TestSharedEntityRoutingStage, SharedEntityRoutingSavedNameMime, SharedEntityRoutingObservedIdActor,
+    SharedEntityRoutingCallsActorBody,
+} from '../../src/types/TestDomainTypes';
+import type {ApiActor} from '../../src/types/ApiServerTypes';
 import type {components} from '../../src/types/api/v1';
 import type {GuestFlow} from '../../src/types/GuestFlowTypes';
 import type {EntityBase} from '../../src/types/UserTypes';
@@ -16,8 +19,10 @@ import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {attachAssignRoleRoutes, attachAssignRoutes} from '../../src/backend/middleware/assignFlowFactory';
 import {createEntityHeaderUpdateRouter} from '../../src/backend/middleware/entityHeaderUpdateHandler';
 import {createUserSearchApiRouter} from '../../src/backend/middleware/adminApiFactory';
-import {createGuestFlow, createGuestFlowApiRouter, createGuestFlowRouter, createGuestFlowHeaderRouter,
-    createGuestFlowGuestRouter} from '../../src/backend/middleware/guestFlowFactory';
+import {
+    createGuestFlow, createGuestFlowApiRouter, createGuestFlowRouter, createGuestFlowHeaderRouter,
+    createGuestFlowGuestRouter,
+} from '../../src/backend/middleware/guestFlowFactory';
 import {paramHandler} from '../../src/backend/middleware/paramHandler';
 import {packingFlow} from '../../src/backend/routes/packingFlow';
 import {activityFlow} from '../../src/backend/routes/activityFlow';
@@ -32,7 +37,7 @@ import {prepareFileUploader} from '../../src/backend/modules/lib/fileCommons';
 import {receiveApiUpload} from '../../src/backend/modules/api/transport';
 import {createAccessLogger} from '../../src/backend/modules/lib/http';
 import {asyncHandler} from '../../src/backend/modules/lib/asyncHandler';
-import {ExpectedError} from '../../src/backend/modules/lib/errors';
+import {ExpectedError} from '../../src/backend/modules/lib/expectedError';
 
 const entityId = '84305c09-5386-47bc-b62d-520b8a8edbb2';
 const itemId = '52a92e09-e6c5-47ce-9eea-6329be8415f4';
@@ -61,6 +66,7 @@ async function routingFixture(configure: TestValueConsumer<express.Express>, cap
     app.use(express.json());
     app.use(session({secret: 'shared-entity-routing-fixture', store, resave: false, saveUninitialized: false}));
     if (capturedActor) {
+
         // This server-owned fixture models an already hydrated actor. Browser
         // headers/body never select it, and production middleware is unchanged.
         app.use(function supplyCapturedActor(req, _res, next) {
@@ -113,6 +119,7 @@ function imageUpload(): FormData {
 
 /** Observe known document statuses without replacing any feature's read or API error handling. */
 function documentRoutingError(error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction): void {
+
     // Built E2E retains localized SSR; this HTTP fixture needs only the original
     // error status/message and forwards unexpected failures to the real API fallback.
     if (error instanceof ExpectedError) { res.status(error.status).json({message: error.message}); return; }
@@ -132,6 +139,7 @@ describe('shared entity routing components', () => {
             vi.spyOn(flow.config, 'withRoot').mockImplementation(enteredRead);
             vi.spyOn(flow.config, 'duplicate').mockImplementation(enteredRead);
             vi.spyOn(flow.config, 'header').mockImplementation(enteredRead);
+
             // Reuse actual document/header composition, including Packing's
             // preloaded path and the other features' controller-owned reads.
             const router = createGuestFlowRouter(flow);
@@ -146,6 +154,7 @@ describe('shared entity routing components', () => {
             mountFlow(app, eventFlow);
             mountFlow(app, surveyFlow);
             app.use('/api/v1/packing-lists', createGuestFlowApiRouter(packingFlow), createGuestFlowGuestRouter(packingFlow));
+
             // The actual Packing renderer remains covered by built E2E. This
             // fixture observes the shared known-error boundary without SSR.
             const loaded = express.Router();
@@ -198,6 +207,7 @@ describe('shared entity routing components', () => {
             const ordinary = prepareFileUploader(directory).single('image');
             const allocationFault = prepareFileUploader(directory, true, true,
                 async () => { throw new Error('Private database allocation detail'); }).single('proof');
+
             // A directory at the actual allocated filename makes the real disk
             // stream fail without changing host permissions or a shared folder.
             const storageFault = prepareFileUploader(directory, true, true,
@@ -294,6 +304,7 @@ describe('shared entity routing components', () => {
                 entityType: 'packing', parameter: 'listId',
                 search: {operation: 'searchPackingProfiles', requireProfile: false,
                     async read({id, actor: captured, query}) {
+
                         // Persistence/grants are outside this component boundary.
                         // Observe only values crossing the actual transport owner.
                         observed.push({id, actor: captured as ApiActor, query: String(query.q)});
@@ -352,6 +363,7 @@ describe('shared entity routing components', () => {
                 expect(captured).toBe(actor);
                 calls++;
                 retainedPath = file?.path;
+
                 // This outside feature hook models its existing root commit
                 // notification followed by a separate defaults-stage rejection.
                 lifecycle.retainImage();
@@ -432,6 +444,7 @@ describe('shared entity routing components', () => {
                 assign: {operation: 'assignDriversItem', delivery: 'transaction',
                     async execute(input, prepare) {
                         observedActors.push(input.actor);
+
                         // A controller transaction can still reject preparation.
                         // Completion here models that callback boundary, not a DB commit.
                         prepare(validReply ? result : {...result, listId: 'invalid-uuid'});
@@ -471,6 +484,7 @@ describe('shared entity routing components', () => {
                         calls++;
                         acceptedPath = file?.path;
                         if (stage === 'reject-operation') throw new ApiProblem('FORBIDDEN');
+
                         // Deliberately invalid feature evidence exercises real response
                         // validation after the unchanged operation success boundary.
                         return {changed: 'invalid'} as unknown as components['schemas']['MutationResult'];

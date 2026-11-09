@@ -1,8 +1,10 @@
 import type {TestLocalRegistrationNames} from '../../src/types/TestIdentityTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import {requireCurrentMigrationToken, requireCurrentProfileOwner, requireIdentityName,
-    requireLocalRegistrationNames, projectProviderDisplayName} from '../../src/backend/modules/identity';
+import {
+    requireCurrentMigrationToken, requireCurrentProfileOwner, requireIdentityName, requireLocalRegistrationNames,
+    projectProviderDisplayName,
+} from '../../src/backend/modules/identity';
 
 afterEach(() => vi.useRealTimers());
 

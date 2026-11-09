@@ -15,6 +15,7 @@ export function usePendingFocus(source: FrontendPendingFocusSource): void {
     // completion nextTick then awaits its already queued available DOM patch;
     // a synchronous observer could request that tick before rendering is queued.
     watch(source.pending, receivePendingFocus, {flush: 'pre'});
+
     // Persistent controls can survive actor replacement, but their old operation
     // has no focus claim in the replacement identity's interface.
     if (context) watch([context.epoch, () => context.session.value?.context], clearPendingFocus, {flush: 'sync'});
@@ -46,6 +47,7 @@ export function usePendingFocus(source: FrontendPendingFocusSource): void {
         // Generation checks also retire a completion superseded by a new cycle.
         await nextTick();
         if (focusTarget !== target || generation !== focusGeneration) return;
+
         // A parent fieldset can disable a field without setting its own disabled
         // property. Effective native disabling must also veto restoration.
         if (mounted && source.element.value === target && target.isConnected && !target.disabled && !target.matches(':disabled')

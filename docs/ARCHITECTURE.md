@@ -341,7 +341,7 @@ projection checks. Shared permission middleware remains available for standalone
 to authorize its own operation. Versioned adapters validate generated inputs and encode structured `ApiProblem`
 responses without exposing parser details or private submitted values.
 
-Expected workflow failures keep their existing error contracts in `src/backend/modules/lib/errors.ts`.
+Expected workflow failures keep their existing error contracts in their owning class modules under `src/backend/modules/lib/`, including `apiError.ts`, `expectedError.ts` and `validationError.ts`; `errors.ts` owns bounded diagnostic categorization.
 The canonical frontend router renders ordinary page errors as request-local Vue documents. The generic error
 handler is a localized plain-text fallback that needs neither rendering nor a session and remains private/no-store;
 API parse errors retain their JSON boundary. Controller operations, not route visibility or components, enforce

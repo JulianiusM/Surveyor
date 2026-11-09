@@ -19,6 +19,7 @@ function selectTab(key: string): void {
  * and default focus scrolling would change the tab list's focus contract. */
 function moveFocus(event: KeyboardEvent): void {
     if (!(event.target instanceof HTMLButtonElement)) return;
+
     // Retain browser Page scrolling without Reka's additional tab activation.
     if (event.key === 'PageUp' || event.key === 'PageDown') {
         event.stopPropagation();
@@ -28,6 +29,7 @@ function moveFocus(event: KeyboardEvent): void {
     event.stopPropagation();
     event.preventDefault();
     if (props.disabled || !(event.currentTarget instanceof HTMLElement)) return;
+
     // Order and wrapping include every enabled tab, independent of layout.
     const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
         .filter(button => !button.disabled);
@@ -36,6 +38,7 @@ function moveFocus(event: KeyboardEvent): void {
     const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown';
     const index = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
         : (current + (forward ? 1 : -1) + buttons.length) % buttons.length;
+
     // Focus drives the existing selection handler and Reka's current tab stop.
     buttons[index]?.focus({preventScroll: true});
 }

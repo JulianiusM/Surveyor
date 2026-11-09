@@ -1,12 +1,24 @@
+import {openFinancePoolForE2E as openPool} from '../keywords/frontendFinanceE2EKeywords';
+import {readFinanceForE2E as readFinance} from '../keywords/frontendFinanceE2EKeywords';
 import type {TestPausedNetworkRequest} from '../../src/types/TestFrontendTypes';
-import type {FrontendFinanceP8ReviewInvoice as ReviewInvoice, FrontendFinanceP8ReviewScene as ReviewScene} from '../../src/types/TestInvoiceTypes';
+import type {
+    FrontendFinanceP8ReviewInvoice as ReviewInvoice, FrontendFinanceP8ReviewScene as ReviewScene,
+} from '../../src/types/TestInvoiceTypes';
 import type {components} from '../../src/types/api/v1';
-import {submitFinanceInvoiceFixture, financeFixtureRequest, createFinancePoolFixture, registerFinanceParticipantFixture} from '../keywords/frontendFinanceE2EKeywords';
-import {expect, test, type APIRequestContext, type Dialog, type Locator, type Page, type Request, type TestInfo} from '@playwright/test';
+import {
+    submitFinanceInvoiceFixture, financeFixtureRequest, createFinancePoolFixture,
+    registerFinanceParticipantFixture,
+} from '../keywords/frontendFinanceE2EKeywords';
+import {
+    expect, test, type APIRequestContext, type Dialog, type Locator, type Page, type Request, type TestInfo,
+} from '@playwright/test';
 import {writeFile} from 'node:fs/promises';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
-import {dismissFrontendSuccessNotifications, expectUsableFrontendLayout, readSecondaryInstructionColors, readVisiblePresentation} from '../keywords/e2eCoreKeywords';
+import {
+    dismissFrontendSuccessNotifications, expectUsableFrontendLayout, readSecondaryInstructionColors,
+    readVisiblePresentation,
+} from '../keywords/e2eCoreKeywords';
 import {createTranslator} from '../../src/common/localization/translator';
 
 test.use({actionTimeout: 10_000});
@@ -15,27 +27,6 @@ test.use({actionTimeout: 10_000});
  * than manufacturing finance read models or replacing the session boundary. */
 async function registerParticipant(request: APIRequestContext, eventId: string, name: string): Promise<void> {
     await registerFinanceParticipantFixture(request, eventId, name);
-}
-
-/** Read persisted authority independently of the page that issued the command.
- * A fresh read never retries creation or assumes uncertain delivery rolled back. */
-async function readFinance(request: APIRequestContext, eventId: string, organizer = true): Promise<components['schemas']['FinanceView']> {
-    const response = await financeFixtureRequest(request, 'GET', `/api/v1/events/${eventId}/finance${organizer ? '/organizer' : ''}`, {
-        headers: await frontendEventHeaders(request),
-    });
-    expect(response.status()).toBe(200);
-    return response.json();
-}
-
-/** Open the hydrated organizer page and its selected saved pool disclosure. */
-async function openPool(page: Page, eventId: string, poolId: string, locale = 'en'): Promise<Locator> {
-    await page.goto(`/event/${eventId}/admin?locale=${locale}`, {waitUntil: 'domcontentloaded'});
-    await waitForFrontendHydration(page);
-    const pool = page.locator(`[data-finance-pool="${poolId}"]`);
-    const toggle = pool.locator('.accordion-button').first();
-    await expect(toggle).toBeVisible();
-    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
-    return pool;
 }
 
 /** Native selects do not wrap their selected option. Check the actual font and
@@ -65,6 +56,7 @@ function proof(name = 'p8-receipt.pdf') {
 /** Establish a saved closed pool and settlement through admitted fixture
  * commands before exercising later invoice changes in the browser. */
 async function closeReviewPoolFixture(request: APIRequestContext, eventId: string, poolId: string): Promise<void> {
+
     // Capture the real preview revision before requesting the fixture calculation.
     const endpoint = `/api/v1/events/${eventId}/finance/pools/${poolId}`;
     const preview = await financeFixtureRequest(request, 'GET', `${endpoint}/preview`);
@@ -75,18 +67,19 @@ async function closeReviewPoolFixture(request: APIRequestContext, eventId: strin
     // A separate payer gives the retained snapshot a nonzero balance. Record
     // one real settlement so later source changes must preserve both its
     // calculated amount and the paid presentation, not merely zero totals.
-    const saved = await readFinance(request, eventId);
+    const saved = await readFinance(request, eventId, true);
     expect(saved.pools.find(pool => pool.id === poolId)).toMatchObject({status: 'CLOSED', needsRecalculation: false});
     const payable = saved.shares.find(share => share.poolId === poolId && Number(share.amount) > 0);
     expect(payable, 'Fixture must contain a positive saved payer balance').toBeDefined();
     expect((await financeFixtureRequest(request, 'POST', `${endpoint}/shares/${payable!.id}/settlement`, {data: {isPaid: true}})).status()).toBe(200);
-    const settled = await readFinance(request, eventId);
+    const settled = await readFinance(request, eventId, true);
     expect(settled.shares.find(share => share.id === payable!.id)).toMatchObject({amount: payable!.amount, isPaid: true, status: 'settled'});
 }
 
 /** Compare the complete saved share/settlement presentation while allowing its
  * explicit stale-display flag to reflect newly pending source changes. */
 function savedReviewShares(view: components['schemas']['FinanceView']) {
+
     // The flag describes current pool inputs; it is not a saved balance, payment
     // or audit value. Every other admitted share field must remain unchanged.
     return view.shares.map(function withoutPendingFlag(share) {
@@ -98,6 +91,7 @@ function savedReviewShares(view: components['schemas']['FinanceView']) {
 /** Preserve each original and its raw browser measurements for independent
  * review against the separately recorded final native screenshots. */
 async function captureReviewSurface(surface: Locator, info: TestInfo, name: string): Promise<void> {
+
     // Wait for the actual painted controls and fonts before retaining evidence.
     await expect(surface).toBeVisible();
     await surface.page().evaluate(() => document.fonts.ready);
@@ -150,6 +144,7 @@ function reviewFieldSelectors(scene: ReviewScene, inline = false): string[] {
  * contracts. NEW invoice review has two optional inline correction fields; its
  * unrelated rejection draft must never become part of an acceptance comparison. */
 async function fillReviewFields(surface: Locator, scene: ReviewScene, inline = false) {
+
     // Scope writes to the selected action, keeping its opposite decision's
     // fields out of both the captured draft and the field comparison.
     const selectors = reviewFieldSelectors(scene, inline);
@@ -166,6 +161,7 @@ async function fillReviewFields(surface: Locator, scene: ReviewScene, inline = f
 /** Assert every value in the final frozen correction/rejection review. The
  * original invoice remains separate evidence in the combined review dialog. */
 async function expectFrozenReview(dialog: Locator, invoice: ReviewInvoice, scene: ReviewScene): Promise<void> {
+
     // Frozen proposed values remain distinct from the saved original subject.
     await expect(dialog).toContainText(`Invoice #${invoice.id}`);
     if (scene.action === 'revise') {
@@ -178,6 +174,7 @@ async function expectFrozenReview(dialog: Locator, invoice: ReviewInvoice, scene
         await expect(warning).toBeVisible();
         await expect(warning).toHaveText('Existing shares and payments stay unchanged. Recalculate this closed pool to apply the change to shares.');
     } else await expect(warning).not.toBeVisible();
+
     // A valid review exposes both explicit consent and nonmutating return.
     await expect(dialog.getByRole('button', {name: 'Back to edit', exact: true})).toBeEnabled();
     await expect(dialog.getByRole('button', {name: scene.action === 'revise' ? 'Confirm correction' : 'Confirm rejection', exact: true})).toBeEnabled();
@@ -189,6 +186,7 @@ async function expectFrozenReview(dialog: Locator, invoice: ReviewInvoice, scene
 async function inspectVueReview(page: Page, info: TestInfo, eventId: string, poolId: string,
     invoice: ReviewInvoice, scene: ReviewScene) {
     const pool = await openPool(page, eventId, poolId);
+
     // A closed pool's historical ledger starts folded after its final NEW
     // invoice is processed; follow that disclosure before inspecting the row.
     const history = pool.locator('details').filter({has: page.locator('[data-finance-history]')});
@@ -275,6 +273,7 @@ for (const width of [390]) {
         const commands: Request[] = [];
         page.on('pageerror', function recordBrowserError(error) { errors.push(error.message); });
         try {
+
             // Actual guest registrations and three persisted receipts establish
             // the lifecycle that each confirmed browser command advances below.
             const event = await createFrontendEventFixture(page.request);
@@ -294,7 +293,7 @@ for (const width of [390]) {
                 await submitFinanceInvoiceFixture(participant.request, `${endpoint}/invoices`,
                     {...fixture}, proof(`p8-review-${index}.pdf`));
             }
-            const closing = (await readFinance(page.request, event.id)).invoices.find(invoice => invoice.description === fixtures[2]!.description)!;
+            const closing = (await readFinance(page.request, event.id, true)).invoices.find(invoice => invoice.description === fixtures[2]!.description)!;
             expect((await financeFixtureRequest(page.request, 'POST', `${endpoint}/invoices/${closing.id}/approve`, {data: {}})).status()).toBe(200);
             await page.setViewportSize({width, height: 900});
             page.on('request', recordReviewCommand);
@@ -314,25 +313,26 @@ for (const width of [390]) {
                 {action: 'close', button: 'Close', originalDescription: fixtures[2]!.description, status: 'CLOSED'},
             ];
             for (const scene of scenes) {
+
                 // One existing row establishes the OPEN warning control before
                 // the same pool enters the distinct closed-settlement lifecycle.
                 if (scene.closedPool && scene.action === 'revise') {
-                    const open = await readFinance(page.request, event.id);
+                    const open = await readFinance(page.request, event.id, true);
                     const invoice = open.invoices.find(candidate => candidate.description === scene.originalDescription)!;
                     const before = commands.length;
                     for (const action of [scene, scenes.find(candidate => candidate.action === 'reject')!])
                         await inspectVueReview(page, info, event.id, poolId, invoice, {...action, closedPool: false});
                     expect(commands).toHaveLength(before);
-                    expect(await readFinance(page.request, event.id)).toEqual(open);
+                    expect(await readFinance(page.request, event.id, true)).toEqual(open);
                     await closeReviewPoolFixture(page.request, event.id, poolId);
                 }
-                const saved = await readFinance(page.request, event.id);
+                const saved = await readFinance(page.request, event.id, true);
                 if (scene.closedPool) expect(saved.shares.some(share => Number(share.amount) > 0 && share.isPaid)).toBe(true);
                 const invoice = saved.invoices.find(candidate => candidate.description === scene.originalDescription)!;
                 const commandCount = commands.length;
                 const {row} = await inspectVueReview(page, info, event.id, poolId, invoice, scene);
                 expect(commands).toHaveLength(commandCount);
-                expect(await readFinance(page.request, event.id)).toEqual(saved);
+                expect(await readFinance(page.request, event.id, true)).toEqual(saved);
 
                 // Reopen after cancellation, then send only the explicitly
                 // confirmed operation. The ordinary Vue document is retained.
@@ -354,9 +354,10 @@ for (const width of [390]) {
                 if (scene.amount) expect(result).toMatchObject({correctedAmount: Number(scene.amount).toFixed(2), correctedDescription: scene.description});
                 if (scene.reason) expect(result?.rejectionReason).toBe(scene.reason);
                 if (scene.closedPool) {
+
                     // Accepted-cost changes mark pending inputs without silently
                     // recalculating saved balances or settlement presentation.
-                    const current = await readFinance(page.request, event.id);
+                    const current = await readFinance(page.request, event.id, true);
                     expect(current.pools.find(pool => pool.id === poolId)).toMatchObject({status: 'CLOSED', needsRecalculation: true});
                     expect(savedReviewShares(current)).toEqual(savedReviewShares(saved));
                 }
@@ -365,7 +366,7 @@ for (const width of [390]) {
                 await dismissFrontendSuccessNotifications(page);
 
                 async function readSavedInvoice(): Promise<ReviewInvoice | undefined> {
-                    return (await readFinance(page.request, event.id)).invoices.find(candidate => candidate.id === invoice.id);
+                    return (await readFinance(page.request, event.id, true)).invoices.find(candidate => candidate.id === invoice.id);
                 }
             }
             expect(errors).toEqual([]);
@@ -395,6 +396,7 @@ test('preserves organizer form information and completes pool creation, attribut
             sendCalculationEmails: false, roundUpShares: false,
         });
         const fixtureEndpoint = `/api/v1/events/${event.id}/finance/pools/${poolId}`;
+
         // Organizer recording is separately admitted even with a valid session
         // and well-formed upload. Neither attendance nor anonymity grants it.
         const unauthorizedExpense = {data: JSON.stringify({amount: '1', description: 'Unauthorized organizer expense'})};
@@ -463,12 +465,12 @@ test('preserves organizer form information and completes pool creation, attribut
         await creation.locator('[name="status"]').selectOption('ORGANIZER_ONLY');
         await creation.locator('[name="distribution"]').selectOption('EQUAL');
         await creation.getByRole('button', {name: 'Add pool', exact: true}).click();
-        await expect.poll(async () => (await readFinance(page.request, event.id)).pools.some(row => row.name === 'P8 created through Vue')).toBe(true);
+        await expect.poll(async () => (await readFinance(page.request, event.id, true)).pools.some(row => row.name === 'P8 created through Vue')).toBe(true);
         await expect(creation).toBeHidden();
 
         // Organizer-only creation is a submission state, not financial closure.
         // Its ordinary organizer form and first calculation work immediately.
-        const createdPool = (await readFinance(page.request, event.id)).pools.find(row => row.name === 'P8 created through Vue')!;
+        const createdPool = (await readFinance(page.request, event.id, true)).pools.find(row => row.name === 'P8 created through Vue')!;
         expect(createdPool.status).toBe('ORGANIZER_ONLY');
         const createdCard = page.locator(`[data-finance-pool="${createdPool.id}"]`);
         const createdToggle = createdCard.locator('.accordion-button').first();
@@ -480,7 +482,7 @@ test('preserves organizer form information and completes pool creation, attribut
         await createdDialog.getByRole('button', {name: 'Add expense', exact: true}).click();
         await expect(createdDialog.getByLabel('Amount', {exact: true})).toHaveValue('');
         await createdDialog.getByRole('button', {name: 'Cancel', exact: true}).click();
-        const organizerOnly = await readFinance(page.request, event.id);
+        const organizerOnly = await readFinance(page.request, event.id, true);
         expect(organizerOnly.pools.find(row => row.id === createdPool.id)?.status).toBe('ORGANIZER_ONLY');
         expect(organizerOnly.shares.filter(row => row.poolId === createdPool.id)).toEqual([]);
         await createdCard.getByRole('button', {name: 'Preview calculation', exact: true}).click();
@@ -491,7 +493,7 @@ test('preserves organizer form information and completes pool creation, attribut
         await createdDialog.getByRole('button', {name: 'Close pool & calculate', exact: true}).click();
         await expect(createdDialog).toBeHidden();
         await dismissFrontendSuccessNotifications(page);
-        const createdClosed = await readFinance(page.request, event.id);
+        const createdClosed = await readFinance(page.request, event.id, true);
         expect(createdClosed.pools.find(row => row.id === createdPool.id)?.status).toBe('CLOSED');
         expect(createdClosed.shares.filter(row => row.poolId === createdPool.id).map(row => row.amount)).toEqual(['37.50', '37.50']);
         expect((await financeFixtureRequest(page.request, 'POST', `/api/v1/events/${event.id}/finance/pools/${createdPool.id}/submission-state`, {
@@ -519,7 +521,7 @@ test('preserves organizer form information and completes pool creation, attribut
         expect((await financeFixtureRequest(other.request, 'GET', attributed.proofUrl!)).status()).toBe(403);
         expect((await financeFixtureRequest(participant.request, 'GET', attributed.proofUrl!)).status()).toBe(200);
 
-        const pending = (await readFinance(page.request, event.id)).invoices.find(row => row.description === 'P8 immutable original receipt')!;
+        const pending = (await readFinance(page.request, event.id, true)).invoices.find(row => row.description === 'P8 immutable original receipt')!;
         const row = pool.locator(`[data-finance-invoice="${pending.id}"]`);
         await row.locator('.invoice-corrected-amount').fill('35');
         await row.locator('.invoice-corrected-description').fill('P8 effective accepted receipt');
@@ -527,7 +529,7 @@ test('preserves organizer form information and completes pool creation, attribut
         const review = page.getByRole('dialog');
         await expect(review.locator('input, textarea')).toHaveCount(0);
         await review.getByRole('button', {name: 'Accept', exact: true}).click();
-        await expect.poll(async () => (await readFinance(page.request, event.id)).invoices.find(invoice => invoice.id === pending.id)?.status).toBe('APPROVED');
+        await expect.poll(async () => (await readFinance(page.request, event.id, true)).invoices.find(invoice => invoice.id === pending.id)?.status).toBe('APPROVED');
         await expect(row).toContainText('P8 immutable original receipt');
         await expect(row).toContainText('P8 effective accepted receipt');
         await row.getByRole('button', {name: 'Correct', exact: true}).click();
@@ -538,12 +540,13 @@ test('preserves organizer form information and completes pool creation, attribut
         await correction.getByRole('button', {name: 'Back to edit', exact: true}).click();
         await expect(correction.locator('[name="correctedDescription"]')).toHaveValue('P8 cancelled source draft');
         await correction.getByRole('button', {name: 'Continue', exact: true}).click();
+
         // A second actor changes saved inputs after review. Applying the captured
         // revision must reject definitely and preserve the reviewed correction.
         expect((await financeFixtureRequest(page.request, 'POST', `${fixtureEndpoint}/settings`, {data: {sendCalculationEmails: false, roundUpShares: false, distribution: 'EQUAL', description: 'Concurrent pool settings'}})).status()).toBe(200);
         await correction.getByRole('button', {name: 'Confirm correction', exact: true}).click();
         await expect(correction).toContainText(/changed|conflict|review/i);
-        expect((await readFinance(page.request, event.id)).invoices.find(invoice => invoice.id === pending.id)?.correctedAmount).toBe('35.00');
+        expect((await readFinance(page.request, event.id, true)).invoices.find(invoice => invoice.id === pending.id)?.correctedAmount).toBe('35.00');
         await correction.getByRole('button', {name: 'Back to edit', exact: true}).click();
         await expect(correction.locator('[name="correctedDescription"]')).toHaveValue('P8 cancelled source draft');
         page.once('dialog', dialog => dialog.accept());
@@ -602,8 +605,8 @@ test('saves allocation forms separately, retains an additive draft during remova
         await beneficiary.getByLabel('Share factor', {exact: true}).fill('1.2500');
         await beneficiary.getByLabel('Exempt', {exact: true}).check();
         await allocation.getByRole('button', {name: 'Save participants & factors', exact: true}).click();
-        await expect.poll(async () => (await readFinance(page.request, event.id)).pools.find(row => row.id === poolId)?.assignments?.find(row => row.registrationId === ownId)?.factor).toBe('0.0000');
-        expect((await readFinance(page.request, event.id)).pools.find(row => row.id === poolId)?.assignments?.find(row => row.registrationId === otherId))
+        await expect.poll(async () => (await readFinance(page.request, event.id, true)).pools.find(row => row.id === poolId)?.assignments?.find(row => row.registrationId === ownId)?.factor).toBe('0.0000');
+        expect((await readFinance(page.request, event.id, true)).pools.find(row => row.id === poolId)?.assignments?.find(row => row.registrationId === otherId))
             .toMatchObject({factor: '1.2500', isExempt: true});
         await allocation.getByRole('button', {name: 'Close', exact: true}).last().click();
 
@@ -615,6 +618,7 @@ test('saves allocation forms separately, retains an additive draft during remova
         await adjustments.getByRole('button', {name: 'Add surcharge or rebate', exact: true}).click();
         await expect(adjustments.locator('[data-finance-adjustment]')).toHaveCount(1);
         await expect(adjustments).toContainText('Rebate');
+
         // The shared saved notification overlays the dialog without moving its
         // fields. Use its ordinary dismissal before editing the saved row below.
         const savedAdjustmentNotice = adjustments.locator('[data-frontend-notices] .frontend-notification.alert-success')
@@ -641,7 +645,7 @@ test('saves allocation forms separately, retains an additive draft during remova
         await coverage.getByLabel('Payer', {exact: true}).selectOption(ownId);
         await coverage.locator(`[data-finance-beneficiary="${otherId}"]`).getByRole('checkbox').check();
         await coverage.getByRole('button', {name: 'Save changes', exact: true}).click();
-        await expect.poll(async () => (await readFinance(page.request, event.id)).pools.find(row => row.id === poolId)?.currentCoverageGroups?.[0]?.payerId).toBe(ownId);
+        await expect.poll(async () => (await readFinance(page.request, event.id, true)).pools.find(row => row.id === poolId)?.currentCoverageGroups?.[0]?.payerId).toBe(ownId);
         await coverage.getByRole('button', {name: 'Close', exact: true}).last().click();
         await pool.getByRole('button', {name: 'Edit takeovers for P8 allocation payer', exact: true}).click();
         await expect(page.getByRole('dialog').getByLabel('Payer', {exact: true})).toHaveValue(ownId);
@@ -658,14 +662,14 @@ test('saves allocation forms separately, retains an additive draft during remova
         await pool.getByRole('button', {name: 'Close participant invoices', exact: true}).click();
         await page.getByRole('dialog').getByRole('button', {name: 'Cancel', exact: true}).click();
         expect(accessRequests).toBe(0);
-        expect((await readFinance(page.request, event.id)).pools.find(row => row.id === poolId)?.status).toBe('OPEN');
+        expect((await readFinance(page.request, event.id, true)).pools.find(row => row.id === poolId)?.status).toBe('OPEN');
         await pool.getByRole('button', {name: 'Close participant invoices', exact: true}).click();
         await page.getByRole('dialog').getByRole('button', {name: 'Close participant invoices', exact: true}).click();
-        await expect.poll(async () => (await readFinance(page.request, event.id)).pools.find(row => row.id === poolId)?.status).toBe('ORGANIZER_ONLY');
+        await expect.poll(async () => (await readFinance(page.request, event.id, true)).pools.find(row => row.id === poolId)?.status).toBe('ORGANIZER_ONLY');
         expect((await financeFixtureRequest(participant.request, 'POST', `/api/v1/events/${event.id}/finance/pools/${poolId}/takeovers`, {data: {beneficiaries: []}})).status()).toBe(409);
         await pool.getByRole('button', {name: 'Open participant invoices', exact: true}).click();
         await page.getByRole('dialog').getByRole('button', {name: 'Open participant invoices', exact: true}).click();
-        await expect.poll(async () => (await readFinance(page.request, event.id)).pools.find(row => row.id === poolId)?.status).toBe('OPEN');
+        await expect.poll(async () => (await readFinance(page.request, event.id, true)).pools.find(row => row.id === poolId)?.status).toBe('OPEN');
         expect(accessRequests).toBe(2);
         page.off('request', trackSubmissionAccess);
         expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentMarker);
@@ -682,7 +686,7 @@ test('saves allocation forms separately, retains an additive draft during remova
         await expect(personalCoverage.locator(`[data-finance-beneficiary="${otherId}"]`).getByRole('checkbox')).toBeChecked();
         await personalCoverage.locator(`[data-finance-beneficiary="${otherId}"]`).getByRole('checkbox').uncheck();
         await personalCoverage.getByRole('button', {name: 'Save changes', exact: true}).click();
-        await expect.poll(async () => (await readFinance(page.request, event.id)).pools.find(row => row.id === poolId)?.currentCoverageGroups?.length).toBe(0);
+        await expect.poll(async () => (await readFinance(page.request, event.id, true)).pools.find(row => row.id === poolId)?.currentCoverageGroups?.length).toBe(0);
     } finally {
         await participant.close();
         await other.close();
@@ -720,11 +724,12 @@ for (const width of [320]) {
             expect(creationColors.length).toBeGreaterThan(0);
             expect(new Set(creationColors)).toEqual(new Set(['rgb(173, 181, 189)']));
             await creation.getByRole('button', {name: messages.t('finance.addPool'), exact: true}).click();
-            await expect.poll(async () => (await readFinance(page.request, event.id)).pools.some(pool => pool.name === poolName)).toBe(true);
-            const poolId = (await readFinance(page.request, event.id)).pools.find(pool => pool.name === poolName)!.id;
+            await expect.poll(async () => (await readFinance(page.request, event.id, true)).pools.some(pool => pool.name === poolName)).toBe(true);
+            const poolId = (await readFinance(page.request, event.id, true)).pools.find(pool => pool.name === poolName)!.id;
             const ownId = (await readFinance(participant.request, event.id, false)).registrationId!;
             const otherId = (await readFinance(other.request, event.id, false)).registrationId!;
             await dismissFrontendSuccessNotifications(page);
+
             // Confirmed creation finishes its dialog before another saved pool
             // action begins; no additional Cancel step is required.
             await expect(creation).toBeHidden();
@@ -742,7 +747,7 @@ for (const width of [320]) {
             await settings.locator('[name="description"]').fill('Gemeinsam gespeicherte Reisekosten');
             await settings.locator('[name="sendCalculationEmails"]').uncheck();
             await settings.getByRole('button', {name: messages.t('finance.savePoolSettings'), exact: true}).click();
-            await expect.poll(async () => (await readFinance(page.request, event.id)).pools.find(pool => pool.id === poolId)?.description)
+            await expect.poll(async () => (await readFinance(page.request, event.id, true)).pools.find(pool => pool.id === poolId)?.description)
                 .toBe('Gemeinsam gespeicherte Reisekosten');
             await dismissFrontendSuccessNotifications(page);
             await settings.getByRole('button', {name: messages.t('common.close'), exact: true}).last().click();
@@ -773,8 +778,9 @@ for (const width of [320]) {
             await submitFinanceInvoiceFixture(participant.request, `${endpoint}/invoices`,
                 {amount: '22.50', description: 'Zu prüfender Teilnehmerbeleg'}, proof(`german-${width}.pdf`));
             await finance.getByRole('button', {name: messages.t('common.refresh'), exact: true}).first().click();
-            const pending = (await readFinance(page.request, event.id)).invoices.find(invoice => invoice.description === 'Zu prüfender Teilnehmerbeleg')!;
+            const pending = (await readFinance(page.request, event.id, true)).invoices.find(invoice => invoice.description === 'Zu prüfender Teilnehmerbeleg')!;
             const row = pool.locator(`[data-finance-invoice="${pending.id}"]`);
+
             // Optional NEW-invoice correction deliberately preserves the native
             // accepted precision instead of applying retroactive step validation.
             await row.locator('.invoice-corrected-amount').fill('22.333');
@@ -791,7 +797,7 @@ for (const width of [320]) {
             const approval = await approved;
             expect(approval.status()).toBe(200);
             expect(approval.request().postDataJSON()).toMatchObject({correctedAmount: '22.333'});
-            await expect.poll(async () => (await readFinance(page.request, event.id)).invoices.find(invoice => invoice.id === pending.id)?.status).toBe('APPROVED');
+            await expect.poll(async () => (await readFinance(page.request, event.id, true)).invoices.find(invoice => invoice.id === pending.id)?.status).toBe('APPROVED');
             await dismissFrontendSuccessNotifications(page);
 
             await pool.getByRole('button', {name: messages.t('finance.participantsFactors'), exact: true}).click();
@@ -807,7 +813,7 @@ for (const width of [320]) {
                 await allocation.screenshot({path: info.outputPath(`german-finance-allocation-${width}.png`), animations: 'disabled'});
             }
             await allocation.getByRole('button', {name: messages.t('finance.saveParticipantsFactors'), exact: true}).click();
-            await expect.poll(async () => (await readFinance(page.request, event.id)).pools.find(pool => pool.id === poolId)?.assignments?.find(person => person.registrationId === ownId)?.factor).toBe('2.5000');
+            await expect.poll(async () => (await readFinance(page.request, event.id, true)).pools.find(pool => pool.id === poolId)?.assignments?.find(person => person.registrationId === ownId)?.factor).toBe('2.5000');
             await dismissFrontendSuccessNotifications(page);
             await allocation.getByRole('button', {name: messages.t('common.close'), exact: true}).last().click();
 
@@ -820,7 +826,7 @@ for (const width of [320]) {
             expect(new Set(await readSecondaryInstructionColors(adjustment))).toEqual(new Set(['rgb(173, 181, 189)']));
             await adjustment.getByRole('button', {name: messages.t('finance.addSurchargeOrRebate'), exact: true}).click();
             await expect(adjustment.locator('[data-finance-adjustment]')).toHaveCount(1);
-            expect((await readFinance(page.request, event.id)).pools.find(pool => pool.id === poolId)?.surcharges)
+            expect((await readFinance(page.request, event.id, true)).pools.find(pool => pool.id === poolId)?.surcharges)
                 .toContainEqual(expect.objectContaining({registrationId: ownId, amount: '-3.25', note: 'Gemeinsamer Fahrtrabatt'}));
             await expect(adjustment).toContainText('3,25');
             await dismissFrontendSuccessNotifications(page);
@@ -833,7 +839,7 @@ for (const width of [320]) {
             await expectUsableFrontendLayout(coverage);
             expect(new Set(await readSecondaryInstructionColors(coverage))).toEqual(new Set(['rgb(173, 181, 189)']));
             await coverage.getByRole('button', {name: messages.t('finance.saveChanges'), exact: true}).click();
-            await expect.poll(async () => (await readFinance(page.request, event.id)).pools.find(pool => pool.id === poolId)?.currentCoverageGroups?.[0]?.payerId).toBe(ownId);
+            await expect.poll(async () => (await readFinance(page.request, event.id, true)).pools.find(pool => pool.id === poolId)?.currentCoverageGroups?.[0]?.payerId).toBe(ownId);
             await dismissFrontendSuccessNotifications(page);
             await coverage.getByRole('button', {name: messages.t('common.close'), exact: true}).last().click();
 
@@ -905,7 +911,7 @@ test('protects a committed organizer expense after response loss until deliberat
         pausedId = committed.requestId;
         expect(committed.responseStatusCode).toBe(200);
         await expect(submit).toBeDisabled();
-        expect((await readFinance(page.request, event.id)).invoices.filter(invoice => invoice.description === 'P8 committed response lost')).toHaveLength(1);
+        expect((await readFinance(page.request, event.id, true)).invoices.filter(invoice => invoice.description === 'P8 committed response lost')).toHaveLength(1);
         await interception.send('Fetch.failRequest', {requestId: committed.requestId, errorReason: 'Failed'});
         pausedId = undefined;
         await expect(expense).toContainText(/could not confirm|unconfirmed/i);
@@ -920,7 +926,7 @@ test('protects a committed organizer expense after response loss until deliberat
         await expect(expense.locator('[name="amount"]')).toHaveValue('');
         await expect(expense.locator('[name="proof"]')).toHaveValue('');
         expect(requests).toBe(1);
-        expect((await readFinance(page.request, event.id)).invoices.filter(invoice => invoice.description === 'P8 committed response lost')).toHaveLength(1);
+        expect((await readFinance(page.request, event.id, true)).invoices.filter(invoice => invoice.description === 'P8 committed response lost')).toHaveLength(1);
     } finally {
         if (pausedId) await interception.send('Fetch.continueResponse', {requestId: pausedId}).catch(() => undefined);
         await interception.send('Fetch.disable').catch(() => undefined);

@@ -5,12 +5,13 @@
  * You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import type {ListAssignOperation, ListUnassignOperation} from '../../types/AssignmentFlowTypes';
+import type {ListAssignOperation, ListUnassignOperation, AssignmentCommand, AssignmentInput, AssignmentOperation, AssignmentRoleRoute, AssignmentRoutePair, AssignmentRouteParameters, AssignmentResult} from '../../types/ApiServerTypes';
 import type {Request, RequestHandler, Response, Router} from 'express';
-import type {AssignmentCommand, AssignmentInput, AssignmentOperation, AssignmentRoleRoute,
-    AssignmentRoutePair, AssignmentRouteParameters, AssignmentResult} from '../../types/AssignmentFlowTypes';
+
 import {requireApiContext} from '../modules/api/session';
-import {executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest} from '../modules/api/transport';
+import {
+    executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
+} from '../modules/api/transport';
 import {asyncHandler} from '../modules/lib/asyncHandler';
 
 /**
@@ -21,6 +22,7 @@ import {asyncHandler} from '../modules/lib/asyncHandler';
 export function attachAssignRoutes<Assign extends ListAssignOperation,
     Unassign extends ListUnassignOperation>(router: Router,
         configuration: AssignmentRoutePair<Assign, Unassign>): void {
+
     // PUT takes a place and DELETE releases it. Both retain the same configured
     // parameter names and admission while selecting distinct generated operations.
     router.put(configuration.path, assignmentHandler(configuration, configuration.assign));
@@ -29,6 +31,7 @@ export function attachAssignRoutes<Assign extends ListAssignOperation,
 
 /** Register Activity's combined self-membership/role command without adding organizer routes. */
 export function attachAssignRoleRoutes(router: Router, configuration: AssignmentRoleRoute): void {
+
     // The current body chooses join/leave and optional role; do not resurrect
     // the retired separate take-role/leave-role URLs or their legacy envelope.
     router.put(configuration.path, assignmentHandler(configuration, configuration.command));
@@ -41,8 +44,10 @@ export function attachAssignRoleRoutes(router: Router, configuration: Assignment
  */
 function assignmentHandler<Operation extends AssignmentOperation>(parameters: AssignmentRouteParameters,
     command: AssignmentCommand<Operation>): RequestHandler {
+
     /** Admit one request and preserve its selected feature's response preparation order. */
     async function performAssignment(req: Request, res: Response): Promise<void> {
+
         // Context/CSRF admission precedes decoding, matching the original feature
         // adapters. A submitted profile identifier never selects the actor.
         const actor = await requireApiContext(req, res, parameters.requireProfile);

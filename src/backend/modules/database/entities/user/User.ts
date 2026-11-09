@@ -16,7 +16,7 @@
 
 import {BeforeInsert, BeforeUpdate, Column, Entity, Index, OneToMany,} from 'typeorm';
 
-import {NumericBase} from '../abstract/TrackedBase';
+import {NumericBase} from '../abstract/NumericBase';
 import {Profile} from './Profile';
 
 @Index("email", ["email"], {unique: true})
@@ -67,6 +67,7 @@ export class User extends NumericBase {
     @BeforeInsert()
     @BeforeUpdate()
     private ensureName() {
+
         // Retain a nonempty explicit display name; this hook performs no trimming
         // or account activation and does not update any profile's separate name.
         if (!this.name || this.name === "") {

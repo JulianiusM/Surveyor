@@ -2,9 +2,13 @@ import {onBeforeUnmount} from 'vue';
 import type {Ref} from 'vue';
 import {useRouter} from 'vue-router';
 import type {LocalizationContext} from '../../types/LocalizationTypes';
-import type {FrontendConfirmedNavigation, FrontendPlainMessageKey, FrontendRequestScope, FrontendVoidCallback} from '../../types/FrontendUiTypes';
+import type {
+    FrontendConfirmedNavigation, FrontendPlainMessageKey, FrontendRequestScope, FrontendVoidCallback,
+} from '../../types/FrontendUiTypes';
 import type {useCommand} from './command';
-import type {EntityAutomationMessages, EntityLifecycleOperations, EntityRemovalRequest} from '../../types/FrontendEntitySettingsTypes';
+import type {
+    EntityAutomationMessages, EntityLifecycleOperations, EntityRemovalRequest,
+} from '../../types/FrontendEntityTypes';
 import {useActionState, useFrontend} from '../app/context';
 import {overviewKeys} from '../app/queryKeys';
 import {frontendOverviewPath} from '../../common/lib/frontendIdentity';
@@ -23,11 +27,13 @@ const automationMessages: EntityAutomationMessages = {
 export function createEntityLifecycle(api: EntityLifecycleOperations,
     command: Pick<ReturnType<typeof useCommand>, 'run'>,
     messages: Readonly<Ref<LocalizationContext>>) {
+
     /** Confirm the same direct/inherited lifecycle choice in every presentation.
      * The caller supplies its current resource state;
      * personal visibility and permanent deletion remain separate operations. */
-    async function archive(listId: string, restore: boolean, inherited: boolean,
+    async function archive(listId: string, restore: boolean, inherited: boolean | undefined,
         confirmationKey?: FrontendPlainMessageKey, hasAutomaticSchedule = false): Promise<void> {
+
         // Restore takes precedence over inherited archival, matching both existing
         // journeys. Read wording from the current locale at the user action boundary.
         // Independent schedules pause on restoration in the existing backend.
@@ -35,7 +41,7 @@ export function createEntityLifecycle(api: EntityLifecycleOperations,
         // explicit feature wording (including Event's attached-entity warning) takes priority.
         const confirmation = confirmationKey ?? (restore
             ? hasAutomaticSchedule ? 'event.organizer.confirmRestoreScheduled' : 'packing.confirmRestore'
-            : inherited ? 'packing.confirmArchiveIndependent' : 'packing.confirmArchive');
+            : inherited === true ? 'packing.confirmArchiveIndependent' : 'packing.confirmArchive');
         if (!window.confirm(messages.value.t(confirmation))) return;
 
         // Keep this consumer's existing command lifetime and refresh callback.
@@ -82,6 +88,7 @@ export function useEntityRemoval(command: Pick<ReturnType<typeof useCommand>, 'r
     const context = useFrontend();
     const {messages} = context;
     const router = useRouter();
+
     // Receipt capacity is application-owned, while this action retains its
     // command's admission. Sibling drafts and other writes stay independent.
     const action = useActionState({eligible: () => destination.available.value,
@@ -104,11 +111,13 @@ export function useEntityRemoval(command: Pick<ReturnType<typeof useCommand>, 'r
         const scope = context.capture();
         const origin = router.currentRoute.value.fullPath;
         try {
+
             // The confirmed destination owns the one common success receipt.
             // Keeping a second command notice would announce deletion twice when
             // Overview is already mounted and the destination does not unmount it.
             const confirmed = await command.run(deleteResource, false, false, {success: null});
             if (confirmed && context.isCurrent(scope)) {
+
                 // Every deletion consumer returns to the actor's Overview. The
                 // delivery owner installs its receipt synchronously, then marks
                 // warm variants stale/cancels older reads under that lifetime.
@@ -120,10 +129,12 @@ export function useEntityRemoval(command: Pick<ReturnType<typeof useCommand>, 'r
                 await destination.navigate(frontendOverviewPath, scope, origin,
                     {kind: 'success', messageKey: request.success}, false, readFamilies);
             }
+
             // Report only this attempt, including when a previous command was confirmed.
             // The shared command still owns settlement and the destination owns delivery.
             return confirmed === true && context.isCurrent(scope);
         } finally {
+
             // The confirmed read/navigation receipt survives failed delivery,
             // but the original draft approval ends with this first attempt.
             // Retry or another departure must review the current mounted input.

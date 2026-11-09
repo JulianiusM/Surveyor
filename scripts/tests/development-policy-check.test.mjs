@@ -22,6 +22,7 @@ const developmentPolicy = fs.readFileSync(path.join(repository, 'docs/policies/D
 function fixture(t, initializeGit = true) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surveyor-development-policy-'));
     t.after(function removeFixture() {
+
         // Verify the exact OS-created directory before its recursive cleanup.
         const resolved = path.resolve(root);
         assert.equal(path.dirname(resolved), path.resolve(os.tmpdir()));
@@ -52,6 +53,7 @@ function run(root, args = ['--all']) {
 
 /** One real source inventory retains every compatible allowed owner and syntax form. */
 function writeAllowedInventory(root) {
+
     // accepts declaration contracts and documented DBAL/short named selectors.
     {
         write(root, 'src/types/Contract.d.ts', 'export interface Contract { id: string }');
@@ -59,12 +61,14 @@ function writeAllowedInventory(root) {
                 '/** Query data only; the caller owns validation. */\nexport function lookup(rows: string[]) { for (const row of rows) { return row; } }');
         write(root, "src/allowed-0-example.ts", 'export const names = (rows: string[]) => rows.map(row => row.trim());');
     }
+
     // keeps runtime classes and values executable while importing their declaration contracts.
     {
         write(root, 'src/types/Contract.d.ts', 'export interface Contract { id: string }');
         write(root, "src/allowed-1-module.ts", "import type {Contract} from './types/Contract';\n"
                 + 'export class RuntimeError extends Error {}\nexport const value: Contract = {id: "value"};');
     }
+
     // accepts callable, constructor and tuple references while retaining runtime annotations.
     {
         write(root, 'src/types/RuntimeContracts.d.ts', [
@@ -75,6 +79,7 @@ function writeAllowedInventory(root) {
         write(root, "src/allowed-2-runtime.ts", "import type {Callback, Constructor, Rank} from './types/RuntimeContracts';\n"
                 + 'export function consume(callback: Callback, create: Constructor, rank: Rank, value: string | null) { return rank; }');
     }
+
     // accepts named nullable vocabularies, primitive boolean compositions and actual selectors.
     {
         write(root, 'src/types/Contract.d.ts', 'export type Variant = "detail" | "admin";\nexport interface Fields { id: string; title: string }');
@@ -96,11 +101,13 @@ function writeAllowedInventory(root) {
                 'export function requiredAlias(value: RequiredFields<Partial<Fields>, "id" | "title">) { return value; }',
             ].join('\n'));
     }
+
     // does not treat error names in comments, strings or shared type contracts as DBAL imports.
     {
         write(root, "src/backend/modules/database/services/allowed-4-ExampleService.ts",
-                "import type {Contract} from '../../../types/Contract';\n// APIError is a prohibited request error.\nexport const text = 'controller/APIError';");
+                "import type {Contract} from '../../../types/Contract';\n\n// APIError is a prohibited request error.\nexport const text = 'controller/APIError';");
     }
+
     // does not infer Node loader identity from a locally shadowed require name.
     {
         write(root, 'src/types/ToolContract.d.ts', 'export type ModuleLoader = (name: string) => unknown;');
@@ -114,6 +121,7 @@ function writeAllowedInventory(root) {
                 'const source = require("typeorm"); source.getRepository(User).save({});',
             ].join('\n'));
     }
+
     // allows Services, declared migration scopes, bootstrap wiring and shared type imports.
     {
         const config = JSON.parse(policy);
@@ -133,6 +141,7 @@ function writeAllowedInventory(root) {
                 'wireSessionStore(AppDataSource.manager);',
             ].join('\n'));
     }
+
     // recognizes an explanatory comment immediately after the opening brace.
     {
         write(root, "src/allowed-7-example.ts",
@@ -146,6 +155,7 @@ function writeAllowedInventory(root) {
 test('accepts compatible declaration, DBAL, loader and comment forms in one actual inventory', t => {
     const root = fixture(t);
     writeAllowedInventory(root);
+
     // These compatible controls formerly launched separate source parsers. Their
     // actual permitted source still participates in this all-clean CLI inventory.
     write(root, 'src/backend/modules/database/services/AllowedSqlService.ts',
@@ -321,6 +331,7 @@ test('keeps emitted-sibling-only CLI admission separate from source-rule finding
     const root = fixture(t);
     write(root, 'src/types/Contract.ts', 'export interface Contract { id: string }');
     write(root, 'tests/Hidden.d.ts', 'export interface Hidden { id: string }');
+
     // Real path pairs cover every emitted extension and every authored consumer
     // root. Declaration companions remain outside the emission-collision rule.
     for (const [source, emitted] of [
@@ -374,6 +385,7 @@ test('reports every compatible negative source boundary from one actual CLI inve
         'export function definition(value: Extract<"detail" | "admin", "detail">) { return value; }',
     ].join('\n'));
     write(root, 'src/View.vue', '<script setup lang="ts">\nconst interval = shallowRef<number | false>();\n</script>');
+
     // Callable, constructor and tuple declarations share the same global
     // placement inventory; each syntax keeps its own exact diagnostic below.
     write(root, 'src/callbacks.ts', 'export function consume(callback: (id: string) => number, create: new () => object, rank: readonly [number, number]) { return rank; }');
@@ -478,6 +490,7 @@ test('reports every compatible negative source boundary from one actual CLI inve
     write(root, 'src/session.ts', [
         '/** Exercise explicit Session bindings without executing them. */',
         'export function replace(req: Request, typed: Request["session"]) {',
+        '',
         '    // Local aliases must not hide a second save lifecycle.',
         '    const alias = req.session;',
         '    const next = alias;',
@@ -498,6 +511,7 @@ test('reports every compatible negative source boundary from one actual CLI inve
 
     const result = run(root);
     assert.equal(result.status, 1, result.stderr);
+
     // Literal diagnostic locations remain independent per fixture path. Repeated
     // same-line findings preserve distinct syntax nodes; no class can hide another.
     const expected = [
@@ -535,7 +549,7 @@ test('reports every compatible negative source boundary from one actual CLI inve
         ['nontrivial-comments', 'src/accessors.ts', [1, 2]],
         ['nontrivial-comments', 'src/shadow-local.ts', [2]],
         ['request-session-owner', 'src/types/express.d.ts', [4, 5]],
-        ['session-lifecycle-owner', 'src/session.ts', [6, 7, 8, 9, 10, 11]],
+        ['session-lifecycle-owner', 'src/session.ts', [7, 8, 9, 10, 11, 12]],
         ['nontrivial-comments', 'src/text.ts', [1]],
         ['nontrivial-comments', 'src/inline.ts', [1]],
         ['nontrivial-comments', 'src/Example.vue', [2, 5]],
@@ -555,7 +569,6 @@ test('reports every compatible negative source boundary from one actual CLI inve
     assert.equal(result.report.reviewedOperations, 9);
     assert.match(result.report.runtimeDatabaseLimitations.join(' '), /not whole-program proof/u);
 });
-
 
 test('finds exact staged declaration, ORM and Session violations after restoring every worktree file', t => {
     const root = fixture(t);
@@ -625,7 +638,6 @@ test('finds exact staged declaration, ORM and Session violations after restoring
     for (const [file, text] of original) assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), text, file);
 });
 
-
 test('a scoped review remains explicit and cannot skip global declaration/DBAL boundaries', t => {
     const root = fixture(t);
     write(root, 'src/owned.ts', '/** Keep the supplied value. */ export function owned(value: boolean) { if (value) { return 1; } }');
@@ -646,7 +658,6 @@ test('a scoped review remains explicit and cannot skip global declaration/DBAL b
     assert.deepEqual(new Set(blocked.report.errors.map(error => error.rule)),
         new Set(['declaration-files', 'declaration-placement', 'pure-dbal', 'request-session-owner', 'session-lifecycle-owner']));
 });
-
 
 test('rejects configurations that would silently disable policy boundaries', t => {
     const root = fixture(t);
@@ -675,7 +686,7 @@ test('keeps isolated Session construction and save deferral with the exact exist
     const owner = JSON.parse(policy).sessionStagingOwner;
     const accepted = '/** Stage only the owning explicit identity transaction. */\n'
         + `export function ${owner.operation}(req: Request, stored: unknown) {\n`
-        + '    // Keep rollback state separate until the controller commits.\n'
+        + '\n    // Keep rollback state separate until the controller commits.\n'
         + '    const staging = {sessionID: req.sessionID, sessionStore: req.sessionStore};\n'
         + '    req.sessionStore.createSession(staging, stored);\n'
         + '    const staged = staging.session;\n'
@@ -693,14 +704,6 @@ test('keeps isolated Session construction and save deferral with the exact exist
     write(root, 'src/backend/routes/example.ts', accepted);
     assert.equal(run(root).report.errors.filter(error => error.rule === 'session-lifecycle-owner').length, 2);
 });
-
-
-
-
-
-
-
-
 
 /** Synthetic conversation text exercises format only; it grants no real task approval. */
 function approvalRequest(id = 'R1') {
@@ -753,6 +756,7 @@ test('approval preflight isolates authoritative fields from later policy section
         '- **History:** Distinguish prior approval from this finding.',
         '',
     ].join('\n');
+
     // A separate policy section may reuse field words or introduce new labels;
     // none can add to, replace or rescue this section's required six fields.
     const later = '\n- **Reason:** An unrelated decision.\n- **Another label:** Its own scope.\n- **History:** Separate history.\n';
@@ -766,6 +770,7 @@ test('approval preflight isolates authoritative fields from later policy section
             assert.equal(run(root, args).status, 1);
         }
     }
+
     // Broken authoritative content still makes preflight unavailable, even if
     // later sections contain labels that could otherwise conceal the omission.
     write(root, file, valid);
@@ -830,7 +835,6 @@ test('approval preflight is independent of source checks and rejects mixed or un
     assert.equal(run(root, args).status, 2);
 });
 
-
 test('fails closed for unsupported options, unavailable configuration and malformed source', t => {
     const root = fixture(t);
     assert.equal(run(root, ['--ignore-findings']).status, 2);
@@ -838,4 +842,29 @@ test('fails closed for unsupported options, unavailable configuration and malfor
     assert.equal(run(root).status, 2);
     fs.unlinkSync(path.join(root, 'docs/policies/development-check.json'));
     assert.equal(run(root).status, 2);
+});
+
+test('layout checks actual comments and class owners while ignoring strings and template content', t => {
+    const root = fixture(t);
+
+    // Each bad source violates a distinct observable rule; ordinary literal data is a control.
+    write(root, 'src/bad-comments.ts', 'export const before = 1;\n// Explain the next operation.\nexport const after = 2;');
+    write(root, 'src/bad-carriage-return.ts', 'export const before = 1;\r// Explain the next operation.\rexport const after = 2;');
+    write(root, 'src/bad-owner.ts', 'export class First {}\nexport class Second {}');
+    write(root, 'scripts/bad-reference.mjs', '// Implements C51.\nexport const value = 1;');
+    write(root, 'src/literal-control.ts', [
+        'export const text = `// Implements C51.',
+        'class First {}',
+        'class Second {}`;',
+        '/** Inline block trivia may precede an ordinary statement. */ export const inline = 1;',
+        '',
+        '// One full-line explanation can continue',
+        '// on a second adjacent prose line.',
+        'export const after = 2;',
+    ].join('\n'));
+    const result = run(root);
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(result.report.errors.map(error => error.rule).sort(),
+        ['comment-block-spacing', 'comment-block-spacing', 'implementation-owner', 'opaque-requirement-reference'].sort());
+    assert.equal(result.report.errors.some(error => error.file === 'src/literal-control.ts'), false);
 });

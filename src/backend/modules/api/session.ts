@@ -1,12 +1,13 @@
-import type {IdentityReplyOperation, GuestIdentityReplyOperation} from '../../../types/ApiTypes';
+import type {IdentityReplyOperation, GuestIdentityReplyOperation, PreparedApiJsonResponse, ContextEvidence} from '../../../types/ApiTypes';
+import type {ApiActor} from '../../../types/ApiServerTypes';
 import type {Request, Response} from 'express';
 import {timingSafeEqual} from 'node:crypto';
 import {version} from '../../../../package.json';
-import type {ApiActor} from '../../../types/ApiTypes';
+
 import type {SessionLike} from '../../../types/PermissionTypes';
 import type {components} from '../../../types/api/v1';
 import type {RegistrationEmailDelivery} from '../../../types/IdentityTypes';
-import type {PreparedApiJsonResponse} from '../../../types/ApiTransportTypes';
+
 import {prepareValidatedJson, prepareValidatedJsonVariants} from './transport';
 import * as userService from '../database/services/UserService';
 import {readFrontendSessionMetadata, sameFrontendSessionIdentity} from '../lib/frontendSession';
@@ -15,7 +16,6 @@ import {ApiProblem} from './problem';
 import {requestLocale} from '../lib/http';
 import settings from '../settings';
 import {compatibleApiClient, deploymentView} from './deployment';
-import type {ContextEvidence} from '../../../types/ApiTypes';
 
 /** Require the profile of an already admitted API actor without re-reading mutable session state. */
 export function requireApiProfileId(actor: SessionLike): string {
@@ -101,6 +101,7 @@ export async function requireApiContext(req: Request, res: Response, requireProf
 
 /** Verify browser request origin without interpreting any header as identity or permission. */
 function requireRequestOrigin(req: Request, requireEvidence: boolean): void {
+
     // Configuration supplies the public origin even behind a proxy. Neither an
     // arbitrary Host nor client-supplied forwarded headers select the allowlist.
     const expectedOrigin = new URL(settings.value.rootUrl).origin;
@@ -119,6 +120,7 @@ function requireRequestOrigin(req: Request, requireEvidence: boolean): void {
 /** Verify captured header evidence without changing the admitted business workflow. */
 async function requireContextEvidence(req: Request, res: Response, requireProfile: boolean,
     evidence: ContextEvidence): Promise<ApiActor> {
+
     // Capture once after the read-only stored generation check. Later workflow failures must
     // not be reinterpreted by validating an already changed/deleted identity again.
     const actor = await captureApiActor(req);
@@ -130,15 +132,18 @@ async function requireContextEvidence(req: Request, res: Response, requireProfil
     if (suppliedContext && !sameToken(suppliedContext, actor.context)) throw new ApiProblem('SESSION_CONTEXT_CHANGED');
 
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+
         // Reject an incompatible loaded client before controller admission or any side effect.
         if (!compatibleApiClient(evidence.compatibility)) throw new ApiProblem('CLIENT_UPDATE_REQUIRED');
         requireRequestOrigin(req, actor.context === null);
         if (actor.context) {
+
             // Both stored and read-only legacy metadata are bound to this exact
             // server session. Omitting browser fields cannot select anonymous admission.
             const metadata = readFrontendSessionMetadata(req.session, req.sessionID);
             if (!sameToken(evidence.csrf, metadata.csrfToken)) throw new ApiProblem('CSRF_INVALID');
         } else {
+
             // The required compatibility header is also a non-simple browser
             // header: an untrusted origin cannot attach it without CORS approval.
             // This proof applies only to browser CSRF; controllers still decide grants.
@@ -148,6 +153,7 @@ async function requireContextEvidence(req: Request, res: Response, requireProfil
             if (contentType && contentType !== 'application/json' && contentType !== 'multipart/form-data') {
                 throw new ApiProblem('UNSUPPORTED_MEDIA_TYPE');
             }
+
             // The generated operation validator subsequently admits its exact
             // JSON/multipart/no-body contract before any controller operation.
         }
@@ -168,6 +174,7 @@ export async function sessionView(req: Request): Promise<components['schemas']['
 /** Project explicit admitted session evidence without reading a mutable store or serializing ORM objects. */
 export function projectSessionView(actor: ApiActor, csrfToken: string | null, locale: string,
     profiles: NonNullable<ApiActor['profile']>[]): components['schemas']['SessionView'] {
+
     // Admission/transaction owners supply these rows and the corresponding token.
     // This common projection selects only browser-needed identity and shell data.
     const kind = actor.auth?.user ? 'account' : actor.auth?.guest ? 'guest' : 'anonymous';
@@ -177,6 +184,7 @@ export function projectSessionView(actor: ApiActor, csrfToken: string | null, lo
         profiles: profiles.map(profile => ({id: profile.id, name: profile.name ?? ''})),
         loginUrl: '/users/login', logoutUrl: kind === 'anonymous' ? null : '/users/logout',
         deployment: deploymentView(),
+
         // Preserve the established public shell while keeping credentials, storage paths and
         // all other application settings out of the browser's bootstrap projection.
         shell: {
@@ -198,11 +206,13 @@ export function committedSessionView(req: Request): components['schemas']['Sessi
 
 /** Project the same admitted roster from detached staging or a completed ordinary session. */
 function transitionSessionView(req: Request, staged: Request['session']): components['schemas']['SessionView'] {
+
     // Login supplies its newly checked account; a same-account profile selection
     // reuses the authoritative account/profile roster captured at request admission.
     const auth = staged.auth;
     const account = auth?.user && req.apiActor?.auth?.user?.id === auth.user.id
         ? req.apiActor.auth.user : auth?.user;
+
     // An explicit transition owns a freshly rotated stored generation. Project
     // its actual fields: legacy read compatibility must not repair malformed
     // staged metadata or acknowledge values different from the impending write.
@@ -215,6 +225,7 @@ function transitionSessionView(req: Request, staged: Request['session']): compon
 /** Prepare ordinary identity confirmation before its sole locked session write and commit. */
 export function prepareIdentityReply(req: Request, staged: Request['session'],
     operation: IdentityReplyOperation): PreparedApiJsonResponse {
+
     // Explicit public projection excludes ORM credentials/capabilities. Validate
     // and serialize this resulting scope before any durable identity transition.
     const session = transitionSessionView(req, staged);
@@ -230,6 +241,7 @@ export function prepareIdentityReply(req: Request, staged: Request['session'],
 export function prepareGuestIdentityReplies(req: Request, staged: Request['session'], personalLink: string,
     operation: GuestIdentityReplyOperation = 'registerPackingGuest'):
     Record<RegistrationEmailDelivery, PreparedApiJsonResponse> {
+
     // Only the new guest/profile supplied by this transaction contributes data.
     // Neither the original actor nor a later session-store generation is a source.
     const session = projectSessionView({context: staged.frontendContext!, auth: staged.auth, profile: staged.profile},
@@ -247,6 +259,7 @@ export function prepareGuestIdentityReplies(req: Request, staged: Request['sessi
 /** Prepare signup delivery variants without exposing an activation token/link or changing the actor. */
 export function prepareAccountRegistrationReplies(req: Request):
     Record<RegistrationEmailDelivery, PreparedApiJsonResponse> {
+
     // Signup returns only creation/delivery confirmation. Its captured context
     // is unchanged, including a read-only derived legacy generation. Raw partial
     // stored metadata is not this actor's scope. Activation material stays private.

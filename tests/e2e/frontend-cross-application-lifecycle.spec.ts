@@ -2,8 +2,10 @@ import {expect, test, type APIRequestContext, type Page, type Route} from '@play
 import {randomUUID} from 'node:crypto';
 import type {components} from '../../src/types/api/v1';
 import {createE2EActivityPlan, createE2EEvent, createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
-import {commandHeadersForE2E, createProfileForE2E, createResourceViaForm, entitySettingsHeadersForE2E,
-    loginForE2E, selectProfileForE2E, updateEntityDefaultsForE2E} from '../keywords/e2eCoreKeywords';
+import {
+    commandHeadersForE2E, createProfileForE2E, createResourceViaForm, entitySettingsHeadersForE2E, loginForE2E,
+    selectProfileForE2E, updateEntityDefaultsForE2E,
+} from '../keywords/e2eCoreKeywords';
 import {createBrowserReadGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {PERM} from '../../src/backend/modules/lib/permissions';
@@ -72,6 +74,7 @@ async function holdRead(page: Page, path: string) {
         received.release();
         await release.promise;
         try {
+
             // Preserve headers and body; this gate changes delivery timing only.
             await route.fulfill({response});
         } finally { delivered.release(); }
@@ -215,6 +218,7 @@ test('revoked Packing admission cannot return through history while independent 
         await waitForFrontendHydration(page);
         await page.evaluate(() => { document.documentElement.dataset.p10Document = 'revoked-retirement'; });
         await cardLink(page, resources.activity.id).click();
+
         // Overview cards retain the same resource titles while lazy navigation
         // settles. Only the admitted detail's h1 proves that destination mounted.
         await expect(page.getByRole('heading', {level: 1, name: resources.activity.title, exact: true})).toBeVisible();

@@ -2,6 +2,7 @@
  * page/dialog. Passive capture runs before native number-input wheel stepping. */
 export function protectFinanceNumberFromScroll(event: WheelEvent): void {
     const input = event.target;
+
     // Forms install this shared behavior directly; the event target identifies
     // the owning numeric control without a document-level registry.
     if (input instanceof HTMLInputElement && input.type === 'number' && document.activeElement === input) input.blur();
@@ -19,6 +20,7 @@ export function financeDecimal(value: string, fractionDigits?: number): string {
     // finite input; bounding the exponent alone would reject that value.
     const rawDigits = match[2] + (match[3] ?? '');
     if (!/[1-9]/u.test(rawDigits) || fractionDigits !== undefined && Number(value) === 0) {
+
         // Zero accepts any exponent. Factors also retain the native number
         // control's zero meaning after numeric underflow, without expanding an
         // arbitrarily distant decimal point into an unbounded temporary string.
@@ -52,6 +54,7 @@ export function financeDecimal(value: string, fractionDigits?: number): string {
 /** Remove only insignificant decimal zeroes in linear time. An unanchored
  * suffix regex retries long interior zero runs when a meaningful digit follows. */
 function withoutTrailingZeroes(value: string): string {
+
     // Inspect the suffix once; retain every interior digit so excess precision
     // still reaches ordinary command validation instead of being rounded.
     let end = value.length;

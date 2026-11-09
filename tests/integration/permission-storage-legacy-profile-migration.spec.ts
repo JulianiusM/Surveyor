@@ -5,12 +5,13 @@ import type {
     PermissionStorageLegacyProfileMigrationScopeQueryAliasWhere,
     PermissionStorageLegacyProfileMigrationPhysicalTableNameCharacterSet,
     PermissionStorageLegacyProfileMigrationHistoricalIdentityTable as HistoricalIdentityTable,
+    HistoricalParticipationSourceRow,
 } from '../../src/types/TestMigrationTypes';
 import type {TestValueFactory, TestNamedRow} from '../../src/types/TestTypes';
-import type {HistoricalParticipationSourceRow} from '../../src/types/TestMigrationTypes';
+
 import type {EntityManager, ObjectLiteral, QueryRunner} from 'typeorm';
-import type {PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
-import type {SessionLike} from '../../src/types/PermissionTypes';
+import type {PermissionStoredDecision, SessionLike} from '../../src/types/PermissionTypes';
+
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AddPermissionStorage1793923200000} from '../../src/backend/migrations/1793923200000-AddPermissionStorage';
@@ -96,6 +97,7 @@ import {PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/compi
 const migration = new AddPermissionStorage1793923200000();
 let runner: QueryRunner;
 let sharedHistoricalFixtureActive = false;
+
 // A successful full restoration proves an empty canonical schema. Publish that
 // fact only until the very next setup consumes it, before any mutation begins.
 let cleanCanonicalSchemaReady = false;
@@ -109,6 +111,7 @@ async function prepareCanonicalIdentitySchema(): Promise<void> {
 const ciIdentityStorage = [
     {characterSet: 'utf8mb4', collation: 'utf8mb4_general_ci'},
 ] as const;
+
 // Charset conversion is shared by every domain reader. Keep one real cross-source
 // Activity witness for UCS-2 instead of replaying every Event/Profile workflow.
 // Binary UCS-2 authorization remains in permission-query-authorization and the
@@ -139,6 +142,7 @@ async function prepareTextIdentity(tableName: HistoricalIdentityTable | readonly
     const tableNames: Array<TestNamedRow> = await runner.query(`SELECT TABLE_NAME AS name
         FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`);
     const tables = await runner.getTables(tableNames.map(table => table.name));
+
     // Multiple retained identities share this one schema reset and FK-preserving
     // transport setup; ordinary single-identity fixtures retain the same steps.
     for (const target of typeof tableName === 'string' ? [tableName] : tableName) {
@@ -160,6 +164,7 @@ async function prepareTextIdentity(tableName: HistoricalIdentityTable | readonly
         await runner.query(`ALTER TABLE ${target} MODIFY id ${storage}(36) CHARACTER SET ${characterSet} COLLATE ${collation} NOT NULL`);
         for (const {table, key} of references) await runner.createForeignKey(table.name, key);
         if (target === 'profiles') {
+
             // Observe current target references, rather than assuming that sync or TypeScript UUIDs prove compatibility.
             const physical = await runner.query(`SELECT columns.DATA_TYPE AS storage, columns.CHARACTER_MAXIMUM_LENGTH AS width,
                 columns.CHARACTER_SET_NAME AS characterSet, columns.COLLATION_NAME AS collation,
@@ -191,6 +196,7 @@ function prepareHistoricalIdentityFixture(action: TestValueFactory<Promise<void>
  * fixture rows between them and proving canonical schema restoration afterward. */
 function prepareSharedIdentityFixture(action?: TestValueFactory<Promise<void>>): void {
     let original: Awaited<ReturnType<typeof snapshotMigrationDatabase>> | undefined;
+
     /** Capture the empty canonical schema before installing this group's one physical encoding. */
     async function installHistoricalEncoding(): Promise<void> {
         await prepareCanonicalIdentitySchema();
@@ -204,6 +210,7 @@ function prepareSharedIdentityFixture(action?: TestValueFactory<Promise<void>>):
         cleanCanonicalSchemaReady = false;
         closePermissionPolicyCache();
         await clearIntegrationDatabaseRows(runner);
+
         // Rebuild once after this entire encoding group. Incremental sync can
         // drop a composite index before its dependent FK on MySQL; the same
         // guarded disposable reset used at installation restores both together.
@@ -241,6 +248,7 @@ async function createLocalParticipation(model: (typeof localParticipationCases)[
     const values = {id: 'abcdef' + randomUUID().slice(6), title: 'Actual local participation', owner: {id: ownerId},
         startDate: '2027-06-01', endDate: '2027-06-03'};
     const root = await getRootRepository(AppDataSource.manager, model.type).save(values);
+
     // The offered ride belongs to another Profile until the driver alternative
     // is exercised. A passenger test cannot accidentally pass through that branch.
     const item = await AppDataSource.getRepository<ObjectLiteral>(model.item).save({id: model.type === 'survey' ? undefined : randomUUID(),
@@ -297,6 +305,7 @@ async function assertGuestContactProjectionScopes(owner: Profile): Promise<void>
                 .where({id: profileId}).getRawOne()).toEqual({guestId: storedGuestId});
             const before = await snapshotMigrationDatabase(runner);
             {
+
                 // Missing Guest relations retain the Profile/name snapshot rather
                 // than imposing a new owner requirement; real UUID casing stays valid.
                 const expectedGuestId = storedGuestId === null ? null : guestId;
@@ -370,6 +379,7 @@ async function assertHistoricalProfileSource(kind: (typeof profileSourceKinds)[n
         let group: PermissionGroup | undefined;
         let policyId: number | undefined;
         try {
+
             // This historical fixture changes actual parent/FK storage, rather
             // than inferring comparison safety from modern UUID annotations.
             if (kind === 'registration' || kind === 'eventOwner') {
@@ -399,8 +409,9 @@ async function assertHistoricalProfileSource(kind: (typeof profileSourceKinds)[n
             const sql = await withPermissionQuery({resourceType: 'packing', recipient, context: 'ordinary', requiredPairs: [read]},
                 scope => scope.where(`${scope.alias}.id = :id`, {id: reference.resourceId}), query => query.getCount());
             if (kind === 'registration') {
+
                 // Ordinary Event membership and its existing overview projection
-                // must reject the malformed alias too, not merely P3's preflight.
+                // must reject the malformed alias too, not merely the source preflight.
                 expect(await getEventParticipationQuery(profileId).andWhere('event.id = :id', {id: event!.id}).getCount())
                     .toBe(uppercase ? 1 : 0);
                 const registered = (await getRegisteredEventsFor(profileId)).find(value => value.id === event!.id);
@@ -414,6 +425,7 @@ async function assertHistoricalProfileSource(kind: (typeof profileSourceKinds)[n
                         profile: {id: storedProfileId}, arrivalDate: '2027-06-02', departureDate: '2027-06-03'});
                     const dietary = await AppDataSource.getRepository(EventRegistrationDietary).save({registration: {id: latest.id},
                         choice: 'VEGAN', additionalInfo: 'Latest own record'});
+
                     // A still newer row for another actor cannot replace the
                     // current actor's legitimate latest registration history.
                     await AppDataSource.getRepository(EventRegistration).save({event: {id: event!.id}, profile: {id: owner.id},
@@ -433,11 +445,13 @@ async function assertHistoricalProfileSource(kind: (typeof profileSourceKinds)[n
                 expect(sql).toEqual({status: 'complete', value: 1});
                 if (kind === 'registration' || kind === 'eventOwner') {
                     const facts = await AppDataSource.transaction('REPEATABLE READ', manager => loadFullPermissionSourcesForTest([reference], recipient, manager));
-                    // D03's Participant stays actual registration even though the
+
+                    // The Participant audience stays actual registration even though the
                     // live compatibility helper also admits a genuine Event owner.
                     expect(facts[0]).toMatchObject({status: 'complete', facts: {participant: kind === 'registration'}});
                 }
             } else {
+
                 // An independent local Allow cannot turn malformed ownership
                 // into nonowner absence. Matching memberships likewise stay failures.
                 expect(direct).toEqual({status: 'failed', reason: 'incomplete'});
@@ -482,11 +496,13 @@ async function assertHistoricalProfileSource(kind: (typeof profileSourceKinds)[n
                     expect(await invoiceService.getInvoiceWithRegistration(poolId, recorded.id)).toMatchObject({registration: null,
                         recordedByProfileId: storedProfileId, recordedByProfile: {id: profileId}, recordedByName: 'Original recorder snapshot'});
                 }
+
                 // Nullable organizer attribution retains its stored display
                 // snapshot without requiring a surviving Profile or registration.
                 expect(await invoiceService.getInvoiceWithRegistration(poolId, detached.id)).toMatchObject({registration: null,
                     recordedByProfile: null, recordedByName: 'Retained detached recorder'});
                 expect(await snapshotMigrationDatabase(runner)).toEqual(financialBefore);
+
                 // Persistence retains its first-record update behavior, distinct
                 // from getRegistrationFor's latest-history/dietary projection.
                 const writtenId = await eventService.register(event!.id, '2027-06-01', '2027-06-02', profileId, ['VEGAN']);
@@ -525,6 +541,7 @@ async function assertEmptyHistoricalProfileSource(kind: (typeof emptyProfileSour
         owner: {id: kind === 'owner' ? retained.id : owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
     const registration = kind === 'registration' ? await AppDataSource.getRepository(EventRegistration).save({event: {id: event.id},
         profile: {id: retained.id}, arrivalDate: '2027-06-01', departureDate: '2027-06-03'}) : undefined;
+
     // A native UPDATE bypasses generated-ID insertion and exercises the
     // real FK cascades. Reload raw evidence so empty cannot become NULL.
     await AppDataSource.getRepository(Profile).update(retained.id, {id: ''});
@@ -545,6 +562,7 @@ async function assertEmptyHistoricalProfileSource(kind: (typeof emptyProfileSour
 }
 
 async function connectHistoricalPermissionFixture(): Promise<void> {
+
     // Both modern encoding cohorts and minimal historical predecessors use the
     // same guarded connection, without constructing a schema before they select it.
     cleanCanonicalSchemaReady = false;
@@ -568,9 +586,11 @@ describe('canonical permission persistence with historical text identities', () 
     // encoding instead clears its rows while keeping real FK enforcement active.
     beforeEach(async ({signal}) => {
         await drainIntegrationDatabaseFixtures();
+
         // A timed-out hook can resume after a slow earlier case. Its public runner
         // signal must still permit setup before this continuation can start new DDL.
         signal.throwIfAborted();
+
         // Track the reset itself after draining: a hook deadline must not let its
         // still-running schema operation overlap the next case or connection teardown.
         closePermissionPolicyCache();
@@ -681,6 +701,7 @@ describe('canonical permission persistence with historical text identities', () 
                 const events = AppDataSource.getRepository(Event);
                 await events.insert({id: eventId, title: 'Actual associated Event', owner: {id: owner.id},
                     startDate: '2027-06-01', endDate: '2027-06-03'});
+
                 // An explicit empty FK can be physically valid on an old text layout;
                 // it must not be confused with the established NULL-parent fallback.
                 await events.insert({id: '', title: 'Retained empty Event identity', owner: {id: owner.id},
@@ -709,6 +730,7 @@ describe('canonical permission persistence with historical text identities', () 
                     }
 
                     if (type === 'activity') {
+
                         // The versioned metadata writer originally projected its held
                         // Root-only lock row, losing the inherited state returned by GET.
                         await events.update(eventId, {archivedAt: new Date('2020-01-01T00:00:00Z')});
@@ -721,6 +743,7 @@ describe('canonical permission persistence with historical text identities', () 
                         expect(saved.data.inheritedArchived).toBe(true);
 
                         await roots.update(root.id, {event: {id: ''}} as ObjectLiteral);
+
                         // Direct field changes prepare no parent-dependent DTO and keep
                         // their existing independent persistence/admission behavior.
                         await expect(activityController.updateDescription(root.id, {description: 'Direct independent field change'}, ''))
@@ -807,6 +830,7 @@ describe('canonical permission persistence with historical text identities', () 
                 expect(await snapshotMigrationDatabase(runner)).toEqual(beforeDeletion);
                 const shadow = await AppDataSource.getRepository(PermissionGroup).findOneByOrFail({resourceType: 'event', resourceId: requestedId});
                 const orphan = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('event'), resourceType: 'event', resourceId: randomUUID(), name: 'Unrelated real orphan'});
+
                 // This reference must be preserved after its own transaction rolls back;
                 // it cannot halt the worker before the unrelated orphan is inspected.
                 expect(await cleanupOrphanPermissionState(1)).toEqual({removedResources: 1, preservedReferences: 1});
@@ -845,6 +869,7 @@ describe('canonical permission persistence with historical text identities', () 
                     const eventRequest = {resource, recipient, context: 'ordinary', pairs: [read]} as const;
                     const childRequest = {...eventRequest, resource: childResource};
                     try {
+
                         // One genuine registration supplies the same UUID relationship to every source owner.
                         for (const request of [eventRequest, childRequest]) {
                             expect.soft(await evaluatePermissions(request)).toMatchObject({status: 'complete', results: [{effectiveValue: 'allow'}]});
@@ -910,6 +935,7 @@ describe('canonical permission persistence with historical text identities', () 
                 expect(await cleanupOrphanPermissionState(1)).toEqual({removedResources: 0, preservedReferences: 0});
                 expect(await snapshotMigrationDatabase(runner)).toEqual(before);
                 expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: group.id})).not.toBeNull();
+
                 // Canonical requests still resolve the real source and registration. None
                 // of these pure source facts confers a write lock on the physical root.
                 const recipient = {accountKind: 'fullAccount' as const, profileId: viewer.id};
@@ -931,8 +957,9 @@ describe('canonical permission persistence with historical text identities', () 
                     expect(current.personal.find(policy => policy.target.kind === 'personal' && policy.target.profileId === owner.id)?.decisions)
                         .toEqual([{...read, value: 'allow'}]);
                 });
+
                 // The restored native business journey receives the Event's exact
-                // stored key; standalone child deletion still owns its R6 cleanup.
+                // stored key; standalone child deletion still owns its managed permission cleanup.
                 const childId = await packingService.createPackingListTx(owner.id, 'Retained Event child', '', [], storedId);
                 const childState = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('packing'),
                     resourceType: 'packing', resourceId: childId, name: 'Removed with current child'});
@@ -991,6 +1018,7 @@ describe('canonical permission persistence with historical text identities', () 
                 })).rejects.toMatchObject({name: 'RootIdentityScopeError'});
                 expect(deleted).toBe(false);
                 expect(await snapshotMigrationDatabase(runner)).toEqual(beforeDeletion);
+
                 // An actual owner of an unrelated selected root remains healthy. Root
                 // ambiguity elsewhere is neither a global blocker nor a permission source.
                 expect(await evaluatePermissions({resource: {resourceType: 'event', resourceId: healthy.id}, recipient, context: 'ordinary', pairs: [read]}))
@@ -1050,6 +1078,7 @@ describe('canonical permission persistence with historical text identities', () 
                 await events.save({id: mixedId, owner: {id: childOwner.id}, title: 'Mixed physical Event companion',
                     startDate: '2027-06-01', endDate: '2027-06-03'});
                 expect(await eventService.getRegistrationFor(viewer.id, mixedId)).toBeNull();
+
                 // Byte-exact registration remains valid in an ambiguous namespace.
                 await registrations.update(registration.id, {event: {id: upperId}});
                 await eventService.deleteRegistrationFor(eventId, viewer.id);
@@ -1095,6 +1124,7 @@ describe('canonical permission persistence with historical text identities', () 
                     await supplied.connect();
                     await supplied.startTransaction('REPEATABLE READ');
                     try {
+
                         // A current primitive consumes its already prepared physical source
                         // key even when this same manager has an older ordinary RR snapshot.
                         await supplied.manager.getRepository(Profile).findOneByOrFail({id: owner.id});
@@ -1148,6 +1178,7 @@ describe('canonical permission persistence with historical text identities', () 
                     const originalSourceBatchSize = settings.value.permissionSourceBatchSize;
                     settings.value.permissionSourceBatchSize = 2;
                     let sourceChunks = 0;
+
                     // Observe actual ORM-issued source SELECTs while forwarding every
                     // statement unchanged. A smaller fixture must still cross real chunks.
                     const sourceQueries = observeQuery(query => {
@@ -1155,6 +1186,7 @@ describe('canonical permission persistence with historical text identities', () 
                         return false;
                     });
                     try {
+
                         // Neither input order nor the two-ID transport boundary can attribute one Event's
                         // registration to another selected Event or omit the last chunk's genuine source.
                         for (const ids of [[canonicalId, registeredId], [registeredId, canonicalId],
@@ -1174,6 +1206,7 @@ describe('canonical permission persistence with historical text identities', () 
                                 .toMatchObject({status: 'complete', entries: expect.any(Array)});
                             expect.soft(await sql(ids)).toEqual({status: 'complete', value: ids.length});
                         }
+
                         // An unrelated valid registration is outside this source scope and grants no participation.
                         const [single] = await AppDataSource.transaction('REPEATABLE READ', manager =>
                             loadFullPermissionSourcesForTest([{resourceType: 'event', resourceId: canonicalId}], recipient, manager));
@@ -1204,6 +1237,7 @@ describe('canonical permission persistence with historical text identities', () 
                         let rootReads = 0;
                         const held = pauseAfterQuery((query, parameters) => {
                             if (!query.includes('FROM `events`') || query.includes('FOR UPDATE') || !parameters?.includes(id)) return false;
+
                             // Discovery is the first ordinary read. The feature's subsequent
                             // logical-existence check is the already-completed absence fact.
                             rootReads++;
@@ -1258,6 +1292,7 @@ describe('canonical permission persistence with historical text identities', () 
                             name: 'Current Root metadata must survive'});
                         const before = await snapshotMigrationDatabase(runner);
                         let entered = false;
+
                         // Existing one-argument callbacks remain supported. An adapter which
                         // ignores the newly supplied current Root cannot report false success.
                         await expect(deleteRootWithPermissionState({type: 'event', id: captured!.id}, async manager => {
@@ -1325,6 +1360,7 @@ describe('canonical permission persistence with historical text identities', () 
                             realLogQuery(query, parameters, source);
                         });
                         const completionStates: Array<boolean | undefined> = [];
+
                         // Only the external filesystem boundary is replaced; record discovery,
                         // locking, cleanup, DELETE and commit all run through their real owners.
                         const removeImage = vi.spyOn(fileCommons, 'removeImage').mockImplementation(() => {
@@ -1390,6 +1426,7 @@ describe('canonical permission persistence with historical text identities', () 
                         const owner = await persistIntegrationProfile();
                         const canonicalId = 'abcdef00-0000-0000-0000-000000000050';
                         const events = AppDataSource.getRepository(Event);
+
                         // The sentinel separates uppercase and lowercase missing-key gaps. A lock
                         // on the uppercase metadata spelling cannot protect the canonical creator.
                         await events.save({id: 'abcdef00-0000-0000-0000-000000000001', title: 'Separate physical gaps', owner: {id: owner.id},
@@ -1461,6 +1498,7 @@ describe('canonical permission persistence with historical text identities', () 
                 await supplied.connect();
                 await supplied.startTransaction('REPEATABLE READ');
                 try {
+
                     // A current primitive consumes its already prepared physical source
                     // key even when this same manager has an older ordinary RR snapshot.
                     await supplied.manager.getRepository(Profile).findOneByOrFail({id: owner.id});
@@ -1532,6 +1570,7 @@ describe('canonical permission persistence with historical text identities', () 
 
                 /** Both consumers use the actual factory on the supplied connection, not a copied membership rule. */
                 async function assertMembership(expected: boolean, manager: EntityManager = AppDataSource.manager) {
+
                     // Caller spelling changes no stored fixture or transaction.
                     // Exercise both actual inputs against every same visibility state.
                     for (const actorInput of [actorId, actorId.toUpperCase()]) {
@@ -1543,6 +1582,7 @@ describe('canonical permission persistence with historical text identities', () 
                 await assertMembership(false);
                 await AppDataSource.transaction('REPEATABLE READ', async manager => {
                     await manager.getRepository<ObjectLiteral>(model.source).update(fixture.member.id, {profile: {id: actorId}});
+
                     // The pending membership exists only on this manager. A global
                     // connection still sees the other actual Profile's committed row.
                     await assertMembership(false);
@@ -1556,6 +1596,7 @@ describe('canonical permission persistence with historical text identities', () 
                 await assertMembership(true);
 
                 if (model.type === 'drivers') {
+
                     // Exercise the independent offered-ride alternative without a
                     // matching passenger row masking its Profile or Root FK checks.
                     await fixture.source.update(fixture.member.id, {profile: {id: owner.id}});
@@ -1597,6 +1638,7 @@ describe('canonical permission persistence with historical text identities', () 
                 await profiles.update(other.id, {id: mixed});
                 const ownerSession = {profile: {...owner, id: upper}, auth: {user: owner.user!}};
                 const otherSession = {profile: {...other, id: mixed}, auth: {user: other.user!}};
+
                 // A present canonical/uppercase candidate is not evidence that another
                 // mixed spelling is absent. This proof must inspect the entire identity.
                 await expect(userService.getProfileReferences(AppDataSource.manager, [canonical]))
@@ -1610,7 +1652,8 @@ describe('canonical permission persistence with historical text identities', () 
                     packing: packingController.deletePackingList, drivers: driversController.deleteDriversList, survey: surveyController.deleteSurvey};
                 const types = Object.keys(removers) as Array<keyof typeof removers>;
                 const selected = [];
-                // Both physical Profile spellings are historical source inputs. P3
+
+                // Both physical Profile spellings are historical source inputs. Normalized reads
                 // must refuse their ambiguous normalized recipient before query delivery.
                 for (const type of types) {
                     for (const [ownerId, actor] of [[upper, otherSession], [mixed, ownerSession]] as const) {
@@ -1629,6 +1672,7 @@ describe('canonical permission persistence with historical text identities', () 
                     const resource = {resourceType: type, resourceId: root.id};
                     const read = {capability: 'resource.read', responsibility: 'use'} as const;
                     const request = {resource, recipient, context: 'ordinary', pairs: [read]} as const;
+
                     // The dormant core cannot resolve a protected owner or personal/
                     // participant grant for an ambiguous logical recipient either.
                     expect(await evaluatePermissions(request)).toEqual({status: 'failed', reason: 'incomplete'});
@@ -1646,6 +1690,7 @@ describe('canonical permission persistence with historical text identities', () 
                     context: 'ordinary', requiredPairs: [{capability: 'resource.read', responsibility: 'use'}]},
                     scope => scope.where('1 = 0'), query => query.getCount())).toEqual({status: 'complete', value: 0});
                 expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+
                 // Remove only these deliberately corrupt historical fixtures. A unique
                 // retained uppercase Profile must still admit canonical-case commands.
                 for (const {type, root, group} of selected) {
@@ -1724,6 +1769,7 @@ describe('canonical permission persistence with historical text identities', () 
                     for (const spelling of [profileId, mixedId]) {
                         if (spelling !== retainedId) await profiles.update(retainedId, {id: spelling});
                         retainedId = spelling;
+
                         // Distinct account Profiles can spell one logical UUID. A
                         // canonical hit must not hide an arbitrary mixed-case companion.
                         expect(await profiles.createQueryBuilder('storedProfile').select('storedProfile.id', 'id')
@@ -1778,6 +1824,7 @@ describe('canonical permission persistence with historical text identities', () 
                     arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
                 const request = {resource, recipient, context: 'ordinary', pairs: [read]} as const;
                 try {
+
                     // Both rows physically satisfy the CI FK. The genuine row and an
                     // independent Allow must never hide the malformed row from completeness.
                     const raw = await registrations.createQueryBuilder('registered').select('registered.event_id', 'eventId')
@@ -1874,12 +1921,14 @@ describe('canonical permission persistence with historical text identities', () 
                             const registrations = AppDataSource.getRepository(EventRegistration);
                             const before = await registrations.findOneByOrFail({id: registration.id});
                             expect((await eventService.getRegistrationsForEvent(event.id)).map(row => row.id)).toEqual(uppercase ? [registration.id] : []);
-                            // C5 restores the roster's native relation projection. U27's
+
+                            // The roster uses its native relation projection;
                             // registration history/count/mutation scope remains separate.
                             if (uppercase) expect((await eventService.getEventParticipantRows(event.id)).map(row => row.id)).toEqual([registration.id]);
                             expect(await eventService.getEventRegistrationCount(event.id)).toBe(uppercase ? 1 : 0);
+
                             // Ordinary finance membership/calculation remains exercised;
-                            // C11 removes its extra malformed-FK exclusion guarantee.
+                            // malformed foreign keys have no additional exclusion guarantee.
                             if (uppercase) {
                                 const membership = await invoiceService.getPoolMembership(runner.manager, exactPool, registration.id);
                                 expect(membership.registration?.id).toBe(registration.id);
@@ -1999,6 +2048,7 @@ describe('canonical permission persistence with historical text identities', () 
                 try {
                     await requireQueryAttempt(discovery.reached, save);
                     expect((await runner.query('SELECT guest_id AS guestId FROM profiles WHERE id = ?', [first.id]))[0]).toEqual({guestId: lowerId});
+
                     // This is controlled physical drift, not a newly invented Guest-transfer business operation.
                     await runner.query('UPDATE profiles SET guest_id = ? WHERE id = ?', [upperId, first.id]);
                     discovery.release();
@@ -2098,6 +2148,7 @@ describe('canonical permission persistence with historical text identities', () 
             settings.value.permissionPolicyCacheTtlMs = 60_000;
             closePermissionPolicyCache();
             try {
+
                 // Capture makes both spellings one UUID actor before source selection and RAM keying.
                 const [first, second] = await Promise.all([getPreparedPermissions(lower), getPreparedPermissions(upper)]);
                 expect(first.status).toBe('complete');
@@ -2107,6 +2158,7 @@ describe('canonical permission persistence with historical text identities', () 
                 expect(await checkPermissions(lower)).toEqual({status: 'complete', allowed: true});
                 expect(await checkPermissions(upper)).toEqual({status: 'complete', allowed: true});
                 expect(await checkPermissions(lower)).toEqual({status: 'complete', allowed: true});
+
                 // Start a cold lease after inserting corrupt evidence: TTL invalidation is not part of this contract.
                 closePermissionPolicyCache();
                 await AppDataSource.getRepository(EventRegistration).save({event: {id: event.id},
@@ -2128,6 +2180,7 @@ describe('minimal historical permission migration predecessors', () => {
     beforeEach(async ({signal}) => {
         await drainIntegrationDatabaseFixtures();
         signal.throwIfAborted();
+
         // These vectors create profiles and the migration-owned tables only.
         // A full synchronized application graph would be discarded immediately.
         cleanCanonicalSchemaReady = false;
@@ -2158,6 +2211,7 @@ describe('minimal historical permission migration predecessors', () => {
     }));
 
     it.each(['char', 'varchar'] as const)('[mysql] preserves %s Profile storage and real FK actions through actual up/down SQL', withIntegrationDatabaseFixture(async storage => {
+
         // Build a genuinely historical parent shape instead of synchronizing modern UUID metadata.
         // The setup hook cleared only this verified TEST_DB_NAME and test account.
         await runner.query(`CREATE TABLE profiles (id ${storage}(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
@@ -2186,6 +2240,7 @@ describe('minimal historical permission migration predecessors', () => {
             expect(table.foreignKeys.find(key => key.columnNames.includes('profile_id')))
                 .toMatchObject({referencedTableName: 'profiles', onUpdate: 'CASCADE', onDelete: 'CASCADE'});
         }
+
         // TypeORM omits charset on some hydrated TableColumn instances. information_schema
         // supplies the actual physical charset/collation rather than asserting that JS detail.
         const physical: Array<PermissionStorageLegacyProfileMigrationPhysicalTableNameCharacterSet> = await runner.query(`

@@ -1,5 +1,10 @@
+import {frontendEventHeaders} from './frontendEventE2EKeywords';
+import {waitForFrontendHydration} from './frontendDynamicKeywords';
+import type {Page, Locator} from '@playwright/test';
 import type {TestWorkflowHttpMethod} from '../../src/types/TestFrontendTypes';
-import type {FrontendFinanceE2EKeywordsSubmitFinanceInvoiceFixtureProofNameMimeType} from '../../src/types/TestInvoiceTypes';
+import type {
+    FrontendFinanceE2EKeywordsSubmitFinanceInvoiceFixtureProofNameMimeType,
+} from '../../src/types/TestInvoiceTypes';
 import type {components} from '../../src/types/api/v1';
 import {expect, type APIRequestContext} from '@playwright/test';
 import {commandHeadersForE2E} from './e2eCoreKeywords';
@@ -52,4 +57,25 @@ export async function createFinancePoolFixture(request: APIRequestContext, event
     const matches = view.pools.filter(pool => pool.name === input.name);
     expect(matches).toHaveLength(1);
     return matches[0]!.id;
+}
+
+/** Read persisted authority independently of the page that issued the command.
+ * A fresh read never retries creation or assumes uncertain delivery rolled back. */
+export async function readFinanceForE2E(request: APIRequestContext, eventId: string, organizer = true): Promise<components['schemas']['FinanceView']> {
+    const response = await financeFixtureRequest(request, 'GET', `/api/v1/events/${eventId}/finance${organizer ? '/organizer' : ''}`, {
+        headers: await frontendEventHeaders(request),
+    });
+    expect(response.status()).toBe(200);
+    return response.json();
+}
+
+/** Open the hydrated organizer page and its selected saved pool disclosure. */
+export async function openFinancePoolForE2E(page: Page, eventId: string, poolId: string, locale = 'en'): Promise<Locator> {
+    await page.goto(`/event/${eventId}/admin?locale=${locale}`, {waitUntil: 'domcontentloaded'});
+    await waitForFrontendHydration(page);
+    const pool = page.locator(`[data-finance-pool="${poolId}"]`);
+    const toggle = pool.locator('.accordion-button').first();
+    await expect(toggle).toBeVisible();
+    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+    return pool;
 }

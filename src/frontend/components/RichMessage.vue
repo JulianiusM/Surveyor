@@ -1,7 +1,7 @@
 <script setup lang="ts" generic="TKey extends RichMessageKey">
-import type {MessageNodes} from '../../types/LocalizationTypes';
+import type {MessageNodes, RichMessageKey} from '../../types/LocalizationTypes';
 import type {RichMessageSlots, RichMessageProps} from '../../types/FrontendFeedbackTypes';
-import type {RichMessageKey} from '../../types/LocalizationTypes';
+
 import {computed} from 'vue';
 import {TranslationComponent as I18next} from 'i18next-vue';
 import {assertRichMessageNodes} from '../../common/localization/translator';

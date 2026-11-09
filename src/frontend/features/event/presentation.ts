@@ -35,6 +35,7 @@ const dietaryMessages = {
  * uppercase copy. Unknown wire tokens never become untranslated interface text. */
 export function eventDietaryLabel(messages: LocalizationContext, choice: string): string {
     if (!Object.hasOwn(dietaryMessages, choice)) return messages.t('common.unknown');
+
     // Only fixed catalog identities cross this lookup; dates have a separate path.
     return messages.t(dietaryMessages[choice as keyof typeof dietaryMessages]);
 }

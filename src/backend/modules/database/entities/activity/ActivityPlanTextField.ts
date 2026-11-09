@@ -14,12 +14,14 @@
  * limitations under the License.
  */
 
-import type {ParentEntityRelation} from '../../../../../types/EntityRelationTypes';
+/** Persist a titled shared-text field belonging to one Activity plan.
+ * Nullable content and the actual plan relation are storage facts; separate feature operations admit reading and authoring. */
 
+import type {ParentEntityRelation} from '../../../../../types/EntityTypes';
 
 import {Column, Entity, JoinColumn, ManyToOne, RelationId} from 'typeorm';
 
-import {UuidEntityItem} from '../abstract/BaseEntityItem';
+import {UuidEntityItem} from '../abstract/UuidEntityItem';
 import {ActivityPlan} from './ActivityPlan';
 
 @Entity("activity_plan_text_fields", {schema: "surveyor"})

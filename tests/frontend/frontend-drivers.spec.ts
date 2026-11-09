@@ -157,6 +157,26 @@ describe('Drivers production frontend consumers', () => {
         expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
     });
 
+    it('renders ordinary ride content without fabricated action context or removal handles', async () => {
+        const limited: components['schemas']['DriversListView'] = structuredClone(list);
+        delete limited.capabilities;
+        delete limited.orderToken;
+        delete limited.inheritedArchived;
+        for (const offer of limited.items) {
+            delete offer.capabilities;
+            delete offer.editToken;
+            for (const person of offer.assignees) delete person.assignmentId;
+        }
+        const {wrapper, request} = await mounted(DriversPage, async () => json(limited));
+        expect(wrapper.text()).toContain('Offering profile');
+        expect(wrapper.text()).toContain('Passenger');
+        expect(wrapper.find('#quick-title').exists()).toBe(false);
+        expect(wrapper.find('tbody button').exists()).toBe(false);
+        expect(wrapper.find('tbody input').exists()).toBe(false);
+        expect(wrapper.find('.alert-danger').exists()).toBe(false);
+        expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
+    });
+
     it('renders offering identity and passenger controls through the shared list presentation', async () => {
         const writes: string[] = [];
         const {wrapper} = await mounted(DriversPage, async request => {
@@ -260,13 +280,14 @@ describe('Drivers production frontend consumers', () => {
     });
 
     it('supplies the offering profile and native raw Quick Add values without Packing controls', async () => {
+        let current: components['schemas']['DriversListView'] = structuredClone(list);
         const submitted: unknown[] = [];
-        const {wrapper} = await mounted(DriversPage, async request => {
+        const {wrapper, context} = await mounted(DriversPage, async request => {
             if (request.method === 'POST') {
                 submitted.push(await request.json());
                 return json({id: itemId}, 201);
             }
-            return json(list);
+            return json(current);
         });
         expect(wrapper.get<HTMLInputElement>('#quick-title').element.value).toBe(session.activeProfile!.name);
         expect(wrapper.get<HTMLInputElement>('#quick-title').element.readOnly).toBe(true);
@@ -278,10 +299,26 @@ describe('Drivers production frontend consumers', () => {
         await capacity.setValue('01');
         await wrapper.get('#quick-description').setValue('  pickup stays padded  ');
         expect(wrapper.get('#quick-max').element).toBe(original);
+        expect(document.activeElement).toBe(original);
+
+        // Missing command context keeps this dirty form mounted and disabled;
+        // deliberate restoration does not submit or replace its raw values.
+        delete current.capabilities;
+        await context.queryClient.invalidateQueries({queryKey: driversKeys.detail(session.context, listId)});
+        await flushPromises();
+        expect(wrapper.get('#quick-max').element).toBe(original);
+        expect(wrapper.get<HTMLInputElement>('#quick-description').element.value).toBe('  pickup stays padded  ');
+        expect(original.disabled).toBe(true);
+        await wrapper.get('form').trigger('submit');
+        await flushPromises();
+        expect(submitted).toEqual([]);
+        current = structuredClone(list);
+        await context.queryClient.invalidateQueries({queryKey: driversKeys.detail(session.context, listId)});
+        await flushPromises();
+
         // The original native Vue number input normalizes 01 to 1 on change
         // and on an unrelated rerender; the shared chooser keeps that lifecycle.
         expect(original.value).toBe('1');
-        expect(document.activeElement).toBe(original);
         expect(capacity.attributes('name')).toBeUndefined();
         expect(capacity.attributes('min')).toBe('1');
         expect(wrapper.get('#quick-title').attributes('name')).toBeUndefined();

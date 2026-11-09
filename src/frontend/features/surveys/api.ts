@@ -3,7 +3,8 @@ import type {components} from '../../../types/api/v1';
 import type {FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import type {FrontendApi} from '../../app/api';
 import {createFeatureApiResolver} from '../../app/api';
-import {createMultipartForm, generatedInputError, InvalidInputError} from '../../app/transport';
+import {createMultipartForm, generatedInputError} from '../../app/transport';
+import {InvalidInputError} from '../../app/invalidInputError';
 import {validateSurveyView} from '../../../../.generated/api/v1/browser/validateSurveyView.mjs';
 import {validateSurveyCreateEntry} from '../../../../.generated/api/v1/browser/validateSurveyCreateEntry.mjs';
 import {validateSurveyResourceEntry} from '../../../../.generated/api/v1/browser/validateSurveyResourceEntry.mjs';
@@ -18,7 +19,7 @@ import {validateSurveyCombinationInput} from '../../../../.generated/api/v1/brow
 import {validateMutationResult} from '../../../../.generated/api/v1/browser/validateMutationResult.mjs';
 import {validateGuestEntry} from '../../../../.generated/api/v1/browser/validateGuestEntry.mjs';
 import {combinationIdentity} from './presentation';
-import type {EntityEntryRetirementSource} from '../../../types/FrontendEntityEntryTypes';
+import type {EntityEntryRetirementSource} from '../../../types/FrontendEntityTypes';
 
 /** Survey selects authored operations and their generated validation. The shared
  * transport owns actor scope, cancellation, cooldown and outcome classification;
@@ -31,6 +32,7 @@ export class SurveysApi {
         previous?: FrontendRead<Survey>): Promise<FrontendRead<Survey>> {
         const transport = this.transport;
         function readSurvey() {
+
             // Carry the previous representation's validator through the same
             // captured actor and cancellation scope as this network read.
             return transport.client.GET('/surveys/{surveyId}', {
@@ -45,6 +47,7 @@ export class SurveysApi {
     async createEntry(scope: FrontendRequestScope, signal?: AbortSignal, returnTo?: string) {
         const transport = this.transport;
         function readEntry() {
+
             // The server chooses render/login/denied; the browser validates that
             // outcome instead of deriving account admission from cached identity.
             return transport.client.GET('/surveys/create-entry', {
@@ -59,6 +62,7 @@ export class SurveysApi {
     async resourceEntry(surveyId: string, view: EntityEntryRetirementSource['intent'], scope: FrontendRequestScope, signal?: AbortSignal) {
         const transport = this.transport;
         function readEntry() {
+
             // Carry route intent and actor through the same cancelable read.
             return transport.client.GET('/surveys/{surveyId}/entry', {
                 params: {path: {surveyId}, query: {view}, header: transport.headers(scope)}, signal, cache: 'no-store',
@@ -72,6 +76,7 @@ export class SurveysApi {
     async duplicate(surveyId: string, scope: FrontendRequestScope, signal?: AbortSignal) {
         const transport = this.transport;
         function readDuplicate() {
+
             // Reading a copy does not authorize its later creation command.
             return transport.client.GET('/surveys/{surveyId}/duplicate', {
                 params: {path: {surveyId}, header: transport.headers(scope)}, signal, cache: 'no-store',
@@ -83,6 +88,7 @@ export class SurveysApi {
     /** Capture generated machine data and optional bytes in the native multipart
      * boundary. A validated receipt confirms creation; no failure replays it. */
     async createSurvey(input: components['schemas']['SurveyCreateInput'], image: File | null, scope: FrontendRequestScope) {
+
         // Reject malformed local values before allocating or dispatching bytes.
         // Admission and business validation remain with the server controller.
         if (!validateSurveyCreateInput(input)) {
@@ -94,6 +100,7 @@ export class SurveysApi {
                 return undefined;
             });
         }
+
         // The saved combination has a unique weekday/occurrence identity. Keep
         // duplicate local rows editable, but explain their conflict before any
         // multipart write rather than exposing a database rejection as uncertainty.
@@ -115,6 +122,7 @@ export class SurveysApi {
     /** Replace only the captured profile's displayed ballot. The shared command
      * owner decides when a confirmed result releases its local personal draft. */
     async submitBallot(surveyId: string, input: components['schemas']['SurveyBallotInput'], scope: FrontendRequestScope) {
+
         // Structural validation precedes dispatch; the server checks that every
         // answer belongs to this Survey before its unchanged replacement write.
         if (!validateSurveyBallotInput(input)) throw generatedInputError(validateSurveyBallotInput.errors, () => undefined);
@@ -128,6 +136,7 @@ export class SurveysApi {
     /** Submit one collaborative recurring choice. A missing reply does not
      * identify a created row and cannot authorize automatic creation replay. */
     async addCombination(surveyId: string, input: components['schemas']['SurveyCombinationInput'], scope: FrontendRequestScope) {
+
         // Generated validation owns the finite weekday/occurrence wire values.
         if (!validateSurveyCombinationInput(input)) {
             throw generatedInputError(validateSurveyCombinationInput.errors, () => 'survey.combinationInvalid');
@@ -145,6 +154,7 @@ export class SurveysApi {
         previous?: FrontendRead<Metadata>): Promise<FrontendRead<Metadata>> {
         const transport: FrontendApi = this.transport;
         function readMetadata() {
+
             // The returned identity belongs to this admitted metadata baseline,
             // independently of public results and another profile's ballot.
             return transport.client.GET('/surveys/{surveyId}/metadata', {
@@ -163,6 +173,7 @@ export class SurveysApi {
      * stays local comparison evidence and is deliberately not sent as If-Match. */
     async saveMetadata(surveyId: string, patch: components['schemas']['SurveyMetadataPatch'], _token: string,
         scope: FrontendRequestScope): Promise<FrontendRead<Metadata>> {
+
         // Keep the generated sparse patch distinct from its local baseline token.
         if (!validateSurveyMetadataPatch(patch)) {
             throw generatedInputError(validateSurveyMetadataPatch.errors, path => path === '/title' ? {label: 'survey.title'}
@@ -181,6 +192,7 @@ export class SurveysApi {
     async settings(surveyId: string, scope: FrontendRequestScope, signal?: AbortSignal) {
         const transport = this.transport;
         function readSettings() {
+
             // The generated projection, rather than the detail's edit button,
             // decides which shared settings panels may be rendered.
             return transport.client.GET('/surveys/{surveyId}/settings', {
@@ -195,6 +207,7 @@ export class SurveysApi {
     async header(surveyId: string, scope: FrontendRequestScope, signal?: AbortSignal): Promise<Blob> {
         const transport = this.transport;
         function readHeader() {
+
             // Successful media becomes a Blob; Problems retain normal JSON
             // validation rather than entering a second image-only error path.
             return transport.client.GET('/surveys/{surveyId}/header', {
@@ -207,6 +220,7 @@ export class SurveysApi {
     /** Selected bytes retain their file draft but keep native unversioned image
      * semantics. Settings tokens identify client baselines, never new DB locks. */
     async uploadHeader(surveyId: string, image: File, _token: string, scope: FrontendRequestScope) {
+
         // Capture the selected bytes without placing them in a query cache or
         // sending the local comparison token as new write authority.
         const form = createMultipartForm(null, image);
@@ -219,6 +233,7 @@ export class SurveysApi {
     /** Remove the current image through the existing owner-only operation.
      * Local settings comparison evidence does not strengthen its write contract. */
     async removeHeader(surveyId: string, _token: string, scope: FrontendRequestScope) {
+
         // Decode the invariant acknowledgement before the caller releases image
         // state; uncertain delivery stays with its existing shared command owner.
         return this.transport.read('deleteSurveyHeader', await this.transport.client.DELETE('/surveys/{surveyId}/header', {
@@ -241,6 +256,7 @@ export class SurveysApi {
     /** Permanently remove an owned Survey independently of archival. Confirmed
      * destination delivery is handled by the existing shared removal command. */
     async deleteSurvey(surveyId: string, scope: FrontendRequestScope) {
+
         // Send no browser-selected profile, lifecycle timestamp or deletion state.
         return this.transport.read('deleteSurvey', await this.transport.client.DELETE('/surveys/{surveyId}', {
             params: {path: {surveyId}, header: this.transport.headers(scope)}, cache: 'no-store',
@@ -252,6 +268,7 @@ export class SurveysApi {
     async guestEntry(surveyId: string, scope: FrontendRequestScope, signal?: AbortSignal) {
         const transport = this.transport;
         function readGuest() {
+
             // Keep the title surface independent from private ballots/settings.
             return transport.client.GET('/surveys/{surveyId}/guest', {
                 params: {path: {surveyId}, header: transport.headers(scope)}, signal, cache: 'no-store',
@@ -263,6 +280,7 @@ export class SurveysApi {
     /** Register the explicitly submitted guest through the existing identity
      * completion boundary; a title/admission read can never issue this command. */
     async registerGuest(surveyId: string, input: components['schemas']['GuestRegistrationInput'], scope: FrontendRequestScope) {
+
         // Shared identity decoding installs only the validated captured completion.
         // Its command owner retains input and uncertainty after failed delivery.
         return this.transport.identity('registerSurveyGuest', await this.transport.client.POST('/surveys/{surveyId}/guest', {

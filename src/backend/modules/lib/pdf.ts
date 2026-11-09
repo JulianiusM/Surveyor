@@ -37,6 +37,7 @@ pdfmake.addFonts(fonts);
 /** Format an export instant in its selected zone, preserving absent/invalid
  * fallbacks and the ISO fallback when Intl cannot use that zone. */
 export function formatDateTime(value: string | Date | null | undefined, timezone?: string | null): string {
+
     // Distinguish an absent instant from an invalid supplied string before Intl.
     if (!value) return '—';
     const date = typeof value === 'string' ? new Date(value) : value;

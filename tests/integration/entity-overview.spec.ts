@@ -26,20 +26,13 @@ import * as userService from '../../src/backend/modules/database/services/UserSe
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import type {PersonalVisibility} from '../../src/types/ArchiveTypes';
 import type {OverviewQuery} from '../../src/types/UserTypes';
-import {createActivitySlotEntity, createDriversItemEntity, createPackingItemEntity, createProfileEntity} from '../factories/integrationEntityFactory';
 import {
-    assignActivitySlot,
-    assignDriversItem,
-    assignPackingItem,
-    createActivityPlanWithSlot,
-    createDriversListWithItem,
-    createIntegrationEvent,
-    createPackingListWithItem,
-    createSurveyWithCombinations,
-    persistIntegrationProfile,
-    registerEventAttendance,
-    submitSurveyResponses,
-    unassignPackingItem,
+    createActivitySlotEntity, createDriversItemEntity, createPackingItemEntity, createProfileEntity,
+} from '../factories/integrationEntityFactory';
+import {
+    assignActivitySlot, assignDriversItem, assignPackingItem, createActivityPlanWithSlot,
+    createDriversListWithItem, createIntegrationEvent, createPackingListWithItem, createSurveyWithCombinations,
+    persistIntegrationProfile, registerEventAttendance, submitSurveyResponses, unassignPackingItem,
 } from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
@@ -243,6 +236,7 @@ describe('bounded event-card overview', () => {
         expect(parentMatch.items).toHaveLength(0);
         expect(parentMatch.matchingTotal).toBe(1);
         expect((await readOverview(owner, {q: 'INDEPENDENT'})).items.map(item => item.id)).toEqual([independent]);
+
         // Type names participate in the same literal search as titles/descriptions. An
         // accent-insensitive connection collation must not turn "évènt" into "event".
         const accentedType = await readOverview(owner, {q: 'évènt'});
@@ -281,6 +275,7 @@ describe('bounded event-card overview', () => {
         const title = 'Matrix reused placement';
         const eventId = await createEvent(owner, `Parent ${title}`);
         const child = await createPacking(owner, title, eventId);
+
         // Keep every direct/inherited physical SQL witness on one real pair.
         // Native lifecycle commands are covered separately; only fixture flags
         // change here before observing the real paged placement query.
@@ -342,6 +337,7 @@ describe('bounded event-card overview', () => {
         const permitted = await userController.getOverviewRegion(session, query);
         expect(JSON.stringify(permitted)).toContain('Private parent context');
         expect(JSON.stringify(permitted)).toContain(`/event/${eventId}`);
+
         // Event access still does not introduce event participation or unrelated child membership.
         expect(permitted.items.map(item => item.id)).toEqual([child]);
     }));

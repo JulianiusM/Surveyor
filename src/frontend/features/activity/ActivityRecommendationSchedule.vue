@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import type {
-    ActivityRecommendationScheduleProps,
-    ActivityRecommendationScheduleEmits,
-    ActivityRecommendationDraftRow
-} from '../../../types/FrontendActivityRecommendationTypes';
+    ActivityRecommendationScheduleProps, ActivityRecommendationScheduleEmits, ActivityRecommendationDraftRow,
+} from '../../../types/FrontendActivityTypes';
 import RichMessage from '../../components/RichMessage.vue';
 import {useFrontend} from '../../app/context';
 import {activityDateLabel, activityDayLabel, activityParticipantName, activityWarningLabel} from './presentation';
@@ -20,22 +18,27 @@ const legend = [
     {label: 'confirmed', detail: 'existing', color: 'bg-success'}, {label: 'pending', detail: 'new', color: 'bg-warning'},
     {label: 'rejected', detail: 'declined', color: 'bg-danger'}, {label: 'reassignment', detail: 'moves', color: 'bg-info text-dark'},
 ] as const;
+
 /** Presentation uses the same admitted relationship as status/removal. Ambiguous
  * restored moves retain move labels until their counterpart is established. */
 function isSwap(row: ActivityRecommendationDraftRow): boolean { return recommendationPartners(props.rows, row).length > 1; }
 function rowClass(row: ActivityRecommendationDraftRow): string {
     return row.value.status === 'APPROVED' ? 'border-success' : row.value.status === 'REJECTED' ? 'border-danger' : 'border-warning';
 }
+
 /** Preserve status priority while distinguishing moves and unassignments. */
 function rowIcon(row: ActivityRecommendationDraftRow): string {
+
     // Rejection overrides the operation icon; other states retain its meaning.
     if (row.value.status === 'REJECTED') return 'bi-x-circle-fill text-danger';
     if (row.value.operation === 'REASSIGN') return 'bi-arrow-left-right text-info';
     if (row.value.operation === 'UNASSIGN') return 'bi-person-dash-fill text-danger';
     return row.value.status === 'APPROVED' ? 'bi-check-circle-fill text-success' : 'bi-clock-fill text-warning';
 }
+
 /** Describe the admitted operation without reconstructing private source information. */
 function rowName(row: ActivityRecommendationDraftRow): string {
+
     // User names/source titles remain data inside catalog-owned complete labels.
     const name = activityParticipantName(row.value.profile?.name, messages.value.t, row.value.profile?.nameIsFallback, row.value.profile?.id)
         || messages.value.t('activity.recommendations.unknown');
@@ -64,6 +67,7 @@ function statusLabel(status: string): string {
                 <span class="small text-secondary">{{ messages.t(`activity.recommendations.${item.detail}`) }}</span>
             </div>
         </div>
+
         <!-- Reuse the shared civil calendar's versioned grouping. Slots and commitments
         are safe projections; no sibling discovery is performed in the browser. -->
         <template v-for="week in view.weeks" :key="week.start">

@@ -63,6 +63,7 @@ describe('declared authored-node translations', () => {
             app.provide(frontendContextKey, context);
             try { return await renderToString(app); } finally { context.queryClient.clear(); }
         }));
+
         // Vue's fragment comments carry hydration boundaries, not visible text.
         const visible = outputs.map(html => html.replaceAll('<!--[-->', '').replaceAll('<!--]-->', ''));
         expect(visible[0]).toContain('using the <b>+</b> buttons.');

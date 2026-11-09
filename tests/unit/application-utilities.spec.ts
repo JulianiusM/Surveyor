@@ -1,19 +1,13 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
-    buildDateTotals,
-    convertToSingleList,
-    formatAmount,
-    maskEmail,
-    projectEventParticipants,
-    resolveActorLabel,
-    resolveInvoiceAmount,
-    acceptedInvoiceCosts, invoiceCostTotals, countListItems, createHourlyJob,
-    sanitizeForEmail,
-    toAmount,
-    rewriteISOToZone,
-    uuidKey, sameUuid, indexByUuid, groupByUuid, resolveUuidReferences, resolveCompleteUuidOrder,
+    buildDateTotals, convertToSingleList, formatAmount, maskEmail, projectEventParticipants, resolveActorLabel,
+    resolveInvoiceAmount, acceptedInvoiceCosts, invoiceCostTotals, countListItems, createHourlyJob,
+    sanitizeForEmail, toAmount, rewriteISOToZone, uuidKey, sameUuid, indexByUuid, groupByUuid,
+    resolveUuidReferences, resolveCompleteUuidOrder,
 } from '../../src/backend/modules/lib/util';
-import {DEFAULT_PERM, getInitialPerms, getPermMeta, getPresetMask, PERM, toMask, toMaskFromBodyValue} from '../../src/backend/modules/lib/permissions';
+import {
+    DEFAULT_PERM, getInitialPerms, getPermMeta, getPresetMask, PERM, toMask, toMaskFromBodyValue,
+} from '../../src/backend/modules/lib/permissions';
 import type {DashboardEntities} from '../../src/types/UserTypes';
 import {createEntityBase, createExpectedEntity} from '../factories/entitiesFactory';
 import {createDateTotalsCase} from '../factories/dateTotalsFactory';
@@ -147,6 +141,7 @@ describe('backend application behavior suite', () => {
     });
 
     describe('money and invoice amount transformations', () => {
+
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('normalizes persisted numeric strings before invoice math', () => {
             for (const [input, expected] of [['12.50', 12.5], [null, 0], ['not-a-number', 0]] as const) {
@@ -168,6 +163,7 @@ describe('backend application behavior suite', () => {
     });
 
     describe('actor labels for audit and email messages', () => {
+
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('retains Profile, account, guest and anonymous actor-label fallbacks', () => {
             for (const [session, expected] of [
@@ -214,6 +210,7 @@ describe('backend application behavior suite', () => {
     });
 
     describe('dashboard entity cards', () => {
+
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('combines dashboard modules into the production card order', () => {
             const packing = createEntityBase({id: 'packing-1', title: 'Camp Packing', eventId: 'event-1'});
@@ -252,6 +249,7 @@ describe('backend application behavior suite', () => {
     });
 
     describe('permissions and privacy-safe text', () => {
+
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('gives events participant visibility in their initial permissions', () => {
             expect(getInitialPerms('event').participant).toBe(PERM.ACCESS_PARTICIPANTS);
@@ -264,6 +262,7 @@ describe('backend application behavior suite', () => {
 
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('retains exact legacy Admin, full-item and default preset compositions', () => {
+
             // Frozen legacy compositions, independent from the preset lookup.
             for (const [name, mask] of [['ADMIN', 0x1fffff], ['FULL_ITEM', 0x140070], ['DEFAULT_ENTITY', 0x87000]] as const) {
                 expect(DEFAULT_PERM[name], name).toBe(mask);

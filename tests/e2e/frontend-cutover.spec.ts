@@ -1,7 +1,9 @@
 import {expect, test} from '@playwright/test';
 import {createE2EActivityPlan, createE2EEvent, createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
 import {commandHeadersForE2E, createResourceViaForm, loginForE2E} from '../keywords/e2eCoreKeywords';
-import {createFinancePoolFixture, financeFixtureRequest, submitFinanceInvoiceFixture} from '../keywords/frontendFinanceE2EKeywords';
+import {
+    createFinancePoolFixture, financeFixtureRequest, submitFinanceInvoiceFixture,
+} from '../keywords/frontendFinanceE2EKeywords';
 import type {components} from '../../src/types/api/v1';
 
 test('canonical Help query, locale and fragment hydrate through the actual document route', async ({page}) => {
@@ -33,6 +35,7 @@ test('archiving preserves saved proof bytes, export access and inherited child s
         {headers: await commandHeadersForE2E(request)});
     expect(restoreChild.status()).toBe(409);
     expect((await request.get(child.path)).status()).toBe(200);
+
     // The rendered proof is an ordinary browser link. Its document route must
     // authorize the current actor without JavaScript-only context headers.
     expect(proofUrl).toBe(`/event/${event.id}/invoice-pools/${poolId}/invoices/${invoice.id}/proof`);
@@ -75,6 +78,7 @@ test('missing assets retain their plain uncached response without establishing a
 
 test('Activity schedule export retains its authorized standalone document response', async ({request}) => {
     await loginForE2E(request, createE2ELogin());
+
     // Output routes reuse existing method grants; neither a document nor a saved
     // image bookmark needs the JavaScript API's compatibility/CSRF headers.
     const activity = await createResourceViaForm(request, createE2EActivityPlan());

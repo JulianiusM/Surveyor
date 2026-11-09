@@ -1,9 +1,13 @@
-import type {InactiveAccountCause, NewPasswordTemplate} from '../../types/IdentityTypes';
-import type {ActivationLinkBuilder, IdentityTokenPreparation, ProfileCleanupPreparation} from '../../types/IdentityTypes';
+import type {
+    InactiveAccountCause, NewPasswordTemplate, ActivationLinkBuilder, IdentityTokenPreparation,
+    ProfileCleanupPreparation, IdentityLinkOptions, PreparedOwnerCleanup, ProfileOwnerCleanup, IdentityTokenRow,
+    IdentityUsernameEvidence, IdentityNameEvidence,
+} from '../../types/IdentityTypes';
+
 import type {Request} from 'express';
 import type {EntityManager} from 'typeorm';
 import type {SessionLike} from '../../types/PermissionTypes';
-import type {IdentityLinkOptions, PreparedOwnerCleanup, ProfileOwnerCleanup} from '../../types/IdentityTypes';
+
 import type {PreparedIdentityEmail} from '../../types/EmailTypes';
 import type {OidcClaims} from '../../types/UserTypes';
 import {User} from './database/entities/user/User';
@@ -11,7 +15,8 @@ import {Guest} from './database/entities/user/Guest';
 import {Profile} from './database/entities/user/Profile';
 import * as userService from './database/services/UserService';
 import mailer, {prepareDeletionEmail, prepareMigrationEmail, resolveEmailRecipientName} from './email';
-import {ExpectedError, ValidationError} from './lib/errors';
+import {ExpectedError} from './lib/expectedError';
+import {ValidationError} from './lib/validationError';
 import {ApiProblem} from './api/problem';
 import {uuidKey} from './lib/util';
 import {isNewPasswordValid} from '../../common/lib/frontendIdentity';
@@ -19,7 +24,6 @@ import {createTranslator} from '../../common/localization/translator';
 import {contractValidator} from './api/contracts';
 import settings from './settings';
 import {identityNamePolicy} from '../../common/generated/passwordPolicy';
-import type {IdentityTokenRow, IdentityUsernameEvidence, IdentityNameEvidence} from '../../types/IdentityTypes';
 
 /** Preserve registration's username diagnostic on the caller's existing transaction. */
 export async function requireAvailableUsername(username: string, email: string, manager?: EntityManager): Promise<void> {
@@ -31,6 +35,7 @@ export async function requireAvailableUsername(username: string, email: string, 
 
 /** Resolve credential and recovery accounts by username before falling back to email. */
 export async function resolveNamedAccount(username: string, manager?: EntityManager) {
+
     // Recovery supplies its completion manager for both reads. Credential
     // admission retains ordinary DBAL reads before the identity lock is acquired.
     const user = await userService.getUserByUsername(username, manager);
@@ -44,6 +49,7 @@ export async function resolveNamedAccount(username: string, manager?: EntityMana
  * The controller supplies link presentation without giving this owner request state.
  */
 export async function resolveLoginUser(body: any, activationLink: ActivationLinkBuilder, options?: IdentityLinkOptions) {
+
     // Keep credentials inside this check; rejected forms redisplay only
     // the submitted username and retain their common invalid-login diagnostic.
     const {username, password} = body;
@@ -90,6 +96,7 @@ export async function resolveLoginUser(body: any, activationLink: ActivationLink
 /** Share reset-token diagnostics; only a locked read rechecks expiry after its wait. */
 export async function requirePasswordResetToken(token: string, manager?: EntityManager, lock = false) {
     const user = await userService.verifyPasswordResetToken(token, manager, lock);
+
     // Ordinary queries retain their existing expiry predicate. A frontend lock can
     // wait past that query timestamp, so validate its returned expiry again.
     if (!user || lock && (!user.resetTokenExpiration || user.resetTokenExpiration <= new Date())) {
@@ -101,6 +108,7 @@ export async function requirePasswordResetToken(token: string, manager?: EntityM
 /** Recheck activation expiry after its existing token lock, before completion or writes. */
 export async function requireActivationToken(token: string, manager: EntityManager): Promise<User> {
     const user = await userService.verifyActivationToken(token, manager, true);
+
     // Lock acquisition may outlive the query's initial expiry timestamp.
     if (!user || !user.activationTokenExpiration || user.activationTokenExpiration <= new Date()) {
         throw new ExpectedError('Invalid or expired token', 'error', 401, {}, {cause: 'TOKEN_INVALID'});
@@ -121,6 +129,7 @@ export async function requireGuestLoginToken(guestId: string, token: string, man
 export function getDefaultProfile(profiles: Profile[]) {
     const sortedProfiles = profiles.toSorted((a, b) => a.track.createdAt.getTime() - b.track.createdAt.getTime());
     let profile = sortedProfiles.find(p => p.defaultForOwner);
+
     // An owner without an explicit default retains its oldest saved profile.
     profile ??= sortedProfiles[0];
     return profile;
@@ -129,6 +138,7 @@ export function getDefaultProfile(profiles: Profile[]) {
 /** Resolve an account-owned profile through the caller's current persistence scope.
  * Session mutation and the transition callback remain in the controller. */
 export async function selectAccountProfile(session: SessionLike, profileId?: string, manager?: EntityManager) {
+
     // Guest profiles belong to a separate identity and cannot use account profile
     // selection. A submitted identifier must belong to this account in the DB.
     if (!session.auth?.user) {
@@ -156,6 +166,7 @@ export async function selectAccountProfile(session: SessionLike, profileId?: str
  * by generated account, guest and profile request validators. Preserve its exact
  * spelling; each workflow retains its own blank-name and fallback behavior. */
 export function requireIdentityName(name: unknown): void {
+
     // No submitted identity value enters the rejection diagnostic. The single
     // schema remains authoritative for both direct business and HTTP admission.
     if (!contractValidator('IdentityName')(name)) throw new ApiProblem('VALIDATION_FAILED');
@@ -164,6 +175,7 @@ export function requireIdentityName(name: unknown): void {
 /** Preserve local registration's existing form diagnostic while sharing the
  * identity-name admission used by guest registration and profile editing. */
 export function requireLocalRegistrationNames(username: unknown, displayName: unknown): void {
+
     // Local callers retain their existing validation error/template boundary;
     // the business rule itself has one owner for all stored identity names.
     try {
@@ -182,6 +194,7 @@ export function requireLocalRegistrationNames(username: unknown, displayName: un
 export function projectProviderDisplayName(name: string): string {
     let projected = '';
     let length = 0;
+
     // Stop at the bound without first allocating every code point of a large
     // provider claim. Ordinary names keep their original exact spelling.
     for (const character of name) {
@@ -194,6 +207,7 @@ export function projectProviderDisplayName(name: string): string {
 
 /** Enforce the same authored new-credential rule before registration or reset can write anything. */
 export function requireNewPassword(password: unknown, template: NewPasswordTemplate): asserts password is string {
+
     // No submitted secret, form body, trimming or normalized replacement enters
     // the diagnostic. Hashing receives exactly the validated input string.
     if (!isNewPasswordValid(password)) {
@@ -205,6 +219,7 @@ export function requireNewPassword(password: unknown, template: NewPasswordTempl
 
 /** Apply the captured account/guest's ownership policy while its profile write is locked. */
 export function requireCurrentProfileOwner(profile: Profile | null, actor: SessionLike): asserts profile is Profile {
+
     // A stale admitted profile does not authorize issuance after transfer or detachment.
     const account = actor.auth?.user;
     const guest = actor.auth?.guest;
@@ -217,6 +232,7 @@ export function requireCurrentProfileOwner(profile: Profile | null, actor: Sessi
  * under the shared owner/profile locks before either profile write begins. */
 export async function updateProfile(body: any, actor: SessionLike, manager: EntityManager): Promise<Profile> {
     const {name, isDefault} = body;
+
     // Preserve blank-name diagnostics before the shared code-point bound, and
     // permit internal omission without trimming or inventing a replacement name.
     if (name?.trim()?.length === 0) {
@@ -244,6 +260,7 @@ export async function updateProfile(body: any, actor: SessionLike, manager: Enti
 /** Issue exactly once after the owning transaction has rechecked the captured principal. */
 export async function issueMigrationToken<Result>(actor: SessionLike,
     prepareResult: IdentityTokenPreparation<Result>): Promise<Result> {
+
     /** The same lock serializes token replacement with consumption and ownership changes. */
     async function issueLocked(manager: EntityManager, profile: Profile | null) {
         requireCurrentProfileOwner(profile, actor);
@@ -255,6 +272,7 @@ export async function issueMigrationToken<Result>(actor: SessionLike,
 
 /** A capability must still be current and unexpired after waiting for the transfer lock. */
 export function requireCurrentMigrationToken(profile: Profile | null, token: string): asserts profile is Profile {
+
     // Never substitute token identity normalization: these opaque capabilities are case sensitive.
     if (!profile || profile.migrationToken !== token || !profile.migrationTokenExpiration
         || profile.migrationTokenExpiration.getTime() <= Date.now()) {
@@ -298,11 +316,13 @@ async function cleanupFormerOwner(owner: User | Guest | null | undefined, manage
 
     /** Decide redundancy and delete on one supplied connection, preserving each caller's mail boundary. */
     async function deleteRedundantOwner(operationManager?: EntityManager): Promise<boolean> {
+
         // A transfer already holds its owner fence. Standalone account cleanup
         // acquires the same fence before this fresh roster read below.
         if (formerOwner instanceof User && (await userService.getProfilesForUser(formerOwner.id, operationManager)).length !== 0) {
             return false;
         }
+
         // Only the original transfer caller prepares mail before deletion.
         // Supplying a cleanup manager must not change deactivation's later mail failure semantics.
         if (manager) emails = deletionEmail(formerOwner);
@@ -314,8 +334,10 @@ async function cleanupFormerOwner(owner: User | Guest | null | undefined, manage
     let deleted: boolean;
     if (!manager && formerOwner instanceof User) {
         const userId = formerOwner.id;
+
         /** Serialize only the cleanup decision with existing Profile foreign-key insertion locks. */
         async function cleanupLocked(operationManager: EntityManager): Promise<boolean> {
+
             // If creation committed first, the roster includes its new profile.
             // If cleanup wins, deletion prevents a later insert from reporting success.
             // Take this lock before the transaction's first ordinary read: default
@@ -360,6 +382,7 @@ export async function deactivateProfile(body: IdentityNameEvidence, session: Req
 
     /** Recheck captured ownership and detach under the same owner/Profile locks. */
     async function detachOwnedProfile(manager: EntityManager, profile: Profile | null) {
+
         // Tag only the synchronous business guard's own expected rejection.
         // SQL, transaction and later cleanup failures never acquire this identity.
         try {
@@ -382,6 +405,7 @@ export async function deactivateProfile(body: IdentityNameEvidence, session: Req
 
 /** SMTP delivery cannot reject a committed transfer or deletion or cause an automatic replay. */
 export async function deliverPreparedIdentityEmails(emails: PreparedIdentityEmail[]): Promise<boolean> {
+
     // All recipient/template/result work already completed. Each external delivery is independent.
     let delivered = true;
     for (const email of emails) {
@@ -429,6 +453,7 @@ export async function migrateProfile<Result>(userId: number, token: string,
  * stays with its owner, independently of a later external provider handoff. */
 export async function prepareAccountDeletion(body: IdentityUsernameEvidence, session: Request['session'],
     manager: EntityManager): Promise<PreparedIdentityEmail[]> {
+
     // The caller supplies fresh locked Session evidence. Provider tokens neither
     // weaken deletion confirmation nor create a second persistence boundary.
     requireAccountDeletion(body, session);
@@ -442,6 +467,7 @@ export async function prepareAccountDeletion(body: IdentityUsernameEvidence, ses
 
 /** Preserve provider username normalization, sequential suffix selection and final clock-based fallback. */
 async function toUniqueUsername(base: string): Promise<string> {
+
     // Normalize before any uniqueness query; all candidates share the original
     // provider provisioning policy independently of email-link permissions.
     const sanitized = base.toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 30) || 'user';
@@ -468,6 +494,7 @@ export async function findOrCreateUserFromOidc(oidcIssuer: string, claims: OidcC
     if (user) return user;
 
     if (linkByEmail && email) {
+
         /** Decide against the fresh account row while DBAL retains its write fence. */
         async function linkExistingAccount(manager: EntityManager): Promise<User | null> {
             const candidate = await userService.findOidcEmailAccount(email!, manager, true);
@@ -503,6 +530,7 @@ export async function findOrCreateUserFromOidc(oidcIssuer: string, claims: OidcC
 
     /** Persist the original related records on the existing provisioning transaction. */
     async function provisionAccount(manager: EntityManager): Promise<User> {
+
         // Repository construction retains relation-copy semantics. No new
         // provider-name normalization or additional profile writes are introduced.
         const {user: newUser, profile: newProfile} = userService.prepareOidcRecords(manager, {
@@ -519,6 +547,7 @@ export async function findOrCreateUserFromOidc(oidcIssuer: string, claims: OidcC
 
 /** Retain the original duplicate-constraint email fallback on the provisioning transaction. */
 async function handleUserSaving(user: User, sub: string, manager?: EntityManager): Promise<User> {
+
     // Only the original database constraint signals permit retrying with the
     // existing synthetic address; other failures retain their original outcome.
     try {

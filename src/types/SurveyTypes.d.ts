@@ -16,6 +16,15 @@
 
 import type {components} from './api/v1';
 
+/** Personal ballots, named results and commands are supplied only by their actual admitted context. */
+export type SurveyViewContext = Partial<Pick<components['schemas']['SurveyView'], 'responses' | 'ownAnswers' | 'profileName' | 'capabilities'>>;
+
+export type SurveyViewContent = Pick<components['schemas']['SurveyView'], 'id' | 'title' | 'description'> & {
+    combinations: readonly (Omit<components['schemas']['SurveyCombination'], 'id'> & {id: string | number})[];
+};
+
+export type SurveyViewAppearance = Pick<components['schemas']['SurveyView'], 'headerUrl' | 'headerVersion' | 'archived'>;
+
 export type WeekDay = components['schemas']['SurveyCombinationInput']['weekday'];
 export type WeekInMonth = components['schemas']['SurveyCombinationInput']['nthWeek'];
 export type SurveyAnswer = "yes" | "no" | "maybe" | null;

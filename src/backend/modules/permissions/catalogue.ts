@@ -1,21 +1,17 @@
+/** Define permanent permission pair identities, host applicability and finite operation bindings in one immutable catalogue. */
+
 import type {
-    PermissionCapabilityDefinition,
-    PermissionAuthoredCapabilityDefinition,
-    PermissionAuthoredOperationDefinition,
-    PermissionCapabilityId,
-    PermissionContext,
-    PermissionManagementResponsibility,
-    PermissionOperationDefinition,
-    PermissionPair,
-    PermissionAuthoredReadRequirement,
-    PermissionResourceType,
-    PermissionResponsibility,
-} from '../../../types/PermissionPolicyTypes';
-import type {PermissionCatalogue, PermissionCatalogueCapability, PermissionCatalogueDefinition, PermissionCatalogueAllocation, PermissionCataloguePair, PermissionCatalogueResponsibility, PermissionPairLedger} from '../../../types/PermissionPolicyTypes';
+    PermissionCapabilityDefinition, PermissionAuthoredCapabilityDefinition, PermissionAuthoredOperationDefinition,
+    PermissionCapabilityId, PermissionContext, PermissionManagementResponsibility, PermissionOperationDefinition,
+    PermissionPair, PermissionAuthoredReadRequirement, PermissionResourceType, PermissionResponsibility,
+    PermissionCatalogue, PermissionCatalogueCapability, PermissionCatalogueDefinition,
+    PermissionCatalogueAllocation, PermissionCataloguePair, PermissionCatalogueResponsibility,
+    PermissionPairLedger, PermissionStoredPair,
+} from '../../../types/PermissionTypes';
+
 import {ENTITIES, isEntityType} from '../lib/util';
 import {PERMISSION_RESPONSIBILITIES, PERMISSION_RESPONSIBILITY_DEFINITIONS} from './values';
 import {isPermissionIdentifier, permissionPairKey} from '../../../common/lib/permissionIdentifiers';
-import type {PermissionStoredPair} from '../../../types/PermissionStorageTypes';
 
 // These declarations describe the dormant target model. The active permissionEngine
 // still owns mask-based runtime authorization until a separately authorized cutover.
@@ -38,6 +34,7 @@ function defineOperations<Read extends string = never>(
     informationProjection?: PermissionOperationDefinition['informationProjection'],
     requiredRelationship?: PermissionOperationDefinition['requiredRelationship'],
 ): readonly PermissionAuthoredOperationDefinition<Read>[] {
+
     // Bind the authored business metadata to these hosts without using it to qualify policy settings.
     return resourceTypes.map(resourceType => ({resourceType, contexts, requiredReads,
         ...(informationProjection ? {informationProjection} : {}),
@@ -47,6 +44,7 @@ function defineOperations<Read extends string = never>(
 
 /** Copy prerequisite collections before publishing a host binding, so shared authored inputs stay private. */
 function freezeOperation<Read extends string>(operation: PermissionAuthoredOperationDefinition<Read>): PermissionAuthoredOperationDefinition<Read> {
+
     // Copy every nested Read list before freezing the host's published metadata.
     const requiredReads = operation.requiredReads.map(requirement => Object.freeze({...requirement,
         capabilities: Object.freeze([...requirement.capabilities]),
@@ -271,6 +269,7 @@ export function createPermissionCatalogue<Host extends string, Capability extend
     }
     const capabilities = new Map<string, PermissionCatalogueCapability<Host, Capability>>();
     const responsibilities = new Map<string, PermissionCatalogueResponsibility<Responsibility>>();
+
     // Copy only catalogue facts, so mutation of caller arrays or richer source objects cannot change published identity.
     for (const capability of definition.capabilities) {
         if (!isPermissionIdentifier(capability.id, 'capability') || capabilities.has(capability.id)
@@ -291,6 +290,7 @@ export function createPermissionCatalogue<Host extends string, Capability extend
     const byId = new Map<number, PermissionCataloguePair<Capability, Responsibility>>();
     const allocatedByCapability = new Map<string, Map<string, PermissionCatalogueAllocation>>();
     const allocatedById = new Map<number, PermissionCatalogueAllocation>();
+
     // Every usable pair has one authored permanent ID; neither array order nor a role cross-product assigns positions.
     for (const pair of definition.pairs) {
         const declared = allocatedByCapability.get(pair.capability);
@@ -306,6 +306,7 @@ export function createPermissionCatalogue<Host extends string, Capability extend
         const allocated = declared ?? new Map<string, PermissionCatalogueAllocation>();
         allocated.set(pair.responsibility, allocation);
         allocatedByCapability.set(pair.capability, allocated);
+
         // Retirement changes current eligibility only. The old identity and physical extent stay allocated.
         if (allocation.retired) continue;
         const captured = Object.freeze({id: pair.id, capability: capability!.id, responsibility: responsibility!.id});
@@ -322,6 +323,7 @@ export function createPermissionCatalogue<Host extends string, Capability extend
         const previousIds = new Set<number>();
         const previousTuples = new Set<string>();
         let previousMaximum = -1;
+
         // An additive amendment retains every old tuple at its old position, including gaps reserved by its highest ID.
         for (const previous of definition.previousPairs) {
             const key = permissionPairKey(previous.capability, previous.responsibility);
@@ -339,6 +341,7 @@ export function createPermissionCatalogue<Host extends string, Capability extend
 
     const hostCapabilities = new Map<Host, readonly Capability[]>();
     const hostPairs = new Map<Host, readonly PermissionCataloguePair<Capability, Responsibility>[]>();
+
     // A host gets shared capability pairs and its own local pairs; operation adoption never broadens that set.
     for (const host of hosts) {
         const applicable = Object.freeze(capabilityOrder.filter(id => capabilities.get(id)!.owner === 'common'
@@ -347,20 +350,29 @@ export function createPermissionCatalogue<Host extends string, Capability extend
         hostCapabilities.set(host, applicable);
         hostPairs.set(host, Object.freeze(pairs.filter(pair => accepted.has(pair.capability))));
     }
+
+    /** Look up one currently usable tuple without reviving retired allocations. */
     function pair(capability: string, responsibility: string) {
         return byCapability.get(capability)?.get(responsibility);
     }
+
+    /** Look up a permanent tuple identity, including a retired allocation retained for decoding. */
     function allocation(capability: string, responsibility: string) {
         return allocatedByCapability.get(capability)?.get(responsibility);
     }
+
+    /** Return this declared host's immutable applicable pairs; unknown hosts cannot borrow another scope. */
     function pairsFor(host: Host) {
         if (!hosts.has(host)) throw new RangeError('Unknown permission resource type');
         return hostPairs.get(host)!;
     }
+
+    /** Return shared and host-owned capability identities in permanent pair order. */
     function capabilitiesFor(host: Host) {
         if (!hosts.has(host)) throw new RangeError('Unknown permission resource type');
         return hostCapabilities.get(host)!;
     }
+
     /** Recognize persisted identities independently of their current eligibility, without changing storage. */
     function storedPairs(host: Host, values: readonly PermissionStoredPair[]) {
         const applicable = new Set(capabilitiesFor(host));
@@ -379,6 +391,8 @@ export function createPermissionCatalogue<Host extends string, Capability extend
         }
         return Object.freeze(selected);
     }
+
+    /** Resolve the declared delegation responsibility without assuming a numeric hierarchy. */
     function management(responsibility: Responsibility): Responsibility {
         const value = responsibilities.get(responsibility);
         if (!value) throw new RangeError('Unknown permission responsibility');
@@ -427,6 +441,7 @@ export function getPermissionCapabilities(resourceType: PermissionResourceType):
 
 /** Return one immutable definition; unknown runtime input is rejected rather than treated as applicable. */
 export function getPermissionCapability(capability: PermissionCapabilityId): PermissionCapabilityDefinition {
+
     // Object.hasOwn excludes prototype names supplied through untyped callers.
     if (!Object.hasOwn(PERMISSION_CAPABILITIES, capability)) throw new RangeError('Unknown permission capability');
     return PERMISSION_CAPABILITIES[capability];

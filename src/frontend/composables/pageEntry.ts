@@ -1,18 +1,30 @@
-import type {PageEntryCreateConfirmedNavigationDestinationScope, PageEntryUsePageEntryEntry, PageEntryUsePageEntryContextEpoch, PageEntryReadCurrentEntrySignalQueryKey} from '../../types/FrontendEntityEntryTypes';
-import type {FrontendConfirmedNavigation, FrontendContext, FrontendIdentityConfirmation, FrontendPageEntryDenial, FrontendPageEntrySource, FrontendRequestScope, FrontendVoidCallback} from '../../types/FrontendUiTypes';
+import type {
+    PageEntryCreateConfirmedNavigationDestinationScope, PageEntryUsePageEntryEntry,
+    PageEntryUsePageEntryContextEpoch, PageEntryReadCurrentEntrySignalQueryKey, EntityEntryRetirement,
+    EntityEntryRetirementSource, EntityRouteIntent,
+} from '../../types/FrontendEntityTypes';
+import type {
+    FrontendConfirmedNavigation, FrontendContext, FrontendIdentityConfirmation, FrontendPageEntryDenial,
+    FrontendPageEntrySource, FrontendRequestScope, FrontendVoidCallback,
+} from '../../types/FrontendUiTypes';
 import type {RouteLocationNormalized, Router} from 'vue-router';
 import type {QueryCacheNotifyEvent} from '@tanstack/vue-query';
 import type {components} from '../../types/api/v1';
 import type {MessageKey} from '../../types/LocalizationTypes';
-import type {EntityEntryRetirement, EntityEntryRetirementSource, EntityRouteIntent} from '../../types/FrontendEntityEntryTypes';
+
 import {computed, getCurrentInstance, onBeforeUnmount, ref, shallowRef, toRaw, watch} from 'vue';
 import {isNavigationFailure, useRoute, useRouter} from 'vue-router';
 import {hashKey, useQuery} from '@tanstack/vue-query';
 import {frontendDocumentUrl, safeFrontendReturn} from '../../common/lib/frontendIdentity';
 import {isPlainMessageKey} from '../../common/localization/translator';
 import {canRetryRead, useActionState, useFrontend} from '../app/context';
-import {ApiFailure, isReadDenial, ObsoleteRequestError} from '../app/transport';
-import {invalidateQueryFamilies, queryFamilyReadError, refetchFreshQueries, refetchFreshQuery, retireQueryFamily, useQueryAdmission} from '../app/queryCache';
+import {isReadDenial} from '../app/transport';
+import {ApiFailure} from '../app/apiFailure';
+import {ObsoleteRequestError} from '../app/obsoleteRequestError';
+import {
+    invalidateQueryFamilies, queryFamilyReadError, refetchFreshQueries, refetchFreshQuery, retireQueryFamily,
+    useQueryAdmission,
+} from '../app/queryCache';
 import {belongsToQueryFamily} from '../app/queryKeys';
 import {useReadRetry, useReadRetryAt} from './feedback';
 import {observePageNavigation} from './pageNavigation';
@@ -37,6 +49,7 @@ export function entityEntryRetirement(source: EntityEntryRetirementSource): Enti
  * Vue Router admits case and trailing-slash equivalents; all resource wrappers
  * and Event's page must preserve that same guest/admin read and render intent. */
 export function resourceRouteIntent(route: RouteLocationNormalized): EntityRouteIntent {
+
     // Matched records retain their declared spelling even when the visitor's
     // path differs. No normalization changes parameters, query values or history.
     if (route.matched.some(record => record.path.endsWith('/guest'))) return 'guest';
@@ -48,6 +61,7 @@ export function resourceRouteIntent(route: RouteLocationNormalized): EntityRoute
 export function isOrdinaryNavigation(event: MouseEvent, anchor?: HTMLAnchorElement): boolean {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
         return false;
+
     // Delegated content handlers supply the actual anchor; direct handlers use
     // currentTarget. Both retain one policy for modifiers, downloads and targets.
     const link = anchor ?? event.currentTarget as HTMLAnchorElement | null;
@@ -57,6 +71,7 @@ export function isOrdinaryNavigation(event: MouseEvent, anchor?: HTMLAnchorEleme
 /** Normalize the existing safe return boundary through the router's query serializer. */
 function pageDestination(router: Router, url: string): string {
     const resolved = router.resolve(safeFrontendReturn(url));
+
     // Router redirects may reserialize a decoded query. Resolve its structured location
     // once so equivalent encoded return paths do not appear to be a failed commitment.
     return router.resolve({path: resolved.path, query: resolved.query, hash: resolved.hash}).fullPath;
@@ -78,11 +93,13 @@ export async function navigatePageEntry(context: FrontendContext, router: Router
     // The existing return owner rejects external and malformed destinations. The server's
     // projection supplies the actual destination; frontend code only enforces that boundary.
     const destination = pageDestination(router, outcome.url);
+
     // A server-owned canonical redirect can follow an identity redirect before a page is
     // shown. Keep that transition's feedback until its rendered destination; ordinary user
     // departures still clear it in the shell, and identity retirement removes old notices.
     let notice = outcome.notice ?? context.pageNotice.value;
     let personalLink: string | null = null;
+
     // Header transitions can return to their current URL after changing identity.
     // That destination is already committed; a duplicated router replacement is not a
     // failed completion and must still publish its one-time feedback without new history.
@@ -90,6 +107,7 @@ export async function navigatePageEntry(context: FrontendContext, router: Router
         context.pageNotice.value = notice;
         return true;
     }
+
     // Bind only this admitted Router attempt before lazy component delivery.
     // A later deliberate visit can have the same URL but a different route
     // object; this old actor must never cancel that newer user's navigation.
@@ -98,11 +116,13 @@ export async function navigatePageEntry(context: FrontendContext, router: Router
         if (!admittedNavigation && to.fullPath === destination
             && frontendDocumentUrl(from.fullPath) === frontendDocumentUrl(expectedRoute)) admittedNavigation = to;
     });
+
     // The shell retires document flashes on accepted departure. A canonical server
     // redirect carries those same flashes into its rendered destination. Capture at
     // the final commitment phase, so expiration/dismissal during lazy delivery cannot
     // revive an old message or private link when the destination eventually arrives.
     const stopCarry = router.beforeResolve(function carryDestinationFeedback(to, from): boolean | void {
+
         // Identity retirement can occur while a lazy Login module is loading.
         // Cancel this obsolete admission before commitment, rather than merely
         // hiding its notice after it has moved the new actor to the wrong page.
@@ -123,6 +143,7 @@ export async function navigatePageEntry(context: FrontendContext, router: Router
         context.personalLink.value = personalLink;
         return true;
     } catch {
+
         // Failed lazy delivery is already reported by the router's application-owned error
         // handler. Admission must leave this visit intact rather than reject a watch callback.
         return false;
@@ -152,6 +173,7 @@ export async function completePageEntry(context: FrontendContext, router: Router
     // Capture the current locale for navigation; the typed receipt translates reactively.
     const committed = await navigateConfirmedEntry(context, router,
         {kind: 'redirect', url: receipt.destination, notice: null}, origin, navigation);
+
     // Identity retirement may already have removed this receipt. Restore an earlier
     // presentation only when this unsuccessful navigation still owns the current one.
     if (!committed && !navigation && context.pageCompletion.value === installed) context.pageCompletion.value = previous;
@@ -193,6 +215,7 @@ function retainIdentityNavigation(context: FrontendContext, router: Router, conf
         retireNavigation();
         if (matches) void navigateConfirmedEntry(context, router, outcome, origin, completion);
     }
+
     // A Retry can finish in the same tick that the failed command relinquishes its handler.
     resumeNavigation();
 }
@@ -214,6 +237,7 @@ export async function completeIdentityEntry(context: FrontendContext, router: Ro
             retainIdentityNavigation(context, router, result.session.context, outcome, origin, navigation);
             return false;
         }
+
         // A superseding authoritative actor is never allowed to consume this confirmation.
         if (context.session.value?.context !== result.session.context) return false;
     }
@@ -243,6 +267,7 @@ const confirmedNavigations = new WeakMap<FrontendContext['session'], ReturnType<
 function createConfirmedNavigation(context: FrontendContext, router: Router) {
     const receipt = shallowRef<PageEntryCreateConfirmedNavigationDestinationScope>();
     const pending = ref(false);
+
     // Query remains the only read/error owner. Cache events make that existing
     // state reactive for mounted Retry controls without copying projections or
     // retaining a feature callback in this application-owned receipt.
@@ -299,6 +324,7 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
     }
 
     function protectPendingDeparture(event: BeforeUnloadEvent): void {
+
         // Failed delivery retains the confirmed destination too. Browser reload/close must
         // ask for deliberate departure instead of silently returning to a repeatable form.
         if (canReload()) return;
@@ -309,6 +335,7 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
     /** Consume retained delivery only after an accepted departure from its origin. */
     function retireDepartedReceipt(_to: RouteLocationNormalized, _from: RouteLocationNormalized,
         failure?: unknown): void {
+
         // Failed/canceled navigation still belongs to the form that confirmed the write.
         if (!failure && receipt.value
             && frontendDocumentUrl(router.currentRoute.value.fullPath) !== frontendDocumentUrl(receipt.value.origin)) {
@@ -330,6 +357,7 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
     /** Derive the most restrictive actual read deadline from the existing
      * session/query owners. No receipt stores another error or retry clock. */
     function retryError(): Error | null {
+
         // Subscribe reactive consumers to actual cache changes before reading
         // the existing query-owned errors through this nonreactive cache API.
         void readRevision.value;
@@ -337,6 +365,7 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
         if (!confirmed) return null;
         const sessionFailure = confirmed.refreshSession ? context.sessionRead.value.error : null;
         const dependencyFailure = queryFamilyReadError(context.queryClient, confirmed.readFamilies);
+
         // Both serial read requirements must be ready. The later server
         // deadline supplies the one existing availability wakeup and display.
         const sessionDeadline = sessionFailure instanceof ApiFailure ? sessionFailure.retryAt ?? 0 : 0;
@@ -355,6 +384,7 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
      * stale. A server cooldown or shared read pause must still allow the latter. */
     function mayDeliver(): boolean {
         const confirmed = receipt.value;
+
         // Session-refresh delivery can establish its own admission. A
         // dependency-only retry instead uses the existing shared barrier.
         return !!confirmed && !disposed && context.hydrated.value
@@ -385,6 +415,7 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
 
         pending.value = true;
         try {
+
             // The first confirmed handoff owns cancellation/invalidation before
             // yielding. Sibling removals see this same receipt throughout that
             // await; cooldowns pause GETs without leaving old snapshots current.
@@ -406,6 +437,7 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
             }
             if (confirmed.readFamilies.length) {
                 try {
+
                     // Reuse eligible mounted read owners, including their own
                     // cancellation/authority checks. Closed or absent families
                     // stay untouched; destination mounting admits its cold GET.
@@ -414,10 +446,12 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
                 } catch { return false; }
                 if (!ownsDependencyRead()) return false;
             }
+
             // Retry only destination delivery with the current presentation
             // language. Clear this exact receipt after commitment; a newer owner
             // or failed navigation must not lose its retained recovery state.
             const committed = await navigatePageEntry(context, router,
+
                 // Carry only feedback that is still live at Router commitment.
                 // A dismissed/expired initial success must never return on Retry.
                 {kind: 'redirect', url: confirmed.destination, notice: null}, context.capture(), confirmed.origin);
@@ -425,6 +459,7 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
             return committed;
         } finally {
             pending.value = false;
+
             // An idle retained receipt means delivery needs deliberate recovery.
             // Its common warning already explains the confirmed operation; remove
             // only that operation's exact success to avoid two alerts for one
@@ -436,9 +471,11 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
         /** Keep selected key prefixes in the existing cache matcher rather than
          * interpreting feature tuple positions inside delivery recovery. */
         function belongsToDependency(query: Parameters<typeof belongsToQueryFamily>[0]): boolean {
+
             // These keys were captured with confirmation, before any await.
             return confirmed!.readFamilies.some(family => belongsToQueryFamily(query, family));
         }
+
         /** A paused session or retired origin cannot count an empty selection
          * as authority to consume this confirmed delivery receipt. */
         function ownsDependencyRead(): boolean {
@@ -456,10 +493,12 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
         readFamilies: readonly (readonly unknown[])[] = []): Promise<boolean> {
         if (!mayNavigate() || !context.isCurrent(scope)
             || frontendDocumentUrl(router.currentRoute.value.fullPath) !== frontendDocumentUrl(origin)) return false;
+
         // Copy only the selected key arrays so later caller mutation cannot
         // replace the dependencies of this already confirmed command receipt.
         receipt.value = {destination: pageDestination(router, destination), scope, origin, notice, owner, refreshSession,
             readFamilies: readFamilies.map(family => [...family])};
+
         // The write has already confirmed this result. Announce it once through
         // the common host even if its following read/navigation later fails;
         // that delivery failure has a separate read-only recovery warning.
@@ -510,6 +549,7 @@ function createConfirmedNavigation(context: FrontendContext, router: Router) {
 
     /** Track each mounted logical consumer so one instance cannot retire another's receipt. */
     function retain(owner: unknown): FrontendVoidCallback {
+
         // Publish a fresh count map for reactive fallback delivery, retaining no form values.
         owners++;
         const counts = new Map(mountedOwners.value);
@@ -578,6 +618,7 @@ export function useConfirmedNavigation(identity?: string): FrontendConfirmedNavi
     const fallbackRetryAt = computed(() => fallbackTarget.value ? readRetryAt.value : undefined);
     const recoveryRetryAt = computed(() => recoveryTarget.value ? readRetryAt.value : undefined);
     const recoveryReadError = computed(navigation.retryError);
+
     // These states belong to each mounted control, while the receipt and its
     // dispatch guard remain application-owned across originating-view retirement.
     const retryAction = useActionState({eligible: () => retryAvailable.value
@@ -623,6 +664,7 @@ export function usePageEntry<T extends PageEntryUsePageEntryEntry>(source: Front
     const initialContext = context.session.value?.context;
     const initialLocale = context.locale.value;
     let admissionGeneration = 0;
+
     // A validated transport denial removes admission too, without inventing a
     // server-owned page outcome or message key. Retain either original descriptor
     // until a fresh admitted read restores this actor/resource's authority.
@@ -669,6 +711,7 @@ export function usePageEntry<T extends PageEntryUsePageEntryEntry>(source: Front
         try {
             value = await source.read(scope, signal);
         } catch (failure) {
+
             // Failed old reads must not publish into a departed document any more
             // than successful ones. Only a current, validated read denial retires
             // the admission family and invokes its feature-owned dependencies.
@@ -684,11 +727,13 @@ export function usePageEntry<T extends PageEntryUsePageEntryEntry>(source: Front
             await denyAdmission(value.entry, scope, family, capturedKey);
             if (!isCurrentEntry(scope, expectedRoute, generation + 1)) throw new ObsoleteRequestError();
         } else if (value.entry.kind === 'render') {
+
             // Only a newly validated server read restores admission after denial. A
             // locale cache hit or captured SSR seed cannot clear this authority barrier.
             if (deniedEntry.value) {
                 admissionGeneration++;
                 deniedEntry.value = undefined;
+
                 // Fresh restoration supersedes cached denials too. Returning to that
                 // language must read new admission rather than reinstate an old denial.
                 await retireQueryFamily(context.queryClient, family, new ObsoleteRequestError(), capturedKey);
@@ -747,6 +792,7 @@ export function usePageEntry<T extends PageEntryUsePageEntryEntry>(source: Front
             renderedScope.value = {context: context.session.value?.context, epoch: context.epoch.value,
                 route: documentRoute.value, updatedAt};
         } else if (entry?.kind === 'denied') {
+
             // Initial or retained typed denials follow the same retirement rule as
             // network decisions. Do not repeat cleanup for the response just handled.
             if (!(deniedEntry.value instanceof ApiFailure) && entry !== deniedEntry.value)
@@ -758,10 +804,12 @@ export function usePageEntry<T extends PageEntryUsePageEntryEntry>(source: Front
         return rendered && rendered.context === context.session.value?.context && rendered.epoch === context.epoch.value
             && rendered.route === documentRoute.value ? rendered : undefined;
     });
+
     // Structural sharing can retain the exact entry object after a successful
     // equal read. Observe its completed query state as well as its payload so
     // retained admission reports the latest real receipt after a later failure.
     watch([query.data, query.dataUpdatedAt, query.isFetching, query.error], rememberRender, {immediate: true});
+
     // Presentation can retain only an admitted render decision, never a denied
     // resource's private payload. A redirect waits behind that subtree's existing
     // departure guards; a current denial always wins over the retained decision.
@@ -771,11 +819,13 @@ export function usePageEntry<T extends PageEntryUsePageEntryEntry>(source: Front
         if (entry?.kind === 'denied' || entry?.kind === 'render') return entry;
         return currentRenderedScope.value ? {kind: 'render'} : entry;
     });
+
     // The denial barrier keeps authority retired independently of presentation.
     // A newer failed recovery owns its diagnostic/deadline; an empty locale key
     // falls back to the original denial without reviving an old render snapshot.
     const error = computed(() => query.error.value
         ?? (deniedEntry.value instanceof ApiFailure ? deniedEntry.value : null));
+
     // The denial owner already fences current actor/resource/read generations.
     // Publish only its visible static classification, so retiring private initial
     // data cannot make this error look interactive or eligible for automatic reload.
@@ -785,6 +835,7 @@ export function usePageEntry<T extends PageEntryUsePageEntryEntry>(source: Front
     function hasStaticOutcome(): boolean {
         return outcome.value?.kind === 'denied' || isReadDenial(error.value);
     }
+
     // A denied resource/actor may not present an earlier successful read as its
     // current authority. No command confirmation or copied form value is a receipt.
     const admittedAt = computed(() => context.ready.value && !deniedEntry.value && !isReadDenial(error.value)
@@ -798,6 +849,7 @@ export function usePageEntry<T extends PageEntryUsePageEntryEntry>(source: Front
         followed = entry;
         if (entry.kind === 'redirect') await navigatePageEntry(context, router, entry);
     }
+
     // Follow the raw server decision while the presentation retains any admitted draft.
     // A canceled or failed redirect keeps that subtree and its guards intact.
     watch(() => query.data.value?.entry, followEntry, {immediate: true});
@@ -844,6 +896,7 @@ export function usePageEntry<T extends PageEntryUsePageEntryEntry>(source: Front
         }
         if (!mayReadFresh()) throw new ObsoleteRequestError();
         const value = await refetchFreshQuery<T>(context.queryClient, key, () => query.refetch(), mayReadFresh);
+
         // A fresh denial or redirect is retained by its existing owner, but
         // cannot certify recovery. Only this read restoring its captured denial
         // may advance the generation; any other transition remains obsolete.

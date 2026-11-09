@@ -5,6 +5,7 @@ import type {CivilDateWeek, CivilDateWindow} from '../../types/CivilDateTypes';
  * does not apply the separate display-date validator or a viewer's timezone.
  * Pure arithmetic retains complete signed date keys outside four-digit years. */
 export function addCivilDays(value: string, days: number): string {
+
     // Calendar stepping preserves the saved day across month, leap-year and DST
     // boundaries without converting through a local clock or elapsed hours.
     const date = new Date(value + 'T00:00:00Z');
@@ -24,6 +25,7 @@ function civilDateKey(date: Date): string {
 export function parseCivilDate(value: string): Date | null {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
     const date = new Date(value + 'T00:00:00.000Z');
+
     // JavaScript normalizes impossible month days. A round trip rejects those
     // values instead of displaying or grouping a different stored day.
     return Number.isFinite(date.getTime()) && civilDateKey(date) === value ? date : null;
@@ -34,6 +36,7 @@ export function parseCivilDate(value: string): Date | null {
 export function formatCivilDate(value: string, locale: string, options: Intl.DateTimeFormatOptions = {}): string | null {
     const date = parseCivilDate(value);
     if (!date) return null;
+
     // UTC is a representation coordinate, not the Event's deadline timezone:
     // the calendar day and weekday must never shift with the viewer's offset.
     return date.toLocaleDateString(locale, {...options, timeZone: 'UTC'});
@@ -69,6 +72,7 @@ export function civilDateWeeks(start: string, end: string): CivilDateWeek[] {
  * nor edits saved dates. Invalid requested starts fall back to the first saved day. */
 export function civilDateWindow(startDate: string, endDate: string, maxDurationDays: number,
     requestedStart?: unknown): CivilDateWindow {
+
     // UTC timestamps count civil days without allocating or walking the saved interval.
     const start = parseCivilDate(startDate);
     const finish = parseCivilDate(endDate);

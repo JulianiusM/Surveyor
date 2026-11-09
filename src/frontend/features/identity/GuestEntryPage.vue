@@ -4,7 +4,7 @@ import {computed, reactive, ref, watch} from 'vue';
 import {useRoute, useRouter, RouterLink} from 'vue-router';
 import type {components} from '../../../types/api/v1';
 import type {FrontendRequestScope, FrontendValueGetter} from '../../../types/FrontendUiTypes';
-import type {FrontendGuestEntryProps} from '../../../types/FrontendGuestEntryTypes';
+import type {FrontendGuestEntryProps} from '../../../types/FrontendComponentTypes';
 import {useQuery} from '@tanstack/vue-query';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand} from '../../composables/command';
@@ -23,6 +23,7 @@ import {isReadDenial} from '../../app/transport';
 const props = withDefaults(defineProps<FrontendGuestEntryProps>(), {presentation: 'generic'});
 const context = useFrontend();
 const {messages} = context;
+
 // Only the Event caller selects its linked-registration guidance and confirmation.
 // Titles and routes never infer this context; admission and commands stay injected.
 const eventPresentation = computed(() => props.presentation === 'event');
@@ -34,6 +35,7 @@ const next = computed(() => props.destination);
 const fields = reactive({name: '', email: ''});
 const choiceOpen = ref(false);
 const checkingEmail = ref(false);
+
 // Registration and modal mail recovery share the command owner. Keep only the
 // initiating presentation tag here; admission, drafts and request lifetime stay
 // with the existing lookup and command fences.
@@ -76,12 +78,14 @@ function isCheckingEmail(): boolean {
     return checkingEmail.value;
 }
 watch(() => [resourceId.value, next.value], () => {
+
     // Guards have accepted leaving the previous entity. Preserve its unknown outcome until
     // that commitment, then start a clean guest form for the newly selected entity.
     command.acknowledge();
     Object.assign(fields, {name: '', email: ''});
     choiceOpen.value = false;
 });
+
 // The guest document uses its Join wording without an application suffix.
 // Its admitted title remains text even when the resource name contains markup.
 usePageTitle(() => messages.value.t('auth.join', {title: guestEntry.value?.title ?? messages.value.t(props.titleKey)}), true);
@@ -93,6 +97,7 @@ const titleRetryAction = useActionState({eligible: mayRetryTitle, pending: () =>
 function mayRetryTitle(): boolean {
     return !props.entry && context.mayRead() && titleRetryAvailable.value;
 }
+
 /** Reconcile identity without assuming a successful title read proves guest creation failed. */
 async function refreshIdentityState(): Promise<void> {
     await command.recover(readGuestAuthority);
@@ -110,6 +115,7 @@ async function retryGuestTitle(): Promise<void> {
 async function readGuestAuthority(_scope: FrontendRequestScope, isCurrent: FrontendValueGetter<boolean>): Promise<void> {
     await context.refreshSession();
     if (isCurrent()) await entry.refetch({throwOnError: true});
+
     // An unchanged session and title cannot identify the lost registration's outcome.
     // The command remains unknown until an actor transition or acknowledged departure.
 }
@@ -118,6 +124,7 @@ async function readGuestAuthority(_scope: FrontendRequestScope, isCurrent: Front
 async function register(): Promise<void> {
     if (blocked.value) return;
     choiceOpen.value = false;
+
     // Match the order: advisory email discovery/choice comes first, then
     // Event's configured confirmation. Cancel keeps the draft and starts no command.
     if (eventPresentation.value && !window.confirm(messages.value.t('auth.eventGuestConfirmation'))) return;
@@ -128,6 +135,7 @@ async function register(): Promise<void> {
         const result = await command.run(registerIdentity, false);
         if (result) {
             Object.assign(fields, {name: '', email: ''});
+
             // The shared owner retains confirmed identity/navigation across a failed bootstrap;
             // Retry must complete this journey without replaying guest registration.
             await completeIdentityEntry(context, router, result,
@@ -157,6 +165,7 @@ async function submit(): Promise<void> {
                 return;
             }
         } catch {
+
             // The lookup is advisory. A failed read must not prevent creating a new
             // guest, but an obsolete identity must never carry the form into another actor.
             if (!context.isCurrent(scope)) return;
@@ -193,6 +202,7 @@ function requestRecovery(scope: FrontendRequestScope): Promise<components['schem
             >{{ messages.t('auth.join', {title: guestEntry?.title ?? messages.t(props.titleKey)}) }}
         </h1>
         <div class="card-body">
+
             <!-- The entry title loads independently of the generic identity choices and
                  editable draft. Never replace those mounted fields during a title refresh. -->
             <LoadingSkeleton v-if="!guestEntry && !entry.error.value" :rows="1" />
@@ -208,6 +218,7 @@ function requestRecovery(scope: FrontendRequestScope): Promise<components['schem
                 @action="refreshIdentityState">
                 <template #uncertain>{{ ' ' + messages.t('auth.unconfirmedRequest') }}</template>
             </CommandFeedback>
+
             <!-- Event guests need the warning about access to their registration
                  and linked planning data; other features retain their generic guidance. -->
             <StatusNotice v-if="eventPresentation" kind="info" class="text-center border-info" :margin-bottom="4">
@@ -267,6 +278,7 @@ function requestRecovery(scope: FrontendRequestScope): Promise<components['schem
                 </div>
             </StatusNotice>
             <form class="row gx-3 gy-3 justify-content-center" autocomplete="on" @submit.prevent="submit">
+
                 <!-- Name admission shares the generated code-point rule with
                      account/profile names. Native maxlength counts UTF-16 units
                      and would incorrectly prevent valid supplementary characters. -->

@@ -80,6 +80,7 @@ jobs:
     name: Verify (${{ matrix.project }}, ${{ matrix.group }})
     needs: build
     runs-on: ubuntu-latest
+
     # Full runs retain historical/compiler matrices and coverage. Routine CI
     # distributes independent files without changing their assertion budgets.
     strategy:
@@ -89,6 +90,7 @@ jobs:
         group: [permissions, migrations, domains, web]
     services:
       mariadb:
+
         # Database-free shards neither start a database nor initialize a schema.
         image: ${{ matrix.project == 'integration' && 'mariadb:10.11' || '' }}
         env:
@@ -254,6 +256,7 @@ jobs:
           PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-frontend-report
         run: npm run test:frontend:browser --ignore-scripts -- --workers=2
       - name: Run selected built workflows and separate disabled-login configuration
+
         # Independent system checks still execute after a client assertion failure.
         if: ${{ !cancelled() && matrix.layer == 'e2e' && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
         env:
@@ -358,6 +361,7 @@ jobs:
   advisory:
     name: Complete advisory test workload
     needs: build
+
     # No application job depends on this job; findings and test failures retain
     # their advisory status while complete-run time includes their actual work.
     continue-on-error: true
@@ -397,6 +401,7 @@ jobs:
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
+
       # Sonar retains complete history; verification jobs need only this exact source.
       - name: Checkout source and analysis history
         uses: actions/checkout@v4

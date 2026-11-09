@@ -20,6 +20,7 @@ export function hasSafeHelpScheme(href: string): boolean {
 /** Decode supported character references before evaluating a destination.
  * Invalid numeric codepoints retain their existing RangeError behavior. */
 function decodeReferences(value: string): string {
+
     // Encodings must not conceal a forbidden scheme or separator.
     return value
         .replace(/&#x([0-9a-f]+);?/giu, (_match, code: string) => String.fromCodePoint(Number.parseInt(code, 16)))
@@ -35,6 +36,7 @@ function decodeReferences(value: string): string {
 export function classifyHelpUri(href: string): HelpUriIssue | null {
     const decoded = decodeReferences(href.trim());
     if (/[\u0000-\u001f\u007f]/u.test(decoded)) return {kind: 'control'};
+
     // Whitespace cannot hide protocol-relative paths or an unsafe scheme.
     const probe = decoded.replace(/[\s\u00a0]+/gu, '');
     if (probe.startsWith('//') || probe.startsWith('\\\\')) return {kind: 'protocol-relative'};

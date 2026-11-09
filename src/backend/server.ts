@@ -33,20 +33,24 @@ async function bootstrap() {
         await settings.read();
         await initDataSource();
         await startInvoiceRetentionJob();
+
         // Start archival only after settings and the database are ready. Await its
         // catch-up sweep so the first overview reflects periods expired during downtime
         // and configuration/schema errors reach this bootstrap error handler.
         // Its hourly schedule changes metadata only and never invokes file retention.
         await startEntityArchivalJob();
+
         // The permission worker owns a separate full-pass/hourly schedule. It removes
         // only metadata whose real resource is permanently gone, including FK cascades.
         await startPermissionCleanupJob();
+
         // The same job owner reclaims only expired process RAM at the cache's configured cadence.
         await startPermissionPolicyCacheCleanupJob();
 
         const {default: app} = await require('./app');
         const server = http.createServer(app);
         await initializeFrontendDevelopment(server);
+
         // Prepare renderer definitions before the first visitor waits for their
         // import. Each document still owns a fresh request-local application.
         await initializeFrontendRenderer();

@@ -63,6 +63,7 @@ describe('ordinary Session renewal through the real store', () => {
         const runner = AppDataSource.createQueryRunner();
         let response: Promise<SessionRenewalResponseResponseBody> | undefined;
         try {
+
             // Leave the real stored session valid, but make advancement observable
             // without relying on millisecond differences between HTTP requests.
             await repository.update({id: fixture.sessionId}, {expiredAt: Date.now() + 300_000});
@@ -75,6 +76,7 @@ describe('ordinary Session renewal through the real store', () => {
             const started = Promise.withResolvers<void>();
             const callbacks: unknown[] = [];
             const renew = fixture.store.touch;
+
             // Observe the real adapter callback while the second connection's
             // row lock holds its real SQL; do not replace any repository method.
             vi.spyOn(fixture.store, 'touch').mockImplementation(function observeRenewal(id, data, callback): void {
@@ -124,6 +126,7 @@ describe('ordinary Session renewal through the real store', () => {
         const table = AppDataSource.driver.escape(repository.metadata.tableName);
         let triggerCreated = false;
         try {
+
             // The guarded suite schema alone receives this temporary rejection.
             await AppDataSource.query(`CREATE TRIGGER reject_session_renewal BEFORE UPDATE ON ${table} FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Controlled renewal SQL failure'`);
             triggerCreated = true;

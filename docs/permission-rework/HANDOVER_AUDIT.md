@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-10-30
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: exact source audit and preserved prior findings; subsequent P0/P1 correction amendment; no runtime activation
-source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/IMPLEMENTATION_PLAN.md; src/backend/modules/permissions/catalogue.ts; src/types/PermissionPolicyTypes.d.ts; tests/unit/permission-policy-contracts.spec.ts
+source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/IMPLEMENTATION_PLAN.md; src/backend/modules/permissions/catalogue.ts; src/types/PermissionTypes.d.ts; tests/unit/permission-policy-contracts.spec.ts
 next-review: new-authority-evidence-or-authorized-catalogue-repair
 -->
 

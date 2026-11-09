@@ -18,12 +18,13 @@ import Joi from 'joi';
 import type {EventInvoicePool} from '../database/entities/event/EventInvoicePool';
 import {InvoicePoolDistributions} from '../database/entities/event/EventInvoicePool';
 import type {EventRegistration} from '../database/entities/event/EventRegistration';
-import type {InvoiceSharesPdfOptions, InvoicePoolSubmissionState, InvoiceOrganizerRequest, InvoiceRejectionKey} from '../../../types/InvoicePoolTypes';
+import type {
+    InvoiceSharesPdfOptions, InvoicePoolSubmissionState, InvoiceOrganizerRequest, InvoiceRejectionKey,
+    InvoiceProofReconciliationManifest, InvoiceEmailOptions, InvoiceSubmissionRevision,
+} from '../../../types/InvoicePoolTypes';
 import {normalizeToArray} from '../lib/util';
-import {APIError} from '../lib/errors';
+import {APIError} from '../lib/apiError';
 import {invoiceText, getInvoiceValidationMessages, invoiceRejectionCause} from './wording';
-import type {InvoiceProofReconciliationManifest} from '../../../types/InvoiceProofTypes';
-import type {InvoiceEmailOptions, InvoiceSubmissionRevision} from '../../../types/InvoicePoolTypes';
 
 export const invoiceProofReconciliationActions = ['quarantine', 'restore', 'purge'] as const;
 const proofRecoveryDays = Joi.number().integer().min(1).max(100_000).required();
@@ -37,6 +38,7 @@ const invoicePoolSubmissionStates: InvoicePoolSubmissionState[] = ['OPEN', 'ORGA
 function invoiceRequestCause(error: Joi.ValidationError, amountKey?: InvoiceRejectionKey): string | undefined {
     const detail = error.details[0];
     const field = detail?.path[0];
+
     // The operation selects its real amount rules: participant/initial review
     // permit extra decimal places, while signed adjustments enforce cents.
     if (field === 'amount' || field === 'correctedAmount') {
@@ -66,6 +68,7 @@ function validateFactorPrecision(factor: number, helpers: Joi.CustomHelpers): nu
 
 /** Validate creation fields and resolve the requested membership against this event's registrations. */
 export function preparePoolCreation(body: any, registrations: EventRegistration[]) {
+
     // Validate the existing form/API fields without changing their names or accepted checkbox encodings.
     const schema = Joi.object({
         name: Joi.string().max(255).required(),
@@ -89,6 +92,7 @@ export function preparePoolCreation(body: any, registrations: EventRegistration[
     const isDefault = value.isDefault === true || value.isDefault === 'on';
     const assignAll = value.assignAll === true || value.assignAll === 'on';
     const subtractPersonalInvoices = value.subtractPersonalInvoices === true || value.subtractPersonalInvoices === 'on';
+
     // Filter requested membership through the event list; assign-all is independent of the default-pool flag.
     const regIdsRaw = normalizeToArray(value.registrations);
     const allowedIds = registrations.map((r) => r.id);
@@ -103,11 +107,13 @@ export function preparePoolCreation(body: any, registrations: EventRegistration[
 
 /** Normalize assignment edits without applying them or rebuilding existing calculated shares. */
 export function preparePoolAssignments(pool: EventInvoicePool, body: any, registrations: EventRegistration[]) {
+
     // Enforce precision without silently rounding factors supplied by API clients.
     const {error, value} = Joi.object({
         participantFactors: Joi.object().pattern(/^[1-9]\d*$/, Joi.number().min(0).max(1000).custom(validateFactorPrecision)).default({}),
     }).validate(body, {messages: getInvoiceValidationMessages(), abortEarly: false, allowUnknown: true});
     if (error) throw new APIError(error.message, body, 400, {cause: invoiceRequestCause(error)});
+
     // Preserve an omitted reimbursement flag and normalize each explicit membership/exemption selection.
     const isDefault = body.isDefault === true || body.isDefault === 'on';
     const assignAll = body.assignAll === true || body.assignAll === 'on';
@@ -120,6 +126,7 @@ export function preparePoolAssignments(pool: EventInvoicePool, body: any, regist
     const regIds = assignAll ? allowedIds : regIdsRaw.map(Number).filter((id: number) => allowedIds.includes(id));
     const exemptIds = exemptIdsRaw.map(Number).filter((id: number) => allowedIds.includes(id));
     const participantFactors = value.participantFactors as Record<number, number>;
+
     // A factor for a removed or foreign registration is a rejected edit, never an ignored assignment.
     if (Object.keys(participantFactors).some((id) => !regIds.includes(Number(id)))) {
         throw new APIError(invoiceText('factorsCanOnlyBeSetForParticipantsAssignedTo'), body, 400, {cause: invoiceRejectionCause('factorsCanOnlyBeSetForParticipantsAssignedTo')});
@@ -160,6 +167,7 @@ export function prepareTakeoverRequest(pool: EventInvoicePool, body: any, regist
     const normalizedBeneficiaries: number[] = Array.from(new Set(beneficiaries)).filter(
         (id) => allowedIds.includes(id) && id !== payerId,
     );
+
     // Coverage is one level deep: a covered participant cannot become a payer, or cover another participant.
     const existing = pool.takeovers || [];
     const payerCovered = existing.some((t) => t.beneficiaryRegistrationId === payerId);
@@ -198,6 +206,7 @@ export function preparePoolSettings(body: any) {
 
 /** Validate a nonzero signed adjustment, keeping the existing two-decimal request contract. */
 export function prepareSurchargeRequest(body: any) {
+
     // Reject excessive precision and zero amounts instead of silently normalizing financial edits.
     const schema = Joi.object({
         registrationId: Joi.number().integer().positive().required(),
@@ -205,6 +214,7 @@ export function prepareSurchargeRequest(body: any) {
         note: Joi.string().trim().max(4000).required(),
         subtractFromPool: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('on', '')).default(true),
     });
+
     // Return the validated signed request; membership and locked persistence belong to the orchestration flow.
     const {error, value} = schema.validate(body, {messages: getInvoiceValidationMessages(), abortEarly: false, allowUnknown: true});
     if (error) throw new APIError(error.message, body, 400, {cause: invoiceRequestCause(error, 'adjustmentAmountInvalid')});
@@ -224,6 +234,7 @@ export function prepareSubmittedInvoice(body: any) {
 
 /** Validate organizer entry and optional paid-by attribution without creating or changing participant membership. */
 export function prepareOrganizerInvoice(body: any): InvoiceOrganizerRequest {
+
     // An empty form selection preserves existing shared costs. An explicit selection must be a single positive ID.
     const {error, value} = Joi.object({
         amount: Joi.number().positive().max(99999999.99).required(),
@@ -231,12 +242,14 @@ export function prepareOrganizerInvoice(body: any): InvoiceOrganizerRequest {
         registrationId: Joi.number().integer().positive().empty('').optional(),
     }).validate(body || {}, {messages: getInvoiceValidationMessages(), abortEarly: false, allowUnknown: true});
     if (error) throw new APIError(error.message, {}, 400, {cause: invoiceRequestCause(error, 'invoiceAmountMustBePositive')});
+
     // Membership is checked against current event and pool rows under the creation transaction's lock.
     return value;
 }
 
 /** Normalize optional acceptance corrections while keeping the submitted evidence separate. */
 export function prepareInvoiceAcceptance(body: any) {
+
     // Acceptance permits optional overrides while retaining the original submitted amount and description.
     const schema = Joi.object({
         correctedAmount: Joi.number().positive().allow(null, '').optional(),
@@ -244,6 +257,7 @@ export function prepareInvoiceAcceptance(body: any) {
     });
     const {error, value} = schema.validate(body || {}, {messages: getInvoiceValidationMessages(), abortEarly: false, allowUnknown: true});
     if (error) throw new APIError(error.message, body, 400, {cause: invoiceRequestCause(error, 'invoiceAmountMustBePositive')});
+
     // Empty optional corrections restore submitted values rather than saving a second competing amount.
     const correctedAmount = value.correctedAmount === '' || value.correctedAmount === null || value.correctedAmount === undefined
         ? null
@@ -264,6 +278,7 @@ export function prepareInvoiceRejection(body: any) {
 
 /** Preserve the existing revision/confirmation fields for accepted-invoice changes and retraction. */
 export function prepareConfirmedInvoiceChange(body: unknown, fields: Joi.SchemaMap = {}) {
+
     // These fields already belong to correction/retraction APIs; new frontend gates do not extend other commands.
     const {error, value} = Joi.object({
         ...fields,
@@ -286,29 +301,34 @@ export function prepareCalculationOptions(body: unknown) {
 
 /** Normalize the optional PDF example toggle while preserving the existing export's default contents. */
 export function prepareSharesPdfOptions(query: unknown = {}): InvoiceSharesPdfOptions {
+
     // Accept one explicit boolean query value; arrays or nested objects must not silently select an export variant.
     const {error, value} = Joi.object({example: Joi.boolean().default(true)}).validate(query, {
         messages: getInvoiceValidationMessages(), allowUnknown: true,
     });
     if (error) throw new APIError(error.message, {}, 400);
+
     // This preference is presentation-only: every variant uses identical authorized saved share records.
     return {includeExampleCalculation: value.example};
 }
 
 /** Normalize a submission-access transition without accepting a financial close through this operation. */
 export function preparePoolSubmissionState(body: unknown): InvoiceSubmissionRevision {
+
     // The existing close/calculation command remains the only route to saved CLOSED shares.
     const {error, value} = Joi.object({
         status: Joi.string().valid(...invoicePoolSubmissionStates).required(),
         expectedRevision: Joi.number().integer().min(0).required(),
     }).validate(body, {messages: getInvoiceValidationMessages(), allowUnknown: true});
     if (error) throw new APIError(error.message, {}, 400, {cause: invoiceRequestCause(error)});
+
     // Return only the validated independent state and revision; frontend confirmation is not an API requirement.
     return value;
 }
 
 /** Normalize a revision-checked correction of an accepted or closed invoice. */
 export function prepareInvoiceRevision(body: unknown) {
+
     // Null explicitly restores original evidence; the locked mutation checks the revision and lifecycle state.
     return prepareConfirmedInvoiceChange(body, {
         correctedAmount: Joi.number().positive().max(99999999.99).allow(null).required(),
@@ -347,6 +367,7 @@ export function prepareProofReconciliationManifest(input: unknown): InvoiceProof
         files: Joi.array().items(entry).unique('path').required(),
         ignored: Joi.array().items(Joi.string()).required(),
     }).unknown(false).required().validate(input, {convert: false});
+
     // Operator diagnostics identify the failed contract without publishing file contents.
     if (error) throw new Error('Invalid proof reconciliation manifest');
     return value;

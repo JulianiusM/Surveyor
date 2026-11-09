@@ -14,12 +14,14 @@
  * limitations under the License.
  */
 
-import type {ParentEntityRelation} from '../../../../../types/EntityRelationTypes';
+/** Persist a required-shift count for one actual Activity plan/role pair.
+ * Plan and role lifetimes cascade this input; workload calculation and permission checks remain outside the entity mapping. */
 
+import type {ParentEntityRelation} from '../../../../../types/EntityTypes';
 
 import {Column, Entity, Index, JoinColumn, ManyToOne, RelationId} from 'typeorm';
 
-import {NumericBase} from '../abstract/TrackedBase';
+import {NumericBase} from '../abstract/NumericBase';
 import {ActivityPlan} from './ActivityPlan';
 import {ActivityRole} from './ActivityRole';
 
@@ -33,6 +35,7 @@ export class ActivityPlanRequirement extends NumericBase implements ParentEntity
     roleId!: number;
 
     @ManyToOne(() => ActivityRole, {
+
         // A role-specific requirement has no meaning after its role is removed.
         onDelete: "CASCADE",
         onUpdate: "CASCADE",

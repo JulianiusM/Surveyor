@@ -1,4 +1,7 @@
-import type {HydrationOptionState, HydrationDraftField as DraftField, HydrationTextSelection as TextSelection, HydrationDraftState as DraftState, HydrationCapturedDraft as CapturedDraft} from '../../types/FrontendAppTypes';
+import type {
+    HydrationOptionState, HydrationDraftField as DraftField, HydrationTextSelection as TextSelection,
+    HydrationDraftState as DraftState, HydrationCapturedDraft as CapturedDraft,
+} from '../../types/FrontendAppTypes';
 import type {App} from 'vue';
 import {nextTick} from 'vue';
 
@@ -33,6 +36,7 @@ function captureDraft(field: DraftField): CapturedDraft | undefined {
         if (!field.files?.length) return;
         state = {kind: 'files', files: field.files};
     } else if (marker !== null && field instanceof HTMLSelectElement) {
+
         // A single select with no authored selected attribute defaults to its first option.
         // Keep option identities too: a refreshed option set has different admission and must
         // never inherit an earlier selection merely because its index/value happens to match.
@@ -56,6 +60,7 @@ function captureOption(option: HTMLOptionElement): HydrationOptionState {
  * Startup guards retain no values, secrets or files: each decision examines the
  * currently editable original controls, including opted-in non-text selections. */
 export function hasHydrationDrafts(container: Element): boolean {
+
     // Do not maintain another dirty-field definition for release recovery. The
     // temporary capture is discarded immediately and never enters browser storage.
     for (const field of container.querySelectorAll<DraftField>('input, textarea, select')) {
@@ -82,6 +87,7 @@ function restoreDraft(draft: CapturedDraft, container: Element): void {
             eventType = 'input';
             break;
         case 'checked':
+
             // A reused checkbox node can represent a different choice without changing
             // its type or marker. Do not apply the earlier checked state to that choice.
             if (field.value !== state.value) return;
@@ -122,6 +128,7 @@ function restoreDraft(draft: CapturedDraft, container: Element): void {
  * with data-hydration-draft; no identity selector, hidden admission value or action is replayed.
  * The caller waits until restoration completes before enabling normal application reads. */
 export async function mountPreservingDrafts(app: App, container: Element): Promise<void> {
+
     // Snapshot values privately before Vue writes its initial models. Captured secrets/files
     // remain local to this call and are released after the same original nodes are reconciled.
     const drafts: CapturedDraft[] = [];
@@ -131,11 +138,13 @@ export async function mountPreservingDrafts(app: App, container: Element): Promi
     }
 
     app.mount(container);
+
     // Mounted owners can synchronously retire admission and queue a DOM update. Settle
     // that first render before any captured value reaches a newly forbidden control.
     await nextTick();
     for (const draft of drafts) {
         restoreDraft(draft, container);
+
         // Permission masks and other composite drafts propagate through child props. Settle
         // each update before replaying the next edit so it cannot overwrite an earlier bit.
         await nextTick();

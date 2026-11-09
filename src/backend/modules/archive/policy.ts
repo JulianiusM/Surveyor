@@ -37,11 +37,13 @@ export function isHiddenInOverview(archived: boolean, visibility: PersonalVisibi
 /** Reject unsafe delays/clocks and cutoffs outside SQL DATE's representable
  * range before startup scheduling or a sweep can submit any database work. */
 export function validateArchiveAfterDays(afterDays: number, now: Date): void {
+
     // Reject fractions, negative delays, overflow and invalid clocks before building
     // SQL. The job validates even while disabled, so a bad setting is visible at startup.
     if (!Number.isSafeInteger(afterDays) || afterDays < 0 || !Number.isFinite(now.getTime())) {
         throw new Error('AUTO_ARCHIVE_AFTER_DAYS must be a finite, non-negative integer and the current time must be valid.');
     }
+
     // SQL DATE supports years 1000–9999. Check the arithmetic as well as the setting
     // before startup can hand an invalid cutoff to the database.
     const cutoff = now.getTime() - (afterDays + 1) * DAY_MS;
@@ -60,6 +62,7 @@ export function validateArchiveAfterDays(afterDays: number, now: Date): void {
  */
 export function automaticArchiveCutoff(afterDays: number, now: Date): string {
     validateArchiveAfterDays(afterDays, now);
+
     // Database periods use DATE, not instants. Compare a YYYY-MM-DD cutoff instead
     // of converting each stored end date to a local timestamp in the database query.
     const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());

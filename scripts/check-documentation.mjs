@@ -175,6 +175,7 @@ export function walkFiles(root, excludedDirectories, visitEntry = null) {
             if (isExcluded(relative, excludedDirectories)) {
                 continue;
             }
+
             // A symbolic link is intentionally not traversed below. The visitor
             // still sees it, so scoped evidence cannot silently miss redirection.
             if (visitEntry) visitEntry({relative, absolute, entry});
@@ -221,6 +222,7 @@ export function computeSourceFingerprint(root, config) {
         hash.update(relativePath, 'utf8');
         hash.update('\0');
         const bytes = fs.readFileSync(path.join(root, relativePath));
+
         // Normalize only UTF-8 text. Binary assets remain byte-sensitive.
         const content = normalization === 'crlf-to-lf' && !bytes.includes(0) && isUtf8(bytes)
             ? Buffer.from(bytes.toString('utf8').replace(/\r\n/gu, '\n'), 'utf8')
@@ -440,6 +442,7 @@ function readProfileReplacements(root, profile, errors) {
                 }
                 blocks = delta.blocks;
             } catch (error) {
+
                 // Unavailable temporary bytes cannot abort declaration inventory
                 // or make the publisher lose otherwise available canonical Help.
                 errors.push({type: 'invalid-profile-delta', path: source,
@@ -460,6 +463,7 @@ export function discoverTaskProfiles(root, config, validatedMetadata = null) {
         mappedTargetsBySource: new Map(), sourcesByTarget: new Map(), errors: []};
     const docsPath = path.join(root, 'docs');
     if (!fs.existsSync(docsPath)) return result;
+
     // Importing callers may supply a previously validated inventory. Bootstrap
     // validates only possible profile headers, without running global diagnostics.
     const profileFiles = fs.readdirSync(docsPath, {withFileTypes: true})
@@ -479,6 +483,7 @@ export function discoverTaskProfiles(root, config, validatedMetadata = null) {
         const directory = `docs/${entry.name}`;
         const profilePath = `${directory}/PROFILE.md`;
         if (!profileMarkerPresent(path.join(root, profilePath))) continue;
+
         // Publication needs every declared temporary directory, even when its
         // marker is inactive or invalid. Canonical category owners cannot be
         // reclassified or excluded from a release by placing a marker there.
@@ -578,6 +583,7 @@ function readContextSource(root, relativePath, role, findings, owningDirectory =
 function readExpectedContext(filename, findings) {
     if (!filename) return null;
     try {
+
         // Accept either the complete prior delivery or its receipt alone. Check
         // the identity envelope before using its selection or task paths; the
         // caller's decision statements remain unverified data carried separately.
@@ -606,6 +612,7 @@ function readExpectedContext(filename, findings) {
  * selects which referenced procedures apply to its actual task. */
 function profileWorkingReferences(root, profile, text) {
     const references = new Set();
+
     // Read only direct Markdown references owned by the selected profile. Links
     // to general policies, another task or executable source do not activate or
     // traverse those owners implicitly.
@@ -753,6 +760,7 @@ function collectLinkErrors(root, markdownFiles, discovery) {
             if (!pathPart) {
                 continue;
             }
+
             // Candidate bytes use their final document location. Only candidates
             // see the staged overlay; future files cannot hide broken live links.
             const payload = delta?.blocks.find(block => match.index >= block.contentStart && match.index < block.contentEnd);
@@ -863,6 +871,7 @@ function collectRepositoryPathErrors(root, config, markdownFiles, referenceRoot)
     }
 
     for (const entry of allowlist) {
+
         // Count authored references, not missing files: generated/local files may
         // exist in a developer checkout but are absent in CI before setup.
         const actualCount = references.filter(occurrence => occurrence.repositoryPath === entry.path).length;
@@ -939,6 +948,7 @@ function validateMetadata(root, config, markdownFiles) {
         try {
             text = fs.readFileSync(path.join(root, relativePath), 'utf8');
         } catch (error) {
+
             // In particular, an unreadable regular PROFILE marker still declares
             // temporary ownership. Keep its inventory and report unavailable
             // metadata instead of aborting all optional profile discovery.
@@ -1222,6 +1232,7 @@ function validateDocumentClassification(root, config, discovery) {
             errors.push({type: 'unclassified-document', path: relativePath,
                 message: `${relativePath} has no approved documentation category; classify it through review, never automatic deletion`});
         }
+
         // Role ownership also covers assets/configuration, not just prose. A map
         // cannot turn a staged image into runtime Help or stage active governance.
         const targetsDecision = mappedTarget?.startsWith(`${classification.categories.decision}/`);
@@ -1251,6 +1262,7 @@ function validateDocumentClassification(root, config, discovery) {
         const inHelp = relativePath.startsWith(`${classification.categories.userHelp}/`);
         const inProfile = owningTaskProfile(relativePath, discovery) !== null;
         const inDecision = relativePath.startsWith(`${classification.categories.decision}/`);
+
         // The repository README is a general entry for several audiences, exactly
         // as its live counterpart outside docs/. This does not admit staged Help.
         const projectEntry = discovery.replacementsBySource.get(repositoryPathKey(relativePath)) === 'README.md';
@@ -1298,6 +1310,7 @@ function collectImplementationPlanErrors(root, config, markdownFiles) {
         if (file.split('/').slice(0, -1).includes(rules.historyDirectoryName)
             && metadata?.metadata.status === 'historical') continue;
         plans.push(file);
+
         // Remove only the actual metadata block, retaining line positions. Other
         // comments cannot hide a transcript from the active-plan review.
         const body = metadata ? text.slice(0, metadata.start)
@@ -1333,6 +1346,7 @@ function collectImplementationPlanErrors(root, config, markdownFiles) {
             if (!section || section.title === phasesHeading) {
                 finding('implementation-plan-structure', number, 'places prose only in current status or an individual planned phase/step');
             } else section.words += line.trim().split(/\s+/u).length;
+
             // Recognize concrete retrospective payloads, not vague words such as
             // "verify" that also belong in legitimate future actions.
             const retrospectiveArtifact = /\b(?:prior|earlier|previous|completed|historical|original)\s+(?:run|execution|receipt|report|results?|evidence)\b[^\r\n]{0,80}\bartifacts\//iu.test(line);

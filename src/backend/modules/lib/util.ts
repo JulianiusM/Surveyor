@@ -14,22 +14,24 @@
  * limitations under the License.
  */
 
-import type {HourlyJobTask, HourlyJobFailureReporter, HourlyJobInterval, HourlyJobRun, UuidIdentitySelector, IgnoredOperation} from '../../../types/UtilTypes';
+import {listCapacityState} from '../../../common/lib/listCapacity';
+
+import type {
+    HourlyJobTask, HourlyJobFailureReporter, HourlyJobInterval, HourlyJobRun, UuidIdentitySelector,
+    IgnoredOperation, EntityItemType, EntityType, InvoiceCostInput, InvoiceAdjustmentInput, InvoiceCostTotals,
+    ListCounterItem, ListCounterAssignee, UtilityIdentityRow, AttendanceDateRange,
+} from '../../../types/UtilTypes';
 import {Request} from 'express';
 import crypto from 'node:crypto';
 import {v4 as uuidv4} from 'uuid';
 import type {DashboardEntities, Entity, EntityBase} from '../../../types/UserTypes';
-import type {
-    EntityItemType, EntityType, InvoiceCostInput, InvoiceAdjustmentInput, InvoiceCostTotals, ListCounterItem,
-    ListCounterAssignee,
-} from '../../../types/UtilTypes';
+
 import settings from '../settings';
 import {addCivilDays, parseCivilDate} from '../../../common/lib/civilDate';
 import type {CustomHelpers, ErrorReport} from 'joi';
 import type {EventRegistration} from '../database/entities/event/EventRegistration';
 import type {ParticipantRow} from '../../../types/EventTypes';
 import type {components} from '../../../types/api/v1';
-import type {UtilityIdentityRow, AttendanceDateRange} from '../../../types/UtilTypes';
 
 /** Reject impossible or pre-1000 stored calendar dates without applying a local timezone. */
 export function validateCalendarDate(value: string, helpers: CustomHelpers): string | ErrorReport {
@@ -38,41 +40,9 @@ export function validateCalendarDate(value: string, helpers: CustomHelpers): str
     return value;
 }
 
-/** Project shared card data after callers evaluate ownership using the permission owner.
- * Membership, admission and ownership evaluation stay outside this pure projection. */
-export function projectEntityCard(card: Entity, ownsCard: boolean, ownerCollection = false,
-    sharedLifecycle = false): components['schemas']['EntityCard'] {
-    // These five resource families support card actions. Output documents retain
-    // their feature-owned URLs independently of these card destinations.
-    const supportedType = card.type === 'packing' || card.type === 'event' || card.type === 'drivers'
-        || card.type === 'survey' || card.type === 'activity';
-    const ownerActions = (supportedType || sharedLifecycle) && ownerCollection && ownsCard;
-    const resource = encodeURIComponent(card.id);
-    const headerFamily = card.type === 'event' ? 'events' : card.type === 'drivers' ? 'drivers-lists'
-        : card.type === 'survey' ? 'surveys' : card.type === 'activity' ? 'activity-plans' : 'packing-lists';
-    const eventContext = card.eventContext ? {...card.eventContext,
-        url: card.eventContext.url.replace(/^\/event\//u, '/event/')} : null;
-    return {id: card.id, type: card.type, title: card.title,
-        ...(card.description !== undefined ? {description: card.description} : {}),
-        url: supportedType ? `/${card.type}/${resource}` : card.url,
-        headerUrl: card.imageUrl ? supportedType ? `/api/v1/${headerFamily}/${resource}/header` : card.imageUrl : null,
-        headerVersion: card.imageVersion ?? null, eventContext,
-        visibility: card.visibility ?? 'default', overviewHidden: Boolean(card.overviewHidden),
-        archived: Boolean(card.archive?.archived), inheritedArchived: Boolean(card.archive?.inheritedFromEventId),
-        capabilities: {archive: (supportedType || sharedLifecycle) && Boolean(card.archive?.canArchive),
-            restore: (supportedType || sharedLifecycle) && Boolean(card.archive?.canRestore),
-            duplicate: ownerActions, remove: ownerActions},
-        // Event Things to do retains its existing optional schedule context.
-        // Personal Overview exposes the same controls only to an actor
-        // admitted to manage that independent schedule; other viewers receive
-        // neither its pause state nor a new management capability.
-        ...((sharedLifecycle || supportedType && card.archive?.canManageAutomation) && card.archive?.hasAutomaticSchedule ? {automation: {
-                paused: card.archive.autoArchivePaused, canManage: card.archive.canManageAutomation}} : {}),
-        children: card.overview ? {total: card.overview.total, matching: card.overview.matching} : null};
-}
-
 /** Project already loaded Event registration rows for business consumers, retaining their order and fallback contract. */
 export function projectEventParticipants(rows: readonly EventRegistration[]): ParticipantRow[] {
+
     // Names prefer the profile's explicit name; only names are trimmed. Contact
     // and dietary absence retain their existing marker/null representation.
     return rows.map((r): ParticipantRow => ({
@@ -123,12 +93,14 @@ export function acceptedInvoiceCosts<Value extends InvoiceCostInput>(invoices: r
 export function invoiceCostTotals(invoices: readonly InvoiceCostInput[],
     adjustments: readonly InvoiceAdjustmentInput[]): InvoiceCostTotals {
     const totals: InvoiceCostTotals = {invoiceTotal: 0, openAmount: 0, extraAmount: 0, subtractiveAmount: 0};
+
     // Preserve input order and corrected-amount fallback for each accepted row.
     for (const invoice of acceptedInvoiceCosts(invoices)) {
         const amount = resolveInvoiceAmount(invoice.amount, invoice.correctedAmount);
         totals.invoiceTotal += amount;
         if (invoice.status === 'APPROVED') totals.openAmount += amount;
     }
+
     // Additional and redistributed adjustments have separate stored meanings.
     for (const adjustment of adjustments) {
         if (adjustment.subtractFromPool) totals.subtractiveAmount += toAmount(adjustment.amount);
@@ -144,13 +116,14 @@ export function countListItems(items: readonly ListCounterItem[],
     const participants = new Set<string | undefined>();
     let open = 0;
     let empty = 0;
+
     // Features exclude Everyone rows or driver-only identities before this call.
     for (const item of items) {
         for (const assignment of assignees.get(uuidKey(item.id)) ?? []) {
             participants.add(assignment.profileId ? `p_${uuidKey(assignment.profileId)}` : assignment.name);
         }
         if (item.assignedCount === 0) empty++;
-        if (item.assignedCount < (item.maxAssignees ?? 0)) open++;
+        if (listCapacityState(item.assignedCount, item.maxAssignees).open) open++;
     }
     return {participants: participants.size, open, empty};
 }
@@ -163,20 +136,24 @@ export function createHourlyJob(task: HourlyJobTask, reportFailure: HourlyJobFai
     interval: HourlyJobInterval): HourlyJobRun {
     let timer: NodeJS.Timeout | undefined;
     let closed = false;
+
     /** Timer failure is reported independently from its next scheduled run. */
     async function runScheduled(): Promise<void> {
         try { await task(); }
         catch (error) { reportFailure(error); }
     }
+
     /** Catch up before registering exactly one interval for this job owner. */
     async function startHourlyJob(): Promise<void> {
         if (closed) throw new Error('The background job is closed');
         const milliseconds = interval();
+
         // Node truncates unsupported intervals, so reject them before catch-up or registration.
         if (!Number.isSafeInteger(milliseconds) || milliseconds < 1 || milliseconds > 2_147_483_647) {
             throw new RangeError('Invalid background job interval');
         }
         await task();
+
         // A second initialization retains catch-up without creating another timer.
         if (timer || closed) return;
         timer = setInterval(runScheduled, milliseconds);
@@ -201,6 +178,7 @@ export function resolveActorLabel(session: Request['session'] | undefined | null
 
 // Sanitize text for use in email content to prevent injection attacks
 export function sanitizeForEmail(text: string): string {
+
     // Remove control characters and limit to printable characters
     return text.replace(/[\x00-\x1F\x7F-\x9F]/g, '').trim();
 }
@@ -252,6 +230,7 @@ export function indexByUuid<Value>(values: Iterable<Value>, id: UuidIdentitySele
 /** Group one loaded batch by UUID identity, preserving row order and stored values. */
 export function groupByUuid<Value>(values: Iterable<Value>, id: UuidIdentitySelector<Value>): Map<string, Value[]> {
     const groups = new Map<string, Value[]>();
+
     // Bucket each row once; aliases share a bucket without copying or reordering rows.
     for (const value of values) {
         const key = uuidKey(id(value));
@@ -315,6 +294,7 @@ export function toLocalISOTime(dateObj: Date) {
  * @returns {string} ISO-like string with the same Y-M-D and time, but with the correct tz offset.
  */
 export function rewriteISOToZone(isoString: string, timeZone: string): string {
+
     // 1) Parse *fields only* (ignore original offset when rebuilding)
     const m = new RegExp(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(?:Z|[+-]\d{2}:?\d{2})?$/).exec(isoString.trim());
     if (!m) throw new Error("Invalid ISO datetime");
@@ -323,6 +303,7 @@ export function rewriteISOToZone(isoString: string, timeZone: string): string {
     const Y = +y, M = +mo, D = +d, H = +h, Min = +mi, S = +s, Ms = +ms.padEnd(3, "0");
 
     // 2) Helper: get offset in minutes for a given UTC epoch in the target zone
+
     /** Interpret this zone's offset at the supplied instant using supported GMT
      * forms. Unmatched representations retain the existing zero-minute fallback. */
     function getOffsetMinutes(epochMs: number) {
@@ -375,6 +356,7 @@ export function rewriteISOToZone(isoString: string, timeZone: string): string {
 
 /** Rebuild the existing timezone-free wall-clock fields as a UTC Date, ignoring suffixes. */
 export function fromISOtoLocal(isoDateStr: string) {
+
     // This legacy conversion intentionally preserves fields rather than parsing an instant.
     const isoDate = isoDateStr.slice(0, 19);
     const [y, m, d] = isoDate.split('-');
@@ -436,11 +418,13 @@ export function buildDateTotals(
     eventEnd: string,
     regs: Array<AttendanceDateRange>
 ): Record<string, number> {
+
     // Initialize all days in the event window to 0
     const totals: Record<string, number> = {};
     let cur = eventStart;
     while (cur <= eventEnd) {
         totals[cur] = 0;
+
         // Validate the same final step as before, but do not compare its extended
         // year with a four-digit endpoint after the last event day is included.
         const nextDay = addCivilDays(cur, 1);
@@ -462,6 +446,7 @@ export function buildDateTotals(
         let d = start;
         while (d <= end) {
             totals[d] = (totals[d] ?? 0) + 1;
+
             // Attendance has its own clamped endpoint. Keep its final step's error
             // behavior while preventing a second traversal beyond that endpoint.
             const nextDay = addCivilDays(d, 1);
@@ -475,6 +460,7 @@ export function buildDateTotals(
 
 /** Await a best-effort operation and retain its established warning-only failure handling. */
 export async function ignoreException(fct: IgnoredOperation) {
+
     // Recovery belongs to the caller; this boundary neither retries nor rethrows.
     try {
         return await fct();
@@ -496,10 +482,12 @@ export function jsonReplacer(key: any, value: any) {
 
 // Builds the guest edit link for emails and redirects using Node.js URL API
 export function buildGuestLink(guestId: string, token: string) {
+
     // Construct the path segments and ensure proper encoding
     const pathSegments = ['guest', guestId, 'login', token]
         .map(segment => encodeURIComponent(String(segment)))
         .join('/');
+
     // Ensure rootUrl ends with a slash
     let base = settings.value.rootUrl;
     base = base.endsWith('/') ? base : base + '/';
@@ -532,6 +520,7 @@ export const SQL_ALLOW_LIST = /^[a-z0-9._+\-@ ]{3,}$/i;
 
 export function merge<A>(a: A[], b: A[], predicate = (a: A, b: A) => a === b) {
     const c = [...a]; // copy to avoid side effects
+
     // add all items from B to copy C if they're not already present
     b.forEach((bItem) => (c.some((cItem) => predicate(bItem, cItem)) ? null : c.push(bItem)))
     return c;
@@ -539,6 +528,7 @@ export function merge<A>(a: A[], b: A[], predicate = (a: A, b: A) => a === b) {
 
 /** Flatten the supplied feature collections into overview cards in their existing order. */
 export function convertToSingleList(entities: Partial<DashboardEntities>) {
+
     // Feature-specific records enter the same card projector with an explicit root type.
     const list: Entity[] = [];
     for (const survey of entities.surveys ?? []) {
@@ -564,6 +554,18 @@ export function getHeaderImageVersion(storagePath?: string | null): string | nul
     return storagePath ? crypto.createHash('sha256').update(storagePath).digest('base64url') : null;
 }
 
+/** Keep actual versioned collection addresses shared by card and ordinary detail header presentation. */
+export function entityApiCollection(type: EntityType): string {
+    return type === 'event' ? 'events' : type === 'drivers' ? 'drivers-lists'
+        : type === 'survey' ? 'surveys' : type === 'activity' ? 'activity-plans' : 'packing-lists';
+}
+
+/** Project an admitted root's header address and opaque image version without exposing its storage reference. */
+export function projectEntityHeader(type: EntityType, root: Pick<EntityBase, 'id' | 'headerImg'>) {
+    return {headerUrl: root.headerImg ? `/api/v1/${entityApiCollection(type)}/${encodeURIComponent(root.id)}/header` : null,
+        headerVersion: getHeaderImageVersion(root.headerImg)};
+}
+
 export function convertEntity(entity: EntityBase, entityType: EntityType) {
     const entityUrl = `/${entityType}/${entity.id}`
     return {
@@ -581,6 +583,7 @@ export function convertEntity(entity: EntityBase, entityType: EntityType) {
 
 /** Preserve arrays, wrap one truthy value, or return the caller's existing fallback. */
 export function normalizeToArray<A>(thing: A | A[], fallback: A[] = []) {
+
     // Preserve the original reference and false/zero absence semantics for legacy callers.
     let arr: A[] = fallback;
     if (Array.isArray(thing)) {

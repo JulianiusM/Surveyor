@@ -15,6 +15,7 @@ export class AddInvoicePoolOrganizerOnlyState1790985600000 implements MigrationI
 
     /** Extend the existing OPEN/CLOSED enum without changing any pool's current state. */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
         // Bootstrap may already contain the final enum; missing tables follow the established migration pattern.
         if (!await tableExists(queryRunner, "event_invoice_pools")) return;
         const status = (await queryRunner.getTable("event_invoice_pools"))?.findColumnByName("status");
@@ -29,11 +30,13 @@ export class AddInvoicePoolOrganizerOnlyState1790985600000 implements MigrationI
     /** Restore the previous enum only when no pool still requires organizer-only invoice access. */
     public async down(queryRunner: QueryRunner): Promise<void> {
         if (!await tableExists(queryRunner, "event_invoice_pools")) return;
+
         // Refuse to silently reopen participant submissions or calculate pools as a side effect of a downgrade.
         const [restricted] = await queryRunner.query("SELECT COUNT(*) AS count FROM `event_invoice_pools` WHERE `status` = 'ORGANIZER_ONLY'");
         if (Number(restricted.count) > 0) {
             throw new Error("Cannot remove the organizer-only invoice pool state while pools still use it. Open participant invoices or calculate and close those pools first.");
         }
+
         // Existing OPEN/CLOSED records and all their invoices, shares, snapshots, and revisions remain intact.
         await queryRunner.query("ALTER TABLE `event_invoice_pools` MODIFY `status` enum('OPEN','CLOSED') NOT NULL DEFAULT 'OPEN'");
     }

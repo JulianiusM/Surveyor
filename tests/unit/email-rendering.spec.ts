@@ -1,7 +1,9 @@
 import {describe, expect, it, vi} from 'vitest';
 import nodemailer from 'nodemailer';
 import type {Transporter} from 'nodemailer';
-import {createMailOptions, prepareGuestLinkEmail, renderEmail, resolveEmailRecipientName, sendEmail} from '../../src/backend/modules/email';
+import {
+    createMailOptions, prepareGuestLinkEmail, renderEmail, resolveEmailRecipientName, sendEmail,
+} from '../../src/backend/modules/email';
 import settings from '../../src/backend/modules/settings';
 import {createStructuredEmailContent} from '../factories/emailFactory';
 
@@ -84,6 +86,7 @@ describe('transactional email rendering', () => {
             expect(buttonHtml).toBeLessThan(sectionHtml);
             expect(buttonText).toBeLessThan(sectionText);
         } else {
+
             // Unchanged callers retain their established action order in both MIME alternatives.
             expect(buttonHtml).toBeGreaterThan(sectionHtml);
             expect(buttonText).toBeGreaterThan(sectionText);
@@ -108,6 +111,7 @@ describe('transactional email rendering', () => {
         expect(disclosure).toContain('Refund &lt;balance&gt;');
         expect(disclosure).toContain('-15.00');
         expect(disclosure).toContain('Saved &lt;rounding&gt; &amp; explanation');
+
         // Unsupported readers can ignore the native tags and retain visible content; no separate hiding mechanism is emitted.
         expect(disclosure).not.toMatch(/<details\b[^>]*\sopen(?:=|\s|>)|<[^>]+\shidden(?:=|\s|>)|display\s*:\s*none|visibility\s*:\s*hidden|max-height|<script|<input/iu);
         expect(rendered.text).toContain('Explanation <payer> & detail');
@@ -137,9 +141,7 @@ describe('transactional email rendering', () => {
         expect(rendered.text).toContain('The first paragraph.\n\nThe second paragraph.');
     });
 
-
-
-    it('preserves a configured display-name mailbox as the SMTP sender', () => {
+it('preserves a configured display-name mailbox as the SMTP sender', () => {
         const previousSender = settings.value.smtpEmail;
         settings.value.smtpEmail = 'Surveyor notifications <notifications@example.com>';
 
@@ -212,6 +214,7 @@ describe('transactional email rendering', () => {
     });
 
     it('prepares guest mail before SMTP and reports acceptance/failure without changing native send behavior', async () => {
+
         // Use Nodemailer's existing local stream transport and intercept only its
         // external send boundary. No network or real mailbox participates here.
         const transport = nodemailer.createTransport({streamTransport: true, buffer: true, newline: 'unix'});

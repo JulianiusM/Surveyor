@@ -17,6 +17,7 @@ import {runEntityArchival, startEntityArchivalJob} from '../../src/backend/modul
 
 describe('archival calendar policy', () => {
     it('waits until the day after an inclusive end date and the full configured delay', () => {
+
         // Test either side of UTC midnight: the same ended period becomes eligible only
         // after every configured whole day has elapsed, including with a zero-day delay.
         expect(automaticArchiveCutoff(30, new Date('2026-10-16T23:59:59.999Z'))).toBe('2026-09-15');
@@ -37,6 +38,7 @@ describe('archival calendar policy', () => {
     });
 
     it.each([-1, 0.5, NaN, Number.MAX_SAFE_INTEGER])('rejects invalid or unrepresentable delay %s', (delay) => {
+
         // A numerically valid integer can still overflow the database's representable date
         // range. Reject it before a background sweep can send a malformed cutoff to MariaDB.
         expect(() => automaticArchiveCutoff(delay, new Date('2026-09-16T00:00:00Z'))).toThrow();
@@ -51,6 +53,7 @@ describe('archival calendar policy', () => {
 describe('effective archival and personal placement', () => {
     const archivedAt = new Date('2026-09-01T00:00:00Z');
     it('inherits an event archive and preserves an independent child archive after event restoration', () => {
+
         // Parent inheritance and a child's own marker are independent inputs. Clearing one
         // must not erase the other; neither operation implies deletion of the underlying root.
         expect(isEffectivelyArchived(null, archivedAt)).toBe(true);
@@ -68,6 +71,7 @@ describe('effective archival and personal placement', () => {
     });
 
     it('keeps equal IDs in different domains distinct', () => {
+
         // Mixed dashboard maps must key by entity kind as well as ID; IDs alone do not
         // describe a polymorphic entity reference, even when production uses random UUIDs.
         expect(archiveKey({type: 'event', id: 'same'})).not.toBe(archiveKey({type: 'activity', id: 'same'}));
@@ -81,6 +85,7 @@ describe('effective archival and personal placement', () => {
 
 describe('automatic archival runner', () => {
     beforeEach(() => {
+
         // Each case starts with a successful persistence boundary and valid configuration.
         // Reset mutated settings explicitly because restoring spies does not undo object writes.
         archiveExpiredEntities.mockReset().mockResolvedValue(0);
@@ -90,10 +95,12 @@ describe('automatic archival runner', () => {
     afterEach(() => vi.restoreAllMocks());
 
     it('uses one supplied clock and skips writes when disabled', async () => {
+
         // A captured clock is forwarded unchanged so one sweep cannot gain another eligible
         // date halfway through a run. Disabling automation must bypass persistence entirely.
         const now = new Date('2026-09-16T14:00:00Z');
         await runEntityArchival(now);
+
         // The controller resolves policy into one SQL date before calling the pure DBAL.
         expect(archiveExpiredEntities).toHaveBeenCalledWith('2026-08-16', now);
         settings.value.autoArchiveEnabled = false;
@@ -102,6 +109,7 @@ describe('automatic archival runner', () => {
     });
 
     it('validates delay before scheduling, even when automation is disabled', async () => {
+
         // Invalid configuration must fail startup deterministically instead of remaining
         // dormant until an operator later enables the job.
         settings.value.autoArchiveEnabled = false;
@@ -111,6 +119,7 @@ describe('automatic archival runner', () => {
     });
 
     it('coalesces overlapping sweeps and allows later sweeps', async () => {
+
         // Hold the first write boundary open without timers or a database. A second caller
         // must share that in-flight result; after resolution, a later call starts fresh work.
         let finish!: TestValueConsumer<number>;
@@ -125,6 +134,7 @@ describe('automatic archival runner', () => {
     });
 
     it('permits recovery after a failed sweep', async () => {
+
         // A rejected persistence call must also release the in-flight guard, otherwise one
         // transient database failure would silently disable every later scheduled attempt.
         archiveExpiredEntities.mockRejectedValueOnce(new Error('temporary database error'));
@@ -133,6 +143,7 @@ describe('automatic archival runner', () => {
     });
 
     it('starts immediately and schedules one unreferenced hourly timer', async () => {
+
         // Substitute only the timer handle: startup still runs its immediate sweep, but no
         // real interval survives the test. The shared BackgroundJob owner separately
         // covers repeated startup; unref must keep this facade's timer from holding Node open.

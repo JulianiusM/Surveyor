@@ -18,7 +18,7 @@ import type {Survey} from './database/entities/surveys/Survey';
 import type {SessionLike} from '../../types/PermissionTypes';
 import type {SurveyAnswer, WeekDay, WeekInMonth} from '../../types/SurveyTypes';
 import * as surveyService from './database/services/SurveyService';
-import {ExpectedError} from './lib/errors';
+import {ExpectedError} from './lib/expectedError';
 import type {SurveyAnswerRecord} from '../../types/SurveyServerTypes';
 
 /** Add one admitted recurring choice through its existing unique persistence constraint. */
@@ -34,6 +34,7 @@ export async function submitResponses(survey: Survey, session: SessionLike, body
     const answers: SurveyAnswerRecord = body;
     if (session.profile) {
         const gid = session.profile.id;
+
         // Validate every submitted choice against this survey before deleting any
         // prior answers. An omitted choice is absent from the replacement ballot.
         const combinations = await surveyService.getCombinationsBySurveyId(survey.id);
@@ -47,6 +48,7 @@ export async function submitResponses(survey: Survey, session: SessionLike, body
         if (hasInvalidEntry) {
             throw new ExpectedError('Invalid survey response', 'error', 400, {}, {cause: 'SURVEY_RESPONSE_INVALID'});
         }
+
         // Keep the persistence order and its independently saved rows.
         await surveyService.deleteResponsesByProfileId(gid, survey.id);
         for (const [combId, ans] of Object.entries(answers)) {

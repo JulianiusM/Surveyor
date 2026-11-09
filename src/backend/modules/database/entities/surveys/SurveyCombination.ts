@@ -14,9 +14,12 @@
  * limitations under the License.
  */
 
+/** Persist one Survey's unique weekday/week-of-month choice and its response relation.
+ * Shared generated date-choice vocabularies define accepted values; the Survey feature owns voting and interpretation. */
+
 import {Column, Entity, Index, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
 import type {WeekDay, WeekInMonth} from '../../../../../types/SurveyTypes';
-import {NumericDefaultEntityItem} from '../abstract/ProfileEntityItem';
+import {NumericDefaultEntityItem} from '../abstract/NumericDefaultEntityItem';
 import {Survey} from './Survey';
 import {SurveyResponse} from './SurveyResponse';
 import {surveyWeekdays, surveyOccurrences} from '../../../../../common/generated/domainChoices';

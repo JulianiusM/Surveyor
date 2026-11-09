@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import type {BasicEntityMetadataFieldsProps, BasicEntityMetadataFieldsEmits} from '../../types/FrontendEntityMetadataTypes';
-import {fieldAttributes as metadataFields} from '../../../.generated/api/v1/browser/validateBasicEntityMetadataPatch.mjs';
+import type {BasicEntityMetadataFieldsProps, BasicEntityMetadataFieldsEmits} from '../../types/FrontendEntityTypes';
+import {
+    fieldAttributes as metadataFields,
+} from '../../../.generated/api/v1/browser/validateBasicEntityMetadataPatch.mjs';
 import {ref} from 'vue';
 import {useFrontend} from '../app/context';
 import {normalizeNullableMetadataText, useMetadataEditorHandle} from '../composables/metadataDraft';
@@ -15,6 +17,8 @@ const emit = defineEmits<BasicEntityMetadataFieldsEmits>();
 const {messages} = useFrontend();
 const editor = ref<InstanceType<typeof EntityMetadataEditor> | null>(null);
 const fieldPolicy = {description: normalizeNullableMetadataText};
+
+/** Resolve the two common field labels through the current catalog, independently of their feature adapter. */
 function fieldLabel(field: string): string { return messages.value.t(field === 'title' ? 'packing.title' : 'packing.description'); }
 defineExpose(useMetadataEditorHandle(editor));
 </script>
@@ -24,6 +28,7 @@ defineExpose(useMetadataEditorHandle(editor));
         :disabled="disabled" :busy="busy" :active="active" :query-key="queryKey" :field-policy="fieldPolicy" :field-label="fieldLabel"
         :read="read" :save="save" @saved="emit('saved')" @close="emit('close')" @access-lost="emit('accessLost')">
         <template #default="{values, fields, pending}">
+
             <!-- Keep native disclosure and field nodes mounted during reads so
                  focused input remains the same feature-owned unsaved draft. -->
             <details class="entity-property-group mb-3" open>

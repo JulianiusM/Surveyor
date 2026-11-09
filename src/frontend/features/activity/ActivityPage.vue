@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import type {ActivityPageEditorIdDay, ActivityAssignmentReview, ActivityInlineField} from '../../../types/FrontendActivityTypes';
+import type {
+    ActivityPageEditorIdDay, ActivityAssignmentReview, ActivityInlineField,
+} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useFrontend} from '../../app/context';
 import {activityKeys, overviewKeys} from '../../app/queryKeys';
 import {evictQueryFamilies, retireQueryFamily} from '../../app/queryCache';
-import {ApiFailure} from '../../app/transport';
+import {ApiFailure} from '../../app/apiFailure';
 import {useListCommands, useListDetail} from '../../composables/listDetail';
 import {usePageTitle} from '../../composables/pageTitle';
+import {useMountedSource} from '../../composables/mountedSource';
 import {useActivityApi} from './api';
 import {activitySlotLabel} from './presentation';
 import ActivitySchedule from './ActivitySchedule.vue';
@@ -46,6 +49,7 @@ const roleSlotId = ref<string | null>(null);
 const review = shallowRef<ActivityAssignmentReview | null>(null);
 const reviewOpen = ref(false);
 const previewPending = ref(false);
+
 // Presentation identity spans one deliberate schedule gesture, including its
 // warning-read/command handoff. Shared command and preview owners retain actual
 // admission, cancellation and request lifetimes; no sibling claims its focus.
@@ -62,12 +66,23 @@ const {command, blocked: commandBlocked, readAction, retryAt, refresh, retireSet
     {dirty: () => false, busy: () => previewPending.value, unknownMessage: 'draft.leaveUnknown'});
 const blocked = computed(() => commandBlocked.value || previewPending.value);
 const editingSlot = computed(() => data.value?.slots.find(slot => slot.id === editor.value?.id));
+const mountedRequirements = useMountedSource(() => planId.value);
+const mountedRecommendations = useMountedSource(() => planId.value);
+const mountedRules = useMountedSource(() => planId.value);
+const requirementsAdmission = computed(() => advancedAdmission('manageRequirements'));
+const recommendationsAdmission = computed(() => advancedAdmission('manageRecommendations'));
+const requirementsVisible = computed(() => requirementsAdmission.value === true
+    || requirementsAdmission.value === undefined && mountedRequirements.current());
+const recommendationsVisible = computed(() => recommendationsAdmission.value === true
+    || recommendationsAdmission.value === undefined && mountedRecommendations.current());
+const rulesVisible = computed(() => data.value?.capabilities?.rulesWorkspace === true
+    || data.value?.capabilities === undefined && data.value?.currentEventId !== null && mountedRules.current());
 const tabs = computed(() => [
     {key: 'schedule', label: messages.value.t('activity.schedule'), id: 'activity-schedule-tab', controls: 'tab-schedule', icon: 'bi-calendar3'},
     ...(data.value?.participants?.length ? [
         {key: 'participants', label: messages.value.t('activity.participants'), id: 'activity-participants-tab', controls: 'tab-participants', icon: 'bi-people-fill'},
     ] : []),
-    ...(data.value?.capabilities.rulesWorkspace ? [
+    ...(rulesVisible.value ? [
         {key: 'rules', label: messages.value.t('activity.rules'), id: 'activity-rules-tab', controls: 'tab-rules', icon: 'bi-sliders'},
     ] : []),
 ]);
@@ -81,9 +96,10 @@ usePageTitle(() => messages.value.t('activity.documentTitle', {title: data.value
 async function readFresh(): Promise<void> {
     const previous = data.value;
     await readDetail();
+
     // Pure requirement recalculation follows changed assignments/slots/dates.
     // Its editor retains dirty values; ordinary polling cannot run maintenance.
-    if (data.value !== previous && data.value?.capabilities.manageRequirements)
+    if (data.value !== previous && data.value?.capabilities?.manageRequirements)
         void context.queryClient.invalidateQueries({queryKey: activityKeys.requirements(context.session.value?.context, planId.value)});
 }
 
@@ -114,28 +130,41 @@ watch([planId, context.epoch], () => {
 });
 watch(tabs, reconcileSelectedTab);
 
+/** Explicit entry denial or an actual unlink releases advanced sources. Omitted
+ * parent hints cannot admit a new child or revoke its independently admitted read. */
+function advancedAdmission(action: keyof Pick<NonNullable<components['schemas']['ActivityView']['capabilities']>,
+    'manageRequirements' | 'manageRecommendations'>): boolean | undefined {
+    const view = data.value;
+    if (!view || view.currentEventId === null) return false;
+    if (!view.capabilities) return undefined;
+    if (!view.capabilities.rulesWorkspace || !view.capabilities[action]) return false;
+    return view.currentEventId === undefined ? undefined : true;
+}
+
 /** Preserve a selected panel only while the current projection still admits it.
  * Empty/redacted participant data and withdrawn Rules access both fall back to
  * Schedule without replacing its mounted controls or unrelated feature drafts. */
 function reconcileSelectedTab(): void {
+
     // The same tab list drives the shared controls and this feature's selection.
     // A valid local choice survives refreshes, including newly available panels.
     if (!tabs.value.some(candidate => candidate.key === tab.value)) tab.value = 'schedule';
 }
 
-watch(() => [!!(data.value?.currentEventId && data.value.capabilities.rulesWorkspace && data.value.capabilities.manageRequirements),
-!!(data.value?.currentEventId && data.value.capabilities.rulesWorkspace && data.value.capabilities.manageRecommendations)],
+watch([requirementsAdmission, recommendationsAdmission],
+
     /** Release private snapshots when a fresh detail receipt withdraws advanced admission. */
-    function retireAdvancedCapabilities([requirements, recommendations], [previousRequirements, previousRecommendations]) {
+    function retireAdvancedCapabilities([requirements, recommendations]) {
+
         // Unlinking can retain management grants while releasing Event participant
         // context. Either loss retires that private family without denying the schedule.
         const actor = context.session.value?.context;
         const families: (readonly unknown[])[] = [];
-        if (previousRequirements && requirements === false) {
+        if (requirements === false) {
             requirementMode.value = null;
             families.push(activityKeys.requirements(actor, planId.value));
         }
-        if (previousRecommendations && recommendations === false) families.push(activityKeys.recommendations(actor, planId.value));
+        if (recommendations === false) families.push(activityKeys.recommendations(actor, planId.value));
         if (families.length) void evictQueryFamilies(context.queryClient, families);
     });
 
@@ -143,10 +172,12 @@ watch(() => [!!(data.value?.currentEventId && data.value.capabilities.rulesWorks
  * any failed follow-up or denial, so event delivery must not reject the command. */
 async function advancedChanged(): Promise<void> {
     try {
+
         // Refresh only the schedule/participant projection. Recommendation
         // maintenance remains with its explicit feature-specific lifecycle.
         await readFresh();
     } catch {
+
         // The existing detail state presents the failure and retires denied data.
     }
 }
@@ -158,32 +189,49 @@ async function settingsAccessLost(): Promise<void> {
     await retireSettingsAccess({resourceId: planId.value, currentResource: () => planId.value,
         families: [activityKeys.editors(actor, planId.value)]});
 }
-function openEditor(day: string, id?: string): void { if (!blocked.value) editor.value = {day, id}; }
+
+/** Open only a current command context; ordinary schedule rows remain readable without an editor baseline. */
+function openEditor(day: string, id?: string): void {
+    if (blocked.value || !data.value?.capabilities) return;
+
+    // Existing rows need their captured comparison data; creation keeps its separate root admission.
+    if (id) {
+        const slot = data.value.slots.find(candidate => candidate.id === id);
+        if (!slot?.capabilities || !slot.editToken || !data.value.allRoles) return;
+    } else if (!data.value.capabilities.addSlot) return;
+    editor.value = {day, id};
+}
+
 /** The shared inline owner supplies its captured value/token; persist just that
  * field so sibling draft values never become incidental updates. */
 async function patch(slot: components['schemas']['ActivitySlotView'], field: ActivityInlineField, value: string, token: string): Promise<boolean> {
     return !!await command.run(scope => api.updateSlot(planId.value, slot.id, {[field]: value}, token, scope), true, false,
         {success: 'common.updated'});
 }
+
 /** Submit one captured day-order gesture without optimistic DOM persistence. */
 async function reorder(order: components['schemas']['ActivityOrderInput']['order'], token: string): Promise<unknown> {
     return command.run(scope => api.reorder(planId.value, order, token, scope,
         data.value?.window?.oversized ? data.value.window.startDate : undefined), true, false,
         {success: 'common.orderSaved'});
 }
+
 /** Confirm the destructive slot action before its independent server check. */
 async function removeSlot(slot: components['schemas']['ActivitySlotView']): Promise<void> {
+
     // Existing controller deletion retains its own assignment cleanup semantics.
-    if (!blocked.value && slot.capabilities.remove && window.confirm(messages.value.t('activity.deleteSlot'))) {
+    if (!blocked.value && slot.capabilities?.remove && window.confirm(messages.value.t('activity.deleteSlot'))) {
         pendingControl.value = `delete:${slot.id}`;
         try {
             await command.run(scope => api.deleteSlot(planId.value, slot.id, scope), true, false, {success: 'common.removed'});
         } finally { pendingControl.value = null; }
     }
 }
+
 /** Organizer removal remains immediate and operates on an admitted assignment ID. */
 async function removeAssignment(id: string): Promise<void> {
     if (blocked.value) return;
+
     // Assignment identity belongs to this gesture, independently of any row
     // removed or replaced by the command's subsequent saved projection.
     pendingControl.value = `assignment:${id}`;
@@ -196,7 +244,7 @@ async function removeAssignment(id: string): Promise<void> {
 /** Read fresh warnings before Join or an available named role. Role review
  * concerns the role's unoccupied position even when the actor already joined. */
 async function assign(slot: components['schemas']['ActivitySlotView'], assigned: boolean, role?: string): Promise<void> {
-    if (blocked.value) return;
+    if (blocked.value || !data.value?.capabilities || data.value.canSelfAssign === undefined) return;
     pendingControl.value = `assign:${slot.id}:${role ?? ''}`;
     if (!assigned) {
         try {
@@ -213,6 +261,7 @@ async function assign(slot: components['schemas']['ActivitySlotView'], assigned:
     previewPending.value = true;
     try {
         const preview = await api.warnings(resource, slot.id, scope, controller.signal);
+
         // A canceled/retired read cannot attach warnings or a token to another
         // actor/plan. Cancellation preserves the previous review without a write.
         if (!active || controller.signal.aborted || !context.isCurrent(scope) || resource !== planId.value || denied.value) return;
@@ -235,7 +284,7 @@ async function assign(slot: components['schemas']['ActivitySlotView'], assigned:
  * closes it; the next deliberate Join performs a new read and fresh review. */
 async function confirmAssignment(): Promise<void> {
     const intent = review.value;
-    if (!intent || warningBlocked.value || blocked.value) return;
+    if (!intent || !data.value?.capabilities || data.value.canSelfAssign === undefined || warningBlocked.value || blocked.value) return;
     reviewOpen.value = false;
     const input = {assigned: intent.assigned, ...(intent.role ? {role: intent.role} : {}),
         ...(intent.preview.overlapConfirmation ? {overlapConfirmation: intent.preview.overlapConfirmation} : {})};
@@ -255,7 +304,7 @@ async function confirmAssignment(): Promise<void> {
             :read-image="readHeader"
             :image-enabled="!!data && !denied"
             :parent-url="data?.currentEventUrl"
-            :settings-available="!!data?.capabilities.manageSettings"
+            :settings-available="!!data?.capabilities?.manageSettings"
             :settings-disabled="blocked"
             @settings="settingsOpen = true"
         >
@@ -281,7 +330,8 @@ async function confirmAssignment(): Promise<void> {
                     :key="planId"
                     :plan-id="planId"
                     :fields="data.textFields"
-                    :manage="data.capabilities.manageRequirements"
+                    :manage="!!data.capabilities?.manageRequirements"
+                    :actions-available="!!data.capabilities"
                     :disabled="blocked"
                     :refresh="readFresh"
                 />
@@ -314,17 +364,20 @@ async function confirmAssignment(): Promise<void> {
                         :requirements-available="!data.window?.oversized"
                     />
                 </div>
+
                 <!-- Keep admitted advanced workspaces mounted across local tabs.
                 Initialize these on page entry; ordinary detail polling must
                 never repeat recommendation maintenance or replace their drafts. -->
-                <div v-if="data.capabilities.rulesWorkspace" v-show="tab === 'rules'" id="tab-rules" role="tabpanel" aria-labelledby="activity-rules-tab">
+                <div v-if="rulesVisible" :key="planId + ':rules:' + context.epoch.value" :ref="mountedRules.bind" v-show="tab === 'rules'" id="tab-rules" role="tabpanel" aria-labelledby="activity-rules-tab">
                     <h4 class="mb-3">{{ messages.t('activity.rules') }}</h4>
                     <p class="small text-secondary mb-4">{{ messages.t('activity.rulesDescription') }}</p>
-                    <ActivityRequirements v-if="data.currentEventId && data.capabilities.manageRequirements"
+                    <ActivityRequirements v-if="requirementsVisible"
+                        :ref="mountedRequirements.bind"
                         :key="planId + ':requirements:' + context.epoch.value"
                         :plan-id="planId" :disabled="blocked" @mode="requirementMode = $event"
                         @changed="advancedChanged" @denied="advancedChanged" />
-                    <ActivityRecommendations v-if="data.currentEventId && data.capabilities.manageRecommendations"
+                    <ActivityRecommendations v-if="recommendationsVisible"
+                        :ref="mountedRecommendations.bind"
                         :key="planId + ':recommendations:' + context.epoch.value"
                         :plan-id="planId" :view="data" :assignment-mode="requirementMode ?? data.assignmentMode" :disabled="blocked"
                         @changed="advancedChanged" @denied="advancedChanged" />
@@ -337,7 +390,7 @@ async function confirmAssignment(): Promise<void> {
         :key="planId"
         :plan-id="planId"
         :plan-title="data?.title"
-        :metadata-available="!!(data?.capabilities.editTitle || data?.capabilities.editDescription || data?.capabilities.editDates)"
+        :metadata-available="data?.capabilities ? !!(data.capabilities.editTitle || data.capabilities.editDescription || data.capabilities.editDates) : undefined"
         @close="settingsOpen = false"
         @saved="refresh"
         @access-lost="settingsAccessLost"
@@ -349,17 +402,18 @@ async function confirmAssignment(): Promise<void> {
         :day="editor.day"
         :slot="editingSlot"
         :all-roles="data.allRoles"
-        :role-creation-admission="data.capabilities.roleCreationAdmission"
-        :disabled="blocked || (!editor.id && !data.capabilities.addSlot)"
+        :role-creation-admission="!!data.capabilities?.roleCreationAdmission"
+        :disabled="blocked || data.capabilities === undefined || (!editor.id && !data.capabilities.addSlot)"
         :refresh="readFresh"
         @close="editor = null"
     />
     <ActivityRoleAssignments
-        v-if="roleSlot"
+        v-if="roleSlot && data"
         :key="roleSlot.id"
         :plan-id="planId"
         :slot="roleSlot"
-        :all-roles="data?.allRoles ?? []"
+        :all-roles="data.allRoles"
+        :actions-available="data.capabilities !== undefined"
         :refresh="readFresh"
         @close="roleSlotId = null"
     />
@@ -369,7 +423,7 @@ async function confirmAssignment(): Promise<void> {
         :warnings="review?.preview.warnings ?? []"
         :slots="data?.slots ?? []"
         :pending="command.pending.value"
-        :blocked="warningBlocked"
+        :blocked="warningBlocked || data?.capabilities === undefined || data.canSelfAssign === undefined"
         @close="reviewOpen = false"
         @confirm="confirmAssignment"
     />

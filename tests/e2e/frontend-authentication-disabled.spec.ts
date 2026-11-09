@@ -8,11 +8,13 @@ function renderedIdentityError(html: string): string | undefined {
     const window = new Window({settings: {enableJavaScriptEvaluation: false,
             disableJavaScriptFileLoading: true, enableCSSFileLoading: false}});
     try {
+
         // Match the real nested notice markup without loading scripts or resources from it.
         const document = new window.DOMParser().parseFromString(html, 'text/html');
         const notice = document.querySelector('.alert-danger');
         return (notice?.querySelector('.frontend-notice-body') ?? notice)?.textContent?.trim();
     } finally {
+
         // Release this parser's DOM even when an assertion's input is malformed.
         window.close();
     }

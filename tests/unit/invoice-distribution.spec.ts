@@ -7,6 +7,7 @@ import type {ParticipantRow} from '../../src/types/EventTypes';
 
 /** Supply real calculation inputs without repeatedly persisting an unchanged 28-person roster. */
 function createRosterCalculation(roundUpShares: boolean) {
+
     // A..Z, AA, AB: short stays, a fractional factor and one exempt member
     // retain the independent weighted-cent golden across the full composition.
     const nights = [4,4,4,4,4,4,1,4,4,4,2,4,4,4,4,4,2,4,4,4,4,4,3,4,2,3,4,1];
@@ -91,13 +92,12 @@ describe('invoice distribution', () => {
         expect(() => validateInvoiceFactor(factor)).toThrow('Factors must');
     });
 
-
-
-    it.each([true, false])('reconciles the complete mixed-stay roster with an exemption and roundUpShares=%s', (roundUpShares) => {
+it.each([true, false])('reconciles the complete mixed-stay roster with an exemption and roundUpShares=%s', (roundUpShares) => {
         const {pool, registrations, participants, ids, nights} = createRosterCalculation(roundUpShares);
         const expected = roundUpShares
             ? {base: 1005.19, net: 20.19, gross: 1020.19, difference: 0.19, aBase: 113.98, a: -896.02, b: 113.99, j: 46.45, additional: 40.73, ordinary: 41.45}
             : {base: 1004.92, net: 19.92, gross: 1019.92, difference: -0.08, aBase: 113.96, a: -896.04, b: 113.96, j: 46.44, additional: 40.72, ordinary: 41.44};
+
         // 97 weighted nights; A's 8+3 and B's 4+3+4 round per beneficiary before combining.
         const preview = buildPoolCalculationPreview(pool, participants, registrations);
         expect(preview.totals).toMatchObject({distributableAmount: 1005, allocatedBaseAmount: expected.base,

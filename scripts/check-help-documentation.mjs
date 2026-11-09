@@ -101,6 +101,7 @@ function isInside(basePath, candidatePath) {
 
 function validateUri(filePath, target) {
     const issue = classifyHelpUri(target);
+
     // Advisory wording/collection stays here; the runtime uses the same policy.
     if (issue?.kind === 'control') {
         addError(filePath, `URI contains control characters: ${JSON.stringify(target)}`);
@@ -183,6 +184,7 @@ function validateHelpFile(filePath, corpus) {
         if (!validateUri(filePath, target)) {
             continue;
         }
+
         // Explicit language overrides in local Help references must agree with the
         // article's corpus. Do not silently rewrite a cross-language authored URL.
         if (!validateReferenceLocale(filePath, target, corpus)) continue;
@@ -196,6 +198,7 @@ function validateHelpFile(filePath, corpus) {
                 }
             } else if (!/^[a-z][a-z0-9+.-]*:/iu.test(targetWithoutSuffix)
                 && /(?:^|\/)assets\//u.test(targetWithoutSuffix)) {
+
                 // Full-size links obey the same closed asset path as images.
                 // Detect traversal before checking existence in another corpus.
                 const assetReference = targetWithoutSuffix.replace(/^\/help\//u, '');
@@ -246,6 +249,7 @@ function resolveReferenceLocale(value, catalogLocales) {
             if (found) return found;
         }
     } catch {
+
         // Invalid authored hints are findings, never passive English negotiation.
     }
     return undefined;
@@ -279,6 +283,7 @@ function validateAssetReference(filePath, target, corpus) {
     }
     const selected = inspectHelpFile(corpus.root, target);
     if (!selected.present && corpus.locale && corpus.locale !== 'en') {
+
         // A missing figure makes this entire translated article incomplete. Its
         // English counterpart is reported independently with all its own assets;
         // never count an English filename as a reference from translated prose.
@@ -347,6 +352,7 @@ function validateSourceBoundary() {
 
     const releasePath = path.join(repositoryRoot, '.github', 'workflows', 'release.yml');
     const release = fs.readFileSync(releasePath, 'utf8');
+
     // Publication declarations share their existing generic owner. This report
     // still independently requires the exact runtime Help byte comparison;
     // recognizing a command never certifies that its execution copied the bytes.
@@ -367,6 +373,7 @@ if (!fs.existsSync(helpRoot) || !fs.statSync(helpRoot).isDirectory()) {
     const corpora = helpCorpora();
     const catalogLocales = reportCatalogLocales(corpora);
     const helpFiles = [];
+
     // Collect every corpus's own references before reporting unused assets. Missing
     // translated bundles never lend English figures to translated article bodies.
     for (const corpus of corpora) {
@@ -408,6 +415,7 @@ if (!fs.existsSync(helpRoot) || !fs.statSync(helpRoot).isDirectory()) {
         errors,
     };
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+
     // Runtime help validation is unchanged; this offline report is advisory.
     process.exitCode = 0;
 }

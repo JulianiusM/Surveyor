@@ -1,13 +1,16 @@
-import type {FrontendApiProblemsRequestOptionsHeaderCookie, TestHttpResponseDefinition} from '../../src/types/TestFrontendTypes';
+import type {
+    FrontendApiProblemsRequestOptionsHeaderCookie, TestHttpResponseDefinition,
+} from '../../src/types/TestFrontendTypes';
 import type {NextFunction, Request, Response} from 'express';
 import {describe, expect, it} from 'vitest';
 import {ApiProblem, declaredApiProblem, handleApiProblem} from '../../src/backend/modules/api/problem';
 import {requestLocale} from '../../src/backend/modules/lib/http';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {createTranslator} from '../../src/common/localization/translator';
-import {APIError, ExpectedError, ValidationError} from '../../src/backend/modules/lib/errors';
+import {APIError} from '../../src/backend/modules/lib/apiError';
+import {ExpectedError} from '../../src/backend/modules/lib/expectedError';
+import {ValidationError} from '../../src/backend/modules/lib/validationError';
 import {frontendIdentityProblemKey} from '../../src/common/lib/frontendIdentity';
-
 
 /** Only request data used by the pure negotiation/error boundary is present; no application or database starts. */
 function request(options: FrontendApiProblemsRequestOptionsHeaderCookie = {}): Request {
@@ -57,16 +60,7 @@ describe('API request locale negotiation', () => {
 
 describe('validated API problem output', () => {
 
-
-
-
-
-
-
-
-
-
-    it('retains every native identity operation/code message binding in both languages', () => {
+it('retains every native identity operation/code message binding in both languages', () => {
         const mappings = [
         ['login', 'INVALID_CREDENTIALS', 'Invalid username/email or password'],
         ['login', 'ACCOUNT_INACTIVE', 'User not activated.'],
@@ -88,6 +82,7 @@ describe('validated API problem output', () => {
         const key = frontendIdentityProblemKey(operation, code);
         expect(key).toBeDefined();
         expect(english.t(key!)).toBe(nativeMessage);
+
         // The presentation owner never alters stable status/code or emits private
         // renderer values. German remains catalog-owned rather than raw exception prose.
         expect(german.t(key!)).not.toBe(nativeMessage);
@@ -167,6 +162,7 @@ describe('validated API problem output', () => {
         {itemId: 42, privateNote: 'private-invalid-parameter'},
     ])('replaces malformed problem parameters with a validated localized internal error: %j', params => {
         const problem = new ApiProblem('PACKING_ITEM_FULL', {itemId: 'd506d78a-e2d7-4be9-bc95-04d83bbd22ec'});
+
         // Simulate a malformed runtime caller after construction. One case reaches Ajv; the other
         // fails the translation argument guard. Both must produce the same safe wire contract.
         Object.defineProperty(problem, 'params', {value: params});
@@ -183,6 +179,5 @@ describe('validated API problem output', () => {
         expect(JSON.stringify(result.body)).not.toMatch(/private|Private/);
         expect(result.body).not.toHaveProperty('fieldErrors');
     });
-
 
 });

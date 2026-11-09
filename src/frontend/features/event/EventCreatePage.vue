@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type {EventCreation as Creation} from '../../../types/FrontendCreationTypes';
+import type {EventCreation as Creation} from '../../../types/FrontendComponentTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {EntityMetadataValues} from '../../../types/FrontendEntityMetadataTypes';
+import type {EntityMetadataValues} from '../../../types/FrontendEntityTypes';
 import {computed, reactive, ref, watch} from 'vue';
 import {useRoute, RouterLink} from 'vue-router';
 import {useFrontend} from '../../app/context';
@@ -64,6 +64,7 @@ function initialCreation(): Creation | undefined {
 async function readCreation(scope: FrontendRequestScope, signal: AbortSignal): Promise<Creation> {
     const source = sourceId.value;
     if (!source) return api.createEntry(scope, signal, route.fullPath);
+
     // Tag this local adaptation with its admitted source. On warm navigation the
     // previous observer can still render briefly, but cannot initialize a new draft.
     const duplicate = await api.duplicate(source, scope, signal);
@@ -80,6 +81,7 @@ function receiveCreation(): void {
         bindingDeadline: '', deadlineTz: 'UTC', requireDietaryInfo: false, allowDietComment: false,
         allowRegDateUpdatesAfterDeadline: false, allowRegCancelationAfterDeadline: false, allowRegDietUpdateAfterDeadline: false});
     if (seed) {
+
         // Keep masks separate from scalar fields; only the feature collector
         // adapts the admitted draft to its generated creation contract.
         const {defaultPermissions, ...values} = seed;
@@ -98,6 +100,7 @@ function resetCreation(): void {
     submission.reset();
     baseline.value = null;
     image.value = null;
+
     // Remove stale fields before the new admitted projection can initialize them.
     for (const field of Object.keys(fields)) delete fields[field];
     defaults.value = {participant: 0, guest: 0, authenticated: 0, public: 0};
@@ -133,6 +136,7 @@ function collectCreation() {
 </script>
 
 <template>
+
     <!-- Creation and duplication retain feature-owned fields while sharing
          admitted command delivery and navigation with Packing creation. -->
 

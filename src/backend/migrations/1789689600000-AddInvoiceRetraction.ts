@@ -22,6 +22,7 @@ export class AddInvoiceRetraction1789689600000 implements MigrationInterface {
     /** Restore the previous status domain only when no retracted history is present. */
     public async down(queryRunner: QueryRunner): Promise<void> {
         if (!await tableExists(queryRunner, "event_invoices")) return;
+
         // MariaDB enum narrowing would discard the meaning of retained history;
         // fail before DDL instead of coercing or deleting those invoices.
         const [retracted] = await queryRunner.query("SELECT COUNT(*) AS count FROM `event_invoices` WHERE `status` = 'RETRACTED'");

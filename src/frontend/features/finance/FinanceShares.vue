@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type {FinanceSharesProps, FinanceSharesEmits, FinanceShare as Share} from '../../../types/FrontendFinanceReviewTypes';
+import type {
+    FinanceSharesProps, FinanceSharesEmits, FinanceShare as Share,
+} from '../../../types/FrontendFinanceReviewTypes';
 import {computed, ref, useId, watch} from 'vue';
 import {useFrontend} from '../../app/context';
 import {financeMoney, financeSettlementMessages} from './presentation';
@@ -22,6 +24,7 @@ const size = ref(25);
 const refreshNeeded = ref(false);
 const refreshNotice = ref(0);
 const poolDescriptions = computed(() => new Map((props.pools ?? []).map(pool => [pool.id, pool.description ?? ''])));
+
 // Only display identities are retained. Every rendered amount/status still comes
 // directly from the current admitted read, without a second server-data store.
 const selectedIds = ref(filteredShares().map(share => share.id));
@@ -39,6 +42,7 @@ watch(() => props.shares.map(share => `${share.id}:${share.status}`).join(','), 
 /** Apply current filters only for explicit controls or a replacement saved share
  * set. A confirmed settlement updates live text without removing its action row. */
 function applyDisplay(): void {
+
     // Store display order alone; financial values remain owned by the read.
     selectedIds.value = filteredShares().map(share => share.id);
     refreshNeeded.value = false;
@@ -51,6 +55,7 @@ function changePage(difference: number): void {page.value += difference; applyDi
  * status filtering. Its saved read remains owned by the parent section. */
 function refreshDisplay(): void {
     if (props.disabled || props.pendingShareId) return;
+
     // Preserve the current page and focus; no command or implicit retry is sent.
     applyDisplay();
     refreshNotice.value++;
@@ -61,6 +66,7 @@ function refreshDisplay(): void {
  * reviewed component captures the signed share before any asynchronous write. */
 function settle(share: Share): void {
     if (!props.admin || props.readOnly || !props.settlement || props.disabled || props.pendingShareId || Number(share.amount) === 0) return;
+
     // The parent owns the dialog lifetime; personal ledgers never emit commands.
     emit('settle', share);
 }
@@ -69,15 +75,18 @@ function settle(share: Share): void {
  * deriving allocations or changing the complete totals/export accounting. */
 function filteredShares(): Share[] {
     const needle = search.value.trim().toLocaleLowerCase();
+
     // Clone via filter before sorting so display state cannot mutate the query.
     return props.shares.filter(share => (!status.value || share.status === status.value)
         && (!needle || shareSearchText(share).toLocaleLowerCase().includes(needle)))
         .sort(compareShares);
 }
+
 /** Amount ordering uses the displayed name as its stable tie-breaker;
  * case differences alone do not reorder otherwise equivalent names. */
 function compareShares(left: Share, right: Share): number {
     const difference = Number(left.amount) - Number(right.amount);
+
     // Sort balances only when they differ, then retain the name rule for
     // both equal balances and the explicit alphabetical ordering option.
     if (difference && sort.value === 'amount-desc') return -difference;
@@ -85,9 +94,11 @@ function compareShares(left: Share, right: Share): number {
     return (props.admin ? left.payerName : left.poolName).localeCompare(
         props.admin ? right.payerName : right.poolName, locale.value, {sensitivity: 'base'});
 }
+
 /** Preserve each ledger's searchable saved context without broadening
  * the rows or recalculating accounting from another participant's data. */
 function shareSearchText(share: Share): string {
+
     // Organizer search includes applied covered names; personal search includes
     // its admitted pool description. Both retain saved calculation notes.
     const terms = props.admin ? [share.payerName, ...share.coveredNames]
@@ -101,6 +112,7 @@ function statusLabel(status: string): string {
 </script>
 
 <template>
+
     <!-- Personal shares retain the heading outside the ledger border.
          Organizer exports and payer count remain associated with their table. -->
     <h6 v-if="shares.length && !admin" class="mt-3">{{ messages.t('finance.yourPoolShares') }}</h6>
@@ -110,6 +122,7 @@ function statusLabel(status: string): string {
         :class="{'mt-3': admin}"
         data-finance-shares
     >
+
         <!-- The parent supplies only admitted actions for these saved rows;
              this shared heading owns their responsive association with the ledger. -->
         <div v-if="admin" class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3" data-finance-shares-heading>
@@ -169,6 +182,7 @@ function statusLabel(status: string): string {
                     <tr v-for="share in visible" :key="share.id" :data-finance-share="share.id">
                         <td :data-label="messages.t(admin ? 'finance.payer' : 'finance.pool')">
                             <strong class="d-block">{{ admin ? share.payerName : share.poolName }}</strong>
+
                             <!-- Organizer context warns once for the saved pool;
                                  personal ledgers retain their per-pool stale label. -->
                             <small v-if="!admin && share.needsRecalculation" class="text-warning d-block">
@@ -207,6 +221,7 @@ function statusLabel(status: string): string {
                         </td>
                         <td v-if="admin && settlement && !readOnly" :data-label="messages.t('finance.settlement')"
                             :class="Number(share.amount) === 0 ? 'd-none d-lg-table-cell' : undefined">
+
                             <!-- Stable keyed rows retain their compact control while
                                  the shared dialog command owns pending and recovery. -->
                             <ActionButton v-if="Number(share.amount) !== 0" variant="outline-light" class="btn-sm"

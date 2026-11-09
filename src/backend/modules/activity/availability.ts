@@ -14,11 +14,12 @@
  * limitations under the License.
  */
 
-import type {RecommendationReferenceMode} from '../../../types/ActivityTypes';
 import type {
-    SlotTimeboxCandidate, AttendanceCheck, AttendancePolicy, RecommendationWarningOptions,
-    RecommendationInput, RecommendationWarningResult, AssignmentCandidate, AssignmentWarning,
+    RecommendationReferenceMode, SlotTimeboxCandidate, AttendanceCheck, AttendancePolicy,
+    RecommendationWarningOptions, RecommendationInput, RecommendationWarningResult, AssignmentCandidate,
+    AssignmentWarning,
 } from '../../../types/ActivityTypes';
+
 import {toParticipantKey} from '../../../common/activity/requirements';
 import {uuidKey, sameUuid, indexByUuid} from '../lib/util';
 
@@ -41,6 +42,7 @@ export function checkAttendanceForDay(
     arrival?: string | null,
     departure?: string | null,
 ): AttendanceCheck {
+
     // Saved ISO-day ordering supplies the existing inclusive range comparison.
     if (arrival && isBefore(day, arrival)) {
         return {allowed: false, boundary: "before"};
@@ -48,6 +50,7 @@ export function checkAttendanceForDay(
     if (departure && isAfter(day, departure)) {
         return {allowed: false, boundary: "after"};
     }
+
     // Boundary labels are separate from later time-of-day attendance policy.
     if (arrival && day === arrival) {
         return {allowed: true, boundary: "arrival"};
@@ -62,6 +65,7 @@ export function checkAttendanceForDay(
  * A slot does not conflict with itself; result ordering follows the supplied
  * commitments and disclosure remains the controller's separate responsibility. */
 export function findOverlapConflicts(candidate: AssignmentCandidate, existing: AssignmentCandidate[]): string[] {
+
     // Retain the caller's order and exclude only this same slot identity before
     // applying the established date/time overlap semantics.
     const conflicts: string[] = [];
@@ -82,6 +86,7 @@ const DEFAULT_POLICY: Required<AttendancePolicy> = {
 function isEveningSlot(slot: SlotTimeboxCandidate): boolean {
     const startMinutes = parseTimeToMinutes(slot.startTime);
     if (startMinutes === null) return false;
+
     // Treat slots beginning after noon as "evening" for arrival-day gating to
     // keep the heuristic predictable without requiring additional user input.
     return startMinutes >= 12 * 60;
@@ -90,6 +95,7 @@ function isEveningSlot(slot: SlotTimeboxCandidate): boolean {
 function isMorningSlot(slot: SlotTimeboxCandidate): boolean {
     const startMinutes = parseTimeToMinutes(slot.startTime);
     if (startMinutes === null) return false;
+
     // Consider slots starting before noon as "morning" to align with the
     // departure-day restriction toggle.
     return startMinutes < 12 * 60;
@@ -115,6 +121,7 @@ export function collectAssignmentWarnings(
     } else {
         if (participant.arrivalDate && slot.day === participant.arrivalDate) {
             warnings.push({type: "arrival_day"});
+
             // Arrival mornings are never eligible. Later arrival-day slots require
             // the corresponding plan setting.
             const isEvening = parseTimeToMinutes(slot.startTime) == null
@@ -126,6 +133,7 @@ export function collectAssignmentWarnings(
         }
         if (participant.departureDate && slot.day === participant.departureDate) {
             warnings.push({type: "departure_day"});
+
             // Departure afternoons/evenings are never eligible. Morning slots
             // require the corresponding plan setting.
             const isMorning = parseTimeToMinutes(slot.startTime) == null
@@ -139,6 +147,7 @@ export function collectAssignmentWarnings(
 
     const conflicts = findOverlapConflicts(slot, existingAssignments);
     if (conflicts.length) {
+
         // Preserve provenance for the controller's priority decision and confirmation digest.
         // Display permissions are deliberately handled later, at the HTTP boundary.
         const overlapDetails = existingAssignments.filter((assignment) => conflicts.includes(assignment.id));
@@ -167,6 +176,7 @@ export function normalizeRecommendationInput(input: RecommendationInput, referen
     const sourceItemId = input.sourceItemId == null ? null : String(input.sourceItemId);
 
     return {
+
         // Row identity retains its stored spelling. Only internal calculations change reference spellings to lookup keys.
         id: input.id,
         itemId: referenceMode === 'canonical' ? uuidKey(input.itemId) : input.itemId,
@@ -195,6 +205,7 @@ export function requireRecommendationWarningTargets(slots: RecommendationWarning
     recommendations: RecommendationWarningOptions['recommendations']) {
     const slotMap = indexByUuid(slots, slot => slot.id);
     const missing = (row: RecommendationInput) => !slotMap.has(uuidKey(row.itemId));
+
     // The projection first collects non-UNASSIGN targets, then emits every row.
     // Keep that error order when a persistence caller qualifies Profile inputs.
     const absent = recommendations.find(row => row.operation !== 'UNASSIGN' && missing(row))
@@ -217,6 +228,7 @@ export function buildRecommendationWarnings({
     allowOverfill = false,
     attendancePolicy,
 }: RecommendationWarningOptions): RecommendationWarningResult[] {
+
     // Resolve targets once and normalize every operation before projecting any
     // participant's releases or additions from this batch.
     const slotMap = requireRecommendationWarningTargets(slots, recommendations);
@@ -258,6 +270,7 @@ export function buildRecommendationWarnings({
 
         const participantKey = toParticipantKey({profileId: rec.profileId});
         const attendance = participantAttendance[participantKey] ?? {profileId: rec.profileId};
+
         // Warnings return the submitted/loaded spellings used by mounted review rows;
         // canonical calculation keys must not become a different presentation identity.
         const presented = normalizeRecommendationInput(recommendations[index]!);

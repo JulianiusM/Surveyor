@@ -84,6 +84,24 @@ async function mounted(component: Component, handler: TestValueCallback<Request,
 }
 
 describe('Survey production frontend consumers', () => {
+    it('renders ordinary recurrence without inventing a personal ballot, empty result or action context', async () => {
+        const ordinary: components['schemas']['SurveyView'] = structuredClone(survey);
+        delete ordinary.description;
+        delete ordinary.ownAnswers;
+        delete ordinary.profileName;
+        delete ordinary.responses;
+        delete ordinary.capabilities;
+        const {wrapper, request} = await mounted(SurveyPage, async () => json(ordinary));
+        expect(wrapper.text()).toContain('Monthly gathering');
+        expect(wrapper.text()).toContain('1. Monday of the month');
+        expect(wrapper.find('#survey-ballot').exists()).toBe(false);
+        expect(wrapper.find('#survey-add-combination').exists()).toBe(false);
+        expect(wrapper.text()).not.toContain('No answers yet');
+        expect(wrapper.find('input[type="radio"]').exists()).toBe(false);
+        expect(wrapper.find('.alert-danger').exists()).toBe(false);
+        expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
+    });
+
     it('submits every displayed default No and keeps named results separate from the current ballot', async () => {
         let body: unknown;
         const {wrapper} = await mounted(SurveyPage, async request => {
@@ -135,6 +153,13 @@ describe('Survey production frontend consumers', () => {
         const {wrapper, context} = await mounted(SurveyPage, async () => json(current));
         expect(wrapper.text()).toContain('No answers yet…');
         await wrapper.get('#yes-11').setValue(true);
+        const personalChoice = wrapper.get<HTMLInputElement>('#yes-11').element;
+        delete current.capabilities;
+        await context.queryClient.invalidateQueries({queryKey: surveyKeys.detail(session.context, surveyId)});
+        await flushPromises();
+        expect(wrapper.get('#yes-11').element).toBe(personalChoice);
+        expect(personalChoice.checked).toBe(true);
+        expect(personalChoice.disabled).toBe(true);
         current = {...survey, combinations: [...survey.combinations, {id: '13', weekday: 'SUN', nthWeek: '4'}],
             responses: [{profileId: copyId, name: 'Guest answer', answers: {'12': 'yes'}}]};
         await context.queryClient.invalidateQueries({queryKey: surveyKeys.detail(session.context, surveyId)});
@@ -161,15 +186,30 @@ describe('Survey production frontend consumers', () => {
     });
 
     it('submits the collaborative recurrence and retains it when its outcome is uncertain', async () => {
+        let current: components['schemas']['SurveyView'] = structuredClone(survey);
         const bodies: unknown[] = [];
         const {wrapper, request, context} = await mounted(SurveyPage, async request => {
-            if (request.method === 'GET') return json(survey);
+            if (request.method === 'GET') return json(current);
             bodies.push(await request.json());
             throw new TypeError('Combination reply lost');
         });
         expect(wrapper.find('button[aria-label="Entity settings"]').exists()).toBe(false);
         await wrapper.get('#survey-add-weekday').setValue('THU');
         await wrapper.get('#survey-add-nth').setValue('LAST');
+        const weekday = wrapper.get<HTMLSelectElement>('#survey-add-weekday').element;
+        delete current.capabilities;
+        await context.queryClient.invalidateQueries({queryKey: surveyKeys.detail(session.context, surveyId)});
+        await flushPromises();
+        expect(wrapper.get('#survey-add-weekday').element).toBe(weekday);
+        expect(weekday.value).toBe('THU');
+        expect(weekday.disabled).toBe(true);
+        await wrapper.get('#survey-add-combination').trigger('submit');
+        await flushPromises();
+        expect(bodies).toEqual([]);
+        current = structuredClone(survey);
+        await context.queryClient.invalidateQueries({queryKey: surveyKeys.detail(session.context, surveyId)});
+        await flushPromises();
+        expect(wrapper.get('#survey-add-weekday').element).toBe(weekday);
         await wrapper.get('#survey-add-combination').trigger('submit');
         await flushPromises();
         expect(bodies).toEqual([{weekday: 'THU', nthWeek: 'LAST'}]);

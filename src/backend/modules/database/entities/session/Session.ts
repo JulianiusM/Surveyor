@@ -1,3 +1,6 @@
+/** Map the connect-typeorm Session store's expiry, serialized state and soft-destruction marker.
+ * The existing Session adapter owns renewal/destruction completion; application entities do not mutate Session lifecycle through this mapping. */
+
 import {ISession} from 'connect-typeorm';
 import {Column, DeleteDateColumn, Entity, Index, PrimaryColumn} from 'typeorm';
 

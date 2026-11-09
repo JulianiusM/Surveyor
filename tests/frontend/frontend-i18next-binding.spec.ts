@@ -10,7 +10,7 @@ import {useFrontend} from '../../src/frontend/app/context';
 import {PackingApi, usePackingApi} from '../../src/frontend/features/packing/api';
 import {createFeatureApiResolver} from '../../src/frontend/app/api';
 import StatusNotice from '../../src/frontend/components/StatusNotice.vue';
-import {ApiFailure} from '../../src/frontend/app/transport';
+import {ApiFailure} from '../../src/frontend/app/apiFailure';
 import {validateProblem} from '../../.generated/api/v1/browser/validateProblem.mjs';
 
 const session: components['schemas']['SessionView'] = {kind: 'anonymous', deployment: {buildId: 'fixture', apiCompatibility}, context: 'binding-context',
@@ -23,6 +23,7 @@ const Fixture = defineComponent({
     setup() {
         const {messages} = useFrontend();
         const draft = ref('');
+
         // This must be a complete known Problem: an invalid envelope deliberately
         // keeps its safe text rather than gaining a catalog/message identity.
         const problem: components['schemas']['Problem'] = {type: 'about:blank', title: 'Rejected', status: 400,
@@ -60,12 +61,14 @@ describe('typed i18next-vue binding', () => {
                 await renderToString(application.app);
             }
             expect(bindings).toHaveLength(4);
+
             // The real library creates a translation wrapper per component. API ownership
             // belongs to the stable transport instead of those short-lived wrappers.
             expect(bindings[0]).not.toBe(bindings[1]);
             expect(usePackingApi(bindings[0]!)).toBe(usePackingApi(bindings[1]!));
             expect(usePackingApi(bindings[2]!)).toBe(usePackingApi(bindings[3]!));
             expect(usePackingApi(bindings[0]!)).not.toBe(usePackingApi(bindings[2]!));
+
             // Each feature resolver owns a separate cache even with the same
             // constructor. Test that actual generic boundary without loading
             // seven unrelated API/validator graphs into this binding fixture.
@@ -112,6 +115,7 @@ describe('typed i18next-vue binding', () => {
             input.dispatchEvent(new Event('input', {bubbles: true}));
             await nextTick();
             expect(document.getElementById('binding-message')?.textContent).toBe('Save');
+
             // This event belongs to the actual selected library binding, rather than our locale ref.
             browser.context.i18next.addResource('en', 'ui', 'common.save', 'Save edited translation');
             browser.context.i18next.addResource('en', 'ui', 'state.lastSuccessfulRefresh', 'Freshness edited: {{time}}');

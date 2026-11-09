@@ -47,11 +47,10 @@ watch(eligible, selectEligiblePool, {immediate: true});
 watch([() => props.eventId, context.epoch, () => context.session.value?.context], releaseDraft);
 onBeforeUnmount(() => clearTimeout(slowTimer));
 
-
-
 /** Keep an applicable pool choice through saved reads, choosing another eligible
  * pool only when the former pool actually loses participant submission access. */
 function selectEligiblePool(): void {
+
     // Other invoice fields remain a real draft even if fresh access closes a pool.
     if (!eligible.value.some(pool => pool.id === draft.poolId)) draft.poolId = eligible.value[0]?.id ?? '';
 }
@@ -67,6 +66,7 @@ async function submit(event: Event): Promise<void> {
     const input = {amount: financeDecimal(draft.amount), description: draft.description};
     const file = proof.value;
     progress.value = null; uploaded.value = false; slow.value = false; inspected.value = false;
+
     // Slow delivery changes explanation, never unlocks or repeats the command.
     slowTimer = setTimeout(() => {slow.value = true;}, 10000);
     const saved = await command.run(scope => api.submit(props.eventId, poolId, input, file, scope, updateProgress),
@@ -91,6 +91,7 @@ function updateProgress(loaded: number, total: number | null, complete = false):
             @action="inspectHistory"
         >
             <template #uncertainActions>
+
                 <!-- Reviewing saved history is local acknowledgement. A further
                      history read blocks it without making it another read action. -->
                 <ActionButton v-if="inspected" variant="outline-warning" :disabled="historyAction.disabled.value" @click="acknowledgeHistory">
@@ -98,6 +99,7 @@ function updateProgress(loaded: number, total: number | null, complete = false):
                 </ActionButton>
             </template>
         </CommandFeedback>
+
         <!-- Keep the chooser mounted even when eligible pools disappear during
              the upload; its command may still be awaiting a final response. -->
         <StatusNotice v-if="!eligible.length" kind="info">
@@ -129,6 +131,7 @@ function updateProgress(loaded: number, total: number | null, complete = false):
                             </select>
                         </template>
                     </FormField>
+
                     <!-- Shared lexical number controls preserve the visible amount through blur. -->
                     <FormField :id="`${id}-amount`" v-model="draft.amount" name="amount" type="number" lexical-number
                         input-mode="decimal" min="0.01" step="0.01" class="col-md-4" :label="messages.t('finance.amount')"

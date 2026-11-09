@@ -1,12 +1,12 @@
 // Controller-admitted header delivery is reusable HTTP middleware, not a route registry.
-import type {EntityHeaderPathReader} from '../../types/EntityHeaderTypes';
-import type {PermissionResourceType} from '../../types/PermissionPolicyTypes';
+import type {EntityHeaderPathReader} from '../../types/EntityTypes';
+import type {PermissionResourceType, SessionLike} from '../../types/PermissionTypes';
 import type {RequestHandler} from 'express';
 import fs from 'node:fs/promises';
 import {captureApiActor} from '../modules/api/session';
 import {asyncHandler} from '../modules/lib/asyncHandler';
-import {APIError} from '../modules/lib/errors';
-import type {SessionLike} from '../../types/PermissionTypes';
+import {APIError} from '../modules/lib/apiError';
+
 import settings from '../modules/settings';
 import {resolveStoredFile} from '../modules/lib/fileCommons';
 import {readPermissionHeaderPath} from '../modules/permissions/reading';
@@ -27,6 +27,7 @@ export function createHeaderHandler(read: EntityHeaderPathReader): RequestHandle
         async function downloadHeader(req, res) {
             const actor = await captureApiActor(req);
             const storedPath = await read(String(req.params.headerId), actor);
+
             // Resolve only beneath the configured header root before touching the file.
             const file = resolveStoredFile(settings.value.headerImgDir, storedPath);
             if (!file) throw new APIError('No image available', {}, 400);

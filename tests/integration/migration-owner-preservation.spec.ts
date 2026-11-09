@@ -1,4 +1,7 @@
-import type {TestMigrationOwnerPreservationStorage, MigrationOwnerPreservationPrepareProfileStorageTableNameColumnName, MigrationOwnerPreservationProfilesIdUser_id} from '../../src/types/TestMigrationTypes';
+import type {
+    TestMigrationOwnerPreservationStorage, MigrationOwnerPreservationPrepareProfileStorageTableNameColumnName,
+    MigrationOwnerPreservationProfilesIdUser_id,
+} from '../../src/types/TestMigrationTypes';
 import type {TestNamedRow, TestValueFactory} from '../../src/types/TestTypes';
 import type {QueryRunner, TableForeignKey} from 'typeorm';
 import {randomUUID} from 'node:crypto';
@@ -17,7 +20,9 @@ import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {User} from '../../src/backend/modules/database/entities/user/User';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
-import {createActivitySlotEntity, createPackingItemEntity, createProfileEntity, createUserEntity} from '../factories/integrationEntityFactory';
+import {
+    createActivitySlotEntity, createPackingItemEntity, createProfileEntity, createUserEntity,
+} from '../factories/integrationEntityFactory';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
@@ -72,6 +77,7 @@ async function restorePredecessorSchema(): Promise<void> {
         for (const table of selected) {
             await runner.query(table.definition);
         }
+
         // Preserve any native ORM metadata rows too; an empty application fixture
         // does not authorize silently dropping independently captured evidence.
         for (const table of selected) {
@@ -128,6 +134,7 @@ async function seedProfileOwnership() {
         title: 'Retained nested item', description: 'Nested packing payload äβ'}));
     const slot = await AppDataSource.getRepository(ActivitySlot).save(createActivitySlotEntity({entity: activity, profile,
         day: '2030-06-01', title: 'Retained nested slot', description: 'Nested activity payload äβ'}));
+
     // Old exact timestamps are deliberate preservation oracles: an owner-only
     // backfill must not silently invoke ON UPDATE or truncate six-digit precision.
     for (const table of [...rootTables, 'users', 'profiles', 'packing_items', 'activity_slots']) {
@@ -139,6 +146,7 @@ async function seedProfileOwnership() {
 /** Normalize only actual SQL boolean spellings while retaining every evidence field. */
 function normalizeOrphanRow(row: Record<string, unknown>) {
     const flag = row.orphan;
+
     // mysql2 returns these computed flags as strings on MySQL and numbers on
     // MariaDB. Missing, NULL, empty or arbitrary numeric projections are defects.
     if (flag !== 0 && flag !== 1 && flag !== '0' && flag !== '1') {
@@ -164,6 +172,7 @@ async function ownerEvidence() {
  * different UUID representation. This is fixture setup, never migration execution. */
 async function prepareProfileStorage(storage: TestMigrationOwnerPreservationStorage): Promise<void> {
     const snapshot = await snapshotMigrationDatabase(runner);
+
     // UUID is semantic ORM metadata on both engines: MySQL physically stores it
     // as text, so filtering only native SQL DATA_TYPE=uuid would do no conversion.
     const semanticUuidColumns = new Set(AppDataSource.entityMetadatas.flatMap(entity => entity.columns
@@ -173,6 +182,7 @@ async function prepareProfileStorage(storage: TestMigrationOwnerPreservationStor
         FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`) as Array<MigrationOwnerPreservationPrepareProfileStorageTableNameColumnName>;
     const identifiers = physical.filter(column => semanticUuidColumns.has(`${column.tableName}.${column.columnName}`));
     const definition = storage === 'text' ? 'varchar(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin' : 'binary(16)';
+
     // Restore a complete consistent graph, including its original constraints.
     // Creation ordering is isolated fixture preparation on the guarded schema;
     // the actual migration below always starts with checks enabled and no orphans.
@@ -219,6 +229,7 @@ async function prepareNumericOwners(): Promise<void> {
         for (const foreignKey of foreignKeys) {
             await runner.query(`ALTER TABLE \`${table}\` DROP FOREIGN KEY \`${foreignKey.name.replaceAll('`', '``')}\``);
         }
+
         // Preserve the exact source relationship through an explicit fixture
         // destination, then install a real User FK as legacy ownership evidence.
         await runner.query(`ALTER TABLE \`${table}\` ADD fixture_user_owner int NULL`);
@@ -263,12 +274,19 @@ describe('Profile migration preserves proven ownership across the complete appli
     });
 
     describe('complete synchronized schema golden', () => {
+        let before: Awaited<ReturnType<typeof snapshotMigrationDatabase>>;
+        let owners: Awaited<ReturnType<typeof ownerEvidence>>;
         beforeAll(() => { completeSchemaFixtureActive = true; });
         afterAll(() => { completeSchemaFixtureActive = false; });
+        beforeEach(async ({signal}) => {
+            signal.throwIfAborted();
+            await withIntegrationDatabaseFixture(async function prepareCompleteNativeOwnerPredecessor() {
+                await seedProfileOwnership();
+                before = await snapshotMigrationDatabase(runner);
+                owners = await ownerEvidence();
+            })();
+        });
         it('[mysql] retains populated native UUID Profile owners on every synchronized root and safely retries', withIntegrationDatabaseFixture(async () => {
-            await seedProfileOwnership();
-            const before = await snapshotMigrationDatabase(runner);
-            const owners = await ownerEvidence();
             await migration.up(runner);
             expect(await ownerEvidence()).toEqual(owners);
             const after = await snapshotMigrationDatabase(runner);
@@ -300,6 +318,7 @@ describe('Profile migration preserves proven ownership across the complete appli
         await prepareNumericOwners();
         for (const table of rootTables) {
             await runner.query(`ALTER TABLE \`${table}\` ADD owner_profile_id ${physicalUuidType()} NULL`);
+
             // One real predecessor contains both resumable states. Each table
             // still proves its final owner/FK and all retained rows below.
             if (table === 'drivers_lists' || table === 'events') {
@@ -337,6 +356,7 @@ describe('Profile migration preserves proven ownership across the complete appli
                 sharedRefusalFixtureActive = true;
             })();
         });
+
         // Each case's finally block already proves the exact restored snapshot;
         // a second unchanged full-schema read here adds no observation.
         afterAll(async () => {
@@ -430,6 +450,7 @@ describe('Profile migration preserves proven ownership across the complete appli
                 sharedRefusalFixtureActive = true;
             })();
         });
+
         // Restoration is asserted in the owning case's finally block, before
         // it releases its fixture lease to the next scenario.
         afterAll(async () => {
@@ -513,6 +534,7 @@ describe('Profile migration preserves proven ownership across the complete appli
                     expect(await snapshotMigrationDatabase(runner)).toEqual(before);
 
                 } finally {
+
                     // Restore only this vector's changed rows/columns and inserted
                     // children; preserve the full sixteen-mapping-table predecessor.
                     await runner.query('UPDATE packing_items SET profile_id = ?, updated_at = updated_at WHERE id = ?', [profile.id, sharedRefusalFixture.item.id]);
@@ -554,6 +576,7 @@ describe('Profile migration preserves proven ownership across the complete appli
     it('refuses a missing legacy child with a default collation incompatible with its preserved Profile parent', withIntegrationDatabaseFixture(async () => {
         const {user} = await seedProfileOwnership();
         await prepareProfileStorage('text');
+
         // Model the old User-only relation while retaining the real text Profile
         // parent. A plain varchar(36) destination would inherit this table default.
         const foreignKeys = await runner.query(`SELECT CONSTRAINT_NAME AS name FROM information_schema.KEY_COLUMN_USAGE

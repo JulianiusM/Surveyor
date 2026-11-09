@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type {EntityHeaderEditorEmits} from '../../types/FrontendEntityDialogTypes';
-import type {EntityHeaderEditorProps} from '../../types/FrontendEntitySettingsTypes';
+import type {EntityHeaderEditorEmits, EntityHeaderEditorProps} from '../../types/FrontendEntityTypes';
+
 import {useFrontend} from '../app/context';
 import FileField from './FileField.vue';
 import ActionButton from './ActionButton.vue';
@@ -14,6 +14,7 @@ const {messages} = useFrontend();
 </script>
 
 <template>
+
     <!-- Background reads retain the selected file node and its reviewed baseline. -->
     <section class="mb-4" data-entity-section="image" :aria-busy="reading">
         <details class="entity-property-group" :open="expanded">
@@ -22,6 +23,7 @@ const {messages} = useFrontend();
                 <FileField :id="inputId" :label="labels.choose" :selected-file="selectedFile" :disabled="disabled"
                     :dark="false" @choose="emit('choose', $event)" />
                 <p class="form-text">{{ labels.hint }}</p>
+
                 <!-- Review belongs to the feature's captured file baseline; it never writes. -->
                 <StatusNotice v-if="conflict" kind="warning"
                     ><p>{{ messages.t('draft.readConflict') }}</p>

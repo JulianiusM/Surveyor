@@ -1,4 +1,6 @@
 <script setup lang="ts">
+
+/** Present a full-page outcome while retaining its receipt-scoped visibility and explicit recovery actions. */
 import type {PageMessageProps, PageMessageEmits} from '../../types/FrontendFeedbackTypes';
 import {computed, ref, watch} from 'vue';
 import {RouterLink, useRoute} from 'vue-router';
@@ -11,6 +13,7 @@ const emit = defineEmits<PageMessageEmits>();
 const {messages} = useFrontend();
 const route = useRoute();
 const documentUrl = computed(() => frontendDocumentUrl(route.fullPath));
+
 // Document visits and explicit outcome receipts own renewal. Translated message
 // text never resurrects an expired body or extends an already visible outcome.
 const messageReceipt = computed(() => ({document: documentUrl.value, kind: props.kind,
@@ -25,11 +28,15 @@ const title = computed(() => messages.value.t(props.kind === 'info' ? 'common.in
 // Callers explicitly preserve unresolved read warnings; no translated key determines policy.
 watch(messageReceipt, revealMessage);
 
+/** A new document or explicit outcome receipt starts a fresh visible message lifetime. */
 function revealMessage(): void { messageVisible.value = true; }
+
+/** Dismiss only the current presentation; the command or identity receipt remains with its owner. */
 function dismissMessage(): void { messageVisible.value = false; }
 </script>
 
 <template>
+
     <!-- Admitted full-page outcomes share the heading, message and Home layout.
          Their content notice uses the common renderer and receipt lifetime. -->
     <section class="frontend-page-message card bg-dark text-white mb-3">

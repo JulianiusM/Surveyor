@@ -16,9 +16,8 @@
 
 import type {RecommendationStatus, RecommendationOperation} from '../../../../../types/ActivityTypes';
 
-
 import {Column, Entity, JoinColumn, ManyToOne, RelationId} from 'typeorm';
-import {DefaultUuidEntityItemAssignment} from '../abstract/ProfileEntityItemAssignment';
+import {DefaultUuidEntityItemAssignment} from '../abstract/DefaultUuidEntityItemAssignment';
 import {ActivityPlan} from './ActivityPlan';
 import {ActivitySlot} from './ActivitySlot';
 export const RECOMMENDATION_STATUS: RecommendationStatus[] = ["PENDING", "APPROVED", "APPLIED", "REJECTED"];

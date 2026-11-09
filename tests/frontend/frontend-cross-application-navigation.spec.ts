@@ -57,6 +57,7 @@ async function visit(component: Component, props: Record<string, unknown> = {}, 
         const request = input as Request;
         requests.push(request);
         const target = new URL(request.url);
+
         // Mixed cards select their real feature image adapters. The test replaces
         // binary delivery only, keeping each adapter's actor/version lifecycle.
         if (target.pathname.endsWith('/header')) return new Response(new Blob(['image'], {type: 'image/png'}), {
@@ -74,6 +75,7 @@ async function visit(component: Component, props: Record<string, unknown> = {}, 
     await router.push(path);
     expect(router.currentRoute.value.matched.at(-1)?.path).toBe('/users/dashboard');
     const navigate = router.push.bind(router);
+
     // The mounted host has no RouterView: these assertions own the real link's
     // destination and the production route declaration, not destination rendering.
     // Observe dispatch without importing every unused target graph. One separate
@@ -114,6 +116,7 @@ describe('cross-application production navigation', {timeout: 30_000}, () => {
         for (const destination of shellDestinations) {
             const link = wrapper.get(`a[href="${destination}"]`);
             await followLink(link, destination);
+
             // A catch-all also accepts a URL, but supplies no working journey.
             // Confirm the ordinary click resolved a feature module, not that fallback.
             expect(router.resolve(destination).matched.at(-1)?.path).toBe(destination);
@@ -144,6 +147,7 @@ describe('cross-application production navigation', {timeout: 30_000}, () => {
             await followLink(card.get(`a[href="${detail}/duplicate"]`), detail + '/duplicate');
             expect(router.resolve(detail + '/duplicate').matched.at(-1)?.path).toContain('/duplicate');
         }
+
         // Link clicks perform no document form submission or feature command.
         expect(requests.every(request => request.method === 'GET')).toBe(true);
     });

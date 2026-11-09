@@ -17,11 +17,13 @@ const {messages} = useFrontend();
     </StatusNotice>
     <StatusNotice v-else-if="error" kind="warning" :last-updated-at="lastUpdatedAt"
         :retry-at="retryAt" :read-error="error">{{ messages.t(hasData ? 'state.stale' : 'state.loadFailed') }}</StatusNotice>
+
     <!-- Features may supply contextual recovery while heading Refresh remains
          independent. The fragment never replaces admitted data or mounted drafts
          during background reads. -->
     <slot />
     <LoadingSkeleton v-if="!hasData && !denied && pending" v-bind="skeleton" />
+
     <!-- Background reads retain usable content and drafts. Reserve one small
          status row so periodic progress never shifts the controls below it. -->
     <div v-else-if="hasData && !denied" style="min-height: 1.5rem">

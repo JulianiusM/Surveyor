@@ -1,6 +1,6 @@
 import type {TestVoidCallback} from '../../src/types/TestTypes';
 import type {Request, Response} from 'express';
-import type {IdentityAdmission, IdentityAdmissionLimits} from '../../src/types/IdentityAdmissionTypes';
+import type {IdentityAdmission, IdentityAdmissionLimits} from '../../src/types/IdentityTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createIdentityAdmission} from '../../src/backend/middleware/identityAdmission';
 import settings from '../../src/backend/modules/settings';
@@ -122,6 +122,7 @@ describe('shared identity HTTP budgets', () => {
         let markReadEntered!: TestVoidCallback;
         const readEntered = new Promise<void>(resolve => { markReadEntered = resolve; });
         let held = false;
+
         // Exercise a counter read settling after expiry, rather than asserting
         // private call counts. Its result can now describe a successor window.
         vi.spyOn(MemoryStore.prototype, 'get').mockImplementation(async function getAfterExpiry(this: MemoryStore, key: string) {

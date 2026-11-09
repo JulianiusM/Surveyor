@@ -12,7 +12,9 @@ import {defineComponent, nextTick, onBeforeUnmount, ref, shallowRef} from 'vue';
 import {createMemoryHistory, createRouter} from 'vue-router';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
-import {ApiFailure, InvalidInputError, ObsoleteRequestError} from '../../src/frontend/app/transport';
+import {ApiFailure} from '../../src/frontend/app/apiFailure';
+import {InvalidInputError} from '../../src/frontend/app/invalidInputError';
+import {ObsoleteRequestError} from '../../src/frontend/app/obsoleteRequestError';
 import {useCommand} from '../../src/frontend/composables/command';
 import {presentAction} from '../../src/frontend/composables/listActions';
 import {useSettingsAccessRetirement} from '../../src/frontend/composables/listDetail';
@@ -58,6 +60,7 @@ describe('initiating action presentation', () => {
 
 async function mountedCommand(review = false, request?: typeof fetch) {
     const context = createFrontendContext({session}, false, request);
+
     // This fixture exercises initialized command ownership; startup admission has
     // its own assertions and must not be bypassed by the shared action state.
     context.hydrated.value = true;
@@ -135,6 +138,7 @@ describe('reconcile-only commands', () => {
         expect(command.feedback.readRecoveryAction.disabled.value).toBe(true);
         expect(await command.feedback.reconcileRead()).toBe(false);
         expect(refresh).toHaveBeenCalledOnce();
+
         // A matching message key is insufficient to consume another receipt.
         if (kind === 'notice') command.setReadNotice('state.savedRefreshFailed', newer);
         else command.setReadError('state.loadFailed', newer);
@@ -272,6 +276,7 @@ describe('reconcile-only commands', () => {
                 provide: {[frontendContextKey as symbol]: context},
             }});
         try {
+
             // Transient receipts use the shared notification presentation.
             // Only the feature's explicit disabled input can lock its Close action.
             expect(presentation.find('.alert-dismissible').exists()).toBe(true);
@@ -298,6 +303,7 @@ describe('reconcile-only commands', () => {
         expect(write).not.toHaveBeenCalled();
 
         context.hydrated.value = true;
+
         // A real bootstrap failure closes only resource reads. Deliberate API
         // commands retain their existing captured actor, while recovery can reopen it.
         vi.spyOn(context.api, 'bootstrap').mockRejectedValueOnce(new TypeError('Session unavailable'));
@@ -421,6 +427,7 @@ describe('reconcile-only commands', () => {
         const {command, refresh} = await mountedCommand();
         refresh.mockImplementationOnce(() => read);
         const refreshing = command.reconcile();
+
         // This read began before the mutation. Its later completion cannot prove
         // whether that independently submitted write persisted after response loss.
         await command.run(async () => { throw new TypeError('Later write response lost'); }, false);
@@ -430,6 +437,7 @@ describe('reconcile-only commands', () => {
         expect(command.uncertain.value).toBe(true);
         expect(command.outcome.value?.confirmation).toBe('unknown');
         expect(command.notice.value).toBe('state.unknownOutcome');
+
         // Deliberate acknowledgement ends this fixture's retained unknown lifetime.
         command.acknowledge();
     });
@@ -519,6 +527,7 @@ describe('reconcile-only commands', () => {
             expect(command.outcome.value).toEqual({confirmation: 'confirmed', refresh: 'pending'});
             expect(command.pending.value).toBe(true);
             expect(refresh).not.toHaveBeenCalled();
+
             // Request admission may load its generated validator before fetch.
             // Observe the actual outstanding read before releasing its response.
             await vi.dynamicImportSettled();

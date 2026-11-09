@@ -1,4 +1,5 @@
 import type {components} from './api/v1';
+import type {ActivityViewContent, ActivityViewWithActions} from './ActivityTypes';
 import type {E2ECreateCase} from './TestDomainTypes';
 import type {FrontendMetadataSnapshot, FrontendEventPickerSource} from './FrontendUiTypes';
 import type {readVisiblePresentation} from '../../tests/keywords/e2eCoreKeywords';
@@ -6,6 +7,17 @@ import type {Locator} from '@playwright/test';
 import type {Response, Request} from 'express';
 import type {FrontendBootstrap, FrontendPreparedDocument} from './FrontendTypes';
 import type {DOMWrapper} from '@vue/test-utils';
+
+/** Mounted full-action fixtures retain their actual populated context while ordinary wire reads allow omissions. */
+export type TestEventActionView = components['schemas']['EventView']
+    & Required<Pick<components['schemas']['EventView'], 'capabilities' | 'hasInvoicePools'>>;
+
+/** This fixture deliberately supplies the full role selector in addition to its real action context. */
+export type TestActivityActionView = ActivityViewWithActions<ActivityViewContent
+    & Required<Pick<components['schemas']['ActivityView'], 'allRoles'>>>;
+
+/** Integrated Survey fixtures call the current live producer, which supplies its own complete ballot context. */
+export type TestSurveyActionView = Awaited<ReturnType<typeof import('../backend/controller/surveyController').readSurvey>>['data'];
 
 /** Test-only frontend fixtures and expected results; production declarations stay at their domain owners. */
 export interface FrontendCoreHeldControlOperation {
@@ -320,22 +332,17 @@ export type TestFrontendLocalizationRich = (key: string, parameters: Record<stri
 
 export type TestFrontendLocalizationCall = (key: string, parameters?: Record<string, unknown>) => string;
 
-
 export interface InputLike extends Pick<HTMLInputElement, 'value' | 'checked'> {}
-
 
 export interface RowLike {
     querySelector<T>(selector: string): T | null;
 }
 
-
 export interface TableLike {
     querySelectorAll(selector: string): RowLike[];
 }
 
-
 export type TestPausedNetworkRequest = {requestId: string; responseStatusCode?: number};
-
 
 export type TestLocaleProjection = {locale: string};
 

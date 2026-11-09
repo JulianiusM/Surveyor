@@ -29,6 +29,7 @@ export interface MigrationColumnStorage extends IdColumnMetadata {
     isNullable: boolean;
     extra: string;
     defaultValue: unknown;
+
     /** Validated type/character attributes only, without parent identity flags. */
     definition: string;
 }
@@ -138,4 +139,14 @@ export interface TrackingColumnReference {
 
 export interface TrackingColumnDefinition extends TrackingColumnReference {
     params: string;
+}
+
+/** Frozen migration-owned evidence that must be absent before any rollback mutation. */
+export interface MigrationRollbackCheck {
+    table: string;
+    column?: string;
+    dependencies?: readonly string[];
+    predicate: string;
+    parameters?: readonly (string | number)[];
+    reason: string;
 }

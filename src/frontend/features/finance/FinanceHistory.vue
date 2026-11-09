@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type {FinanceHistoryEmits, FinanceInvoice as Invoice, FinanceHistoryProps} from '../../../types/FrontendFinanceReviewTypes';
+import type {
+    FinanceHistoryEmits, FinanceInvoice as Invoice, FinanceHistoryProps,
+} from '../../../types/FrontendFinanceReviewTypes';
 import {computed, ref, useId, watch} from 'vue';
 import {useFrontend} from '../../app/context';
 import {invoiceStatus, invoiceStatusClass} from './presentation';
@@ -20,6 +22,7 @@ const status = ref('');
 const pageSize = ref(25);
 const statuses = ['NEW', 'APPROVED', 'REJECTED', 'CLOSED', 'RETRACTED'];
 const ordered = computed(orderedInvoices);
+
 // Locale-only reads retain lexical input. Actor/source/audience retirement must
 // remount the rows even if another actor's same-resource cache is already warm.
 const rowSource = computed(() => [context.epoch.value, context.session.value?.context, props.eventId,
@@ -32,6 +35,7 @@ watch([search, status, pageSize], () => {page.value = 0;});
  * its text as markup; newest invoice rows retain the history ordering. */
 function filteredInvoices(): Invoice[] {
     const needle = search.value.trim().toLocaleLowerCase();
+
     // Presentation searches all admitted records before paging, including audit
     // fields hidden inside a corrected row's secondary text.
     return ordered.value.filter(invoice => (!status.value || invoice.status === status.value)
@@ -41,14 +45,17 @@ function filteredInvoices(): Invoice[] {
         invoice.amount, invoice.description, invoice.correctedAmount, invoice.correctedDescription,
         invoice.rejectionReason].join(' ').toLocaleLowerCase().includes(needle)));
 }
+
 /** Render the same newest-first complete set which filtering and paging admit. */
 function orderedInvoices(): Invoice[] {
+
     // Copy the array for presentation; never reorder the admitted query value.
     return [...props.invoices].sort(newestInvoiceFirst);
 }
 function newestInvoiceFirst(left: Invoice, right: Invoice): number {
     return (Date.parse(right.createdAt ?? '') || 0) - (Date.parse(left.createdAt ?? '') || 0);
 }
+
 /** Retain the recorder fallback even when a historic organizer's saved
  * name is absent; paid-by attribution remains a separate invoice field. */
 function recorderName(invoice: Invoice): string {
@@ -57,6 +64,7 @@ function recorderName(invoice: Invoice): string {
 </script>
 
 <template>
+
     <!-- A genuinely empty admitted history has the audience-specific
          message alone. Keep its ledger mounted so fresh snapshots retain the
          same filter controls and local input, including filtered-empty views. -->
@@ -114,6 +122,7 @@ function recorderName(invoice: Invoice): string {
                     </tr>
                 </thead>
                 <tbody>
+
                     <!-- Every admitted row keeps one lifetime through filters,
                          paging and saved status updates. No private row survives
                          removal from the admitted source/audience. -->
@@ -123,6 +132,7 @@ function recorderName(invoice: Invoice): string {
                         :event-id="eventId" :pool="pool" :refresh-saved="refreshSaved"
                         @retract="emit('retract', $event)" @close-invoice="emit('closeInvoice', $event)"
                         @review="(row, action) => emit('review', row, action)">
+
                         <!-- The parent supplies dialog composition. Row keeps its
                              one owner; read-only inspection stays acyclic. -->
                         <template #review="{owner, open}">

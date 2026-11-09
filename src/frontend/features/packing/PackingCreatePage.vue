@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type {PackingRow as Row} from '../../../types/FrontendCreationTypes';
+import type {PackingRow as Row} from '../../../types/FrontendComponentTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendListCreationSource} from '../../../types/FrontendListTypes';
 import {ref} from 'vue';
@@ -45,10 +45,12 @@ const source: FrontendListCreationSource<components['schemas']['PackingDuplicate
     reset() { rows.value = []; }, draft: () => rows.value,
     destination: result => '/packing/' + result.id,
     prepare(values, image) {
+
         // A confirmed empty collection uses the field error without sending
         // an invalid generated command. This check owns no backend permission.
         const items = collectedItems();
         if (!items.length) return {error: 'packing.itemsRequired'};
+
         // Omitted blank drafts do not renumber visible rows in error feedback.
         const itemRows = rows.value.flatMap((row, index) => row.title.trim() ? [index + 1] : []);
         return {operation: scope => api.createPacking({...values, items}, image, scope, itemRows)};
@@ -102,6 +104,7 @@ const source: FrontendListCreationSource<components['schemas']['PackingDuplicate
                                         :pending="pending" />
                                 </td>
                                 <td class="text-center">
+
                                     <!-- Everyone text is descriptive rather than a
                                          second click target. Keep switch/keyboard behavior
                                          and its accessible name without implicit label activation. -->

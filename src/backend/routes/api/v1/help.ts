@@ -1,3 +1,6 @@
+/** Deliver reviewed Help index, article or search projections through the versioned API.
+ * Shared request context/validation and language selection precede the existing Help controller; this adapter grants no alternate source root. */
+
 import {Router} from 'express';
 import {asyncHandler} from '../../../modules/lib/asyncHandler';
 import {requestLocale} from '../../../modules/lib/http';
@@ -7,7 +10,10 @@ import {fetchHelpDoc, fetchHelpIndex, fetchHelpSearch} from '../../../controller
 
 const router = Router();
 
-router.get('/', asyncHandler(async function getHelpPage(req, res) {
+router.get('/', asyncHandler(
+
+    /** Select the admitted locale's reviewed Help search, article or index representation. */
+    async function getHelpPage(req, res) {
     await requireApiContext(req, res);
     validateOperationRequest(req, 'getHelpPage');
     const locale = requestLocale(req);

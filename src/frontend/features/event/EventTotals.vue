@@ -12,6 +12,7 @@ const entries = computed(() => props.entries.filter(entry => entry.count > 0));
 </script>
 
 <template>
+
     <!-- Counts remain server-owned. Date keys are civil dates; only dietary keys
          are localized, with the allergy/comment attention colors. -->
     <template v-for="entry in entries" :key="entry.key">

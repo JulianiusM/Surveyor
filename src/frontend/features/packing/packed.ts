@@ -1,4 +1,4 @@
-import type {PackingPackedRead} from '../../../types/PackingChecklistTypes';
+import type {PackingPackedRead} from '../../../types/FrontendListTypes';
 
 /** Identify one item in Packing's established browser-local checklist. */
 export function packedStorageKey(listId: string, itemId: string): string {
@@ -8,6 +8,7 @@ export function packedStorageKey(listId: string, itemId: string): string {
 /** Read the checklist key without treating inaccessible storage as an unchecked value.
  * The page retains its current-tab fallback and presents failure through the shared notice. */
 export function readPacked(storage: Pick<Storage, 'getItem'> | undefined, listId: string, itemId: string): PackingPackedRead {
+
     // A rejected browser storage getter arrives as an absent facility. A working
     // getItem returning null is different: it authoritatively means unchecked.
     if (!storage) return {packed: false, available: false};
@@ -15,6 +16,7 @@ export function readPacked(storage: Pick<Storage, 'getItem'> | undefined, listId
     try {
         return {packed: storage.getItem(packedStorageKey(listId, itemId)) === '1', available: true};
     } catch {
+
         // Do not leak browser exception text or silently overwrite a local choice.
         // The caller must keep the unavailable-read warning until recovery succeeds.
         return {packed: false, available: false};
@@ -28,6 +30,7 @@ export function writePacked(storage: Pick<Storage, 'setItem' | 'removeItem'> | u
     if (!storage) return false;
 
     try {
+
         // Preserve the key/value and removal contract for both checked and
         // unchecked changes. No server/profile state participates in this operation.
         const key = packedStorageKey(listId, itemId);
@@ -35,6 +38,7 @@ export function writePacked(storage: Pick<Storage, 'setItem' | 'removeItem'> | u
         else storage.removeItem(key);
         return true;
     } catch {
+
         // A quota/security failure must remain visible even if reads still work.
         // The caller retains the selected value until explicit Retry or departure.
         return false;

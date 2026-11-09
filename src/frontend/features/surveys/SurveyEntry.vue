@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type {DriversEntryDeniedQueriesEntryStatus} from '../../../types/FrontendListTypes';
+import type {FrontendResponseStatus} from '../../../types/FrontendTypes';
+
 import type {components} from '../../../types/api/v1';
 import type {FrontendRequestScope} from '../../../types/FrontendUiTypes';
-import type {EntityEntryRetirement} from '../../../types/FrontendEntityEntryTypes';
+import type {EntityEntryRetirement} from '../../../types/FrontendEntityTypes';
 import {computed} from 'vue';
 import {useRoute} from 'vue-router';
 import {useFrontend} from '../../app/context';
@@ -24,7 +25,7 @@ const initialEntry: components['schemas']['SurveyResourceEntry'] | undefined = i
 
 /** Detail denial retires its private projections without revoking an independent
  * guest admission. An active copied creation draft owns its values separately. */
-function deniedQueries(entry: DriversEntryDeniedQueriesEntryStatus, scope: FrontendRequestScope): EntityEntryRetirement {
+function deniedQueries(entry: FrontendResponseStatus, scope: FrontendRequestScope): EntityEntryRetirement {
     return entityEntryRetirement({status: entry.status, actor: scope.context, resource: surveyId.value,
         intent: guestRoute.value ? 'guest' : 'detail', keys: surveyKeys, additionalFamilies: [overviewKeys.all(scope.context)]});
 }

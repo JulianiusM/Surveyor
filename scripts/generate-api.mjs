@@ -36,6 +36,7 @@ function inspectReferences(value, sourceFile) {
         const relative = path.relative(sourceDirectory, target);
         if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error(`Reference leaves contract directory: ${value.$ref}`);
     }
+
     // References can occur in nested schemas as well as at an operation boundary.
     for (const nested of Object.values(value)) inspectReferences(nested, sourceFile);
 }
@@ -54,6 +55,7 @@ function resolve(document, value) {
 
 /** Ajv receives exactly the contract vocabulary; only reference destinations are rewritten. */
 function validatorSchema(value, id, additive = false, insideParameters = false) {
+
     // Preserve arrays and scalar vocabulary before rewriting object/reference nodes.
     if (Array.isArray(value)) {
         const result = [];
@@ -67,17 +69,21 @@ function validatorSchema(value, id, additive = false, insideParameters = false) 
             if (!nested.startsWith('#/components/schemas/')) throw new Error(`Unsupported schema reference: ${nested}`);
             result.$ref = `${id}#/$defs/${nested.slice('#/components/schemas/'.length)}`;
         } else if (key === 'x-surveyor-controller-status-override') {
+
             // This reviewed controller-adapter annotation belongs to the
             // manifest, not JSON payload validation or executable vocabulary.
             continue;
         } else if (key === 'x-surveyor-runtime-choices') {
+
             // Generation validates this annotation against its owning enum. It
             // selects shared runtime data, never another JSON validation rule.
             continue;
         } else if (key === 'additionalProperties' && nested === false && additive && !insideParameters) {
+
             // New response fields are compatible. Never weaken known error parameter contracts.
             result[key] = true;
         } else if (key === 'properties') {
+
             // Error parameters keep their strict authored shape even inside an
             // additive browser response graph. Other fields inherit their graph.
             const properties = [];
@@ -105,6 +111,7 @@ function upperFirst(value) { return value[0].toUpperCase() + value.slice(1); }
 /** Compile the shared UTF-8 measurement into both standalone validation runtimes. */
 function compileUtf8Maximum(context) {
     const {data, schemaCode} = context;
+
     // Bundle the exact common function below; no independent byte algorithm or
     // generated runtime path is imported by the server or the browser.
     const measure = context.gen.scopeValue('func', {ref: utf8ByteLength,
@@ -124,6 +131,7 @@ function utf8MaximumParameters({schemaCode}) {
 function parameterSchema(parameters) {
     const properties = {};
     for (const group of ['path', 'query', 'header']) {
+
         // Common policy headers are checked by their owning middleware, not copied
         // into each feature's transport parameter validator.
         const members = [];
@@ -159,6 +167,7 @@ function authoredRequestSchemas(documents, entryFile) {
         let target = documents.get(filename);
         let resolvedMembers = [];
         for (const member of members) {
+
             // Authored parameters may select a property through an exported
             // alias. Resolve that intermediate owner without marking its whole
             // enclosing response/request declaration as a selected schema.
@@ -288,6 +297,7 @@ if (passwordSchema?.type !== 'string' || !Number.isInteger(passwordSchema.minLen
     throw new Error('NewPassword must author its Unicode minimum and UTF-8 byte maximum');
 }
 const newPasswordPolicy = {minLength: passwordSchema.minLength, maxUtf8Bytes: passwordSchema['x-surveyor-max-utf8-bytes']};
+
 // Identity fields and provider display projection consume this same authored
 // code-point bound; neither DBAL nor UI components own another length policy.
 const identityNameSchema = authoredDocuments.get(path.join(sourceDirectory, 'auth.yaml')).schemas.IdentityName;
@@ -323,6 +333,7 @@ function runtimeChoiceDeclarations(documents) {
         if (!value || typeof value !== 'object') return;
         const annotation = value['x-surveyor-runtime-choices'];
         if (annotation !== undefined) {
+
             // Only finite string enums can supply choices. No default, union or
             // executable metadata may silently change another layer's inventory.
             if (!annotation || typeof annotation !== 'object' || Array.isArray(annotation)
@@ -345,6 +356,7 @@ function runtimeChoiceDeclarations(documents) {
                     }
                     grouped.push(...choices);
                 }
+
                 // A value belongs to one presentation group, including text-only
                 // choices. Missing/duplicate membership cannot disappear in the UI.
                 if (grouped.length !== value.enum.length || new Set(grouped).size !== grouped.length) {
@@ -365,6 +377,7 @@ let document;
 try {
     const cli = path.join(root, 'node_modules/@redocly/cli/bin/cli.js');
     const entry = path.join(sourceDirectory, 'openapi.yaml');
+
     // The CLI is installed locally. No npx/network fallback can change generation inputs.
     // Local contract validation needs neither analytics nor remote update checks.
     // Keep both real commands and their failures, removing only ancillary network work.
@@ -407,6 +420,7 @@ for (const [route, unresolvedPathItem] of Object.entries(document.paths)) {
             const identity = `${parameter.in}:${parameter.name}`;
             if (names.has(identity)) throw new Error(`Duplicate parameter: ${identity}`);
             names.add(identity);
+
             // Check the binding representation, not the authored schema's shape.
             // The generated validators preserve arrays, objects and unions; their
             // declaration alone does not install a corresponding runtime codec.
@@ -414,6 +428,7 @@ for (const [route, unresolvedPathItem] of Object.entries(document.paths)) {
                 || (parameter.style && parameter.style !== (parameter.in === 'query' ? 'form' : 'simple'))) {
                 throw new Error(`Unsupported API parameter serialization: ${identity}`);
             }
+
             // Runtime transport metadata must contain resolved shapes, not a second reference resolver.
             parameter.schema = resolve(document, parameter.schema);
         }
@@ -423,13 +438,15 @@ for (const [route, unresolvedPathItem] of Object.entries(document.paths)) {
             const body = resolve(document, operation.requestBody);
             requestMediaType = Object.keys(body.content).join();
             if (!['application/json', 'multipart/form-data'].includes(requestMediaType)) throw new Error('Unsupported API request media type');
-            requestSchema = schemaName(body.content[requestMediaType].schema);        }
+            requestSchema = schemaName(body.content[requestMediaType].schema);
+        }
         const responseSchemas = {};
         const responseMediaTypes = {};
         for (const [status, unresolved] of Object.entries(operation.responses)) {
             const response = resolve(document, unresolved);
             if (!response.content) { responseSchemas[status] = null; continue; }
             const entries = Object.entries(response.content);
+
             // One status has one schema/media slot in the existing manifest.
             // Preserve the authored media name rather than ban future outputs;
             // an HTTP writer remains responsible for implementing its encoding.
@@ -484,6 +501,7 @@ const apiCompatibility = document['x-surveyor-api-compatibility'];
 if (typeof apiCompatibility !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/u.test(apiCompatibility)) throw new Error('Missing API compatibility family');
 const manifest = {sourceHash: sourceHash.digest('hex'), apiCompatibility, schemas: Object.keys(schemas), operations, problems};
 const allSchemas = {...schemas, ...derivedSchemas};
+
 /** Add only automatic bundled names reached by actual request graphs.
  * Explicit exports keep their authored alias role above. Following through a
  * response-only explicit alias cannot turn that alias's direct validator strict. */
@@ -506,6 +524,7 @@ function includeAutomaticRequestSchemas(name, visited = new Set()) {
             else {
                 let selected = allSchemas[target];
                 for (const property of properties) {
+
                     // Follow an intermediate alias before selecting its leaf;
                     // this does not assign the enclosing alias a request role.
                     selected = resolve(document, selected)?.[property];
@@ -516,6 +535,7 @@ function includeAutomaticRequestSchemas(name, visited = new Set()) {
         for (const [key, nested] of Object.entries(value)) if (key !== '$ref') include(nested);
     }
 }
+
 // Automatic names exist only after bundling. Their actual request reachability
 // augments the authored export roles without inferring roles from feature names.
 for (const operation of operations) {
@@ -524,6 +544,7 @@ for (const operation of operations) {
 }
 
 const output = new Map();
+
 // Both ORM/server code and browser controls import this neutral generated source.
 // Server compilation packages it normally; no request/ORM implementation enters
 // its graph. Frozen tuples keep values/order stable and cannot be mutated by a UI.
@@ -534,15 +555,18 @@ for (const [name, value] of runtimeChoices) {
         ([group, choices]) => `[${JSON.stringify(group)}]: Object.freeze(${JSON.stringify(choices)} as const)`).join(',')}});\n`;
 }
 output.set('src/common/generated/domainChoices.ts', choiceSource);
+
 // Preserve the existing shared identity-policy module and browser boundary;
 // credential limits and stored-name bounds both derive from their authored schema.
 output.set('src/common/generated/passwordPolicy.ts', banner
     + `export const newPasswordPolicy = Object.freeze(${JSON.stringify(newPasswordPolicy)} as const);\n`
     + `export const identityNamePolicy = Object.freeze(${JSON.stringify(identityNamePolicy)} as const);\n`);
 const headerValidatorNames = new Map();
+
 // Every dispatch uses the strict request graph, even when the bundler selected
 // an explicitly response-only alias as the body's canonical exported name.
 const operationInputs = operations.map(operation => {
+
     // Policy admission remains server-owned. The frontend still checks the
     // authored structural header shape, including conditional requiredness.
     const headers = operation.parameters.filter(parameter => parameter.in === 'header' && policyHeaders.has(parameter.name.toLowerCase()))
@@ -579,6 +603,7 @@ const operationInputs = operations.map(operation => {
 output.set(`${artifactDirectory}/openapi.json`, `${JSON.stringify(document, null, 2)}\n`);
 output.set(`${artifactDirectory}/operations.json`, `${JSON.stringify(manifest, null, 2)}\n`);
 output.set('src/types/api/v1.d.ts', banner + astToString(await openapiTS(document)));
+
 // Small policy metadata belongs in the shell; feature validators remain separate lazy modules below.
 output.set(`${artifactDirectory}/policy.mjs`, banner + `export const apiCompatibility = ${JSON.stringify(apiCompatibility)};\nexport const operationPolicies = ${JSON.stringify(Object.fromEntries(
     operations.map(operation => [operation.operationId, {successStatuses: operation.successStatuses, ...operation.policy}])))};\n`);
@@ -630,6 +655,7 @@ output.set('src/types/api/validation-v1.d.ts', declarations);
  * These independent builds may run concurrently; all results are collected before
  * the normal output/check phase publishes or compares any generated artifact. */
 async function bundleBrowserValidator(exportName, reference, ajv, output) {
+
     // Standalone code carries its own referenced shapes and helpers. No Ajv compiler
     // enters the application runtime or needs to run during feature navigation.
     const single = standaloneCode(ajv, {[exportName]: reference});
@@ -678,6 +704,7 @@ for (const browser of [false, true]) {
     ajv.addKeyword({keyword: 'x-surveyor-max-utf8-bytes', type: 'string', schemaType: 'number',
         metaSchema: {type: 'integer', minimum: 0}, code: compileUtf8Maximum,
         error: {message: utf8MaximumMessage, params: utf8MaximumParameters}});
+
     // Binary is a transport marker; the upload owner checks file presence, media and size.
     ajv.addFormat('binary', true);
     for (const graphId of browser ? [id, requestId] : [id]) {
@@ -685,6 +712,7 @@ for (const browser of [false, true]) {
         const definitions = [];
         for (const [name, schema] of Object.entries(allSchemas)) {
             const compiled = validatorSchema(schema, graphId, additive);
+
             // Problem already requires a unique constant code in every variant.
             // Tell Ajv to select that branch directly instead of trying every
             // unrelated error code. This generated annotation changes neither the
@@ -711,6 +739,7 @@ for (const browser of [false, true]) {
     for (const name of Object.keys(allSchemas)) signatures += `export const validate${name}: ValidatorSet['validate${name}'];\n`;
     output.set(`${artifactDirectory}/${basename}.d.${browser ? 'mts' : 'cts'}`, signatures);
     if (browser) {
+
         // A standalone module per schema lets Vite load only a route's validation graph. Each module
         // bundles its referenced shapes and helpers, with no Ajv compiler in the application runtime.
         const builds = [];
@@ -725,6 +754,7 @@ for (const browser of [false, true]) {
  * Reuse this check before publication and deletion; file IDs distinguish even
  * differently cased directories on case-sensitive Windows volumes. */
 async function inspectBrowserDirectory(actualRoot) {
+
     // The selected output root may be an explicit alias, already canonicalized
     // by the caller. Its physical directory and every output ancestor must stay plain.
     const directories = [actualRoot];
@@ -820,6 +850,7 @@ for (const filename of obsolete.files) {
     if (check) throw new Error(`Obsolete generated browser validator: ${filename}`);
     const destination = path.join(obsolete.directory, filename);
     const information = await fs.lstat(destination);
+
     // Recheck physical containment and ownership after publication; a changed
     // path must not turn the earlier inventory into authority to delete it.
     const logicalDirectory = path.join(outputRoot, artifactDirectory, 'browser');

@@ -16,12 +16,8 @@
 
 import {MigrationInterface, QueryRunner} from 'typeorm';
 import {
-    addColumnIfNotExists,
-    createConstraintIfNotExists,
-    createUniqueIndexIfNotExists,
-    getMigrationColumnEncoding,
-    migrationUuidStorageDefinition,
-    tableExists,
+    addColumnIfNotExists, assertMigrationRollbackPreservesData, createConstraintIfNotExists, createUniqueIndexIfNotExists, getMigrationColumnEncoding,
+    migrationUuidStorageDefinition, tableExists,
 } from '../modules/database/utils/migration-helper';
 import type {MigrationCountRow} from '../../types/MigrationTypes';
 
@@ -33,6 +29,7 @@ async function alignEntityIdWithActivityPlan(queryRunner: QueryRunner): Promise<
     const planId = await getMigrationColumnEncoding(queryRunner, PLAN_TABLE, 'id');
     if (!planId) throw new Error('Activity plan ID metadata is missing');
     const definition = migrationUuidStorageDefinition(planId, 'Activity plan');
+
     // Keep the historical unconditional alignment and required child column.
     await queryRunner.query(`ALTER TABLE \`${TABLE}\`
         MODIFY \`entity_id\` ${definition} NOT NULL`);
@@ -101,7 +98,13 @@ export class AddActivityPlanStayRequirements1787688000000 implements MigrationIn
         }
     }
 
+    /** Remove the stay-rule table only when it contains no saved requirements. */
     public async down(queryRunner: QueryRunner): Promise<void> {
+
+        // The predecessor has no representation for these rules; refuse before dropping their owner table.
+        await assertMigrationRollbackPreservesData(queryRunner, [
+            {table: TABLE, predicate: '1 = 1', reason: 'saved stay requirements require their owner table'},
+        ]);
         await queryRunner.query(`DROP TABLE IF EXISTS \`${TABLE}\``);
     }
 }

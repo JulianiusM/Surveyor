@@ -1,8 +1,12 @@
+import {readFinanceForE2E as readFinance} from '../keywords/frontendFinanceE2EKeywords';
 import type {TestPausedNetworkRequest} from '../../src/types/TestFrontendTypes';
 import type {TestNamedIdentifierRow} from '../../src/types/TestTypes';
 import type {FrontendFinanceStateFinancePrivateTextAppeared} from '../../src/types/TestInvoiceTypes';
 import type {components} from '../../src/types/api/v1';
-import {submitFinanceInvoiceFixture, financeFixtureRequest, createFinancePoolFixture, registerFinanceParticipantFixture} from '../keywords/frontendFinanceE2EKeywords';
+import {
+    submitFinanceInvoiceFixture, financeFixtureRequest, createFinancePoolFixture,
+    registerFinanceParticipantFixture,
+} from '../keywords/frontendFinanceE2EKeywords';
 import {expect, test, type APIRequestContext, type BrowserContext, type Locator, type Page} from '@playwright/test';
 import {createE2ELogin} from '../factories/e2eCoreFactory';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
@@ -82,21 +86,12 @@ async function expectFinanceViewport(page: Page, surface: Locator): Promise<void
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     const originalX = await page.evaluate(() => scrollX);
     for (const table of await surface.locator('.table-responsive').all()) {
+
         // Exercise each real table scroll owner independently of page scrolling.
         await table.evaluate(node => node.scrollTo({left: node.scrollWidth, behavior: 'instant'}));
         expect(await page.evaluate(() => scrollX)).toBe(originalX);
         await table.evaluate(node => node.scrollTo({left: 0, top: 0, behavior: 'instant'}));
     }
-}
-
-/** This independent admitted read verifies persisted results and private record
- * selection after each browser action; it never retries a financial command. */
-async function readFinance(request: APIRequestContext, eventId: string, organizer = false): Promise<components['schemas']['FinanceView']> {
-    const response = await financeFixtureRequest(request, 'GET', `/api/v1/events/${eventId}/finance${organizer ? '/organizer' : ''}`, {
-        headers: await frontendEventHeaders(request),
-    });
-    expect(response.status()).toBe(200);
-    return response.json();
 }
 
 /** Open the hydrated participant finance disclosures and await their real read. */
@@ -122,16 +117,18 @@ test('keeps five-state personal history, attribution and retained proofs private
         const poolId = await createFinancePool(page.request, event.id, 'Personal receipt history');
         await createFinancePool(page.request, event.id, 'Unassigned confidential pool', {assignAll: false, registrations: []});
         const endpoint = `/api/v1/events/${event.id}/finance/pools/${poolId}`;
+
         // Seed distinct lifecycle records rather than overwriting a single row;
         // paging/search must retain every original receipt and its ownership.
         for (const description of ['Retract through Vue', 'Already retracted', 'Rejected evidence', 'Corrected evidence', 'Closed evidence']) {
             await submitFinanceFixture(participant.request, event.id, poolId, description);
         }
         await submitFinanceFixture(other.request, event.id, poolId, 'Foreign private receipt');
-        const initial = await readFinance(participant.request, event.id);
+        const initial = await readFinance(participant.request, event.id, false);
         const invoice = (description: string) => initial.invoices.find(row => row.description === description)!;
         const retracted = invoice('Already retracted');
         const revision = initial.pools.find(pool => pool.id === poolId)!.revision;
+
         // Neither a foreign participant nor an unconfirmed request can retract
         // another receipt. These are actual transport and ownership boundaries.
         expect((await financeFixtureRequest(other.request, 'POST', `${endpoint}/invoices/${retracted.id}/retract`, {
@@ -162,12 +159,12 @@ test('keeps five-state personal history, attribution and retained proofs private
 
         // Organizer recording and the participant who paid remain independent.
         // Only the explicitly attributed organizer invoice enters own history.
-        const registrationId = (await readFinance(participant.request, event.id)).registrationId!;
+        const registrationId = (await readFinance(participant.request, event.id, false)).registrationId!;
         for (const attributed of [false, true]) {
             await submitFinanceInvoiceFixture(page.request, `${endpoint}/invoices/organizer`,
                 {amount: '12', description: attributed ? 'Attributed organizer expense' : 'Private pool-only expense', ...(attributed ? {registrationId} : {})}, financeProof('organizer.pdf'));
         }
-        const own = await readFinance(participant.request, event.id);
+        const own = await readFinance(participant.request, event.id, false);
         expect(own.invoices).toHaveLength(6);
         expect(new Set(own.invoices.map(row => row.status))).toEqual(new Set(['NEW', 'APPROVED', 'REJECTED', 'CLOSED', 'RETRACTED']));
         expect(own.invoices.map(row => row.description)).not.toContain('Foreign private receipt');
@@ -195,9 +192,11 @@ test('keeps five-state personal history, attribution and retained proofs private
         const document = await observeFinanceDocument(participantPage);
         await expectFinanceFormContract(finance.locator('[data-finance-submission]'), poolId);
         const history = finance.locator('[data-finance-history]');
+
         // Persistent admitted row owners retain drafts/receipts while filter
         // and page controls hide them. Count only the currently visible history rows.
         const visibleHistoryRows = history.locator('[data-finance-invoice]:visible');
+
         // The real history component owns the 27-row pagination basis. This
         // integrated lifetime retains every distinct receipt state and owner.
         await expect(visibleHistoryRows).toHaveCount(6);
@@ -208,6 +207,7 @@ test('keeps five-state personal history, attribution and retained proofs private
         await expect(history).toContainText('Original: 20.00');
         await search.fill('evidence');
         await expect(visibleHistoryRows).toHaveCount(3);
+
         // Original amounts/descriptions and saved dates retain their financial
         // readability treatment outside dialogs as well as inside portals.
         expect(new Set(await readSecondaryInstructionColors(history))).toEqual(new Set(['rgb(173, 181, 189)']));
@@ -243,7 +243,7 @@ test('keeps five-state personal history, attribution and retained proofs private
         const confirmation = participantPage.getByRole('dialog');
         await expect(confirmation).toContainText(`#${invoice('Retract through Vue').id}`);
         await confirmation.getByRole('button', {name: 'Cancel', exact: true}).click();
-        expect((await readFinance(participant.request, event.id)).invoices.find(row => row.id === invoice('Retract through Vue').id)!.status).toBe('NEW');
+        expect((await readFinance(participant.request, event.id, false)).invoices.find(row => row.id === invoice('Retract through Vue').id)!.status).toBe('NEW');
         await target.getByRole('button', {name: 'Retract', exact: true}).click();
         const retractResponse = participantPage.waitForResponse(response => response.request().method() === 'POST'
             && response.url().endsWith(`/invoices/${invoice('Retract through Vue').id}/retract`));
@@ -268,7 +268,7 @@ test('keeps five-state personal history, attribution and retained proofs private
         expect((await closeResponse).status()).toBe(200);
         expect(closeRequests).toHaveLength(1);
         await expect(corrected).toContainText('Closed');
-        const saved = await readFinance(participant.request, event.id);
+        const saved = await readFinance(participant.request, event.id, false);
         expect(saved.invoices.find(row => row.id === invoice('Corrected evidence').id)).toMatchObject({status: 'CLOSED', amount: '20.00', correctedAmount: '18.00'});
         expect(saved.shares).toEqual([]);
         expect(await participantPage.evaluate(() => performance.timeOrigin)).toBe(document.marker);
@@ -276,6 +276,7 @@ test('keeps five-state personal history, attribution and retained proofs private
         expect(document.errors).toEqual([]);
         await participantPage.setViewportSize({width: 390, height: 844});
         await search.fill('evidence');
+
         // Dismiss only the confirmed-save notification before inspecting the
         // stable history surface; a temporary overlay is not its resting layout.
         for (const dismiss of await participantPage.getByRole('button', {name: 'Dismiss notification', exact: true}).all()) {
@@ -390,9 +391,10 @@ test('distinguishes transferred bytes, confirmed repeated uploads, rejection and
             await originalFile.dispose();
             await originalInput?.dispose();
         }
-        expect((await readFinance(participant.request, event.id)).invoices).toHaveLength(2);
+        expect((await readFinance(participant.request, event.id, false)).invoices).toHaveLength(2);
 
         expect(await participantPage.evaluate(() => performance.timeOrigin)).toBe(document.marker);
+
         // Playwright's timer fixture replaces performance.timeOrigin. Verify
         // both sides of that deliberate clock change, while the continuous
         // main-frame navigation observer still spans the entire real workflow.
@@ -402,6 +404,7 @@ test('distinguishes transferred bytes, confirmed repeated uploads, rejection and
         const interception = await participant.newCDPSession(participantPage);
         let pausedId: string | undefined;
         try {
+
             // Intercept only response delivery after the original browser POST
             // committed. Neither Playwright transport nor a stub resends it.
             const paused = new Promise<TestPausedNetworkRequest>(resolve => {
@@ -419,11 +422,12 @@ test('distinguishes transferred bytes, confirmed repeated uploads, rejection and
             await participantPage.clock.fastForward(10_001);
             await expect(form).toContainText('longer than usual');
             await expect(submit).toBeDisabled();
-            expect((await readFinance(participant.request, event.id)).invoices).toHaveLength(3);
+            expect((await readFinance(participant.request, event.id, false)).invoices).toHaveLength(3);
             await form.locator('form').evaluate(node => node.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true})));
             expect(posts).toHaveLength(4);
             await interception.send('Fetch.failRequest', {requestId: committed.requestId, errorReason: 'Failed'});
             pausedId = undefined;
+
             // The same durable receipt now presents its history actions through
             // the common page host while this mounted invoice stays a draft.
             const uncertainty = participantPage.locator('main [data-frontend-notices] .frontend-notification')
@@ -439,7 +443,7 @@ test('distinguishes transferred bytes, confirmed repeated uploads, rejection and
             }
             await uncertainty.getByRole('button', {name: /Check invoice history|View invoice history|Reload and check saved invoices/i}).click();
             await expect(participantPage.locator('[data-finance-history]')).toContainText('Committed response lost');
-            expect((await readFinance(participant.request, event.id)).invoices.filter(invoice => invoice.description === 'Committed response lost')).toHaveLength(1);
+            expect((await readFinance(participant.request, event.id, false)).invoices.filter(invoice => invoice.description === 'Committed response lost')).toHaveLength(1);
             await expect(submit).toBeDisabled();
             await expect(form.getByLabel('Amount', {exact: true})).toHaveValue('14');
             await uncertainty.getByRole('button', {name: 'I have checked the invoice history', exact: true}).click();
@@ -482,7 +486,7 @@ test('reads saved signed ledgers and lazy calculations independently from curren
         const duePool = await createFinancePool(page.request, event.id, 'B saved payment');
         const zeroPool = await createFinancePool(page.request, event.id, 'C zero payment');
         await submitFinanceFixture(participant.request, event.id, refundPool, 'Original saved receipt', '100');
-        const submitted = (await readFinance(participant.request, event.id)).invoices[0]!;
+        const submitted = (await readFinance(participant.request, event.id, false)).invoices[0]!;
         expect((await financeFixtureRequest(page.request, 'POST', `/api/v1/events/${event.id}/finance/pools/${refundPool}/invoices/${submitted.id}/approve`, {data: {}})).status()).toBe(200);
         await submitFinanceInvoiceFixture(page.request, `/api/v1/events/${event.id}/finance/pools/${duePool}/invoices/organizer`,
             {amount: '80', description: 'Saved venue cost'});
@@ -490,12 +494,13 @@ test('reads saved signed ledgers and lazy calculations independently from curren
         const savedOrganizer = await readFinance(page.request, event.id, true);
         const settled = savedOrganizer.shares.find(share => share.poolId === refundPool && share.payerName === 'Saved due payer')!;
         expect((await financeFixtureRequest(page.request, 'POST', `/api/v1/events/${event.id}/finance/pools/${refundPool}/shares/${settled.id}/settlement`, {data: {isPaid: true}})).status()).toBe(200);
+
         // This late source cost marks recalculation pending. Reading must retain
         // the signed original shares and their already recorded transfer status.
         await submitFinanceInvoiceFixture(page.request, `/api/v1/events/${event.id}/finance/pools/${refundPool}/invoices/organizer`,
             {amount: '40', description: 'Late unapplied pool cost',
-                registrationId: (await readFinance(participant.request, event.id)).registrationId!});
-        const own = await readFinance(participant.request, event.id);
+                registrationId: (await readFinance(participant.request, event.id, false)).registrationId!});
+        const own = await readFinance(participant.request, event.id, false);
         expect(own.shares.map(share => share.amount).sort()).toEqual(['-50.00', '0.00', '40.00']);
         expect(own.shares.find(share => share.poolId === refundPool)).toMatchObject({status: 'refund', needsRecalculation: true});
         const refund = own.shares.find(share => share.poolId === refundPool)!;
@@ -518,6 +523,7 @@ test('reads saved signed ledgers and lazy calculations independently from curren
             const finance = await openParticipantFinance(personalPage, event.id);
             const document = await observeFinanceDocument(personalPage);
             if (width === 1280) {
+
                 // Closing this accepted attributed cost retains the original
                 // saved refund and does not record a participant settlement.
                 const lateInvoice = own.invoices.find(invoice => invoice.description === 'Late unapplied pool cost')!;
@@ -525,7 +531,7 @@ test('reads saved signed ledgers and lazy calculations independently from curren
                 await lateRow.getByRole('button', {name: 'Close', exact: true}).click();
                 await personalPage.getByRole('dialog').locator('.modal-footer').getByRole('button', {name: 'Close', exact: true}).click();
                 await expect(lateRow).toContainText('Closed');
-                const afterClose = await readFinance(participant.request, event.id);
+                const afterClose = await readFinance(participant.request, event.id, false);
                 expect(afterClose.shares.find(share => share.id === refund.id)).toMatchObject({amount: '-50.00', isPaid: false, status: 'refund'});
             }
             const ledger = finance.locator('[data-finance-shares]');
@@ -572,6 +578,7 @@ test('reads saved signed ledgers and lazy calculations independently from curren
             if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
                 await dialog.screenshot({path: info.outputPath(`vue-personal-breakdown-${width}.png`), animations: 'disabled'});
             }
+
             // The fixed dialog footer must not make later calculation sections
             // unreachable. Exercise the real body scroll to its saved balance
             // without shifting the surrounding Event document.
@@ -637,7 +644,8 @@ test('reads saved signed ledgers and lazy calculations independently from curren
                 await organizerBreakdown.screenshot({path: info.outputPath(`vue-organizer-breakdown-${width}.png`), animations: 'disabled'});
             }
             await organizerBreakdown.getByRole('button', {name: 'Close', exact: true}).last().click();
-            // P9 replaces the former native destination with an in-place review.
+
+            // Saved-output review replaces the former native destination with an in-place review.
             // Opening and cancelling it must preserve both the document and saved shares.
             await expect(organizerPool.getByRole('button', {name: 'Pool settings', exact: true})).toBeVisible();
             await expect(organizerPool.getByRole('button', {name: 'Participants & factors', exact: true})).toBeVisible();
@@ -715,7 +723,7 @@ test('keeps applied and pending coverage separate, opens personal coverage in pl
         expect(saved.pendingCoverageGroups[0]!.beneficiaries.map(person => person.name)).toEqual(['Pending beneficiary']);
         const savedPayerCount = organizer.shares.filter(share => share.poolId === savedPool).length;
         expect(organizer.shares.find(share => share.poolId === savedPool && share.payerName === 'Coverage payer')!.amount).toBe('67.50');
-        const own = await readFinance(participant.request, event.id);
+        const own = await readFinance(participant.request, event.id, false);
         expect(own.pools.find(pool => pool.id === savedPool)).toMatchObject({coverageGroups: [], pendingCoverageGroups: [], assignedCount: 0});
         expect(own.pools.find(pool => pool.id === openPool)!.coverageGroups[0]!.beneficiaries.map(person => person.name)).toEqual(['Covered 01']);
         const personalPage = await participant.newPage();

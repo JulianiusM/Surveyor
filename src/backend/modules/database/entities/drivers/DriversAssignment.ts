@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist a Profile's passenger place on one ride offer with its containing Drivers list.
+ * Both relations support containment and deletion; the ride feature owns joining, leaving and capacity decisions. */
+
 import {Entity, JoinColumn, ManyToOne, RelationId,} from 'typeorm';
-import {DefaultNumericEntityItemAssignment} from '../abstract/ProfileEntityItemAssignment';
+import {DefaultNumericEntityItemAssignment} from '../abstract/DefaultNumericEntityItemAssignment';
 import {DriversItem} from './DriversItem';
 import {DriversList} from './DriversList';
 

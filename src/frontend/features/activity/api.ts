@@ -1,6 +1,8 @@
 import type {ActivityApiList as List, ActivityApiMetadata as Metadata} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
-import type {FrontendEventPickerQuery, FrontendEventPickerSource, FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
+import type {
+    FrontendEventPickerQuery, FrontendEventPickerSource, FrontendRead, FrontendRequestScope,
+} from '../../../types/FrontendUiTypes';
 import type {FrontendApi} from '../../app/api';
 import type {FrontendInputField} from '../../../types/FrontendFeedbackTypes';
 import {createFeatureApiResolver} from '../../app/api';
@@ -18,8 +20,12 @@ import {validateActivityTextFieldPatch} from '../../../../.generated/api/v1/brow
 import {validateActivityNewSlot} from '../../../../.generated/api/v1/browser/validateActivityNewSlot.mjs';
 import {validateActivitySlotPatch} from '../../../../.generated/api/v1/browser/validateActivitySlotPatch.mjs';
 import {validateEventPickerOptions} from '../../../../.generated/api/v1/browser/validateEventPickerOptions.mjs';
-import {validateEntityEventChangeResult} from '../../../../.generated/api/v1/browser/validateEntityEventChangeResult.mjs';
-import {validateEntityAdministratorProfileOptions} from '../../../../.generated/api/v1/browser/validateEntityAdministratorProfileOptions.mjs';
+import {
+    validateEntityEventChangeResult,
+} from '../../../../.generated/api/v1/browser/validateEntityEventChangeResult.mjs';
+import {
+    validateEntityAdministratorProfileOptions,
+} from '../../../../.generated/api/v1/browser/validateEntityAdministratorProfileOptions.mjs';
 import {validateGuestEntry} from '../../../../.generated/api/v1/browser/validateGuestEntry.mjs';
 import {validateActivityCreateEntry} from '../../../../.generated/api/v1/browser/validateActivityCreateEntry.mjs';
 import {validateActivityResourceEntry} from '../../../../.generated/api/v1/browser/validateActivityResourceEntry.mjs';
@@ -27,16 +33,32 @@ import {validateActivityWarningPreview} from '../../../../.generated/api/v1/brow
 import {validateActivityTextFieldInput} from '../../../../.generated/api/v1/browser/validateActivityTextFieldInput.mjs';
 import {validateMutationResult} from '../../../../.generated/api/v1/browser/validateMutationResult.mjs';
 import {validateActivityRequirements} from '../../../../.generated/api/v1/browser/validateActivityRequirements.mjs';
-import {validateActivityRequirementsInput} from '../../../../.generated/api/v1/browser/validateActivityRequirementsInput.mjs';
-import {validateActivityRecommendations} from '../../../../.generated/api/v1/browser/validateActivityRecommendations.mjs';
-import {validateActivityRecommendationReview} from '../../../../.generated/api/v1/browser/validateActivityRecommendationReview.mjs';
-import {validateActivityRecommendationApplication} from '../../../../.generated/api/v1/browser/validateActivityRecommendationApplication.mjs';
-import {validateActivityRecommendationPreview} from '../../../../.generated/api/v1/browser/validateActivityRecommendationPreview.mjs';
-import {validateActivityRecommendationApplyResult} from '../../../../.generated/api/v1/browser/validateActivityRecommendationApplyResult.mjs';
-import {validateActivityRecommendationQueued} from '../../../../.generated/api/v1/browser/validateActivityRecommendationQueued.mjs';
-import {validateActivityRecommendationJobResult} from '../../../../.generated/api/v1/browser/validateActivityRecommendationJobResult.mjs';
+import {
+    validateActivityRequirementsInput,
+} from '../../../../.generated/api/v1/browser/validateActivityRequirementsInput.mjs';
+import {
+    validateActivityRecommendations,
+} from '../../../../.generated/api/v1/browser/validateActivityRecommendations.mjs';
+import {
+    validateActivityRecommendationReview,
+} from '../../../../.generated/api/v1/browser/validateActivityRecommendationReview.mjs';
+import {
+    validateActivityRecommendationApplication,
+} from '../../../../.generated/api/v1/browser/validateActivityRecommendationApplication.mjs';
+import {
+    validateActivityRecommendationPreview,
+} from '../../../../.generated/api/v1/browser/validateActivityRecommendationPreview.mjs';
+import {
+    validateActivityRecommendationApplyResult,
+} from '../../../../.generated/api/v1/browser/validateActivityRecommendationApplyResult.mjs';
+import {
+    validateActivityRecommendationQueued,
+} from '../../../../.generated/api/v1/browser/validateActivityRecommendationQueued.mjs';
+import {
+    validateActivityRecommendationJobResult,
+} from '../../../../.generated/api/v1/browser/validateActivityRecommendationJobResult.mjs';
 import type {RequirementPageSection} from '../../../types/ActivityRequirementTypes';
-import type {EntityEntryRetirementSource} from '../../../types/FrontendEntityEntryTypes';
+import type {EntityEntryRetirementSource} from '../../../types/FrontendEntityTypes';
 
 /** Feature operations own their generated validators; transport and actor admission are shared. */
 export class ActivityApi {
@@ -56,6 +78,7 @@ export class ActivityApi {
 
     /** Submit the generated flat settings draft once through the existing business owner. */
     async saveRequirements(planId: string, input: components['schemas']['ActivityRequirementsInput'], scope: FrontendRequestScope) {
+
         // Zero-valued requirements and explicit nulls survive generated structural validation.
         if (!validateActivityRequirementsInput(input)) {
             throw generatedInputError(validateActivityRequirementsInput.errors, path => activityRequirementField(path, input));
@@ -68,6 +91,7 @@ export class ActivityApi {
     /** Deliberate workspace entry retains maintenance and possible automatic dispatch.
      * It is a command, so shared read recovery never repeats it automatically. */
     async recommendationWorkspace(planId: string, scope: FrontendRequestScope): Promise<components['schemas']['ActivityRecommendations']> {
+
         // The caller owns page entry/explicit refresh; ordinary query refresh uses the pure read.
         return this.transport.read('enterActivityRecommendations', await this.transport.client.POST('/activity-plans/{planId}/recommendations/entry', {
             params: {path: {planId}, header: this.transport.headers(scope)}, cache: 'no-store',
@@ -87,6 +111,7 @@ export class ActivityApi {
 
     /** Preview the submitted batch and retain the digest for its explicit warning acknowledgement. */
     async previewRecommendations(planId: string, input: components['schemas']['ActivityRecommendationReview'], scope: FrontendRequestScope, signal?: AbortSignal) {
+
         // The preview carries the same generated draft that application will submit.
         if (!validateActivityRecommendationReview(input)) throw generatedInputError(validateActivityRecommendationReview.errors, () => undefined);
         return this.transport.read('previewActivityRecommendations', await this.transport.client.POST('/activity-plans/{planId}/recommendations/warnings', {
@@ -96,6 +121,7 @@ export class ActivityApi {
 
     /** Apply once with the reviewed batch and optional acknowledgement; uncertainty never replays. */
     async applyRecommendations(planId: string, input: components['schemas']['ActivityRecommendationApplication'], scope: FrontendRequestScope) {
+
         // The server rechecks current sources and warnings before its existing transaction writes.
         if (!validateActivityRecommendationApplication(input)) throw generatedInputError(validateActivityRecommendationApplication.errors, () => undefined);
         return this.transport.read('applyActivityRecommendations', await this.transport.client.POST('/activity-plans/{planId}/recommendations/apply', {
@@ -175,6 +201,7 @@ export class ActivityApi {
     }
 
     async createRole(planId: string, name: string, scope: FrontendRequestScope) {
+
         // Role suggestions remain editable after a rejected name. Use the same
         // generated bounds as the server before dispatching this creation once.
         if (!validateActivityRoleInput({name})) {
@@ -201,6 +228,7 @@ export class ActivityApi {
     }
 
     async updateTextField(planId: string, textFieldId: string, input: components['schemas']['ActivityTextFieldPatch'], token: string, scope: FrontendRequestScope) {
+
         // Saved-title edits deliberately retain their existing empty-title rule;
         // the distinct patch schema, rather than creation, owns this validation.
         if (!validateActivityTextFieldPatch(input)) throw generatedInputError(validateActivityTextFieldPatch.errors, path => activityInputField(path));
@@ -260,12 +288,14 @@ export class ActivityApi {
      * valid field data; neither the previous token nor saved values renew authority. */
     async saveMetadata(planId: string, patch: components['schemas']['ActivityMetadataPatch'], etag: string,
         scope: FrontendRequestScope): Promise<FrontendRead<Metadata>> {
+
         // Structural validation precedes transport; business/field checks remain server-owned.
         if (!validateActivityMetadataPatch(patch)) throw generatedInputError(validateActivityMetadataPatch.errors, path => activityInputField(path));
 
         const result = this.transport.read('updateActivityMetadata', await this.transport.client.PATCH('/activity-plans/{planId}/metadata', {
             params: {path: {planId}, header: {...this.transport.headers(scope), 'If-Match': etag}}, body: patch, cache: 'no-store',
         }), validateActivityMetadata, scope);
+
         // Response headers use the same generated bound as every field-token body.
         this.transport.requireComparison(result.etag);
         return result;
@@ -330,6 +360,7 @@ export class ActivityApi {
      * the shared command owner without replaying this non-idempotent request. */
     async createActivity(input: components['schemas']['ActivityCreateInput'], image: File | null,
         scope: FrontendRequestScope): Promise<components['schemas']['ActivityCreated']> {
+
         // Validate machine data before adapting it to the established multipart envelope.
         // The image is a separate part rather than a second handwritten creation schema.
         const slots = input.slots;
@@ -424,6 +455,7 @@ export class ActivityApi {
      * identifies the request. The controller owns image admission, locked comparison and
      * committed cleanup; this adapter confirms only a validated mutation receipt. */
     async uploadHeader(planId: string, image: File, token: string, scope: FrontendRequestScope) {
+
         // Keep the chosen bytes separate from their generated filename placeholder.
         // The serializer supplies the actual multipart body without copying upload policy.
         const form = createMultipartForm(null, image);
@@ -461,8 +493,7 @@ export class ActivityApi {
         }), validateMutationResult, scope).data;
     }
 
-
-    /** Read the public guest-entry surface without fetching private detail/setup.
+/** Read the public guest-entry surface without fetching private detail/setup.
      * This operation supplies entry presentation only; registering a guest is a
      * separate identity command with its own confirmed context and destination. */
     async guestEntry(planId: string, scope: FrontendRequestScope, signal?: AbortSignal) {

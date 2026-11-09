@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {listCapacityState} from '../../../common/lib/listCapacity';
 import type {ActivityScheduleProps, ActivityScheduleEmits} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
 import {computed, ref, watch} from 'vue';
@@ -25,25 +26,37 @@ const weeks = computed(() => props.view.weeks);
 const selectedWindow = ref(props.view.window?.startDate ?? props.view.startDate);
 const windowBlocked = computed(() => props.disabled || editing.value > 0);
 watch(() => props.view.window?.startDate, value => { if (value) selectedWindow.value = value; });
+
 /** Keep the server's time/position order within each date before filtering. */
 function daySlots(day: string): components['schemas']['ActivitySlotView'][] {
     return props.view.slots.filter(slot => slot.day === day);
 }
+
+/** Filter the already admitted schedule by personal membership or its established not-full presentation. */
 function shown(slot: components['schemas']['ActivitySlotView']): boolean {
-    return filter.value === 'all' || filter.value === 'mine' && slot.selfAssigned || filter.value === 'open' && !full(slot);
+    return filter.value === 'all'
+        || (filter.value === 'mine' && slot.selfAssigned)
+        || (filter.value === 'open' && !listCapacityState(slot.assignedCount, slot.maxAssignees).full);
 }
-function full(slot: components['schemas']['ActivitySlotView']): boolean { return slot.assignedCount >= (slot.maxAssignees ?? 0); }
-function mayJoin(slot: components['schemas']['ActivitySlotView']): boolean { return props.view.canSelfAssign && (props.view.allowOverfillAfterFull || !full(slot)); }
+
+/** Self-action admission is mandatory; capacity or an overfill setting alone never authorizes joining. */
+function mayJoin(slot: components['schemas']['ActivitySlotView']): boolean {
+    return props.view.canSelfAssign === true
+        && (props.view.allowOverfillAfterFull || !listCapacityState(slot.assignedCount, slot.maxAssignees).full);
+}
+
 /** Role add-ons prefer the shared role description as their visible label. */
 function roleLabel(role: components['schemas']['ActivitySlotRole']): string {
-    return props.view.allRoles.find(candidate => candidate.id === role.id)?.description || role.name;
+    return props.view.allRoles?.find(candidate => candidate.id === role.id)?.description || role.name;
 }
+
 /** The pencil is admitted by metadata/description editing. Title and
  * capacity-only grants retain their independent inline controls. */
 function canEdit(slot: components['schemas']['ActivitySlotView']): boolean {
-    return slot.capabilities.editMeta || slot.capabilities.editDescription;
+    return !!slot.editToken && !!(slot.capabilities?.editMeta || slot.capabilities?.editDescription);
 }
 function editChanged(active: boolean): void { editing.value += active ? 1 : -1; emit('editing', active); }
+
 /** Keep a mounted description editor through remote empty text. This flag holds
  * no value/token: InlineCell remains the only draft and conflict-review owner. */
 function descriptionEditingChanged(id: string, active: boolean): void {
@@ -51,7 +64,7 @@ function descriptionEditingChanged(id: string, active: boolean): void {
     else editingDescriptions.value.delete(id);
     editChanged(active);
 }
-const drag = useListReorder({available: () => props.view.capabilities.reorderSlots && !props.disabled && !editing.value,
+const drag = useListReorder({available: () => !!props.view.orderToken && !!props.view.capabilities?.reorderSlots && !props.disabled && !editing.value,
     ids: () => daySlots(draggedDay.value).map(slot => slot.id), token: () => props.view.orderToken,
     submit: (ids, token) => props.reorder(ids.map((slotId, position) => ({slotId, position})), token)});
 function begin(slot: components['schemas']['ActivitySlotView'], event: DragEvent): void { draggedDay.value = slot.day; drag.begin(slot.id, event); }
@@ -62,6 +75,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
 </script>
 
 <template>
+
     <!-- Only a deliberate admitted window read replaces the visible schedule.
          Active inline drafts keep their current rows and block window changes. -->
     <form v-if="view.window?.oversized" class="frontend-action-row mb-3" @submit.prevent="!windowBlocked && emit('window', selectedWindow)">
@@ -73,10 +87,11 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
             @click="emit('window', view.window!.previous!)">{{ messages.t('activity.previousWindow') }}</ActionButton>
         <ActionButton v-if="view.window.next" type="button" variant="outline-secondary" :disabled="windowBlocked"
             @click="emit('window', view.window!.next!)">{{ messages.t('activity.nextWindow') }}</ActionButton>
-        <a v-if="view.capabilities.exportSchedule" :href="'/activity/' + encodeURIComponent(view.id) + '/export/schedule?windowStart=' + encodeURIComponent(view.window.startDate)"
+        <a v-if="view.capabilities?.exportSchedule" :href="'/activity/' + encodeURIComponent(view.id) + '/export/schedule?windowStart=' + encodeURIComponent(view.window.startDate)"
             target="_blank" rel="noopener">{{ messages.t('activity.exportSchedule') }}</a>
         <span>{{ activityDateLabel(view.window.startDate, context.locale.value) }} – {{ activityDateLabel(view.window.endDate, context.locale.value) }}</span>
     </form>
+
     <!-- Requirement progress is persistent content. The shared notice owns its
          visual shell without adding transient feedback, dismissal or a live role. -->
     <StatusNotice
@@ -117,7 +132,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
         </span>
         <small class="d-none d-md-inline">{{ messages.t('activity.progressHint') }}</small>
     </StatusNotice>
-    <StatusNotice v-if="!view.canSelfAssign" kind="info" class="py-2 px-3" :role="null">
+    <StatusNotice v-if="view.canSelfAssign === false" kind="info" class="py-2 px-3" :role="null">
         <i class="bi bi-info-circle me-2" aria-hidden="true"></i>{{ messages.t('activity.registrationHint') }}</StatusNotice>
     <div id="schedule-filter-bar" class="d-flex flex-wrap justify-content-between align-items-center mb-3">
         <div class="btn-group btn-group-sm" role="group" :aria-label="messages.t('activity.slotFilters')">
@@ -131,7 +146,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                 @click="filter = option">{{ messages.t(option === 'all' ? 'activity.allSlots' : option === 'mine' ? 'activity.mySlots' : 'activity.openSlots') }}</ActionButton>
         </div>
         <small class="text-secondary mb-0">{{ messages.t('activity.filterHint') }}</small>
-        <div v-if="view.capabilities.exportSchedule" class="frontend-action-row mt-2 mt-sm-0">
+        <div v-if="view.capabilities?.exportSchedule" class="frontend-action-row mt-2 mt-sm-0">
             <a class="btn btn-outline-light btn-sm" :href="'/activity/' + view.id + '/export/schedule'" target="_blank">
                 <i class="bi bi-printer me-1" aria-hidden="true"></i>{{ messages.t('activity.exportSchedule') }}</a>
         </div>
@@ -140,6 +155,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
         <span v-if="view.counters.participants !== undefined && view.counters.participants !== null" class="fs-6 fw-semibold" data-participant-total>
             <i class="bi bi-people-fill me-1" aria-hidden="true"></i>{{ messages.t('activity.participantsLabel') }}<span class="badge bg-light text-dark ms-1">{{ view.counters.participants }}</span>
         </span>
+
         <!-- Count every admitted saved slot; All/My/Open only change visibility. -->
         <span class="fs-6 fw-semibold">
             <i class="bi bi-card-checklist me-1" aria-hidden="true"></i>{{ messages.t('activity.slots') }}<span class="badge bg-light text-dark ms-1">{{ view.slots.length }}</span>
@@ -152,7 +168,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
     <template v-for="week in weeks" :key="week.start">
         <h4 class="mt-4 mb-2">{{ messages.t('activity.weekOf', {date: week.start}) }}</h4>
         <div class="table-responsive">
-            <small v-if="view.capabilities.reorderSlots" class="text-info fst-italic fw-light">{{ messages.t('activity.editHint') }}</small>
+            <small v-if="view.capabilities?.reorderSlots" class="text-info fst-italic fw-light">{{ messages.t('activity.editHint') }}</small>
             <table class="table table-dark table-bordered activity-table">
                 <thead>
                     <tr>
@@ -167,6 +183,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                     <tr>
                         <td v-for="day in week.days" :key="day">
                             <div class="slot-container" :data-date="day">
+
                                 <!-- Bootstrap's d-grid is important; d-none must own
                                 hiding rather than an inline display style that loses. -->
                                 <div
@@ -178,8 +195,8 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                     :data-itemid="slot.id"
                                     :data-day="slot.day"
                                     :data-my="slot.selfAssigned ? '1' : undefined"
-                                    :data-open="!full(slot) ? '1' : undefined"
-                                    :draggable="view.capabilities.reorderSlots && !disabled && !editing"
+                                    :data-open="!listCapacityState(slot.assignedCount, slot.maxAssignees).full ? '1' : undefined"
+                                    :draggable="!!view.orderToken && !!view.capabilities?.reorderSlots && !disabled && !editing"
                                     @dragstart="begin(slot, $event)"
                                     @dragend="drag.reset"
                                     @dragover="drag.over(slot.id, $event)"
@@ -187,15 +204,15 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                     @drop="drop(slot, $event)">
                                     <div class="d-flex justify-content-between align-items-start mb-0">
                                         <div class="d-flex flex-grow-1 me-2">
-                                            <i v-if="view.capabilities.reorderSlots" class="bi bi-grip-vertical text-bg-dark me-2" aria-hidden="true"></i>
+                                            <i v-if="view.capabilities?.reorderSlots" class="bi bi-grip-vertical text-bg-dark me-2" aria-hidden="true"></i>
                                             <div class="d-flex flex-column flex-grow-1">
                                                 <InlineCell
                                                     tag="span"
                                                     class="fw-bold text-start"
                                                     :value="slot.title"
                                                     :token="slot.editToken"
-                                                    :editable="true"
-                                                    :write-admission="slot.capabilities.inlineMetadataAdmission"
+                                                    :editable="!!slot.editToken && !!slot.capabilities"
+                                                    :write-admission="!!slot.capabilities?.inlineMetadataAdmission"
                                                     :disabled="disabled"
                                                     :label="messages.t('packing.title')"
                                                     :save="(value, token) => patch(slot, 'title', value, token)"
@@ -211,9 +228,9 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                         <div class="d-flex align-items-center gap-2">
                                             <span
                                                 class="rounded-circle flex-shrink-0"
-                                                :class="slot.assignedCount > (slot.maxAssignees ?? 0) ? 'bg-danger' : !slot.assignedCount && (slot.maxAssignees ?? 0) > 0 ? 'bg-warning' : 'bg-success'"
+                                                :class="listCapacityState(slot.assignedCount, slot.maxAssignees).overfilled ? 'bg-danger' : !slot.assignedCount && listCapacityState(slot.assignedCount, slot.maxAssignees).positiveCapacity ? 'bg-warning' : 'bg-success'"
                                                 style="width:.7rem;height:.7rem;display:inline-block"
-                                                :title="messages.t(slot.assignedCount > (slot.maxAssignees ?? 0) ? 'activity.overbooked' : !slot.assignedCount ? 'activity.emptyAssignment' : 'activity.ok')">
+                                                :title="messages.t(listCapacityState(slot.assignedCount, slot.maxAssignees).overfilled ? 'activity.overbooked' : !slot.assignedCount ? 'activity.emptyAssignment' : 'activity.ok')">
                                             </span>
                                             <ActionButton
                                                 v-if="canEdit(slot)"
@@ -226,7 +243,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                                 <i class="bi bi-pencil" aria-hidden="true"></i>
                                             </ActionButton>
                                             <ActionButton
-                                                v-if="slot.capabilities.remove"
+                                                v-if="slot.capabilities?.remove"
                                                 type="button"
                                                 class="btn-sm" variant="outline-danger"
                                                 data-delete-slot
@@ -246,7 +263,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                         class="d-block text-bg-dark"
                                         :value="slot.description"
                                         :token="slot.editToken"
-                                        :editable="slot.capabilities.editDescription"
+                                        :editable="!!slot.editToken && !!slot.capabilities?.editDescription"
                                         :disabled="disabled"
                                         :label="messages.t('packing.description')"
                                         :save="(value, token) => patch(slot, 'description', value, token)"
@@ -260,12 +277,13 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                             class="role-assignment d-flex align-items-center gap-2 mt-1"
                                             :data-role-name="role.name"
                                             :data-assignment-id="role.assignmentId">
+
                                             <!-- Occupancy remains visible without an assignee identity.
                                             A redacted ID never turns an occupied role into Take. -->
                                             <i class="bi bi-person-badge" aria-hidden="true"></i>
                                             <span class="flex-grow-1">{{ role.assignedQty > 0 ? roleLabel(role) + (role.assigneeName !== undefined ? ': ' + (role.assigneeName ?? messages.t('activity.privateAssignee')) : '') : messages.t('activity.noRoleAssignee', {role: roleLabel(role)}) }}</span>
                                             <ActionButton
-                                                v-if="role.self"
+                                                v-if="role.self && view.canSelfAssign !== undefined"
                                                 type="button"
                                                 class="btn-sm" variant="outline-warning"
                                                 data-action="leave-role"
@@ -284,7 +302,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                                 @click="emit('assign', slot, true, role.name)">{{ messages.t('activity.take') }}</ActionButton>
                                         </div>
                                         <ActionButton
-                                            v-if="slot.capabilities.manageAssignments"
+                                            v-if="slot.capabilities?.manageAssignments"
                                             type="button"
                                             class="btn-sm mt-1 w-100" variant="outline-light"
                                             data-slot-role-admin
@@ -301,8 +319,8 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                                     data-max
                                                     :value="slot.maxAssignees"
                                                     :token="slot.editToken"
-                                                    :editable="true"
-                                                    :write-admission="slot.capabilities.inlineMetadataAdmission"
+                                                    :editable="!!slot.editToken && !!slot.capabilities"
+                                                    :write-admission="!!slot.capabilities?.inlineMetadataAdmission"
                                                     :disabled="disabled"
                                                     :label="messages.t('packing.capacity')"
                                                     numeric
@@ -314,7 +332,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                         </div>
                                         <EntityAssignees v-if="slot.assignees.length || slot.hiddenParticipantCount" :assignees="slot.assignees"
                                             :hidden-count="slot.hiddenParticipantCount"
-                                            :removable="slot.capabilities.manageAssignments" :disabled="!!disabled"
+                                            :removable="!!slot.capabilities?.manageAssignments" :disabled="!!disabled"
                                             :remove-label="messages.t('packing.removeAssignment')">
                                             <template #remove="{assignmentId}">
                                                 <ActionButton
@@ -329,7 +347,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                             </template>
                                         </EntityAssignees>
                                     </div>
-                                    <div class="frontend-action-row mt-2">
+                                    <div v-if="view.canSelfAssign !== undefined" class="frontend-action-row mt-2">
                                         <ActionButton
                                             v-if="slot.selfAssigned"
                                             type="button"
@@ -342,13 +360,13 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                                             v-else-if="mayJoin(slot)"
                                             type="button"
                                             class="btn-sm flex-grow-1"
-                                            :variant="full(slot) ? 'outline-warning' : 'outline-success'"
+                                            :variant="listCapacityState(slot.assignedCount, slot.maxAssignees).full ? 'outline-warning' : 'outline-success'"
                                             data-action="assign"
                                             :pending="pendingControl === 'assign:' + slot.id + ':'"
                                             :disabled="disabled"
-                                            :title="full(slot) ? messages.t('activity.fullHint') : undefined"
+                                            :title="listCapacityState(slot.assignedCount, slot.maxAssignees).full ? messages.t('activity.fullHint') : undefined"
                                             @click="emit('assign', slot, true)">
-                                            <i v-if="full(slot)" class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>{{ messages.t(full(slot) ? 'activity.fullJoin' : 'activity.join') }}</ActionButton>
+                                            <i v-if="listCapacityState(slot.assignedCount, slot.maxAssignees).full" class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>{{ messages.t(listCapacityState(slot.assignedCount, slot.maxAssignees).full ? 'activity.fullJoin' : 'activity.join') }}</ActionButton>
                                         <span v-else class="badge bg-secondary flex-grow-1 text-center">{{ messages.t(view.canSelfAssign ? 'packing.full' : 'activity.registrationRequired') }}</span>
                                     </div>
                                 </div>
@@ -358,7 +376,7 @@ function drop(slot: components['schemas']['ActivitySlotView'], event: DragEvent)
                         </td>
                     </tr>
                 </tbody>
-                <tfoot v-if="view.capabilities.addSlot">
+                <tfoot v-if="view.capabilities?.addSlot">
                     <tr>
                         <td v-for="day in week.days" :key="day" class="text-center">
                             <ActionButton type="button" class="btn-sm w-100" variant="outline-info" data-add-slot :data-date="day" :disabled="disabled" @click="emit('add', day)">{{ messages.t('activity.addSlot') }}</ActionButton>

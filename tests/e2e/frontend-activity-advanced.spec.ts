@@ -1,4 +1,6 @@
-import type {FrontendActivityAdvancedJob, TestHttpRequestAddress, FrontendActivityAdvancedWorkspaceAutoGenerationJob} from '../../src/types/TestFrontendTypes';
+import type {
+    FrontendActivityAdvancedJob, TestHttpRequestAddress, FrontendActivityAdvancedWorkspaceAutoGenerationJob,
+} from '../../src/types/TestFrontendTypes';
 import type {TestTitledIdentifierRow} from '../../src/types/TestTypes';
 import type {FrontendActivityAdvancedSessionActiveProfile} from '../../src/types/TestIdentityTypes';
 import type {components} from '../../src/types/api/v1';
@@ -7,10 +9,14 @@ import {commandHeadersForE2E} from '../keywords/e2eCoreKeywords';
 import {expect, test, type Locator, type Request, type Route} from '@playwright/test';
 import {createTranslator} from '../../src/common/localization/translator';
 import {expectUsableFrontendLayout, readControlContracts} from '../keywords/e2eCoreKeywords';
-import {createActivityOverlapForE2E, expectActivityTabKeyboard, observeActivityCommand,
-    readActivityForE2E} from '../keywords/frontendActivityE2EKeywords';
-import {captureAdvancedActivityPresentation, createActivitySwapPairsForE2E, createAdvancedActivityForE2E, openActivityRulesForE2E, readActivityRecommendationsForE2E,
-    readActivityRequirementsForE2E, stageActivitySwapForE2E, savePendingActivityRecommendationsForE2E} from '../keywords/frontendActivityAdvancedE2EKeywords';
+import {
+    createActivityOverlapForE2E, expectActivityTabKeyboard, observeActivityCommand, readActivityForE2E,
+} from '../keywords/frontendActivityE2EKeywords';
+import {
+    captureAdvancedActivityPresentation, createActivitySwapPairsForE2E, createAdvancedActivityForE2E,
+    openActivityRulesForE2E, readActivityRecommendationsForE2E, readActivityRequirementsForE2E,
+    stageActivitySwapForE2E, savePendingActivityRecommendationsForE2E,
+} from '../keywords/frontendActivityAdvancedE2EKeywords';
 import {createBrowserReadGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 
@@ -20,6 +26,7 @@ async function expectReachableActivityControl(control: Locator): Promise<void> {
     await expect(control).toBeVisible();
     await control.scrollIntoViewIfNeeded();
     await expect(control).toBeInViewport();
+
     // Trial clicks run the browser's ordinary actionability and hit-target checks
     // while leaving the current saved state and command count unchanged.
     await control.click({trial: true});
@@ -93,6 +100,7 @@ for (const locale of ['de'] as const) {
                     if (route.request().method() !== 'GET') return route.continue();
                     intercepted = true;
                     try {
+
                         // The ordinary editor now requests its first saved-stay
                         // page explicitly. Keep query validation separate from
                         // route matching so a changed query fails this assertion.
@@ -118,6 +126,7 @@ for (const locale of ['de'] as const) {
                     await expect(reload).toBeDisabled();
                     await expect(reload).toHaveAttribute('aria-busy', 'true');
                     await expect(reload.locator('.spinner-border')).toHaveCount(0);
+
                     // Reload retains its compact appearance while the owned read
                     // shows progress next to the saved configuration and draft.
                     await expect(readProgress).toBeVisible();
@@ -125,6 +134,7 @@ for (const locale of ['de'] as const) {
                     // Chromium drops native disabled-button focus to BODY. A
                     // deliberate later focus owner must cancel restoration.
                     await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+
                     // Deliberate focus cancels restoration. Keep its own native
                     // smooth scrolling out of the completion-only measurement.
                     if (moveFocus) {
@@ -173,6 +183,7 @@ for (const width of [390]) {
         {
             const prefix = 'vue';
             await openActivityRulesForE2E(page, plan);
+
             // Entry maintenance reads saved recommendations. A read must not
             // claim a new save through the common page notification owner.
             await expect(page.getByRole('alert').filter({hasText: /^Saved$/u})).toHaveCount(0);
@@ -185,6 +196,7 @@ for (const width of [390]) {
                 'input:not([type="hidden"])', 'select', 'button', '.badge']);
             await captureAdvancedActivityPresentation(page, info, `${prefix}-advanced-coverage`,
                 page.locator('#requirement-participant-status'), ['p', 'input', 'button', '.badge', '.participant-status-cell']);
+
             // Protect this known warning's rendered readiness independently of
             // the admitted recommendation row before preserving pixels and JSON.
             await expect(page.locator('#recommendationScheduleView [data-rec-id]')
@@ -202,6 +214,7 @@ for (const width of [390]) {
                 && new URL(response.url()).pathname.endsWith('/recommendations/warnings'));
             await modal.locator('#addRecommendationSource').selectOption(plan.view.slots[0]!.id);
             expect((await preview).status()).toBe(200);
+
             // A real response and its visible warning are separate assertions
             // in this capture contract; preserve both without a timing guess.
             await expect(modal.locator('[data-add-warning]')
@@ -212,6 +225,7 @@ for (const width of [390]) {
             await expect(modal).not.toBeVisible();
 
             await expectActivityRequirementWording(page.locator('#requirementPanel'), plan.days);
+
             // The same admitted data supplies both CSS geometries without a second recommendation fixture.
             await page.setViewportSize({width: 1280, height: 900});
             await expectUsableFrontendLayout(page.locator('#requirementPanel'));
@@ -256,6 +270,7 @@ test('keeps German Rules controls usable across widths with one actual save', as
     await expect(page.getByLabel(messages.t('activity.requirements.baseline'), {exact: true})).toHaveValue('2');
     await expect(page.getByLabel(messages.t('activity.requirements.rounding'), {exact: true})).toHaveValue('CEIL');
     await expect(page.getByLabel(messages.t('activity.requirements.deadline'), {exact: true})).toBeVisible();
+
     // Visible field labels name the actual controls in every locale;
     // copied native missing associations are not preservation contracts.
     await expect(requirements.getByRole('spinbutton', {name: 'Kitchen lead', exact: true})).toHaveValue('0');
@@ -285,6 +300,7 @@ test('keeps German Rules controls usable across widths with one actual save', as
     await page.locator('#assignmentMode').selectOption('REQUIRED');
     await page.locator('#requiredShifts').fill('0');
     for (const input of await page.locator('#stayRequirementList input[data-stay-days]').all()) await input.fill('0');
+
     // The browser clock controls all page timers and Date, not just notices.
     // Keep real request completion observable around the virtual expiry step.
     await page.clock.install();
@@ -293,6 +309,7 @@ test('keeps German Rules controls usable across widths with one actual save', as
     await observeActivityCommand(page, plan.id, '/requirements', 'PUT', () => save.click());
     expect((await readActivityRequirementsForE2E(page.request, plan.id)).plan.generalRequiredShifts).toBe(0);
     await expect(page.locator('[data-requirements-dirty]')).toHaveText(messages.t('activity.requirements.savedBadge'));
+
     // Keep the existing receipt-expiry check. Its overlay must not conceal
     // a clipped action or heading in the stable saved layout below.
     const savedNotice = page.getByRole('alert').filter({hasText: messages.t('activity.requirements.saved')});
@@ -301,6 +318,7 @@ test('keeps German Rules controls usable across widths with one actual save', as
     await page.clock.fastForward(15_000);
     await expect(savedNotice).not.toBeVisible();
     await expect.poll(() => pendingReads.size).toBe(0);
+
     // Resize the same saved lifetime rather than repeating its mutation and fixtures.
     for (const width of [320, 390, 1280]) {
         await page.setViewportSize({width, height: 900});
@@ -347,6 +365,7 @@ test('saves zero requirements and overrides, recovers a dirty draft, and applies
         if (request.method() === 'GET' && pathname.includes(`/activity-plans/${plan.id}/recommendations/auto/`)) observedJobs.push(pathname);
     });
     await openActivityRulesForE2E(page, plan);
+
     // Live mode gates generation before saving, just as the native preview does.
     // It must not silently write the persisted Required-mode configuration.
     await page.locator('#assignmentMode').selectOption('FREE');
@@ -434,6 +453,7 @@ test('saves zero requirements and overrides, recovers a dirty draft, and applies
     const persisted = await readActivityRecommendationsForE2E(page.request, plan.id);
     expect(persisted.existingAssignments.map(assignment => assignment.profile.id)).toEqual([plan.other.id]);
     expect(persisted.recommendations).toEqual([]);
+
     // Native generation completion and the post-application document entry each
     // maintain once. The SPA preserves those triggers without document reloads.
     await expect.poll(() => maintenance.length).toBe(3);
@@ -444,6 +464,7 @@ test('saves zero requirements and overrides, recovers a dirty draft, and applies
 test('observes the initially queued deadline job and adopts saved proposals without another generation trigger', async ({page}) => {
     const plan = await createAdvancedActivityForE2E(page.request);
     const requirements = await readActivityRequirementsForE2E(page.request, plan.id);
+
     // Set a real past deadline through the existing settings owner, with no
     // recommendation history. The first Vue entry must cause the domain queue.
     const saved = await page.request.put(`/api/v1/activity-plans/${plan.id}/requirements`, {
@@ -557,6 +578,7 @@ for (const scenario of [
         const pairs = [[plan.owner, plan.other], [plan.extraFirst, plan.extraSecond]] as const;
 
         if (restored) {
+
             // Save pending rows through the existing review operation, without applying
             // any assignment. Stored REASSIGN rows deliberately have no pair ID.
             const recommendations: components['schemas']['ActivityRecommendationReview']['recommendations'] = [];
@@ -585,6 +607,7 @@ for (const scenario of [
         }
         await expect(rows).toHaveCount(4);
         await page.evaluate(() => {document.documentElement.dataset.frontendDocument = 'two-activity-swaps';});
+
         // A row carries its own profile attribute, so direct matching is kept
         // separate from descendants that may contain other assignment controls.
         const selected = page.locator(`#recommendationScheduleView [data-rec-id][data-profile-id="${plan.extraFirst.id}"]`);
@@ -596,6 +619,7 @@ for (const scenario of [
          * unique reciprocal option must never supply unconfirmed pairing intent. */
         async function confirmSavedSwapCounterpart(profileName: string): Promise<void> {
             await expect(chooser).toBeVisible();
+
             // Select the intended person, preserving the exact option identity
             // emitted by the current review instead of inventing a pair token.
             const choice = chooser.locator('#recommendationPairCounterpart');
@@ -721,6 +745,7 @@ test('relinks an Event with live advanced drafts and retires those workspaces on
     }
 
     await changeLink(destination);
+
     // Relinking keeps the same resource, actor and admitted advanced owners.
     // Neither a server snapshot nor a settings save may replace these local inputs.
     await expect(page.locator('#requiredShifts')).toHaveValue('7');
@@ -732,6 +757,7 @@ test('relinks an Event with live advanced drafts and retires those workspaces on
     expect((await readActivityRecommendationsForE2E(page.request, plan.id)).existingAssignments).toEqual(baseline.existingAssignments);
 
     await changeLink(null);
+
     // Unlink deliberately releases advanced Event context. Its private forms
     // disappear; the independently admitted schedule and saved assignments remain.
     await expect(page.locator('#requirementPanel')).toHaveCount(0);
@@ -748,6 +774,7 @@ test('retains manual warnings after cancellation and rejects a stale overlap rev
     test.setTimeout(60000);
     const {target, sibling} = await createActivityOverlapForE2E(page.request);
     await page.clock.install();
+
     // Keep this review about a confirmable sibling overlap. Arrival-morning
     // placement is independently blocking in the established recommendation owner.
     for (const plan of [target, sibling]) {
@@ -798,10 +825,12 @@ test('retains manual warnings after cancellation and rejects a stale overlap rev
 test('retains generated Required-over-Free overlap warnings until the exact batch is explicitly confirmed', async ({page}) => {
     test.setTimeout(90_000);
     const {target, sibling} = await createActivityOverlapForE2E(page.request);
+
     // Both actual commitments share an eligible arrival-afternoon time. The
     // Required generator must expose its conflict with the existing Free plan.
     for (const plan of [target, sibling])
         await patchActivitySlotForE2E(page.request, plan.id, plan.view.slots[0]!.id, {startTime: '16:00', endTime: '17:00'});
+
     // The original regression has one target duty. Keep no nonoverlapping
     // alternative that the generator could correctly prefer instead.
     expect((await page.request.delete(`/api/v1/activity-plans/${target.id}/slots/${target.view.slots[1]!.id}`, {

@@ -38,6 +38,7 @@ export async function snapshotMigrationDatabase(runner: QueryRunner, includeTabl
         DATABASE_COLLATION AS databaseCollation, CAST(CREATED AS CHAR) AS created
         FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()
         ORDER BY BINARY EVENT_OBJECT_TABLE, BINARY TRIGGER_NAME`) as Array<Record<string, unknown>>;
+
     // All tables belong to this already guarded schema. One current metadata
     // read preserves the same ordered projections without a round trip per table.
     // Do not cache it across snapshots: migrations can change the physical shape.
@@ -45,12 +46,14 @@ export async function snapshotMigrationDatabase(runner: QueryRunner, includeTabl
         FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
         ORDER BY BINARY TABLE_NAME, ORDINAL_POSITION`) as Array<MigrationSnapshotSnapshotMigrationDatabaseNameType>;
     const snapshot = [];
+
     // Identifiers come only from same-schema metadata; escape any literal backtick
     // before the SQL identifier position, never interpolate a selected database.
     for (const {name} of tables) {
         if (includeTable && !includeTable(name)) continue;
         const identifier = `\`${name.replaceAll('`', '``')}\``;
         const definition = await runner.query(`SHOW CREATE TABLE ${identifier}`) as Array<Record<string, string>>;
+
         // SQL text retains all six timestamp fractional digits. JavaScript Date
         // hydration would hide a migration changing only the saved microseconds.
         const projection = columns.filter(column => column.tableName === name).map(column => {

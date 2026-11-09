@@ -15,11 +15,17 @@
  */
 
 // TypeORM-based implementation of the event module
-import type {EventStorageAction} from '../../../../types/EventTypes';
+import type {
+    EventStorageAction, DIETARY, EventLinkOptionsQuery, EventSettingsPatch, EventDateReference,
+    EventRegistrationLinkPatch,
+} from '../../../../types/EventTypes';
 import type {BaseEntity} from '../entities/abstract/BaseEntity';
 import {sqlUuidEqual, sqlTextEqual} from '../utils/textComparison';
-import {Brackets, EntityManager, Equal, IsNull, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, Not, Raw, type ObjectLiteral, type SelectQueryBuilder} from 'typeorm';
-import type {DIETARY, EventLinkOptionsQuery} from '../../../../types/EventTypes';
+import {
+    Brackets, EntityManager, Equal, IsNull, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, Not, Raw,
+    type ObjectLiteral, type SelectQueryBuilder,
+} from 'typeorm';
+
 import type {EntityPermissionQueryScope} from '../../../../types/PermissionTypes';
 import {WithRequired} from '../../../../types/UtilTypes';
 import { generateUniqueId, generateUniqueToken, now, uuidKey } from '../../lib/util';
@@ -35,7 +41,6 @@ import * as entityAdminService from './EntityAdminService';
 import {invalidateEventPools, lockEventPools, registerForDefaultPools} from './EventInvoiceService';
 import {lockResolvedRootIdentity, preparedRootReference} from './EntityLifecycleService';
 import { prepareProfileReference, profileReferencePredicate } from './UserService';
-import type {EventSettingsPatch, EventDateReference, EventRegistrationLinkPatch} from '../../../../types/EventTypes';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Events (CRUD)
@@ -43,9 +48,11 @@ import type {EventSettingsPatch, EventDateReference, EventRegistrationLinkPatch}
 
 /** Read only card fields after the permission owner has constrained and authorized the actual candidate relation. */
 export async function getPermissionAttachmentCardRows(query: SelectQueryBuilder<ObjectLiteral>): Promise<BaseEntity[]> {
-    // Select no owner, private parent, header path or business collection. Stored creation order remains stable.
+
+    // Only this admitted child's ordinary card/appearance columns are selected. Owner, private parent
+    // and business collections remain absent; header storage references stay inside the source callback.
     const alias = query.alias;
-    return query.select([`${alias}.id`, `${alias}.title`, `${alias}.description`]).orderBy(`${alias}.created_at`, 'ASC')
+    return query.select([`${alias}.id`, `${alias}.title`, `${alias}.description`, `${alias}.headerImg`, `${alias}.archivedAt`]).orderBy(`${alias}.created_at`, 'ASC')
         .addOrderBy(`${alias}.id`, 'ASC').getMany() as Promise<BaseEntity[]>;
 }
 
@@ -86,6 +93,7 @@ export async function getEventById(eventId: string, manager: EntityManager = App
 export async function withEventReadSnapshot<T>(eventId: string,
     action: EventStorageAction<T>): Promise<T> {
     return AppDataSource.transaction('REPEATABLE READ', async function readEventSnapshot(manager) {
+
         // Keep the root and its separately selected children/counts on this manager.
         return action(manager, await getEventById(eventId, manager));
     });
@@ -135,6 +143,7 @@ export async function getActiveEventsByOwnerId(ownerId: string) {
 }
 
 export async function getActiveManagedEvents(profileId: string) {
+
     // Legacy active-membership query: deliberately narrower than the administration overview.
     // Interactive creation/linking uses permission-filtered getEventLinkCandidates instead,
     // so this helper's date and archival restrictions do not define selectable destinations.
@@ -147,6 +156,7 @@ export async function getActiveManagedEvents(profileId: string) {
 /** Retain the existing RC boundary, optionally preparing/locking its selected Event before feature work. */
 export async function withEventTransaction<T>(action: EventStorageAction<T>,
     eventId?: string): Promise<T> {
+
     /** Only this known RC entry resolves logical spelling; current APIs receive prepared physical keys. */
     async function enter(manager: EntityManager): Promise<T> {
         const physical = eventId === undefined ? null : await lockResolvedRootIdentity(manager, {type: 'event', id: eventId});
@@ -166,8 +176,10 @@ export async function lockEvent(manager: EntityManager, eventId: string): Promis
  * DBAL boundary only retains the current rows and transaction connection. */
 export async function withLockedRegistration<T>(eventId: string,
     operation: EventStorageAction<T>): Promise<T> {
+
     /** Hold parent/root coordination before any pool or deadline-token work. */
     async function writeLocked(manager: EntityManager, event: Event | null): Promise<T> {
+
         // Pool coordination always follows the root. The feature may subsequently
         // lock a token and reuse these pool locks while persisting attendance.
         if (event) await lockEventPools(manager, event.id);
@@ -195,21 +207,25 @@ export async function getEventLinkCandidates(
 ): Promise<Event[]> {
     const query = AppDataSource.getRepository(Event).createQueryBuilder('event');
     entityAdminService.addEntityPermissionCandidates(query, 'event', scope, 'event.id');
+
     // Calendar filters use one controller-captured UTC day; deadlines compare instants.
     // The same clock is reused across candidate batches so midnight cannot shift a page.
     const today = referenceTime.toISOString().slice(0, 10);
     if (filters.q) {
+
         // Search text is literal, not SQL's pattern language. Escape the chosen escape
         // character first as part of the same replacement, then add only our own wildcards.
         const term = `%${filters.q.replace(/[!%_]/g, '!$&')}%`;
         query.andWhere("(event.title LIKE :term ESCAPE '!' OR event.description LIKE :term ESCAPE '!')", {term});
     }
+
     // From/to select overlapping date periods, rather than only events beginning inside them.
     if (filters.from) query.andWhere({endDate: MoreThanOrEqual(filters.from)});
     if (filters.to) query.andWhere({startDate: LessThanOrEqual(filters.to)});
     if (filters.period === 'upcoming') query.andWhere({startDate: MoreThan(today)});
     if (filters.period === 'ongoing') query.andWhere({startDate: LessThanOrEqual(today), endDate: MoreThanOrEqual(today)});
     if (filters.period === 'ended') query.andWhere({endDate: LessThan(today)});
+
     // Archive and deadline are independent dimensions; neither implies a calendar period.
     if (filters.archive === 'active') query.andWhere({archivedAt: IsNull()});
     if (filters.archive === 'archived') query.andWhere({archivedAt: Not(IsNull())});
@@ -246,8 +262,10 @@ export async function register(
     dietComment?: string | null,
     manager?: EntityManager,
 ) {
+
     /** Coordinate pool inputs before updating membership and its dependent records. */
     async function persistRegistration(manager: EntityManager) {
+
         // Pool locks serialize enrollment/date changes with financial calculation;
         // the existing registration row is reused when this profile already joined.
         await lockEventPools(manager, eventId);
@@ -266,6 +284,7 @@ export async function register(
             });
             reg = await repo.save(reg);
         }
+
         // Dependent dietary/enrollment writes precede invalidation on the same
         // manager, so the caller's commit exposes one coherent set of inputs.
         await replaceDietaryChoicesTx(manager, reg.id, dietaryChoices, dietaryAllergies, dietComment);
@@ -277,6 +296,7 @@ export async function register(
 }
 
 export async function getRegistrationFor(profileId: string, eventId: string, manager: EntityManager = AppDataSource.manager) {
+
     // Registration history legitimately contains several records. Preserve its
     // latest-record rule and dietary projection while sharing exact raw FK scope.
     return getEventRegistrationInputQuery(profileId, [eventId], manager)
@@ -291,6 +311,7 @@ export async function getRegistrationsForEvent(eventId: string, manager: EntityM
 
 /** Read ordered registration rows with the profile/contact and dietary relations required by business projections. */
 export async function getEventParticipantRows(eventId: string, manager: EntityManager = AppDataSource.manager): Promise<EventRegistration[]> {
+
     // The supplied manager retains the caller's snapshot. Display fallbacks and
     // disclosure decisions belong to the business presentation owners.
     const repo = manager.getRepository(EventRegistration);
@@ -310,9 +331,11 @@ export async function getEventParticipantRows(eventId: string, manager: EntityMa
 /** Delete this profile's Event registration and stale affected pool calculations.
  * @param eventId Actual physical key from the caller's admitted Event; current deletion does not resolve UUID spelling. */
 export async function deleteRegistrationFor(eventId: string, profileId: string) {
+
     // Hold pool coordination before deletion and invalidate only when a row was
     // actually removed, keeping the existing READ COMMITTED transaction boundary.
     await AppDataSource.transaction('READ COMMITTED', async (manager) => {
+
         // Resolve only the conditional Profile case fallback on this manager.
         // The current DELETE keeps both full raw FKs and introduces no COUNT
         // subquery that could acquire implicit source locks during mutation.
@@ -332,6 +355,7 @@ async function replaceDietaryChoicesTx(
     allergyInfo?: string | null,
     dietComment?: string | null,
 ) {
+
     // Empty input deliberately clears the previous collection. Otherwise insert
     // one row per distinct choice after deletion using this same manager.
     const repo = manager.getRepository(EventRegistrationDietary);
@@ -353,6 +377,7 @@ export async function replaceDietaryChoices(
     allergy?: string | null,
     comment?: string | null,
 ) {
+
     // Delegate row normalization/replacement to the same helper used by registration;
     // only this standalone entry point opens its own transaction.
     await AppDataSource.transaction('READ COMMITTED', async (manager) => {
@@ -365,6 +390,7 @@ export async function replaceDietaryChoices(
  * - Sorted by event start date descending.
  */
 export async function getRegisteredEventsFor(profileId: string): Promise<Event[]> {
+
     // Preserve the profile's registration relation for existing overview consumers;
     // other participants' registrations are not needed in this collection.
     return getEventParticipationQuery(profileId)
@@ -375,6 +401,7 @@ export async function getRegisteredEventsFor(profileId: string): Promise<Event[]
 
 /** Keep registration selection and its existing overview projection on the same Profile identity rule. */
 function registrationProfilePredicate(manager: EntityManager, alias: string): string {
+
     // Profile FKs share the common UUID-value comparison across driver storage types.
     return profileReferencePredicate(manager, `${alias ? alias + '.' : ''}profile_id`, ':profileId');
 }
@@ -387,6 +414,7 @@ function eventIdentityCount(manager: EntityManager, key: string): SelectQueryBui
 
 /** Keep byte-exact Event references and qualify only added UUID-case fallback on the same read snapshot. */
 function eventReferencePredicate(manager: EntityManager, stored: string, key: string): string {
+
     // The count is native ORM composition in this statement, never another
     // lookup/lock stage. Exact historical references require no existence gate.
     const count = eventIdentityCount(manager, key);
@@ -395,6 +423,7 @@ function eventReferencePredicate(manager: EntityManager, stored: string, key: st
 
 /** Scope current mutations/locks by the actual Event FK, without adding a source-reading subquery. */
 function physicalEventReference(eventId: string) {
+
     // Held-root callers pass the prepared physical key. Native FK comparison
     // preserves its original scope, including native UUID and empty exact keys.
     return Raw(alias => `${alias} = :physicalEventKey AND ${sqlUuidEqual(alias, ':physicalEventKey')}`,
@@ -408,6 +437,7 @@ function registrationEventPredicate(manager: EntityManager, alias: string, event
 
 /** Scope raw registration records without adding a Root/Profile lookup or interpreting their history. */
 function eventRegistrationQuery(eventId: string, manager: EntityManager, profileId?: string) {
+
     // Selected-profile reads share the actual participation identity owner;
     // raw Event history/counts deliberately add no Profile validity requirement.
     const query = profileId === undefined ? manager.getRepository(EventRegistration).createQueryBuilder('registration')
@@ -428,6 +458,7 @@ export function getEventParticipationQuery(profileId: string, manager: EntityMan
 /** Reuse the actual registration owner when permission reads must inspect its physical source identities. */
 export function getEventRegistrationSourceQuery(profileId: string, manager: EntityManager = AppDataSource.manager,
     inspectCollationAliases = false) {
+
     // Normal participation requires exact UUID identity. P3 explicitly opts into
     // the old physical candidates too, so malformed evidence becomes failure,
     // rather than disappearing before its source validation can inspect it.
@@ -435,6 +466,7 @@ export function getEventRegistrationSourceQuery(profileId: string, manager: Enti
         ? sqlUuidEqual('registration.profile_id', ':profileId')
         : registrationProfilePredicate(manager, 'registration');
     const query = manager.getRepository(EventRegistration).createQueryBuilder('registration');
+
     // An absent actor is not the identity of a retained empty Profile/FK value.
     if (!profileId) return query.where('0');
     return query.where(inspectCollationAliases ? `(registration.profile_id = :profileId OR ${exact})` : exact, {profileId});
@@ -443,9 +475,11 @@ export function getEventRegistrationSourceQuery(profileId: string, manager: Enti
 /** Keep a bounded actual Event scope on either registration or ownership source queries. */
 function constrainEventSourceIds<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, eventIds: readonly string[], manager: EntityManager): SelectQueryBuilder<T> {
     if (!eventIds.length) return query.andWhere('0');
+
     // Use the same Event identity rule for direct reads and batch caches. Values
     // stay bound, and an appended scope never replaces the source's Profile filter.
     query.andWhere(new Brackets(where => {
+
         // Group only the supplied Event identities; the outer AND retains the
         // registration or ownership source constraints on every alternative.
         for (const [index, id] of eventIds.entries()) {
@@ -466,6 +500,7 @@ export function getEventRegistrationInputQuery(profileId: string, eventIds: read
 /** Delete an Event-scoped registration and report whether a stored row was removed.
  * @param eventId Actual physical key from the caller's admitted Event; current deletion does not resolve UUID spelling. */
 export async function deleteRegistration(eventId: string, regId: string | number) {
+
     // Serialize against pool calculations, scope deletion to this Event, then mark
     // calculation inputs stale only after an effective delete in the same transaction.
     return AppDataSource.transaction('READ COMMITTED', async (manager) => {
@@ -479,6 +514,7 @@ export async function deleteRegistration(eventId: string, regId: string | number
 /** Persist caller-validated dates and invalidate financial inputs on the same transaction.
  * @param eventId Actual physical key from the caller's admitted Event, also used for pool coordination. */
 export async function updateRegistrationDates(eventId: string, regId: number, arrivalDate: string, departureDate: string) {
+
     // Take pool locks before reading/updating the Event-scoped registration; an
     // absent row returns false without a write or recalculation invalidation.
     return AppDataSource.transaction('READ COMMITTED', async (manager) => {
@@ -535,6 +571,7 @@ export async function getDriverListsForEvent(eventId: string) {
 }
 
 // ---------- Registration Bypass Links ----------
+
 /** Insert the caller-approved deadline link with numeric User attribution.
  * @param eventId Actual physical key from the caller's admitted Event, used unchanged for the new FK. */
 export async function createDeadlineBypassLink(
@@ -570,6 +607,7 @@ export async function revokeDeadlineBypassLink(eventId: string, linkId: string) 
 /** Scope deadline-link records to their exact stored Event FK without changing opaque token or usage policy. */
 function deadlineBypassQuery(eventId: string, manager: EntityManager, physical = false) {
     const query = manager.getRepository(EventRegBypassLink).createQueryBuilder('link');
+
     // Current token locking retains its physical scope without introducing an
     // implicit Event lock through a count subquery. Plain reads qualify fallback.
     return physical ? query.where({event: physicalEventReference(eventId)})
@@ -578,6 +616,7 @@ function deadlineBypassQuery(eventId: string, manager: EntityManager, physical =
 
 /** Load token state; the Event registration feature owns deadline and usage eligibility. */
 export async function getDeadlineBypassToken(eventId: string, token: string, manager: EntityManager = AppDataSource.manager) {
+
     // Keep native equality available to the token index, then reject case,
     // accent and padding aliases of this opaque submitted security value.
     return deadlineBypassQuery(eventId, manager).andWhere('link.token = :deadlineToken', {deadlineToken: token})

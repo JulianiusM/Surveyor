@@ -1,14 +1,14 @@
-import type {PermissionQuerySourceOrigin} from '../../../../types/PermissionQueryTypes';
-import type {PermissionCompiledSourceKind} from '../../../../types/PermissionStorageTypes';
+import type {
+    PermissionQuerySourceOrigin, PermissionCompiledSourceKind, PermissionExplicitValue, PermissionPolicyTarget,
+    PermissionQuerySelection, PermissionRecipient, PermissionResourceType, PermissionStoredPair,
+    PermissionQueryFrame, PermissionQueryIntegrity, PermissionQueryScope, PermissionQuerySemantics,
+    PermissionQuerySemanticsFactory, PermissionQueryVocabulary, PermissionQueryIntegrityRow,
+    PermissionDecisionAlgebra,
+} from '../../../../types/PermissionTypes';
+
 import {deserialize, serialize} from 'node:v8';
 import type {EntityManager, ObjectLiteral, SelectQueryBuilder} from 'typeorm';
-import type {PermissionExplicitValue, PermissionPolicyTarget, PermissionQuerySelection, PermissionRecipient, PermissionResourceType} from '../../../../types/PermissionPolicyTypes';
-import type {PermissionStoredPair} from '../../../../types/PermissionStorageTypes';
-import type {
-    PermissionQueryFrame, PermissionQueryIntegrity, PermissionQueryScope, PermissionQuerySemantics,
-    PermissionQuerySemanticsFactory, PermissionQueryVocabulary, PermissionQueryIntegrityRow
-} from '../../../../types/PermissionQueryTypes';
-import type {PermissionDecisionAlgebra} from '../../../../types/PermissionResolutionTypes';
+
 import {UUID_IDENTITY_PATTERN} from '../../lib/util';
 import {AppDataSource} from '../dataSource';
 import {Event} from '../entities/event/Event';
@@ -70,6 +70,7 @@ function inputColumn(position: number, value: PermissionExplicitValue): string {
 
 /** Decode the selected logical word without creating one physical column per catalogue extent. */
 function policyWord(owner: string, value: PermissionExplicitValue, index: string, words: readonly number[]): string {
+
     // A singleton selection keeps a constant byte offset; wider selections share the same decoder.
     return permissionPolicySqlWord(owner, value, words.length === 1 ? words[0]! : index);
 }
@@ -77,6 +78,7 @@ function policyWord(owner: string, value: PermissionExplicitValue, index: string
 /** Capture the private candidate SQL/bindings once in each executed statement, never in a cross-request cache. */
 function attachCandidateRelation(query: SelectQueryBuilder<ObjectLiteral>, candidates: SelectQueryBuilder<ObjectLiteral>): void {
     if (query.expressionMap.commonTableExpressions.some(expression => expression.alias === PERMISSION_CANDIDATE_RELATION)) return;
+
     // Namespace before attaching the generated CTE body. Caller bindings cannot overwrite source
     // parameters, and every nested source probe references this same captured relation.
     query.addCommonTableExpression(composedSubquery(query, candidates, 'candidateScope'), PERMISSION_CANDIDATE_RELATION);
@@ -113,6 +115,7 @@ function rootIdentityProbes(manager: EntityManager, type: PermissionResourceType
     constrainCandidates(children, candidates, 'selectedChild.id');
     const events = manager.getRepository(Event).createQueryBuilder('associatedEvent').select('COUNT(*)');
     events.where(sqlUuidEqual('associatedEvent.id', `selectedChild.${manager.dataSource.driver.escape(eventColumn)}`));
+
     // Count only Events at this real relationship. An unrelated duplicate must
     // never fail a healthy scope, while an owner shortcut cannot select a survivor.
     probes.push(children.andWhere(`${composedSubquery(children, events, 'eventAmbiguity')} > 1`).limit(1));
@@ -155,6 +158,7 @@ function decisionRelation(manager: EntityManager, selection: PermissionQuerySele
     for (const {selector, position} of selectors) {
         const qualified = selector.target.kind === 'audience' ? `p.audience = :decisionAudience${position}` : '1';
         if (selector.target.kind === 'audience') query.setParameter(`decisionAudience${position}`, selector.target.audience);
+
         // Groups retain independent Allow/Deny words; equal-specificity Deny is resolved by
         // the shared feature fold after all matching policy rows have contributed.
         for (const value of ['allow', 'deny'] as const) {
@@ -162,6 +166,7 @@ function decisionRelation(manager: EntityManager, selection: PermissionQuerySele
                 inputColumn(position, value));
         }
     }
+
     // Complete per-reference inspection has already proved this joined logical key. Reuse
     // it instead of normalizing the same stored resource spelling for every Group/word row.
     return query.groupBy('selectedScopeKeys.sourceKey').addGroupBy('selectedWord.wordIndex');
@@ -180,6 +185,7 @@ function attachDecisionRelations(facts: SelectQueryBuilder<ObjectLiteral>, manag
             `${alias}.sourceKey = ${sqlUuidKey(id)} AND ${alias}.wordIndex = requestedWord.wordIndex`);
         families.set(kind, alias);
     }
+
     // Unqualified sources and inapplicable Event pairs are literal absence, not additional database lookups.
     for (const [position, selector] of semantics.sources.entries()) {
         const alias = families.get(selector.target.kind);
@@ -198,6 +204,7 @@ function attachAcceptedPairs(facts: SelectQueryBuilder<ObjectLiteral>, manager: 
             .select('selectedScopeKeys.sourceKey', 'sourceKey');
         constrainIntegrityScope(manager, accepted, selection.resourceType, 'cell', selection.resourceType, candidates);
         const words = semantics.words.map(word => {
+
             // Each branch uses the compiler-supplied bit for one exact requested tuple;
             // every other accepted row contributes zero without altering completeness checks.
             const pairs = word.pairs.map((pair, index) => {
@@ -280,6 +287,7 @@ function integrityLogicalSourceKeys(manager: EntityManager, type: PermissionReso
     const key = integritySourceKey(manager, type, sourceType, 'scopeRoot');
     if (!key) return null;
     roots.select(sqlUuidKey(key), 'sourceKey').distinct(true);
+
     // Repeated children may refer to one Event using different UUID casing. Deduplicate the
     // actual logical key before joining acceptance rows, whose duplicate proof counts raw rows.
     constrainCandidates(roots, candidates, 'scopeRoot.id');
@@ -290,6 +298,7 @@ function integrityLogicalSourceKeys(manager: EntityManager, type: PermissionReso
 function recipientIdentityProbe(manager: EntityManager, type: PermissionResourceType,
     recipient: PermissionRecipient, candidates: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral> | null {
     if (!recipient.profileId) return null;
+
     // Empty scopes remain complete and zero Profiles adds no existence/account
     // requirement. The composed ID-only source keeps its private parameter names.
     const profiles = getProfileIdentityQuery(manager, recipient.profileId).select('1').having('COUNT(*) > 1');
@@ -344,6 +353,7 @@ function registrationIdentityProbe(manager: EntityManager, type: PermissionResou
             sqlUuidCandidate('registration.event_id', broadKey))
         .leftJoin(composedSubquery(registration, keys, 'exactRegistrationKeys'), 'exactRegistrationKeys',
             sqlUuidEqual('registration.event_id', exactKey))
+
         // Registration storage validates against the whole selected logical Event set, unlike
         // the per-reference policy guard. Keep that any-exact rule in a flat join: a correlated
         // negative proof can reuse a healthy row's result for an accent alias under a CI cache key.
@@ -357,6 +367,7 @@ function missingEventProbe(manager: EntityManager, type: PermissionResourceType,
     candidates: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral> | null {
     const eventColumn = getRootEventColumn(manager, type);
     if (!eventColumn) return null;
+
     // This remains a plain read on the existing snapshot, with the same scoped
     // relationship and missing-parent rule as the evaluator's source owner.
     const missingQuery = getRootRepository(manager, type).createQueryBuilder('integrityRoot').select('integrityRoot.id', 'id');
@@ -374,6 +385,7 @@ function integrityParentQuery(manager: EntityManager, kind: PermissionCompiledSo
     if (kind === 'accepted') return query.from(PermissionAcceptance, 'cell');
     const policy = kind === 'audience' ? PermissionAudiencePolicy : kind === 'personal' ? PermissionPersonalPolicy : PermissionGroup;
     query.from(policy, 'policy');
+
     // Canonical/compiled values live on this actual row. No decision child remains to
     // multiply the identity proof or require a second Group FK interpretation.
     if (kind === 'personal') query.andWhere(sqlUuidCandidate('policy.profile_id', ':integrityProfile'), {integrityProfile: recipient.profileId});
@@ -390,6 +402,7 @@ function compiledFrameFailure(query: SelectQueryBuilder<ObjectLiteral>, frame: P
     const failures = ['policy.policyData.layout IS NULL', `NOT ${sqlTextEqual('policy.policyData.layout', ':expectedPolicyLayout')}`,
         'policy.policyData.allow IS NULL', 'policy.policyData.deny IS NULL',
         `OCTET_LENGTH(policy.policyData.allow) > ${maximumBytes}`, `OCTET_LENGTH(policy.policyData.deny) > ${maximumBytes}`];
+
     // Missing suffix bytes are zero. A partial final word is decoded identically to the normal getter.
     // Unknown extent, overlapping values and out-of-scope bits stay explicit unavailable evidence.
     for (const [word, supported] of frame.recognized.entries()) {
@@ -415,6 +428,7 @@ function sourceReferenceFailure(kind: PermissionCompiledSourceKind, owner: strin
 /** Check finite labels by common-encoding bytes, without collation aliases or value interpretation. */
 function exactVocabulary(query: SelectQueryBuilder<ObjectLiteral>, column: string, values: readonly string[], parameter: string): string {
     if (!values.length) return '0';
+
     // Hex transports the feature-supplied labels through any retained column encoding. This
     // is exact byte validation, not policy compilation or a DBAL-owned capability catalogue.
     query.setParameter(parameter, values.map(value => Buffer.from(value, 'utf8').toString('hex').toUpperCase()));
@@ -424,6 +438,7 @@ function exactVocabulary(query: SelectQueryBuilder<ObjectLiteral>, column: strin
 /** Validate supported pairs exactly; independent capability/role sets would admit an unsupported cross-product. */
 function exactPairVocabulary(query: SelectQueryBuilder<ObjectLiteral>, pairs: readonly PermissionStoredPair[]): string {
     if (!pairs.length) return '0';
+
     // Compare actual stored bytes, avoiding character conversion that could replace malformed UTF-8.
     // Hex components cannot contain the separator and preserve the exact pair identity.
     query.setParameter('validAcceptedPairs', pairs.map(pair => encodePermissionIdentifier(pair.capability, 'capability').toString('hex').toUpperCase()
@@ -436,6 +451,7 @@ function exactPairVocabulary(query: SelectQueryBuilder<ObjectLiteral>, pairs: re
 async function readIntegrityProbes(manager: EntityManager, type: PermissionResourceType,
     probes: readonly SelectQueryBuilder<ObjectLiteral>[], candidates: SelectQueryBuilder<ObjectLiteral>): Promise<boolean[]> {
     if (!probes.length) return [];
+
     // An aggregate over a zero-or-one seed always returns one scalar row, including an empty
     // candidate/root table. LIMIT bounds the seed read without depending on handwritten SELECT SQL.
     const seed = getRootRepository(manager, type).createQueryBuilder('probeSeed').select('1').limit(1);
@@ -444,6 +460,7 @@ async function readIntegrityProbes(manager: EntityManager, type: PermissionResou
     query.from(composedSubquery(query, seed, 'seed'), 'scalarSeed');
     for (const [index, probe] of probes.entries()) query.addSelect(exists(query, probe, `integrityProbe${index}`), `failure${index}`);
     const row = await query.getRawOne<Record<string, string | number>>();
+
     // A missing scalar row is infrastructure failure, never proof that the probes were absent.
     if (!row) throw new Error('Permission integrity probe returned no result');
     return probes.map((_, index) => Number(row[`failure${index}`]) !== 0);
@@ -501,6 +518,7 @@ async function readSelectedSourceIntegrity(manager: EntityManager, type: Permiss
         .addSelect("CASE WHEN f.kind = 'accepted' THEN COUNT(*) > 1 ELSE COUNT(DISTINCT f.physicalId) > 1 END", 'duplicateIdentity')
         .from(`(${sources.join(' UNION ALL ')})`, 'f')
         .groupBy('f.kind').addGroupBy('f.identityScope').addGroupBy('f.logicalId');
+
     // One final aggregate also returns a row for an empty candidate/family set. Source facts
     // remain on the database side, and a corrupt unrequested/inactive row still makes MAX fail.
     aggregate.select('COALESCE(MAX(g.invalidIdentity OR g.duplicateIdentity), 0)', 'invalidIdentity')
@@ -536,19 +554,23 @@ export async function readPermissionQueryIntegrity(manager: EntityManager, type:
 /** Capture a private distinct candidate relation synchronously, without opening a database snapshot or executing SQL. */
 export function createPermissionQuery(type: PermissionResourceType,
     scope: PermissionQueryScope): SelectQueryBuilder<ObjectLiteral> {
+
     // The unbound manager supplies metadata only. The admitted transaction later executes
     // this detached syntax, so mutable caller scope never survives an admission await.
     const manager = AppDataSource.manager;
     const query = getRootRepository(manager, type).createQueryBuilder('authorizedRoot');
     const result: unknown = scope(query);
     if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+
         // Scope construction must finish before its snapshot is used. Observe a
         // rejected async callback while reporting the contract error synchronously.
         void Promise.resolve(result).catch(() => {});
         throw new TypeError('Permission candidate scope must be synchronous');
     }
+
     // Projection and pagination belong to the authorized outer query, never candidate discovery.
     const candidates = query.clone().select('authorizedRoot.id', 'id').distinct(true);
+
     // TypeORM clones its parameter dictionary shallowly. Detach bound data before
     // the first source read; native serialization preserves Date/Buffer/array values
     // and rejects executable/custom function values as construction errors.
@@ -572,6 +594,7 @@ function projectEventWinners(query: SelectQueryBuilder<ObjectLiteral>, semantics
             deny: `f.e${inputColumn(position, 'deny')}`})),
         owner: 'f.eventOwner', participant: 'f.eventParticipant', applicable: 'f.eventApplicable',
     }, sqlAlgebra, (condition, position, otherwise) => {
+
         // Each winner is a word mask, rather than one scalar winner for the whole word.
         // The shared ordered resolver still selects a distinct class independently at every bit.
         return otherwise.map((value, index) => sqlChoose(condition, index === position ? MAX_PERMISSION_WORD : '0', value));
@@ -590,6 +613,7 @@ function projectDecisionInputs(query: SelectQueryBuilder<ObjectLiteral>, semanti
     }, sqlAlgebra);
     query.addSelect(inputs.mandatory, 'mandatory');
     const width = inputs.decisions.length;
+
     // Missing positions remain absence; every actual feature-produced input still occupies
     // its original resolver slot. This is physical projection reuse, not a second resolution algorithm.
     for (let slot = 0; slot < width; slot++) {
@@ -602,6 +626,7 @@ function projectDecisionInputs(query: SelectQueryBuilder<ObjectLiteral>, semanti
 /** Compose ORM relations from feature-owned semantics; physical expressions remain inside DBAL. */
 function applyPermissionQuerySelection(manager: EntityManager, query: SelectQueryBuilder<ObjectLiteral>,
     selection: PermissionQuerySelection, semantics: PermissionQuerySemantics, candidates: SelectQueryBuilder<ObjectLiteral>): void {
+
     // Distinct names keep composed selections and recipients isolated on the same host query.
     const prefix = `permission${query.expressionMap.commonTableExpressions.length}`;
     const factsName = `${prefix}_facts`;
@@ -609,6 +634,7 @@ function applyPermissionQuerySelection(manager: EntityManager, query: SelectQuer
     const inputsName = `${prefix}_inputs`;
     const wordsName = `${prefix}_words`;
     const seedName = `${prefix}_seed`;
+
     // One row describes each requested word regardless of its pair count. The seed is private,
     // side-effect free and also makes an empty candidate namespace produce no authorization.
     const seed = getRootRepository(manager, selection.resourceType).createQueryBuilder('wordSeed').select('1', 'seed').limit(1);
@@ -621,6 +647,7 @@ function applyPermissionQuerySelection(manager: EntityManager, query: SelectQuer
     const winners = manager.createQueryBuilder().select('f.*').from(factsName, 'f');
     projectEventWinners(winners, semantics);
     query.addCommonTableExpression(facts, factsName).addCommonTableExpression(winners, winnersName);
+
     // Qualified source inputs are projected once, so the shared finite resolver
     // references small columns rather than repeatedly expanding source qualification.
     const inputs = manager.createQueryBuilder().select('w.id', 'id')
@@ -646,6 +673,7 @@ function applyPermissionQuerySelection(manager: EntityManager, query: SelectQuer
 export function applyPermissionQuerySemantics(manager: EntityManager, query: SelectQueryBuilder<ObjectLiteral>,
     selection: PermissionQuerySelection, createSemantics: PermissionQuerySemanticsFactory,
     candidates: SelectQueryBuilder<ObjectLiteral>): void {
+
     // One row per requested word avoids pair-height source expansion without fixing catalogue capacity.
     // Every requested bit passes its subset check before the distinct-word count can admit a root.
     attachCandidateRelation(query, candidates);
@@ -656,6 +684,7 @@ export function applyPermissionQuerySemantics(manager: EntityManager, query: Sel
 export function finishPermissionQuery(manager: EntityManager, type: PermissionResourceType,
     authorized: SelectQueryBuilder<ObjectLiteral>): SelectQueryBuilder<ObjectLiteral> {
     const query = getRootRepository(manager, type).createQueryBuilder('authorizedRoot');
+
     // A generated derived relation retains its CTEs and predicates even when a consumer
     // replaces WHERE or uses OR. Namespace every inner binding before exposing the builder.
     query.innerJoin(composedSubquery(query, authorized, 'admission'), 'permissionAdmitted', 'permissionAdmitted.id = authorizedRoot.id');

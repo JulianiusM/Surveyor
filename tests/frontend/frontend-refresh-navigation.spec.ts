@@ -1,10 +1,15 @@
 // @vitest-environment happy-dom
 import type {TestValueFactory, TestValueConsumer, TestValueCallback} from '../../src/types/TestTypes';
-import type {TestFrontendRefreshNavigationRepresentation, TestFrontendRefreshNavigationPhase, TestFrontendRefreshNavigationKind, TestFrontendRefreshNavigationStage, FrontendRefreshNavigationWritesPathMethod, FrontendRefreshNavigationAuthorityItemsSelected, FrontendRefreshNavigationOptions as Options} from '../../src/types/TestFrontendTypes';
+import type {
+    TestFrontendRefreshNavigationRepresentation, TestFrontendRefreshNavigationPhase,
+    TestFrontendRefreshNavigationKind, TestFrontendRefreshNavigationStage,
+    FrontendRefreshNavigationWritesPathMethod, FrontendRefreshNavigationAuthorityItemsSelected,
+    FrontendRefreshNavigationOptions as Options,
+} from '../../src/types/TestFrontendTypes';
 import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
 import type {components} from '../../src/types/api/v1';
 import type {FrontendEventPickerSource} from '../../src/types/FrontendUiTypes';
-import type {OverviewCollection, OverviewRegion as OverviewRegionName} from '../../src/types/UserTypes';
+import type {EntityCardWithActions, OverviewCollection, OverviewRegion as OverviewRegionName} from '../../src/types/UserTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -17,7 +22,8 @@ import I18NextVue from 'i18next-vue';
 import {createFrontendContext, frontendContextKey, useFrontend} from '../../src/frontend/app/context';
 import {helpKeys, overviewKeys, packingKeys} from '../../src/frontend/app/queryKeys';
 import {refetchFreshQueries} from '../../src/frontend/app/queryCache';
-import {ApiFailure, ObsoleteRequestError} from '../../src/frontend/app/transport';
+import {ApiFailure} from '../../src/frontend/app/apiFailure';
+import {ObsoleteRequestError} from '../../src/frontend/app/obsoleteRequestError';
 import {useHelpApi} from '../../src/frontend/features/help/api';
 import {useOverviewApi} from '../../src/frontend/features/overview/api';
 import HelpPage from '../../src/frontend/features/help/HelpPage.vue';
@@ -58,7 +64,7 @@ const session: components['schemas']['SessionView'] & TestSessionProof = {
 };
 const event: components['schemas']['EventPickerOption'] = {id: eventId, title: 'Authorized camp',
     startDate: '2026-10-07', endDate: '2026-10-08', archived: true, description: null, deadlinePassed: false};
-const card: components['schemas']['OverviewCard'] = {
+const card: EntityCardWithActions = {
     id: otherId, type: 'survey', title: 'Latest survey', description: null, url: '/survey/' + otherId,
     headerUrl: null, headerVersion: null, eventContext: null, children: null,
     archived: false, inheritedArchived: false, visibility: 'default', overviewHidden: false,
@@ -197,6 +203,7 @@ describe('Overview Packing lifecycle actions', () => {
         expect(hiddenButtons().map(button => button.attributes('aria-expanded'))).toEqual(['true', 'true']);
         expect(queries().some(query => query.get('collection') === 'participant' && query.get('region') === 'hidden'
             && query.get('q') === 'tent')).toBe(true);
+
         // Confirmed empty main regions omit native search/filter controls and retain
         // their integrated Refresh action. Each disclosed filtered hidden region
         // still owns its independent form and saved URL.
@@ -296,6 +303,7 @@ describe('Overview contextual menu progress', () => {
             const read = deferred<Response>();
             const selected = {...card, type: 'event' as const, title: 'Menu Event', url: `/event/${otherId}`,
                 capabilities: {...card.capabilities, archive: true}, automation: {paused: false, canManage: true}};
+
             // A sibling family deliberately shares the UUID. Presentation belongs to
             // the typed card that initiated the operation, rather than every match.
             const sibling = {...card, type: 'packing' as const, title: 'Menu Packing', url: `/packing/${otherId}`,
@@ -374,7 +382,7 @@ describe('Overview independent schedule controls', () => {
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
         const confirmation = vi.fn(() => false);
         vi.stubGlobal('confirm', confirmation);
-        const schedule: components['schemas']['OverviewCard'] = {...card, type: candidate.type,
+        const schedule: EntityCardWithActions = {...card, type: candidate.type,
             url: `/${candidate.type}/${card.id}`, title: 'Archived scheduled root',
             archived: true, visibility: 'shown', overviewHidden: false,
             automation: {paused: true, canManage: true},
@@ -518,6 +526,7 @@ describe('visible resource recovery', () => {
         try {
             await refresh.trigger('click');
             await vi.waitFor(() => expect([ownerReads, participantReads]).toEqual([1, 1]));
+
             // Refresh shares the painted heading without activating its sibling
             // disclosure or dispatching a second read from a bubbled click.
             expect(disclosure.attributes('aria-expanded')).toBe('true');
@@ -538,6 +547,7 @@ describe('visible resource recovery', () => {
             await flushPromises();
             expect(owner.text()).toContain('Owner refresh complete');
             expect(participant.text()).toContain(card.title);
+
             // This region's own query has settled, but its initiating operation
             // still awaits the sibling. Neither focus nor availability releases early.
             expect(ownerHeader.get('button[aria-label="Refresh"]').element).toBe(refresh.element);
@@ -557,12 +567,15 @@ describe('visible resource recovery', () => {
             expect(focus).toHaveBeenCalledExactlyOnceWith({preventScroll: true});
             expect(disclosure.attributes('aria-expanded')).toBe('true');
         } finally {
+
             // A failed assertion must not strand a query during shared cleanup.
             ownerResponse.resolve(json({...region(new Request('http://localhost/')), collection: 'owner'}));
             participantResponse.resolve(json({...region(new Request('http://localhost/')), collection: 'participant'}));
+
             // Each later transport read needs an unconsumed HTTP response body.
             refreshing = false;
         }
+
         // The same admitted region also owns explicit failed-read recovery.
         vi.useFakeTimers();
         failOwner = true;
@@ -578,6 +591,7 @@ describe('visible resource recovery', () => {
         expect(owner.text()).toContain('Owner refresh complete');
         expect(owner.text()).not.toContain(context.messages.value.t('state.stale'));
         expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
+
         // Independent enhanced forms retain the sibling's unsubmitted draft;
         // only the submitted participant query becomes committed history.
         await router.push('/users/dashboard?owner_main_q=initial'); await flushPromises();
@@ -690,6 +704,7 @@ describe('visible resource recovery', () => {
                 return json({...region(request), collection: parameters.get('collection'), region: parameters.get('region')});
             }
             const {wrapper, context} = await mounted(OverviewPage, {}, readDependentRegion);
+
             // A closed cached variant has no eligible mounted observer and remains
             // outside this command's active dependencies, despite sharing its family.
             context.queryClient.setQueryData(overviewKeys.region(session.context, 'en', {collection: 'owner', region: 'hidden'}),
@@ -831,6 +846,7 @@ describe('visible resource recovery', () => {
             '/help?doc=fixture');
         const retry = wrapper.findComponent(ActionButton);
         expect(retry.attributes('disabled')).toBeUndefined();
+
         // Retain the real parent handler supplied to the reusable control. DOM
         // removal alone cannot establish that this delayed callback is retired.
         const delayed = retry.vm.$attrs.onClick as TestValueFactory<Promise<void>>;
@@ -904,6 +920,7 @@ describe('visible resource recovery', () => {
         vi.setSystemTime(new Date('2026-10-13T09:00:31Z'));
         window.dispatchEvent(new Event('focus'));
         await flushPromises();
+
         // Session success re-enables the stale observer. The same focus continuation
         // joins its promise rather than aborting it and dispatching another request.
         expect(reads).toBe(2);
@@ -1019,6 +1036,7 @@ describe('visible resource recovery', () => {
             expect(ownerBadge()).toBe(hiddenOpen ? '2' : '…');
             expect(wrapper.get('[aria-controls="overview-participant"] .badge').text()).toBe('2');
             if (hiddenOpen) {
+
                 // The hidden region remains an independent admitted source until
                 // its own denial; losing the main region does not fabricate zero.
                 denyHidden = true;
@@ -1135,6 +1153,7 @@ describe('visible resource recovery', () => {
         expect(form.get('[aria-live="polite"]').text()).toBe('1 matching entities');
         const search = form.get<HTMLButtonElement>('button[type="submit"]');
         expect([search.element.name, search.element.value]).toEqual(['owner_main_type', 'all']);
+
         // No general clear action existed in the native toolbar. Selected-event recovery
         // keeps its separate Show all my linked entities link below this form.
         expect(form.find('a, select').exists()).toBe(false);
@@ -1236,6 +1255,7 @@ describe('visible resource recovery', () => {
         input.element.focus();
         await input.setValue('early search');
         input.element.setSelectionRange(1, 4);
+
         // Input retires reads that started before this draft. The real Refresh
         // starts afterward, so its empty projection is admitted by the same query
         // observer rather than merely exercising cancellation of an obsolete GET.
@@ -1336,6 +1356,7 @@ describe('visible resource recovery', () => {
         const rawKey = overviewKeys.region(session.context, 'en', parameters);
         const canonicalKey = overviewKeys.region(session.context, 'en', {...parameters, q: 'fixture'});
         const projection = context.queryClient.getQueryData<components['schemas']['OverviewRegion']>(rawKey)!;
+
         // Normal navigation writes these equivalent observations. Exercise the
         // actual cache transition without assuming cross-key object identity or
         // injecting either entry into the production query lifecycle.
@@ -1371,6 +1392,7 @@ describe('visible resource recovery', () => {
                 : kind === 'next' ? 'eventPicker.nextPage' : 'eventPicker.previousPage');
             return wrapper.findAll('button').find(button => button.text() === label)!;
         }
+
         // Page three keeps both neighboring controls mounted after either move.
         for (let visit = 0; visit < 2; visit++) {
             await pagingButton('next').trigger('click');
@@ -1398,6 +1420,7 @@ describe('visible resource recovery', () => {
                 expect(sibling.attributes('aria-busy')).toBe('false');
                 expect(sibling.find('.spinner-border').exists()).toBe(false);
             }
+
             // happy-dom needs the browser's disabled-button focus loss simulated;
             // the built Reload regression owns actual Chromium focus mechanics.
             document.body.tabIndex = -1;
@@ -1478,10 +1501,23 @@ describe('visible resource recovery', () => {
         }
     });
 
-
 });
 
 describe('selected-event authority', () => {
+    it('renders a title-only admitted choice without inferred calendar or archive facts', async () => {
+        const titleOnly: components['schemas']['EventPickerOption'] = {id: eventId, title: 'Title-only choice'};
+        const search = vi.fn<FrontendEventPickerSource['search']>(async () => ({items: [titleOnly], selected: titleOnly,
+            nextCursor: null, supportsDetailFilters: false}));
+        const {wrapper} = await mounted(EventPicker,
+            {prefix: 'ordinary-choice', inline: true, modelValue: eventId, source: pickerSource(search)});
+        expect(wrapper.get('[data-event-id]').text()).toBe('Title-only choice');
+        expect(wrapper.find('#ordinary-choice-from').exists()).toBe(false);
+        expect(wrapper.find('#ordinary-choice-period').exists()).toBe(false);
+        expect(wrapper.find('#ordinary-choice-search').exists()).toBe(true);
+        expect(wrapper.text()).not.toContain('Archived with selected event');
+        expect(wrapper.find('.alert-danger').exists()).toBe(false);
+    });
+
     it('removes a revoked label after authoritative null without clearing the selected draft ID', async () => {
         let authorized = true;
         const search = vi.fn(async () => ({items: [], selected: authorized ? event : null, nextCursor: null}));
@@ -1533,6 +1569,7 @@ describe('native overview search and history', () => {
         const {wrapper, router} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'}, async request => {
             reads++;
             const desired = new URL(request.url).searchParams;
+
             // A collection can shrink or revoke a grouped parent after its original cards
             // rendered. The returned bounded state is the sole navigation authority.
             if (desired.has('eventId')) return json({...eventRegion(request), eventId: null, parent: null,
@@ -1551,9 +1588,7 @@ describe('native overview search and history', () => {
         expect(reads).toBe(3);
     });
 
-
-
-    // Each status and unusable format reaches this actual consumer once. The
+// Each status and unusable format reaches this actual consumer once. The
     // transport suite owns complete wire classification; repeating their full
     // Cartesian product here does not exercise a different projection lifetime.
     it.each(([
@@ -1625,6 +1660,7 @@ describe('native overview search and history', () => {
         expect(context.queryClient.getQueryData(overviewKeys.region(session.context, 'en',
             {collection: 'owner', region: 'main', q: undefined, type: undefined, page: undefined,
                 childPage: undefined, eventId: undefined}))).toBeUndefined();
+
         // Unknown machine codes retire the denied resource, never actor identity.
         expect(context.ready.value).toBe(true);
 
@@ -1703,9 +1739,7 @@ describe('native overview search and history', () => {
         expect(wrapper.get('[data-last-successful-refresh] time').attributes('datetime')).toBe(recoveredTime.toISOString());
     });
 
-
-
-    it.each([400])('recovers an unusable %s read through the mounted observer within the approved interval', async status => {
+it.each([400])('recovers an unusable %s read through the mounted observer within the approved interval', async status => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
         let unavailable = false;
         const {wrapper, context, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'}, async current => {
@@ -1750,6 +1784,7 @@ describe('native overview search and history', () => {
         await flushPromises();
         expect(request).toHaveBeenCalledTimes(2);
         stage = 2;
+
         // Terminal read policy pauses automatic observers. Deliberate recovery
         // uses the real mounted Refresh action, which can refetch that observer.
         await wrapper.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click');
@@ -1761,9 +1796,7 @@ describe('native overview search and history', () => {
         expect(request).toHaveBeenCalledTimes(3);
     });
 
-
-
-    it.each([403])('retires denied region filter variants before a later navigation read (%s)', async status => {
+it.each([403])('retires denied region filter variants before a later navigation read (%s)', async status => {
         const held = deferred<Response>();
         let denied = false;
         let destination!: Request;
@@ -1806,6 +1839,7 @@ describe('native overview search and history', () => {
         await router.push('/users/dashboard');
         await flushPromises();
         try {
+
             // A Header/Back-owned route change starts a fresh read. Its empty error
             // state must not resurrect lastConfirmed or another cached filter's cards.
             expect(wrapper.text()).not.toContain(card.title);
@@ -1838,6 +1872,7 @@ describe('native overview search and history', () => {
         const independent = context.queryClient.fetchQuery({queryKey: independentKey,
             queryFn: () => unrelatedRead.promise});
         const translatedKey = overviewKeys.region(session.context, 'de', {collection: 'owner', region: 'main', q: 'older'});
+
         // This response deliberately ignores cancellation, like the held HTTP target.
         // Its retired query must still never regain a cache entry after it settles.
         const translated = context.queryClient.fetchQuery({queryKey: translatedKey,
@@ -1998,6 +2033,7 @@ describe('native overview search and history', () => {
         expect(nextReads).toBe(2);
         expect(router.currentRoute.value.query.owner_main_page).toBe('2');
         expect(document.activeElement).toBe(wrapper.get('.js-overview-heading').element);
+
         // The completed region is announced without the old submit/reload scroll.
         // Deliberate event Back restoration has its own separate journey below.
         expect(headingFocus).toHaveBeenLastCalledWith({preventScroll: true});
@@ -2133,9 +2169,7 @@ describe('native overview search and history', () => {
         expect(request).toHaveBeenCalledTimes(2);
     });
 
-
-
-    it('resumes a cancelled read when quick typing returns to the original search', async () => {
+it('resumes a cancelled read when quick typing returns to the original search', async () => {
         vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
         const {wrapper, router, request} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'});
         const input = wrapper.get('input[type="search"]');
@@ -2190,6 +2224,7 @@ describe('native overview search and history', () => {
             if (!new URL(req.url).searchParams.has('q')) { original = req; return first.promise; }
             return json(region(req));
         });
+
         // Another mounted region owns an independent query in the same actor/locale cache.
         // Retiring this region must leave its pending read available to that observer.
         const otherRegion = deferred<string>();
@@ -2237,6 +2272,20 @@ describe('native overview search and history', () => {
 });
 
 describe('shared native disclosure interaction', () => {
+    it('keeps a readable card navigable without fabricating lifecycle or parent archive context', async () => {
+        const ordinary: components['schemas']['EntityCard'] = {...card};
+        delete ordinary.capabilities;
+        delete ordinary.archived;
+        delete ordinary.inheritedArchived;
+        const {wrapper} = await mounted(OverviewCard, {card: ordinary, personalVisibility: false,
+            interaction: {clientNavigation: true}});
+        expect(wrapper.get('.card-title').text()).toBe('Latest survey');
+        expect(wrapper.get('.card-body').attributes('href')).toBe(card.url);
+        expect(wrapper.find('.dropdown-toggle').exists()).toBe(false);
+        expect(wrapper.find('button').exists()).toBe(false);
+        expect(wrapper.text()).not.toContain('Archived');
+    });
+
 
     it('uses the same disclosure owner for Overview actions and restores the actual trigger on Escape', async () => {
         const {wrapper, update} = await mounted(OverviewCard, {card,
@@ -2280,7 +2329,7 @@ describe('mixed-family Overview integration', () => {
 
     /** Deliberately share a UUID across entity families. The rendered identity,
      * image operation and commands must retain the type as well as the ID. */
-    function mixedCards(): components['schemas']['OverviewCard'][] {
+    function mixedCards(): EntityCardWithActions[] {
         return families.map(family => ({...card, type: family.type, title: `Mixed ${family.type}`,
             url: `/${family.type}/${otherId}`,
             headerUrl: `/api/v1/${family.endpoint}/${otherId}/header`, headerVersion: 'first-image',
@@ -2381,6 +2430,7 @@ describe('mixed-family Overview integration', () => {
                 }
                 if (holdGerman && current.headers.get('X-Surveyor-Locale') === 'de') {
                     heldRequest = current;
+
                     // A locale transition can cancel its first observer read before
                     // the deliberate refresh dispatches. Each HTTP response owns a
                     // separate body even when their delivery barrier is shared.
@@ -2449,6 +2499,7 @@ describe('mixed-family Overview integration', () => {
             await flushPromises();
             expect(deletes).toBe(1);
             expect(request.mock.calls.filter(([value]) => (value as Request).method === 'DELETE')).toHaveLength(1);
+
             // Confirmation has one common announcement while its genuine read
             // is pending. Successful deletion has no local or success Retry.
             const success = root.get('[data-frontend-notices] .alert-success');
@@ -2476,6 +2527,7 @@ describe('mixed-family Overview integration', () => {
                 if (request.method === 'DELETE') { deletes++; return json({changed: true}); }
                 const participant = new URL(request.url).searchParams.get('collection') === 'participant';
                 if (deletes && participant) { heldRequest = request; return held.promise; }
+
                 // Participation never manufactures an owner-only Delete grant.
                 const selectedCard = participant ? {...selected, capabilities: {...selected.capabilities, remove: false}} : selected;
                 return json({...mixedRegion(request, deletes ? [survivor] : [selectedCard, survivor]),
@@ -2643,6 +2695,7 @@ describe('mixed-family Overview integration', () => {
             expect(sibling.find('.spinner-border').exists()).toBe(false);
             expect((control.element as HTMLButtonElement).disabled).toBe(true);
             expect((sibling.element as HTMLButtonElement).disabled).toBe(true);
+
             // Happy DOM retains disabled focus; model only Chromium's native
             // release so the actual shared completion owner must restore it.
             document.body.tabIndex = -1;

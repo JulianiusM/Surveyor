@@ -1,18 +1,25 @@
 import {describe, expect, it} from 'vitest';
-import {formatInvoiceMoney, invoiceAdjustmentRows, invoiceCalculationLines, invoicePayerCalculation, invoiceBalanceCaption,
-    invoicePoolCalculation, invoicePoolCalculationBreakdown, invoicePoolSummary, invoiceSettlementRows, invoiceShareColumns,
-    invoiceShareComponents, presentInvoiceShare, sumInvoiceAdjustments, invoiceSettledShareNotice} from '../../src/backend/modules/invoice/presentation';
+import {
+    formatInvoiceMoney, invoiceAdjustmentRows, invoiceCalculationLines, invoicePayerCalculation,
+    invoiceBalanceCaption, invoicePoolCalculation, invoicePoolCalculationBreakdown, invoicePoolSummary,
+    invoiceSettlementRows, invoiceShareColumns, invoiceShareComponents, presentInvoiceShare, sumInvoiceAdjustments,
+    invoiceSettledShareNotice,
+} from '../../src/backend/modules/invoice/presentation';
 import {getInvoiceCatalog, invoiceText} from '../../src/backend/modules/invoice/wording';
 import {createTranslator} from '../../src/common/localization/translator';
 import type {MessageKey, MessageParameters} from '../../src/types/LocalizationTypes';
-import type {InvoiceTextFormatter} from '../../src/types/InvoicePoolTypes';
-import {invoiceAppliedTakeovers, invoiceHasPendingTakeovers, invoiceHasAppliedTakeoverEvidence} from '../../src/backend/modules/invoice/coverage';
-import type {InvoiceAdjustmentInput, InvoiceCalculationExplanation, InvoiceCalculationShare,
-    InvoicePoolSummaryInput, InvoiceAppliedTakeoversInput, InvoiceCalculationOverview} from '../../src/types/InvoicePoolTypes';
+import type {
+    InvoiceTextFormatter, InvoiceAdjustmentInput, InvoiceCalculationExplanation, InvoiceCalculationShare,
+    InvoicePoolSummaryInput, InvoiceAppliedTakeoversInput, InvoiceCalculationOverview,
+} from '../../src/types/InvoicePoolTypes';
+import {
+    invoiceAppliedTakeovers, invoiceHasPendingTakeovers, invoiceHasAppliedTakeoverEvidence,
+} from '../../src/backend/modules/invoice/coverage';
 
 /** Protect the global figures-only contract independently of which saved features supply its metrics. */
 function expectFiguresOnly(overview: InvoiceCalculationOverview): void {
     expect(Object.keys(overview).sort()).toEqual(['sections', 'title']);
+
     // Reject explanatory fields even if a renderer currently ignores them; every consumer shares this boundary.
     for (const section of overview.sections) {
         expect(Object.keys(section).sort()).toEqual(['key', 'metrics', 'title']);
@@ -92,6 +99,7 @@ describe('invoice presentation', () => {
         {shareAmount: 0, isPaid: true, organizer: 'Already settled', participant: 'Already settled'}])('describes saved balance $shareAmount with settlement=$isPaid from each viewer role', (scenario) => {
         const share = {shareAmount: scenario.shareAmount, isPaid: scenario.isPaid};
         const before = structuredClone(share);
+
         // Only these two saved fields are required; no gross or remaining total is reconstructed for a caption.
         expect(invoiceBalanceCaption(share, 'organizer')).toBe(scenario.organizer);
         expect(invoiceBalanceCaption(share, 'participant')).toBe(scenario.participant);
@@ -172,6 +180,7 @@ describe('adaptive invoice amounts', () => {
     });
 
     it('attributes covered adjustments to their payer and keeps cancelling categories visible in the breakdown', () => {
+
         // First establish the ordinary input before introducing the richer saved state.
         {
 
@@ -434,6 +443,7 @@ describe('shared invoice calculation explanation', () => {
         calculationShare({registrationId: 2, baseShareAmount: 36, extraAmount: 5,
             invoiceCreditAmount: 5, paymentCreditAmount: 5, shareAmount: 31})];
         const display = invoicePoolCalculation(explanation, shares, adjustments);
+
         // The own surcharge explains the shared-base deduction and its later addition to this participant.
         expect(display.sections.find(section => section.key.startsWith('base-'))!.key).toBe('base-1');
         expect(display.sections.find(section => section.key === 'base-1')!.formula!.terms[0])
@@ -850,6 +860,7 @@ describe('saved global calculation breakdown', () => {
         const explanation = calculationExplanation();
         explanation.redistributedAmount = 100 - Number(scenario.base);
         explanation.distributableAmount = Number(scenario.base);
+
         // Keep the saved payer fixture coherent with its known 6/8 weight and actual fixed adjustments.
         explanation.contributions[0].baseShareAmount = Number(scenario.base) * 0.75;
         explanation.contributions[1].baseShareAmount = Number(scenario.base) * 0.25;
@@ -867,6 +878,7 @@ describe('saved global calculation breakdown', () => {
         expect(context.title).toBe('Calculation breakdown');
         expectFiguresOnly(context);
         expect(context.sections.map(section => section.key)).toEqual(['costs', 'attendance']);
+
         // Used categories retain their gross signed values, even when the base and full total equal invoice costs.
         const expectedCosts = [{label: 'Invoice costs', value: '100.00'}, ...scenario.redistributed, ...scenario.onTop];
         if (scenario.redistributed.length || scenario.onTop.length) expectedCosts.push({label: 'Base to distribute', value: scenario.base});
@@ -995,6 +1007,7 @@ describe('saved global calculation breakdown', () => {
         explanation.eligibleAttendanceUnits = scenario.units;
         explanation.effectiveWeight = scenario.weight;
         if (scenario.method === 'EQUAL') {
+
             // Equal mode counts participants before applying each saved factor, not their attendance days.
             explanation.weightDenominator = '30000';
             Object.assign(explanation.contributions[0], {attendanceWeight: 1, effectiveWeight: 2,
@@ -1020,6 +1033,7 @@ describe('retained settlement responsibility notices', () => {
                 assignments: [{registrationId: 1, isExempt: true}]}};
         const share = calculationShare({baseShareAmount: 0, shareAmount});
         const before = structuredClone({pool, share});
+
         // The current balance sign cannot rewrite frozen transfer evidence or replace the saved exemption with pending coverage.
         expect(invoiceSettledShareNotice(pool, share)).toEqual({
             label: invoiceText('settledShareExemptLabel'), description: invoiceText('settledShareExemptDescription'),
@@ -1040,6 +1054,7 @@ describe('retained settlement responsibility notices', () => {
         expect(notice!.label).toBe('Covered by Another private name · settlement retained');
         expect(notice!.description).toContain("Another private name now covers this participant's share");
         expect(notice!.description).toContain('Previously recorded payments or refunds');
+
         // The notice explains retention without inventing an original gross transfer or a chronological ledger.
         expect(JSON.stringify(notice)).not.toMatch(/Changed current name|Pending payer|\d+\.\d{2}|base share/u);
     });
@@ -1121,6 +1136,7 @@ describe('applied invoice coverage', () => {
         expect(invoiceHasAppliedTakeoverEvidence(pool)).toBe(false);
         expect(invoiceHasPendingTakeovers(pool)).toBe(false);
         expect(invoiceAppliedTakeovers({status: 'CLOSED'})).toEqual([]);
+
         // A non-null legacy snapshot still cannot establish a baseline without either numeric source.
         pool.calculationSnapshot = {};
         expect(invoiceHasAppliedTakeoverEvidence(pool)).toBe(false);
@@ -1197,6 +1213,7 @@ describe('contextual invoice pool summaries', () => {
         expect(summary.saved.map(row => [row.key, row.amount])).toEqual([
             ['invoiceCreditAmount', 10], ['paymentCreditAmount', 0], ['paymentsReceived', 45.01], ['roundingDifference', 0.01],
         ]);
+
         // Current source costs cannot retroactively alter the saved calculation's rounding or recorded transfers.
         expect(pool).toEqual(before);
     });
@@ -1277,6 +1294,7 @@ describe('invoice localization contract', () => {
     it.each([1, 2, 21])('uses the selected catalog’s plural rules for %s covered participants', (count) => {
         const expected = count === 1 ? 'Covers 1 participant' : `Covers ${count} participants`;
         expect(invoiceText('participantsCovered', {count}, 'en-GB')).toBe(expected);
+
         // An unsupported language must fall back in both wording and grammar, rather than apply
         // that language's plural rules to English text (Russian treats 21 as a singular category).
         expect(invoiceText('participantsCovered', {count}, 'ru-RU')).toBe(expected);

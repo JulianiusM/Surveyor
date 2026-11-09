@@ -16,7 +16,6 @@
 
 import type {SlotTimeboxCandidate, SlotTimebox} from '../../../types/ActivityTypes';
 
-
 import {ActivitySlot} from '../database/entities/activity/ActivitySlot';
 
 /**

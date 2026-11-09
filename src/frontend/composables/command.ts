@@ -1,11 +1,20 @@
-import type {CommandUseDraftProtectionOrigin, FrontendDraftOwner as DraftOwner, FrontendRetainedCommand as RetainedCommand, FrontendCommandDraft, FrontendCommandFeedback, FrontendCommandOutcome, FrontendCommandReviewOptions, FrontendDraftState, FrontendPlainMessageKey, FrontendRecoveryRead, FrontendRequestScope, FrontendAsyncOperation, FrontendScopedOperation, FrontendValueGetter, FrontendVoidCallback} from '../../types/FrontendUiTypes';
-import type {FrontendCommandNotice as CommandNotice} from '../../types/FrontendFeedbackTypes';
+import type {
+    CommandUseDraftProtectionOrigin, FrontendDraftOwner as DraftOwner, FrontendRetainedCommand as RetainedCommand,
+    FrontendCommandDraft, FrontendCommandFeedback, FrontendCommandOutcome, FrontendCommandReviewOptions,
+    FrontendDraftState, FrontendPlainMessageKey, FrontendRecoveryRead, FrontendRequestScope,
+    FrontendAsyncOperation, FrontendScopedOperation, FrontendValueGetter, FrontendVoidCallback,
+} from '../../types/FrontendUiTypes';
+import type {
+    FrontendCommandNotice as CommandNotice, FrontendCommandPresentation, FrontendReadNoticeKey,
+} from '../../types/FrontendFeedbackTypes';
 import type {NavigationFailure, RouteLocationNormalized} from 'vue-router';
-import type {FrontendCommandPresentation, FrontendReadNoticeKey} from '../../types/FrontendFeedbackTypes';
+
 import {computed, effectScope, inject, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch} from 'vue';
 import {useRouter} from 'vue-router';
 import {useActionState, useFrontend} from '../app/context';
-import {ApiFailure, InvalidInputError, ObsoleteRequestError} from '../app/transport';
+import {ApiFailure} from '../app/apiFailure';
+import {InvalidInputError} from '../app/invalidInputError';
+import {ObsoleteRequestError} from '../app/obsoleteRequestError';
 import {useFeedbackError, useReadRetry} from './feedback';
 import {frontendDocumentUrl} from '../../common/lib/frontendIdentity';
 
@@ -65,6 +74,7 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
     /** Attach a child's live draft state to this owner until that child unmounts.
      * Only its reader is retained; field values remain in the child component. */
     function register(read: FrontendValueGetter<FrontendDraftState>): FrontendVoidCallback {
+
         // Read current state at each departure decision instead of copying a
         // dirty/pending snapshot that could outlive the child's actual work.
         children.add(read);
@@ -73,6 +83,7 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
 
     /** Pending work wins over prompts. One unknown outcome also covers other unsaved input. */
     function readState(): FrontendDraftState {
+
         // A persistent shell owner can admit later commands after an actor transition.
         // Ordinary fields still belong to their original draft scope; each status lease
         // and child reader supplies its own authority instead of inheriting that scope.
@@ -127,6 +138,7 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
         approvedDepartures.add(departure);
 
         return function releaseDeparture(): void {
+
             // Set removal is idempotent even after the root retired all leases.
             approvedDepartures.delete(departure);
         };
@@ -160,11 +172,13 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
         for (const departure of approvedDepartures) {
             if (frontendDocumentUrl(departure.origin) !== destination) approvedDepartures.delete(departure);
         }
+
         // An accepted different visit acknowledges an orphaned unknown outcome. Pending
         // leases cannot reach this branch through our guard, and are never released early.
         for (const command of commands) {
             if (frontendDocumentUrl(command.origin) !== destination && !command.read().busy) {
                 commands.delete(command);
+
                 // Persistent shell forms need the same explicit acknowledgement as
                 // route forms that reset/unmount. Retire first; release is idempotent.
                 command.onDeparture?.();
@@ -176,6 +190,7 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
     /** Retire departure consent and obsolete command leases after actor/context
      * replacement. Current retained commands still protect their own admitted work. */
     function clearDepartures(): void {
+
         // Consent belongs to the retired visit/actor and cannot authorize discard
         // under the replacement identity, even if this shell remains mounted.
         approvedDepartures.clear();
@@ -210,14 +225,17 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
         const removeDepartureObserver = router.afterEach(retireDepartures);
         const removeIdentityGuard = context.registerIdentityGuard(mayLeave);
         const removeUpdateGuard = context.updates.registerGuard(mayReload);
+
         // Root ownership, rather than RouterView membership, defines this guard's
         // lifetime. The shared header and a retired editor keep the same single guard.
         const removeRouteGuard = router.beforeEach(admitNavigation);
+
         // Component-owned effects stop on unmount. This detached scope observes only
         // retained command authority until settlement/departure, then releases itself.
         const lifetime = effectScope(true);
         lifetime.run(() => watch([context.epoch, () => context.session.value?.context], clearDepartures, {flush: 'sync'}));
         let disposed = false;
+
         /** Retire the root's shared guards exactly once after its final retained
          * command settles. A component unmount alone must not release these guards
          * while an orphaned command still protects an unknown or pending result. */
@@ -235,6 +253,7 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
         };
         onBeforeUnmount(() => {
             mounted = false;
+
             // Release ordinary draft state now. Outstanding command leases keep only
             // this root's existing guards until result settlement or acknowledgement.
             disposeIfRetired();
@@ -257,6 +276,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
     const {error, transientError, errorRenewal, feedbackKind, readError: errorReadError, setError, setReadError,
         setInformation: setFeedbackInformation, clearRecoveredError} = useFeedbackError(draft?.problemKey);
     const noticeReceipt = shallowRef<CommandNotice | null>(null);
+
     // Keep the existing writable notice contract for durable recovery callers.
     // Feature success uses setNotice; assigning a warning never inherits an old
     // success receipt's lifetime or dismissal renewal.
@@ -274,6 +294,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
     const readRetryAvailable = useReadRetry(() => noticeReadError.value ?? errorReadError.value);
     const outcome = shallowRef<FrontendCommandOutcome | null>(null);
     const needsUnknownReview = ref(requireUnknownReview);
+
     // Consumers may explain the current command's manual review without
     // confusing unrelated dirty fields with an unconfirmed creation outcome.
     const reviewRequired = computed(() => needsUnknownReview.value);
@@ -285,6 +306,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
     onBeforeUnmount(() => { mounted = false; });
     const action = useActionState({eligible: ownsCommand, pending: () => pending.value,
         blocked: () => recovering.value || uncertain.value});
+
     // Recovery can itself establish session admission. Its generic lifetime must
     // not depend on the resource-read barrier that this operation may reopen.
     const recoveryAction = useActionState({eligible: mayRecoverCommand,
@@ -303,6 +325,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
 
     /** Only a retained read failure admits the generic feedback recovery action. */
     function mayReconcileRead(): boolean {
+
         // Unknown write review remains the feature's explicit operation. This
         // action can neither repeat a write nor acknowledge uncertain creation.
         return !uncertain.value && !!(noticeReadError.value ?? errorReadError.value)
@@ -314,6 +337,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
         if (!readRecoveryAction.isAvailable()) return false;
         const reviewedError = errorReadError.value;
         const reviewedErrorRenewal = errorRenewal.value;
+
         // Reuse this command's captured read lifetime and exact refresh callback,
         // even when the failed query belongs to an enclosing feature section.
         // Ordinary feature Refresh controls own an outer pending flag. This
@@ -360,6 +384,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
         const reviewedCommand = commandScope;
         const reviewedUnknown = uncertain.value;
         const reviewedNotice = noticeReceipt.value;
+
         // An unknown write's reconciliation is protected recovery. An ordinary
         // background/resource refresh can still retire with its page. Both must
         // retain the command identity captured before the read, because an older
@@ -369,17 +394,20 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
             if (reviewedUnknown) currentRead = await readAuthority(read, false);
             else await read(scope, ownsReconciliation);
         } catch (failure) {
+
             // The query retains its own failure. An obsolete caller must not replace
             // a newer command's unknown warning or attach feedback to another list.
             if (ownsReconciliation()) throw failure;
             return false;
         }
         if (!ownsReconciliation() || !currentRead) return false;
+
         // A resource read can reconcile a desired-state update. It cannot identify a created
         // row or prove that mail/registration failed; those commands need deliberate review.
         if (reviewedUnknown && !needsUnknownReview.value) acknowledge();
         else if (noticeReceipt.value === reviewedNotice && (reviewedNotice?.key === 'state.stale'
             || reviewedNotice?.key === 'state.savedRefreshFailed')) {
+
             // Refresh clears its own read warning, while validation and
             // confirmed success retain their independently owned transient lifetime.
             notice.value = null;
@@ -400,10 +428,12 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
         const reviewedError = errorReadError.value;
         const reviewedErrorRenewal = errorRenewal.value;
         try {
+
             // Keep all current-actor, command and fresh-read checks in reconcile;
             // consuming delivery failure never acknowledges or retries a write.
             return await reconcile(read);
         } catch (failure) {
+
             // The read owner retains its failure, cooldown and last admitted data.
             // Renew only this still-owned read identity after a failed Retry so
             // the common notice does not describe the previous GET indefinitely.
@@ -422,6 +452,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
      * response retires this editor. Actor/document/component retirement stops follow-up
      * reads and feedback; it never interrupts the authoritative session update itself. */
     async function recover(read: FrontendRecoveryRead = refreshAuthority, presentFailure = true): Promise<boolean> {
+
         // Related editors propagate failure to their confirmed parent command. They
         // still share this same retained read lifetime instead of duplicating leases.
         return readAuthority(read, presentFailure);
@@ -449,6 +480,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
             if (current && presentFailure && errorRenewal.value === reviewedErrorRenewal) clearRecoveredError('state.loadFailed');
             return current;
         } catch (failure) {
+
             // Only this recovery owns its durable warning. A retired page cannot attach
             // feedback to a later form, and recovery cannot erase unrelated validation.
             if (isCurrentRead() && presentFailure && errorRenewal.value === reviewedErrorRenewal) setReadError('state.loadFailed', failure);
@@ -506,6 +538,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
      * operations require a mounted owner; already admitted work can outlive it. */
     async function run<T>(operation: FrontendScopedOperation<T>, refreshAfter = true,
         reviewUnknown = requireUnknownReview, feedback?: FrontendCommandFeedback): Promise<T | undefined> {
+
         // A delayed preflight can finish after admission retires its form. Reject
         // that new submission before capturing authority or retaining a status lease.
         // Work admitted before unmount keeps its existing deferred steps and settlement.
@@ -535,6 +568,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
 
             // Confirmation belongs to the write. A following read failure cannot undo it.
             if (refreshAfter) {
+
                 // Returning from a native confirmation can trigger focus/session
                 // revalidation while the write settles. Join that existing read
                 // before refreshing instead of treating its temporary dispatch
@@ -549,10 +583,12 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
                 outcome.value = {confirmation: 'obsolete', refresh: outcome.value.refresh};
                 return;
             }
+
             // Successful maintenance can deliberately have no success notice.
             // This presentation choice leaves confirmation and every failure path intact.
             if (feedback?.success !== null) publishNotice(feedback?.success ?? 'state.saved');
         } catch (failure) {
+
             // Actual actor retirement still closes every result. Before confirmation,
             // intentional disposal also keeps its existing obsolete outcome.
             if (!context.isCurrent(scope) || (!confirmed && failure instanceof ObsoleteRequestError)) {
@@ -560,6 +596,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
                 return;
             }
             if (confirmed) {
+
                 // Routine session verification can pause/cancel the follow-up read
                 // without retiring this actor. Preserve the completed write's result
                 // so its form releases submitted input instead of offering it again.
@@ -567,17 +604,20 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
                 setReadNotice('state.savedRefreshFailed', failure);
             } else if (failure instanceof InvalidInputError) {
                 outcome.value = {confirmation: 'rejected', refresh: 'not-requested'};
+
                 // Keep the feature's validated field diagnostic localized across
                 // language changes. Other callers retain the common fallback.
                 setError(failure);
             } else if (failure instanceof ApiFailure && failure.confirmedRejection) {
                 outcome.value = {confirmation: 'rejected', refresh: 'not-requested'};
+
                 // Operations may identify a known no-op as information without
                 // replacing shared receipt timing, localized wording or placement.
                 // The validated rejection still retains its honest outcome.
                 const information = failure.problem && feedback?.rejectionInformation?.[failure.problem.code];
                 if (information) setFeedbackInformation(information);
                 else setError(failure);
+
                 // A stale inline edit stays a draft. Refresh only the remote representation;
                 // its mounted component still requires explicit review before adopting a new token.
                 // A retired editor keeps the known rejection but cannot start another read.
@@ -585,6 +625,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
                     try {
                         await refresh();
                     } catch {
+
                         // The known conflict remains visible when its reconciliation read fails.
                     }
                 }
@@ -592,6 +633,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
                 outcome.value = {confirmation: 'unknown', refresh: 'not-requested'};
                 uncertain.value = true;
                 notice.value = 'state.unknownOutcome';
+
                 // Validated server text can explain an uncertain write without
                 // proving rejection or permitting replay. Keep that diagnostic
                 // durable; proxy/HTML/network exception text stays generic.
@@ -606,6 +648,7 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
                 setError(null);
                 notice.value = null;
             }
+
             // Follow-up reads are part of the protected command lifetime. A known result
             // releases it now; uncertainty remains until explicit acknowledgement or a
             // committed departure, even when the submitting component already retired.

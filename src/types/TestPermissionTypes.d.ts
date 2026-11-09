@@ -1,13 +1,17 @@
-import type {PermType} from './PermissionTypes';
+import type {
+    PermissionEffectiveValue, PermType, PermissionPolicyTarget, PermissionLocalValue, PermissionResourceReference,
+    PermissionStoredDecision, PermissionReadBatchAdmission,
+} from './PermissionTypes';
+
 import type {toMaskFromBodyValue} from '../backend/modules/lib/permissions';
 import type {EntityType} from './UtilTypes';
-import type {PermissionPolicyTarget, PermissionLocalValue, PermissionResourceReference} from './PermissionPolicyTypes';
-import type {PermissionStoredDecision} from './PermissionStorageTypes';
+
 import type {ItemOwnerReferenceMigrationColumnStorageTypeCharset} from './TestMigrationTypes';
-import type {PermissionReadBatchAdmission} from './PermissionSourceTypes';
+
 import type {EntityManager, Table, TableColumn, TableForeignKey} from 'typeorm';
 
 /** Test-only permission fixtures and expected results; production declarations stay at their domain owners. */
+
 /** Type-only contracts for test fixtures and their executable consumers. */
 export interface TestPermissionDecodedWord {
     word: number | string;
@@ -72,9 +76,6 @@ export type PermissionPolicyContractsStatus = {
 export type PermissionPolicyContractsAccountKind = {
     accountKind: 'anonymous';
 };
-
-/** Independent expected vocabularies keep static assertions sensitive to production type widening. */
-export type TestExpectedPermissionEffectiveValue = 'allow' | 'unavailable';
 
 export type TestExpectedPermissionWinningValue = 'allow' | 'deny' | null;
 
@@ -158,6 +159,5 @@ export interface TestPermissionBatchFixture {
     includeCalls: number;
     runCalls: number;
 }
-
 
 export type E2eCoreKeywordsUpdateEntityDefaultsForE2EEditToken = {editToken: string};

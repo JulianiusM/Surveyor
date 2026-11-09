@@ -2,10 +2,13 @@ import type {TestVoidCallback} from '../../src/types/TestTypes';
 import type {AutoAssignmentContext, RecommendationJobView} from '../../src/types/ActivityTypes';
 import {describe, expect, it, vi} from 'vitest';
 
-import {RecommendationJobCoordinator, fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationJobs';
-import {APIError} from '../../src/backend/modules/lib/errors';
+import {RecommendationJobCoordinator} from '../../src/backend/modules/activity/recommendationJobs';
+import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationFingerprint';
+import {APIError} from '../../src/backend/modules/lib/apiError';
 import {createAutoAssignmentContext} from '../factories/activityAutoAssignmentFactory';
-import {getAutoRecommendationJob, invalidateEventContext, queueAutoGenerateRecommendations} from '../../src/backend/modules/activity/autoAssignment';
+import {
+    getAutoRecommendationJob, invalidateEventContext, queueAutoGenerateRecommendations,
+} from '../../src/backend/modules/activity/autoAssignment';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
@@ -35,6 +38,7 @@ describe('activity recommendation job coordination', () => {
         const readConfiguration = vi.spyOn(requirementService, 'getRequirementConfiguration').mockResolvedValue({
             plan, overrides: [], roleRequirements: [], stayRequirements: context.stayRequirements,
         });
+
         // Hold the scheduled drain so this case tests business admission, keying
         // and invalidation without entering a persistence operation or opening a DB.
         vi.useFakeTimers({toFake: ['setImmediate']});
@@ -63,6 +67,7 @@ describe('activity recommendation job coordination', () => {
     });
 
     it('coalesces a plan, serializes different plans, and reuses a matching cached result', async () => {
+
         // Protects limited webspaces from duplicate CPU work during bursts of concurrent requests.
         let activeExecutions = 0;
         let maximumActiveExecutions = 0;
@@ -106,6 +111,7 @@ describe('activity recommendation job coordination', () => {
         } finally {
             releaseExecution();
             await firstBatch;
+
             // Actual scheduled draining finishes its continuation after the
             // supplied persist callback resolves, before the next immediate.
             await new Promise<void>(resolve => setImmediate(resolve));
@@ -123,6 +129,7 @@ describe('activity recommendation job coordination', () => {
     });
 
     it('marks changed input stale and does not overwrite pending recommendations', async () => {
+
         // Protects administrator edits made while a worker is calculating recommendations.
         let loadCount = 0;
         let persisted = false;
@@ -213,6 +220,7 @@ describe('activity recommendation job coordination', () => {
         await waiting;
         coordinator.invalidate('waiting-plan');
         releaseWrite();
+
         // The stored status is already STALE; await the persistence continuation separately.
         await release;
         await Promise.resolve();

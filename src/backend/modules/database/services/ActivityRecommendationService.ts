@@ -33,6 +33,7 @@ class ActivityRecommendationScopeError extends Error {
 /** Validate only already-loaded references, preserving missing/nullable relation fallbacks. */
 function assertRecommendationReferences(rows: readonly ActivityAssignmentRecommendation[]): void {
     for (const row of rows) {
+
         // Both endpoints belong to this recommendation's own plan, even when
         // a plural read deliberately includes other real sibling plans too.
         for (const [reference, slot] of [[row.itemId, row.item], [row.sourceItemId, row.sourceItem]] as const) {

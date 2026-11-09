@@ -1,3 +1,5 @@
+import type {ApiCommandPreparation} from './ApiTypes';
+
 /*
  * Copyright 2026 Julian Malovanij
  *
@@ -68,7 +70,3 @@ export type DriversMethod = 'selfAssignment' | 'addItem' | 'reorderItems' | 'edi
     | 'editHeader' | 'changeEvent' | 'managePermissions' | 'duplicate'
     | 'editItemTitle' | 'editItemDescription' | 'editItemCapacity'
     | 'editItemAttr' | 'deleteItem' | 'deleteAssignment';
-
-/** The versioned adapter prepares its immutable receipt before the shared write
- * commits; direct domain callers can continue to consume the returned value. */
-export type DriversCommandPreparation<Result> = (result: Result) => void;

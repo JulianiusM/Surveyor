@@ -1,11 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import type {EntityManager} from 'typeorm';
-import type {PermissionCell} from '../../src/types/PermissionDraftTypes';
-import type {PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
-import type {PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionReadContext} from '../../src/types/PermissionReadTypes';
-import type {SessionLike} from '../../src/types/PermissionTypes';
+import type {
+    PermissionCell, PermissionHeaderTarget, PermissionStoredDecision, PermissionResourceReference,
+    PermissionReadContext, SessionLike,
+} from '../../src/types/PermissionTypes';
+
 import type {TestIdentifierRow, TestTitledIdentifierRow} from '../../src/types/TestTypes';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
@@ -14,18 +14,26 @@ import {SurveyCombination} from '../../src/backend/modules/database/entities/sur
 import {SurveyResponse} from '../../src/backend/modules/database/entities/surveys/SurveyResponse';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
-import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
+import {
+    PermissionAudiencePolicy,
+} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {getPackingSnapshotRoot} from '../../src/backend/modules/database/services/PackingService';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
 import {checkPermissions} from '../../src/backend/modules/permissions/evaluator';
-import {permissionReadAllows, readPermissionHeaderPath, withPermissionEventAttachmentRead, withPermissionResourceRead} from '../../src/backend/modules/permissions/reading';
+import {
+    permissionReadAllows, readPermissionHeaderPath, withPermissionEventAttachmentRead, withPermissionResourceRead,
+} from '../../src/backend/modules/permissions/reading';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {readPermissionPageEntry} from '../../src/backend/middleware/guestFlowFactory';
-import {readPermissionSurveyContent} from '../../src/backend/modules/survey/reading';
+import {readPermissionSurveyContent, readPermissionSurveyView} from '../../src/backend/modules/survey/reading';
+import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 const reading: PermissionStoredDecision = {capability: 'resource.read', responsibility: 'use', value: 'allow'};
 const description: PermissionStoredDecision = {capability: 'description.read', responsibility: 'use', value: 'allow'};
@@ -129,6 +137,7 @@ describe('normalized ordinary resource reading foundation', () => {
             title: 'Last Monday', weekday: 'MON', nthWeek: 'LAST'});
         await AppDataSource.getRepository(SurveyResponse).save({entity: {id: resource.resourceId}, item: {id: combination.id},
             profile: {id: outsider.id}, answer: 'maybe'});
+
         // Actual response participation is no ordinary-entry shortcut, and structural Read invents no ballot output.
         await expect(readPermissionSurveyContent(resource.resourceId, actor(outsider))).rejects.toMatchObject({status: 403});
         await write(resource, {kind: 'audience', audience: 'everyone'}, [reading]);
@@ -138,6 +147,13 @@ describe('normalized ordinary resource reading foundation', () => {
         expect(Object.hasOwn(structure, 'responses')).toBe(false);
         expect(Object.hasOwn(structure, 'ownAnswers')).toBe(false);
         expect(JSON.stringify(structure)).not.toContain(outsider.id);
+        const ordinaryView = await readPermissionSurveyView(resource.resourceId, {});
+        expect(contractValidator('SurveyView')(ordinaryView)).toBe(true);
+        expect(ordinaryView.combinations).toEqual([{id: String(combination.id), weekday: 'MON', nthWeek: 'LAST'}]);
+        for (const field of ['description', 'responses', 'ownAnswers', 'profileName', 'capabilities']) {
+            expect(Object.hasOwn(ordinaryView, field)).toBe(false);
+        }
+        expect(JSON.stringify(ordinaryView)).not.toContain(outsider.id);
         expect((await readPermissionSurveyContent(resource.resourceId, actor(owner))).description).toBe('Private source description');
     }));
 
@@ -176,6 +192,7 @@ describe('normalized ordinary resource reading foundation', () => {
         expect(actual).toBeDefined();
         const title = await withPermissionResourceRead({resource: {resourceType: 'packing', resourceId: suppliedId.toLowerCase()},
             session: actor(owner)}, async (manager, context) => {
+
             // Native MariaDB UUID storage canonicalizes case; retained MySQL text keeps the uppercase spelling.
             // Exact equality to independently read storage proves propagation without altering any schema.
             expect(context.resource.resourceId).toBe(actual!.id);
@@ -208,6 +225,7 @@ describe('normalized ordinary resource reading foundation', () => {
         const target = {kind: 'personal' as const, profileId: viewer.id};
         const display: PermissionCell = {capability: 'event.attachments.read', responsibility: 'use', value: 'allow'};
         let calls = 0;
+
         /** Real source content is loaded only after all three independently checked gates. */
         async function attachmentTitle(manager: EntityManager, context: PermissionReadContext): Promise<string> {
             calls++;

@@ -10,7 +10,7 @@ import EventPage from '../../src/frontend/features/event/EventPage.vue';
 import EventSummary from '../../src/frontend/features/event/EventSummary.vue';
 import EventThingsToDo from '../../src/frontend/features/event/EventThingsToDo.vue';
 import {eventKeys, overviewKeys} from '../../src/frontend/app/queryKeys';
-import {ApiFailure} from '../../src/frontend/app/transport';
+import {ApiFailure} from '../../src/frontend/app/apiFailure';
 import {createFrontendEventSession, createFrontendEventView, frontendEventId} from '../factories/frontendEventFactory';
 import {frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
 
@@ -29,6 +29,7 @@ async function registrationVisit() {
     const writes: string[] = [];
     const mounted = await mountFrontendEvent(EventPage, async request => {
         if (request.method === 'PUT') {
+
             // The acknowledged write changes the next real feature GET rather
             // than installing a manual query-cache alias as read authority.
             writes.push(request.method);
@@ -52,6 +53,51 @@ async function submitRegistration(mounted: Awaited<ReturnType<typeof registratio
 }
 
 describe('Event page read dependencies', () => {
+    it('enters independently admitted participant and attachment reads without command context', async () => {
+        const ordinary: components['schemas']['EventView'] = {...createFrontendEventView(),
+            information: {participants: true, attachments: true}};
+        delete ordinary.capabilities;
+        delete ordinary.hasInvoicePools;
+        const paths: string[] = [];
+        const mounted = await mountFrontendEvent(EventPage, async request => {
+            const path = new URL(request.url).pathname;
+            paths.push(path);
+            if (path.endsWith('/participants')) return json({participants: [], generatedAt: '2026-11-08T00:00:00Z'});
+            if (path.endsWith('/things-to-do')) return json({items: []});
+            return json(ordinary);
+        }, {});
+        cleanups.push(mounted.dispose);
+        await vi.waitFor(() => expect(paths.some(path => path.endsWith('/participants'))).toBe(true));
+        await vi.waitFor(() => expect(paths.some(path => path.endsWith('/things-to-do'))).toBe(true));
+        expect(paths.some(path => path.includes('/finance'))).toBe(false);
+        expect(mounted.wrapper.find('button[aria-label="Entity settings"]').exists()).toBe(false);
+        expect(mounted.wrapper.find('.alert-danger').exists()).toBe(false);
+    });
+
+    it('keeps ordinary Event facts readable without action or finance context and makes no private subsection requests', async () => {
+        const view: components['schemas']['EventView'] = createFrontendEventView({registration: {
+            id: '17', arrivalDate: '2027-06-01', departureDate: '2027-06-03', dietary: [], allergyNotes: '', dietComment: '',
+        }});
+        delete view.capabilities;
+        delete view.hasInvoicePools;
+        const paths: string[] = [];
+        const mounted = await mountFrontendEvent(EventPage, async request => {
+            paths.push(new URL(request.url).pathname);
+            return json(view);
+        }, {});
+        cleanups.push(mounted.dispose);
+
+        // An organizer-shaped URL supplies no missing action context or subsection admission.
+        mounted.router.addRoute({path: '/event/:eventId/admin', component: EventPage});
+        await mounted.router.push(`/event/${frontendEventId}/admin`);
+        await flushPromises();
+        expect(mounted.wrapper.text()).toContain('Event fixture');
+        expect(mounted.wrapper.find('#registrationForm').exists()).toBe(false);
+        expect(mounted.wrapper.find('.reg-links').exists()).toBe(false);
+        expect(mounted.wrapper.find('.alert-danger').exists()).toBe(false);
+        expect(paths.every(path => !/\/(?:participants|things-to-do|finance|links|settings)(?:\/|$)/.test(path))).toBe(true);
+    });
+
     it('keeps page Refresh pending after one dependent read fails while another selected read is held', async () => {
         const view = createFrontendEventView({requireDietaryInfo: false,
             registration: {id: '17', arrivalDate: '2027-06-01', departureDate: '2027-06-03',
@@ -85,6 +131,7 @@ describe('Event page read dependencies', () => {
         await refresh.trigger('click');
         await vi.waitFor(() => expect(finishThings).toBeTypeOf('function'));
         try {
+
             // Real roster decoding has already published a query-owned error.
             // The separate Things GET still belongs to this same page gesture.
             const actor = mounted.context.session.value?.context;
@@ -138,6 +185,7 @@ describe('Event page read dependencies', () => {
             await refresh.trigger('click');
             await vi.waitFor(() => expect(finishRoster).toBeTypeOf('function'));
             try {
+
                 // The primary Event GET is already complete. Only its selected
                 // dependent roster read is held; it still belongs to this click.
                 expect(mounted.context.queryClient.getQueryState(eventKeys.detail(
@@ -219,6 +267,7 @@ describe('Event page read dependencies', () => {
             if (url.pathname.endsWith('/links')) return json({items: [link]});
             if (url.pathname.endsWith('/participants')) return json({participants: [person], totals: [], dateTotals: [],
                 allergies: [], comments: [], generatedAt: '2026-10-16T00:00:00Z'});
+
             // Hold the real detail delivery so a user can open a subsection
             // editor after starting Refresh, before its dependent reads settle.
             if (holdDetail) return new Promise<Response>(resolve => {finishDetail = () => resolve(json(view));});
@@ -372,6 +421,7 @@ describe('Event page read dependencies', () => {
         await mounted.context.queryClient.fetchQuery({queryKey: inactiveKey, queryFn: inactiveRead});
         expect(mounted.context.queryClient.getQueryCache().find({queryKey: inactiveKey, exact: true})?.getObserversCount()).toBe(0);
         try {
+
             // These families are genuinely active, so accidentally selecting the
             // explicit-page mode would dispatch them and fail the causal read.
             await submitRegistration(mounted);
@@ -404,6 +454,7 @@ describe('Event page read dependencies', () => {
         cleanups.push(mounted.dispose);
         expect(headerReads).toBe(1);
         const key = eventKeys.detail(mounted.context.session.value?.context, frontendEventId);
+
         // Structural sharing keeps this Event/version equal. The actual success
         // receipt still reaches the image owner, unlike a manual data alias.
         await mounted.context.queryClient.refetchQueries({queryKey: key, exact: true});

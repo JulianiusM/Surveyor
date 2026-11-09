@@ -8,6 +8,7 @@ export async function copyEventText(value: string): Promise<void> {
         await navigator.clipboard.writeText(value);
         return;
     }
+
     // Restore the invoker after the temporary selection, including a failed copy.
     const previous = document.activeElement;
     const input = document.createElement('textarea');
@@ -41,6 +42,7 @@ export function useEventClipboard() {
         try { await copyEventText(value); }
         catch { /* Copy does not turn clipboard rejection into a business result. */ }
         finally {
+
             // A retired component needs no timer or retained invoker identity.
             if (active && generation === admittedGeneration) {
                 const timer = setTimeout(function releaseInvoker() {
@@ -55,8 +57,10 @@ export function useEventClipboard() {
         active = false;
         reset();
     }
+
     /** An actor/resource transition releases its invokers without canceling the browser copy. */
     function reset(): void {
+
         // A later settlement from that visit cannot schedule another button release.
         generation++;
         for (const timer of timers) clearTimeout(timer);

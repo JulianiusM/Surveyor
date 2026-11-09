@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import type {TestValueFactory, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
-import type {FrontendFinanceAllocationValidFormElement, FrontendFinanceAllocationWritesPathData} from '../../src/types/TestInvoiceTypes';
+import type {
+    FrontendFinanceAllocationValidFormElement, FrontendFinanceAllocationWritesPathData,
+} from '../../src/types/TestInvoiceTypes';
 import type {components} from '../../src/types/api/v1';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DOMWrapper} from '@vue/test-utils';
@@ -10,7 +12,9 @@ import FinanceTakeovers from '../../src/frontend/features/finance/FinanceTakeove
 import FinancePoolActions from '../../src/frontend/features/finance/FinancePoolActions.vue';
 import {frontendEventId as eventId} from '../factories/frontendEventFactory';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
-import {frontendEventButton as button, frontendEventJson as json, mountFrontendEvent} from '../keywords/frontendUiKeywords';
+import {
+    frontendEventButton as button, frontendEventJson as json, mountFrontendEvent,
+} from '../keywords/frontendUiKeywords';
 
 const poolId = '22222222-2222-4222-8222-222222222222';
 const participants = [{id: '7', name: 'Original payer', email: 'payer@example.test'},
@@ -142,6 +146,7 @@ describe('P8 independently saved allocation inputs', () => {
         expect(factor.element.value).toBe('1');
         await factor.setValue('002.5000'); await factor.trigger('blur');
         await surface.get('[data-finance-assignment="7"] input[id*="-exempt-"]').setValue(true);
+
         // A refreshed DTO must not overwrite this form's independently owned edit.
         await mounted.wrapper.setProps({pool: {...pool, assignments: [{registrationId: '7', factor: '4.0000', isExempt: false}]}});
         expect(factor.element.value).toBe('002.5000');
@@ -153,6 +158,7 @@ describe('P8 independently saved allocation inputs', () => {
         expect(factor.element.value).toBe('002.5000');
         expect((surface.get('[data-finance-assignment="7"] input[id*="-exempt-"]').element as HTMLInputElement).checked).toBe(true);
         expect(surface.text()).toContain('Saved');
+
         // Closing/reopening cannot reseed the confirmed input from stale props;
         // a later independent change must keep the already saved factor/exemption.
         await button(surface, 'Close').trigger('click');
@@ -352,6 +358,7 @@ describe('P8 independently saved allocation inputs', () => {
         await inspection.trigger('click');
         await flushPromises();
         try {
+
             // Removal owns the unknown receipt. Its first saved-data GET must
             // already protect dismissal and repeat recovery, even though the
             // additive sibling command itself has a healthy history.

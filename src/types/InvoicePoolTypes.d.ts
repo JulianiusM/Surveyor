@@ -14,16 +14,23 @@
  * limitations under the License.
  */
 
-import type {EventInvoicePool, InvoicePoolDistributions} from '../backend/modules/database/entities/event/EventInvoicePool';
+import type {
+    EventInvoicePool, InvoicePoolDistributions,
+} from '../backend/modules/database/entities/event/EventInvoicePool';
 import type {EventRegistration} from '../backend/modules/database/entities/event/EventRegistration';
 import type {ParticipantRow} from './EventTypes';
 import type {EmailRecipient} from './EmailTypes';
 import type {EntityManager} from 'typeorm';
-import type {ApiOperationId} from './ApiTransportTypes';
+import type {ApiOperationId} from './ApiTypes';
 import type {getCalculationRows} from '../backend/modules/database/services/EventInvoiceService';
 import type {SessionLike} from './PermissionTypes';
 import type {EventInvoiceShare} from '../backend/modules/database/entities/event/EventInvoiceShare';
 import type {Event} from '../backend/modules/database/entities/event/Event';
+import type path from 'node:path';
+import type {InvoiceProofFile} from '../backend/modules/database/entities/event/InvoiceProofFile';
+import type {invoiceProofReconciliationActions} from '../backend/modules/invoice/requests';
+
+/** Invoice Pool contracts. */
 
 export type CalculationDto = {
     pool: EventInvoicePool;
@@ -145,6 +152,7 @@ export interface InvoicePoolCalculationSnapshot {
         assignAll: boolean;
         subtractPersonalInvoices: boolean;
         sendCalculationEmails: boolean;
+
         // Older snapshots predate configurable rounding and cannot certify the new calculation.
         roundUpShares?: boolean;
     };
@@ -153,9 +161,11 @@ export interface InvoicePoolCalculationSnapshot {
     takeovers: InvoiceAppliedTakeover[];
     externalFingerprint: string;
     externalRegistrationIds: number[];
+
     // Numeric provenance belongs to the saved calculation, never to subsequently edited inputs.
     // Optional for installations whose existing calculations predate explainable base shares.
     explanation?: InvoiceCalculationExplanation;
+
     // Identify actual payers whose signed carried settlement is nonzero in this saved calculation.
     // Recalculation clears consumed credits and their IDs; no gross historical transfer amounts are inferred.
     settledRegistrationIds?: number[];
@@ -391,6 +401,7 @@ export interface InvoiceCalculationExplanation {
     effectiveWeight: number;
     weightDenominator: string;
     contributions: InvoiceBaseContribution[];
+
     // Optional for older saved explanations. The frozen snapshot's adjustments are their fallback.
     adjustmentTotals?: InvoiceAdjustmentTotals;
 }
@@ -581,3 +592,45 @@ export type InvoicePendingTakeoverRow = {
 export type InvoicePoolLockAction<T> = (manager: EntityManager, pool: EventInvoicePool | null, event?: Event | null) => Promise<T>;
 
 export type ProofMaintenanceLockOperation = 'acquire' | 'release';
+
+/** Invoice Proof contracts. */
+
+/** Durable lifecycle state is independent of invoice cascades. */
+export type InvoiceProofFileState = 'STAGED' | 'ATTACHED' | 'DELETING' | 'QUARANTINING' | 'QUARANTINED' | 'RESTORING' | 'PRESERVED';
+
+/** Business decisions execute while the DBAL retains this proof's row lock. */
+export type InvoiceProofOperation<Result> = (manager: EntityManager, row: InvoiceProofFile | null) => Promise<Result>;
+
+/** An explicitly selected inventory identifies bytes, target and database without credentials. */
+export interface InvoiceProofReconciliationEntry {
+    path: string;
+    size: number;
+    mtimeMs: number;
+    device: string;
+    inode: string;
+    sha256: string;
+}
+
+export interface InvoiceProofReconciliationManifest {
+    version: 1;
+    id: string;
+    createdAt: string;
+    root: string;
+    database: string;
+    recoveryDays: number;
+    files: InvoiceProofReconciliationEntry[];
+    ignored: string[];
+}
+
+export interface InvoiceProofReconciliationResult {
+    processed: number;
+    skipped: number;
+}
+
+export type InvoiceProofReconciliationAction = (typeof invoiceProofReconciliationActions)[number];
+
+export type InvoiceProofPath = {path: string};
+
+export type InvoiceProofIdentity = {id: number; path: string};
+
+export type InvoiceProofOwnershipMode = 'automatic' | 'reconciliation';

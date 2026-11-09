@@ -14,6 +14,7 @@ export const frontendDevelopmentAssets = {script: '/src/frontend/app/entry-clien
 export async function initializeFrontendDevelopment(server: Server): Promise<void> {
     if (process.env.SURVEYOR_FRONTEND_DEV !== '1' || process.env.NODE_ENV === 'production') return;
     const {createServer} = await import('vite');
+
     // Source and compiled server modules share this project-relative layout. Bind
     // Vite to the maintained configuration so another launch directory or a stray
     // compiler output cannot silently select a different application configuration.
@@ -25,6 +26,7 @@ export async function initializeFrontendDevelopment(server: Server): Promise<voi
         server: {middlewareMode: true, ws: {server}},
     });
     try {
+
         // Prepare the exact document assets before advertising HTTP readiness.
         // A linked stylesheet uses Vite's direct CSS representation; warming its
         // JavaScript wrapper would compile Sass again on the first browser visit.
@@ -35,6 +37,7 @@ export async function initializeFrontendDevelopment(server: Server): Promise<voi
         }
         await client.waitForRequestsIdle();
     } catch (error) {
+
         // A failed source graph must not leave a watcher/WebSocket server alive
         // or let bootstrap report a usable application after a compile failure.
         await viteServer.close();
@@ -53,6 +56,7 @@ export function frontendDevelopmentMiddleware(req: Request, res: Response, next:
         next();
         return;
     }
+
     // Vite strips its base from req.url in-place. Restore it on fallthrough so
     // Express still resolves its own /app assets/routes using the original URL.
     const originalUrl = req.url;

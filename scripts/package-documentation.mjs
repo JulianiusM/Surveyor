@@ -92,11 +92,13 @@ function copyDocumentation(options, source, exclusions) {
 
     try {
         fs.cpSync(source, copied, {recursive: true, dereference: false, filter: includePublishedPath});
+
         // Recheck after the copy: concurrent output creation must not be replaced.
         assertPlainPath(options.destination);
         if (fs.existsSync(options.destination)) throw new Error('Documentation destination changed while packaging');
         fs.renameSync(copied, options.destination);
     } finally {
+
         // This one freshly allocated directory is owned by this invocation.
         const relative = path.relative(destinationParent, temporary);
         if (!relative.startsWith('.documentation-package-') || relative.includes(path.sep)) {

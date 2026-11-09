@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type {EntityHeaderEmits} from '../../types/FrontendComponentTypes';
 import type {FrontendRequestScope} from '../../types/FrontendUiTypes';
-import type {EntityHeaderProps} from '../../types/FrontendEntitySettingsTypes';
+import type {EntityHeaderProps} from '../../types/FrontendEntityTypes';
 import {computed, nextTick, onBeforeUnmount} from 'vue';
 import {RouterLink} from 'vue-router';
 import {hashKey} from '@tanstack/vue-query';
@@ -38,6 +38,7 @@ function readHeader(id: string, scope: FrontendRequestScope, signal: AbortSignal
 async function recoverHeaderAfterRead(): Promise<void> {
     const resource = props.resourceId;
     const key = hashKey(props.imageQueryKey);
+
     // Query receipts arrive before a parent's next render passes new props. Let
     // that admitted image absence/version reach this owner before recovering it.
     await nextTick();
@@ -64,6 +65,7 @@ async function recoverHeaderAfterRead(): Promise<void> {
                     <i class="bi bi-arrow-left-circle me-1" aria-hidden="true"></i>{{ messages.t('packing.goToEvent') }}
                 </RouterLink>
             </template>
+
             <!-- Features own availability and pending state. Opening settings is
                  an explicit presentation event, never an inferred permission.
                  Injected actions retain the feature's existing read lifecycle. -->
@@ -84,6 +86,7 @@ async function recoverHeaderAfterRead(): Promise<void> {
 </template>
 
 <style scoped>
+
 /* Parent navigation fills its mobile row. Settings and Refresh use the same
    shared phone action rows, with all admission retained by their feature. */
 @media (max-width: 767.98px) {

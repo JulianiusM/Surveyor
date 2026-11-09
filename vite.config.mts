@@ -17,6 +17,7 @@ const compressGzip = promisify(gzip);
 function frontendAssetLicenses(): Plugin {
     return {name: 'surveyor-frontend-asset-licenses',
         generateBundle() {
+
             // Release packaging copies this public build tree verbatim, keeping
             // the upstream notice with the same release's emitted font files.
             this.emitFile({type: 'asset', fileName: 'licenses/bootstrap-icons-LICENSE.txt',
@@ -31,6 +32,7 @@ function precompressedAssets(): Plugin {
     return {name: 'surveyor-precompressed-assets',
         async writeBundle(output, bundle) {
             if (!output.dir) return;
+
             // Only emitted browser text assets get sidecars. Source maps and SSR
             // modules remain outside public encoding negotiation and its manifest.
             for (const asset of Object.values(bundle)) {
@@ -38,11 +40,13 @@ function precompressedAssets(): Plugin {
                 const source = asset.type === 'chunk' ? asset.code : asset.source;
                 const bytes = Buffer.from(source);
                 const encoded = await Promise.all([
+
                     // Spend release-build time for the smallest slow-network
                     // payload; requests only serve the prepared representation.
                     compressBrotli(bytes, {params: {[constants.BROTLI_PARAM_QUALITY]: 11}}),
                     compressGzip(bytes, {level: 9}),
                 ]);
+
                 // A tiny file can be smaller without compression. Preserve its
                 // original fallback instead of publishing a slower representation.
                 for (const [index, extension] of ['br', 'gz'].entries()) {
@@ -60,11 +64,13 @@ export default defineConfig(({isSsrBuild}) => ({
     plugins: [frontendBoundary(projectRoot), vue(), ...isSsrBuild ? [] : [frontendAssetLicenses(), precompressedAssets()]],
     publicDir: false,
     base: '/app/',
+
     // Only reviewed browser entry points may produce publicly served optimized
     // modules. A request cannot discover or prebundle another installed package.
     optimizeDeps: {noDiscovery: true, include: frontendBrowserDependencies},
     server: {
         watch: {
+
             // API validators and catalog resources are published together by the
             // authored-input watcher, then its ready marker restarts Express/Vite.
             // Do not hydrate against intermediate generator writes; ordinary Vue

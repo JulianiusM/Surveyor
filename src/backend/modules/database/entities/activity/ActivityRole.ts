@@ -14,12 +14,14 @@
  * limitations under the License.
  */
 
-import type {ParentEntityRelation} from '../../../../../types/EntityRelationTypes';
+/** Persist a named Activity-plan role, including the reserved-default marker.
+ * Names are unique within their actual plan; the mapping supplies no authority to create or assign a role. */
 
+import type {ParentEntityRelation} from '../../../../../types/EntityTypes';
 
 import {Column, Entity, JoinColumn, ManyToOne, RelationId, Unique,} from 'typeorm';
 
-import {NumericDescriptionEntityItem} from '../abstract/DescriptionEntityItem';
+import {NumericDescriptionEntityItem} from '../abstract/NumericDescriptionEntityItem';
 import {ActivityPlan} from './ActivityPlan';
 
 @Unique("act_roles_name_plan", ["title", "entity"])

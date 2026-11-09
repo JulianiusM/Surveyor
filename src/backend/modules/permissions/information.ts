@@ -1,7 +1,11 @@
-import type {PermissionDescriptionProjection, PermissionParticipantProjection,
-    PermissionParticipantSource} from '../../../types/PermissionInformationTypes';
-import type {PermissionReadContext} from '../../../types/PermissionReadTypes';
-import {APIError} from '../lib/errors';
+/** Project independently permitted descriptions and actual roster identities without changing canonical calculation inputs. */
+
+import type {
+    PermissionDescriptionProjection, PermissionParticipantProjection, PermissionParticipantSource,
+    PermissionReadContext,
+} from '../../../types/PermissionTypes';
+
+import {APIError} from '../lib/apiError';
 import {isUuidIdentity, sameUuid, uuidKey} from '../lib/util';
 import {permissionReadAllows} from './reading';
 
@@ -9,6 +13,7 @@ import {permissionReadAllows} from './reading';
  * This helper supplies no entry context: the source owner must already have admitted the resource. */
 export function projectPermissionDescription(context: PermissionReadContext,
     description: string | null | undefined): PermissionDescriptionProjection {
+
     // A denied value must not become null, a hidden control value or an edit-token input.
     if (!permissionReadAllows(context, {capability: 'description.read', responsibility: 'use'})) return {};
     return {description: description ?? null};
@@ -27,6 +32,7 @@ export function projectPermissionParticipants<Row>(rows: readonly PermissionPart
     }
     const visible: Row[] = [];
     const hidden = new Set<string>();
+
     // Select permitted relationship rows first, then count distinct remaining Profiles. Neither name
     // collisions nor duplicate assignments may change the omission count or expose a hidden identity.
     for (const row of rows) {

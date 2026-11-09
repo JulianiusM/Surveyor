@@ -25,6 +25,7 @@ const expanded = ref(false);
 const creating = ref(false);
 const expiry = ref('');
 const uses = ref('1');
+
 // A revoke belongs to one saved row. Creation and sibling link buttons remain
 // disabled by the same command without claiming that row's transient focus.
 const revokingId = ref<string | null>(null);
@@ -43,6 +44,7 @@ watch(section.denied, denied => { if (denied) retireLocalState(); });
 
 function readLinks(scope: Parameters<typeof api.links>[1], signal: AbortSignal) { return api.links(props.eventId, scope, signal); }
 function mayUseLinks(): boolean { return props.active !== false && !!section.data.value && !section.denied.value; }
+
 /** Release only this actor/resource's modal, inputs and clipboard invokers. */
 function retireLocalState(): void {
     creating.value = false;
@@ -71,6 +73,7 @@ async function createLink(event: Event): Promise<void> {
     if (!available.isAvailable()) return;
     const form = event.target as HTMLFormElement;
     if (!form.reportValidity()) return;
+
     // The local datetime control represents a browser-local instant.
     const input = {maxUses: Math.max(1, Number(uses.value || 1)),
         ...(expiry.value ? {expiresAt: new Date(expiry.value).toISOString()} : {})};
@@ -87,6 +90,7 @@ async function createLink(event: Event): Promise<void> {
 async function revoke(link: Link): Promise<void> {
     if (!available.isAvailable() || link.status === 'revoked') return;
     if (!window.confirm(messages.value.t('event.organizer.revokeConfirm'))) return;
+
     // A desired-state revoke may reconcile through a fresh authorized list read.
     revokingId.value = link.id;
     try {
@@ -101,6 +105,7 @@ async function refresh(): Promise<void> {
     if (!refreshAction.isAvailable()) return;
     const read = await command.reconcileSafely(section.refresh);
     if (read && command.uncertain.value && window.confirm(messages.value.t('draft.leaveUnknown'))) {
+
         // Accepted departure reveals the fresh list instead of leaving the
         // previous creation draft ready to submit again behind its modal.
         command.acknowledge();
@@ -114,10 +119,12 @@ function statusClass(status: Link['status']): string {
 </script>
 
 <template>
+
     <!-- Organizer admission belongs to the page/controller. This feature owns its
          private link list, local expiry draft and explicit create/revoke commands. -->
 
     <section class="reg-links text-bg-dark border border-secondary rounded-2 py-1 my-2" data-entity-section>
+
         <!-- Durable recovery remains next to its active controls. Confirmed and
              rejected receipts have one persistent renderer in the dialog below. -->
         <div v-if="!creating">
@@ -214,6 +221,7 @@ function statusClass(status: Link['status']): string {
             </div>
             <form :id="`${id}-create-form`" @submit.prevent="createLink">
                 <div class="row g-3">
+
                     <!-- Shared labels wrap the existing directives; Uses
                          retains number coercion and expiry retains its local draft. -->
                     <FormField :id="`${id}-uses`" class="col-md-6" :label="messages.t('event.organizer.uses')"
@@ -239,6 +247,7 @@ function statusClass(status: Link['status']): string {
             <template #footer>
                 <ActionButton variant="outline-secondary"
                     :disabled="command.pending.value || command.recovering.value" @click="closeCreate">{{ messages.t('common.cancel') }}</ActionButton>
+
                 <!-- Creation and revocation share command admission, while only
                      this form's operation owns its original pending spinner. -->
                 <ActionButton type="submit" :form="`${id}-create-form`" :disabled="command.action.disabled.value"

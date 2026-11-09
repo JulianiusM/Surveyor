@@ -19,6 +19,7 @@
     "strictPropertyInitialization": false,
     "sourceMap": true,
     "noEmit": true
+
     // ← important: editor-only, don’t emit
   },
   "include": [

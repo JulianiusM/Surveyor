@@ -14,11 +14,18 @@
  * limitations under the License.
  */
 
+/** Replace the Activity role-capacity insert trigger for the historical slot-to-item column rename.
+ * Up and down deliberately reference their respective schema generation; SQL text and trigger identity remain frozen. */
+
 import {MigrationInterface, QueryRunner} from 'typeorm';
 
 export class UpdateCheckSlotRoleTrigger1785689525000 implements MigrationInterface {
 
+    /** Replace the trigger with item-column lookups while preserving its capacity rejection. */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
+        // Install the renamed-column trigger only after removing the previous definition.
+
         // Drop trigger if exists to make migration idempotent
         await queryRunner.query(`DROP TRIGGER IF EXISTS trg_check_slot_role_limit`);
 
@@ -55,7 +62,11 @@ export class UpdateCheckSlotRoleTrigger1785689525000 implements MigrationInterfa
     `);
     }
 
+    /** Restore the preceding slot-column trigger for the older Activity schema. */
     public async down(queryRunner: QueryRunner): Promise<void> {
+
+        // Restore the preceding physical-column contract without interpreting current live entity metadata.
+
         // Drop trigger if exists to make migration idempotent
         await queryRunner.query(`DROP TRIGGER IF EXISTS trg_check_slot_role_limit`);
 

@@ -15,8 +15,14 @@
  */
 
 import type {ProfileWorkflowWorkflowKind} from '../../types/IdentityPresentationTypes';
-import type {ProfileWorkflowNoticeKind} from '../../types/UserTypes';
-import type {RegistrationPreparation, IdentityCompletionPreparation, IdentityCompletionFallback, DocumentFeedbackPreparation, ProfileMigrationTokenPreparation} from '../../types/UserTypes';
+import type {
+    ProfileWorkflowNoticeKind, RegistrationPreparation, IdentityCompletionPreparation, IdentityCompletionFallback,
+    DocumentFeedbackPreparation, ProfileMigrationTokenPreparation, Entity, GuestLinkData, OverviewCollection,
+    OverviewQuery, OverviewReadResult, OverviewRegion, OverviewRegionView, PersonalVisibilityCompletion,
+    PersonalVisibilityResult, OverviewNavigation, OverviewNavigationState, PreparedRegistration,
+    OverviewVisibilityPatch,
+} from '../../types/UserTypes';
+
 import {Request} from 'express';
 import type {EntityManager} from 'typeorm';
 import * as lifecycleService from '../modules/database/services/EntityLifecycleService';
@@ -30,26 +36,42 @@ import {Profile} from '../modules/database/entities/user/Profile';
 import {User} from '../modules/database/entities/user/User';
 import * as userService from '../modules/database/services/UserService';
 import * as identity from '../modules/identity';
-import mailer, {prepareActivationEmail, prepareGuestLinkEmail, preparePasswordResetEmail, resolveEmailRecipientName} from '../modules/email';
+import mailer, {
+    prepareActivationEmail, prepareGuestLinkEmail, preparePasswordResetEmail, resolveEmailRecipientName,
+} from '../modules/email';
 import type {PreparedIdentityEmail} from '../../types/EmailTypes';
-import {APIError, ExpectedError, ValidationError} from '../modules/lib/errors';
-import {persistSession, readStoredSession, requireSessionProfileId, stageIdentitySession, writeStoredSession} from '../modules/lib/session';
-import {readFrontendSessionMetadata, rotateFrontendSessionContext, sameFrontendSessionIdentity} from '../modules/lib/frontendSession';
+import {APIError} from '../modules/lib/apiError';
+import {ExpectedError} from '../modules/lib/expectedError';
+import {ValidationError} from '../modules/lib/validationError';
+import {
+    persistSession, readStoredSession, requireSessionProfileId, stageIdentitySession, writeStoredSession,
+} from '../modules/lib/session';
+import {
+    readFrontendSessionMetadata, rotateFrontendSessionContext, sameFrontendSessionIdentity,
+} from '../modules/lib/frontendSession';
 import {safeFrontendReturn} from '../../common/lib/frontendIdentity';
-import type {AccountRegistrationTransactionOptions, RegistrationEmailDelivery, RegistrationReceipt, GuestRegistrationTransactionOptions, IdentityCompletionOptions, IdentityCompletionReceipt, IdentityLinkOptions, IdentityTransitionOptions, ProfileOwnerCleanup, ProfileWorkflowPreparation, ProviderLogoutOutcome, ProviderLogoutPresentation, ProfileDeactivationPresentation} from '../../types/IdentityTypes';
+import type {
+    AccountRegistrationTransactionOptions, RegistrationEmailDelivery, RegistrationReceipt,
+    GuestRegistrationTransactionOptions, IdentityCompletionOptions, IdentityCompletionReceipt, IdentityLinkOptions,
+    IdentityTransitionOptions, ProfileOwnerCleanup, ProfileWorkflowPreparation, ProviderLogoutOutcome,
+    ProviderLogoutPresentation, ProfileDeactivationPresentation,
+} from '../../types/IdentityTypes';
 import type {MessageKey} from '../../types/LocalizationTypes';
 import {ApiProblem} from '../modules/api/problem';
-import {buildGuestLink, ENTITIES, projectEntityCard, uuidKey} from '../modules/lib/util';
+import {buildGuestLink, ENTITIES, uuidKey} from '../modules/lib/util';
+import {projectEntityCard} from '../modules/lib/entityCards';
+import {presentOverviewRegion} from '../modules/overview/presentation';
 import * as oidc from '../modules/oidc';
 import settings from '../modules/settings';
-import type {Entity, GuestLinkData, OverviewCollection, OverviewQuery, OverviewReadResult, OverviewRegion, OverviewRegionView, PersonalVisibilityCompletion, PersonalVisibilityResult} from '../../types/UserTypes';
-import type {ArchivePresentation, ArchiveReference, ArchiveSnapshotEntry, LockedArchiveContext, PersonalVisibility} from '../../types/ArchiveTypes';
+
+import type {
+    ArchivePresentation, ArchiveReference, ArchiveSnapshotEntry, LockedArchiveContext, PersonalVisibility,
+} from '../../types/ArchiveTypes';
 import type {SessionLike} from '../../types/PermissionTypes';
 import {archiveKey, isHiddenInOverview} from '../modules/archive/policy';
 import {evaluateEntities, entityPermissionKey, isOwner} from '../modules/permissionEngine';
 import type {components, operations} from '../../types/api/v1';
-import type {ApiResponsePreparer} from '../../types/ApiTransportTypes';
-import type {OverviewNavigation, OverviewNavigationState, PreparedRegistration, OverviewVisibilityPatch} from '../../types/UserTypes';
+import type {ApiResponsePreparer} from '../../types/ApiTypes';
 
 const CREATE_TEMPLATE = 'users/register';
 
@@ -79,6 +101,7 @@ function identityLink(path: string, options?: IdentityLinkOptions): string {
     if (options?.next) {
         next = options.frontend ? safeFrontendReturn(options.next) : options.next;
     }
+
     // The frontend option serializes its bounded return destination. Direct mail
     // retains its original literal next parameter and route contract.
     const destination = `${settings.value.rootUrl}${path}`;
@@ -93,6 +116,7 @@ function identityLink(path: string, options?: IdentityLinkOptions): string {
  * credentials are never returned as form-error presentation data.
  */
 function validateUserRegistration(body: any) {
+
     // Resolve the shared recipient/display name first. Form errors retain
     // only username and email; submitted credentials never become render data.
     const {username, displayname, password, password_repeat, email} = body;
@@ -112,6 +136,7 @@ function validateUserRegistration(body: any) {
     // New-credential admission follows the existing required/equality diagnostics,
     // before account lookups, hashing, tokens or notification preparation.
     identity.requireNewPassword(password, CREATE_TEMPLATE);
+
     // The authored name schema also protects direct business callers. Retain
     // the established omitted/empty display-name fallback without new trimming.
     identity.requireLocalRegistrationNames(username, typeof displayname === 'string' && displayname ? displayname : name);
@@ -129,6 +154,7 @@ export async function registerUserWithSession<Result>(body: any, req: Request,
 
     /** Create the inactive account and prepare all fallible activation/completion work before commit. */
     async function createAccount(manager: EntityManager, session: Request['session']) {
+
         // Reuse shared validation under this transaction. Database uniqueness
         // remains authoritative when separate sessions submit the same username.
         await identity.requireAvailableUsername(input.username, input.email, manager);
@@ -155,6 +181,7 @@ function applyAccountIdentity(session: Request['session'], user: User): void {
 
 /** Direct saves immediately; isolated frontend saves defer to their enclosing completion transaction. */
 async function saveAccountIdentity(session: Request['session'], user: User): Promise<void> {
+
     // Save the validated account/default profile with one new frontend scope.
     // A staged session cannot leak into request autosave if preparation rejects.
     applyAccountIdentity(session, user);
@@ -164,8 +191,10 @@ async function saveAccountIdentity(session: Request['session'], user: User): Pro
 /** Complete a validated frontend account login and its transport result in one stored-session commit. */
 export async function loginUserWithSession<Result>(body: any, req: Request,
     options: IdentityCompletionOptions<Result>): Promise<IdentityCompletionReceipt<Result>> {
+
     // Resolve credentials/resend before locking, without mutating request authority.
     const user = await identity.resolveLoginUser(body, token => identityLink(`/users/activate/${encodeURIComponent(token)}`, options), options);
+
     /** Apply shared authority mutation, then prepare completion while rollback is still possible. */
     async function prepareLogin(_manager: EntityManager, session: Request['session']): Promise<Result> {
         await saveAccountIdentity(session, user);
@@ -189,10 +218,12 @@ function decorateOverviewEntities(
         const key = archiveKey(item);
         const archive = archives.get(key);
         if (!archive) {
+
             // A presentation needs an existing lifecycle root; never emit actionable controls
             // for a missing root if a caller supplied an incomplete projection.
             continue;
         }
+
         // No saved preference means "follow authoritative archival". Explicit shown/hidden
         // changes placement only; keeping archive alongside it preserves truthful status badges.
         const preference = visibility.get(key) ?? 'default';
@@ -267,6 +298,7 @@ function normalizeOverviewNavigation(input: unknown) {
         }
     }
     const target = overviewKey(parsed.value.collection as OverviewCollection, parsed.value.region as OverviewRegion);
+
     // Asking for a hidden region is the explicit load operation even when the caller omitted
     // its open marker. The canonical URL records it for reloads and ordinary browser history.
     state[target].open = true;
@@ -322,6 +354,7 @@ async function decorateOverviewReads(reads: OverviewReadResult[], session: Sessi
         if (read.event) {
             read.event = decorateOverviewEntities([read.event], archives, read.visibility)[0];
         } else {
+
             // Only fallback cards need parent context; selected-event children already have
             // their enclosing event card. Restrict both the title and the actionable link.
             for (const item of read.items) {
@@ -349,6 +382,7 @@ function makeOverviewRegionView(
     const prefix = `${key}_`;
     const title = query.collection === 'participant' ? 'Your participation' : 'Administrable entities';
     const search = overviewSearchParams(state);
+
     // GET search forms keep every other region and selected parent, but filter changes
     // reset both page numbers. Their q/type inputs supply this region's new filter values.
     for (const field of ['q', 'type', 'page', 'childPage']) search.delete(`${prefix}${field}`);
@@ -377,6 +411,7 @@ function makeOverviewRegionView(
             item.overview = {...item.overview, url: overviewUrl(state, key, {eventId: item.id, childPage: 1})};
         }
     }
+
     // Page links change only the active surface's page key, preserving all
     // other region filters and the selected parent through overviewUrl.
     const page = view.parent ? view.childPage : view.page;
@@ -392,6 +427,7 @@ async function readOverviewNavigation(session: SessionLike, input: unknown) {
     const {state, target} = normalizeOverviewNavigation(input);
     const selected = [state[target]];
     const queries: OverviewQuery[] = selected.map(({open, ...query}) => query);
+
     // Identity, normalized query values and the selected region are owned here:
     // the closed navigation matrix cannot select another profile or arbitrary DBAL input.
     // Services consume this validated contract without repeating transport-level checks.
@@ -400,6 +436,7 @@ async function readOverviewNavigation(session: SessionLike, input: unknown) {
     const byRegion = new Map<string, OverviewReadResult>();
     for (const read of reads) {
         const key = overviewKey(read.query.collection, read.query.region);
+
         // The service clamps pages and clears a selected event that no longer qualifies.
         // Every generated link uses that recomputed state, including links in other regions.
         state[key] = {...read.query, open: state[key].open};
@@ -415,25 +452,25 @@ export async function getOverviewRegion(session: SessionLike, query: unknown): P
 }
 
 /** Project the mixed overview independently of each feature command API. */
-export async function readOverview(query: operations['getOverview']['parameters']['query'], session: SessionLike): Promise<components['schemas']['OverviewRegion']> {
+export async function readOverview(query: operations['getOverview']['parameters']['query'], session: SessionLike) {
     const prefix = `${query.collection}_${query.region}_`;
+
     // Badges and cards must use the same authorized roots. An absent filter includes all
     // entity kinds, including non-packing children inside a selected event container.
     const navigation: Record<string, string> = {collection: query.collection, region: query.region, [`${prefix}type`]: query.type ?? 'all'};
     for (const key of ['q', 'page', 'childPage'] as const) if (query[key] !== undefined) navigation[`${prefix}${key}`] = query[key];
     if (query.eventId) navigation[`${prefix}event`] = query.eventId;
-    const region = await getOverviewRegion(session, navigation);
+    const {state, target, byRegion} = await readOverviewNavigation(session, navigation);
+    const read = byRegion.get(target)!;
+    const region = makeOverviewRegionView(state, target, read);
+
     // All supported feature families use the same bounded card owner.
-    function projectCard(card: Entity): components['schemas']['OverviewCard'] {
+    function projectCard(card: Entity): ReturnType<typeof projectEntityCard> {
         const owner = isOwner(session, card.ownerId);
         return projectEntityCard(card, owner, region.collection === 'owner');
     }
-    return {collection: region.collection, region: region.region, q: region.q, type: region.type, availableTypes: region.availableTypes,
-        page: region.page, childPage: region.childPage,
-        eventId: region.eventId ?? null, pageSize: region.pageSize, totalEntities: region.totalEntities, hiddenEntities: region.hiddenEntities,
-        regionEntities: region.regionEntities, matchingEntities: region.matchingEntities, totalCards: region.totalCards, totalChildren: region.totalChildren,
-        hasPrevious: Boolean(region.previousUrl), hasNext: Boolean(region.nextUrl), parent: region.parent ? projectCard(region.parent) : null,
-        items: region.items.map(projectCard)};
+    return presentOverviewRegion(read, {parent: region.parent ? projectCard(region.parent) : null,
+        items: region.items.map(projectCard)});
 }
 
 /**
@@ -443,12 +480,15 @@ export async function readOverview(query: operations['getOverview']['parameters'
  * page is not sufficient authority to save a preference after membership has been removed.
  */
 export function setPersonalVisibility(entityType: string, id: string, body: unknown, session: SessionLike): Promise<PersonalVisibilityResult>;
+
 /** An explicit adapter completion replaces only the default postcommit presentation read. */
 export function setPersonalVisibility<Result>(entityType: string, id: string, body: unknown, session: SessionLike,
     completion: PersonalVisibilityCompletion<Result>): Promise<Result>;
+
 /** Share admission and membership policy while preparing requested completion under the existing target lock. */
 export async function setPersonalVisibility<Result>(entityType: string, id: string, body: unknown, session: SessionLike,
     completion?: PersonalVisibilityCompletion<Result>): Promise<PersonalVisibilityResult | Result> {
+
     // Resolve identity before interpreting route input. Both account and guest sessions use
     // profiles; no route parameter or payload field may select a different acting profile.
     const profileId = requireSessionProfileId(session);
@@ -474,6 +514,7 @@ export async function setPersonalVisibility<Result>(entityType: string, id: stri
     // references use the app's canonical lowercase spelling.
     const reference: ArchiveReference = {type: target.value.type, id: uuidKey(target.value.id)};
     const visibility = preference.value.visibility;
+
     /** Check current membership and prepare any explicit adapter receipt on this locked transaction. */
     async function saveVisibility(manager: EntityManager, context: LockedArchiveContext) {
         await savePersonalVisibility(profileId, reference, visibility, manager, context);
@@ -496,16 +537,20 @@ export async function setPersonalVisibility<Result>(entityType: string, id: stri
 /** Desired personal visibility is naturally retryable and always belongs to the admitted profile. */
 export function setOverviewVisibility(entityType: components['schemas']['OverviewCard']['type'], id: string,
     body: components['schemas']['OverviewVisibilityInput'], session: SessionLike): Promise<components['schemas']['OverviewVisibilityResult']>;
+
 /** A transport preparer captures the declared response while the preference can still roll back. */
 export function setOverviewVisibility<Result>(entityType: components['schemas']['OverviewCard']['type'], id: string,
     body: components['schemas']['OverviewVisibilityInput'], session: SessionLike,
     prepareResult: ApiResponsePreparer<'setOverviewVisibility', 200, Result>): Promise<Result>;
+
 /** Map the shared locked outcome once; ordinary callers retain their exact DTO and error contract. */
 export async function setOverviewVisibility<Result>(entityType: components['schemas']['OverviewCard']['type'], id: string,
     body: components['schemas']['OverviewVisibilityInput'], session: SessionLike,
     prepareResult?: ApiResponsePreparer<'setOverviewVisibility', 200, Result>): Promise<components['schemas']['OverviewVisibilityResult'] | Result> {
+
     /** Keep wire mapping separate from membership/placement policy and optional transport preparation. */
     function prepareVisibility(_manager: EntityManager, outcome: PersonalVisibilityResult) {
+
         // Only these public primitives leave the adapter; archive capability
         // details remain in the shared controller's presentation contract.
         const result = {visibility: outcome.visibility, overviewHidden: outcome.overviewHidden, archived: Boolean(outcome.archive?.archived)};
@@ -513,6 +558,7 @@ export async function setOverviewVisibility<Result>(entityType: components['sche
     }
 
     try {
+
         // Business admission, persistence and lifecycle projection remain shared.
         // Mapping/preparation errors reject before that transaction can commit.
         return await setPersonalVisibility(entityType, id, body, session, {prepare: prepareVisibility});
@@ -525,6 +571,7 @@ export async function setOverviewVisibility<Result>(entityType: components['sche
 /** Project personal placement once, using a supplied transaction or the ordinary read. */
 async function personalVisibilityResult(reference: ArchiveReference, visibility: PersonalVisibility, session: SessionLike,
     manager?: EntityManager): Promise<PersonalVisibilityResult> {
+
     // Recompute placement against current authoritative state after the private write.
     // The response preserves both concepts instead of presenting "shown" as a shared restore.
     const presentations = await getArchivePresentations([reference], session, undefined, manager);
@@ -544,12 +591,14 @@ async function personalVisibilityResult(reference: ArchiveReference, visibility:
  */
 export async function requestPasswordResetWithSession<Result>(username: string, req: Request,
     options: IdentityCompletionOptions<Result>): Promise<IdentityCompletionReceipt<Result>> {
+
     /** Reuse username-first discovery without another connection or an account-found result. */
     async function prepareRecovery(manager: EntityManager, session: Request['session']) {
         const user = await identity.resolveNamedAccount(username, manager);
         await options.beforeIdentityMail?.(user?.email ?? username);
         let emailReceipt: PreparedIdentityEmail | null = null;
         if (user) {
+
             // Token persistence, recipient/templates and cached sender setup can
             // still fail here. No private link or discovery flag enters the reply.
             const token = await userService.generatePasswordResetToken(user.username, manager);
@@ -572,6 +621,7 @@ export async function requestPasswordResetWithSession<Result>(username: string, 
 /** Token-page admission uses the existing verification owner and controller message;
  * TOKEN_INVALID supplies the versioned adapter's stable, private-data-free cause. */
 export async function checkPasswordForgotToken(token: string) {
+
     // Admission and consumption share the same token diagnostic owner.
     await identity.requirePasswordResetToken(token);
 }
@@ -582,6 +632,7 @@ function validatePasswordResetInput(token: string, body: any) {
     if (password !== confirmPassword) {
         throw new ValidationError('users/reset-password', 'Passwords do not match!', {token}, {cause: 'PASSWORD_MISMATCH'});
     }
+
     // Reject an invalid replacement before reading or consuming its reset token.
     identity.requireNewPassword(password, 'users/reset-password');
     return password;
@@ -595,6 +646,7 @@ function validatePasswordResetInput(token: string, body: any) {
 export async function resetPasswordWithSession<Result>(token: string, body: any, req: Request,
     options: IdentityCompletionOptions<Result>): Promise<IdentityCompletionReceipt<Result>> {
     const password = validatePasswordResetInput(token, body);
+
     /** Recheck the locked capability, prepare output and update password/token before final commit. */
     async function consumeReset(manager: EntityManager, session: Request['session']): Promise<Result> {
         const user = await identity.requirePasswordResetToken(token, manager, true);
@@ -614,6 +666,7 @@ export async function resetPasswordWithSession<Result>(token: string, body: any,
  */
 export async function activateAccountWithSession<Result>(token: string, req: Request,
     options: IdentityCompletionOptions<Result>): Promise<IdentityCompletionReceipt<Result>> {
+
     /** Admit the currently valid locked token and prepare feedback before either write. */
     async function activateWithinSession(manager: EntityManager, session: Request['session']): Promise<Result> {
         const user = await identity.requireActivationToken(token, manager);
@@ -636,14 +689,17 @@ export async function activateAccountWithSession<Result>(token: string, req: Req
 
 // GET /auth/login → redirect to Authentik
 export async function loginUserWithOidc(session: Request['session']) {
+
     // Delegates to startLogin (buildAuthorizationUrl + session PKCE/nonce)
     return oidc.startLogin(session);
 }
 
 /** Complete validated provider login through the local account owner, then save identity and tokens together. */
 export async function loginUserWithOidcCallback(req: Request) {
+
     // Protocol validation finishes before any local account or session authority changes.
     const {issuer, identityClaims, tokens} = await oidc.exchangeCallback(req);
+
     // Resolve the established linking/provisioning policy before changing session authority.
     const user = await identity.findOrCreateUserFromOidc(issuer, identityClaims);
     applyAccountIdentity(req.session, user);
@@ -666,8 +722,10 @@ export async function loginUserWithOidcCallback(req: Request) {
 
 export function logoutUserOidc(session: Request['session']): Promise<string>;
 export function logoutUserOidc(session: Request['session'], presentation: ProviderLogoutPresentation): Promise<ProviderLogoutOutcome>;
+
 /** Coordinate local/provider logout; explicit outcome consumers distinguish only post-save provider failure. */
 export async function logoutUserOidc(session: Request['session'], presentation?: ProviderLogoutPresentation): Promise<string | ProviderLogoutOutcome> {
+
     // Provider-bearing account deletion keeps its current string/error contract.
     return presentation ? oidc.logout(session, presentation) : oidc.logout(session);
 }
@@ -680,8 +738,10 @@ export async function logoutUserOidc(session: Request['session'], presentation?:
  */
 export async function logoutUserWithSession<Result>(req: Request,
     options: IdentityCompletionOptions<Result>): Promise<IdentityCompletionReceipt<Result>> {
+
     /** Reuse the existing logout mutation only after excluding the protected provider path under the lock. */
     async function prepareLogout(manager: EntityManager, session: Request['session']): Promise<Result> {
+
         // The request's earlier token-free classification is not enduring proof.
         // Abort before clearing authority if fresh stored evidence needs its provider.
         if (session.tokens) throw new ApiProblem('SESSION_CONTEXT_CHANGED');
@@ -695,6 +755,7 @@ export async function logoutUserWithSession<Result>(req: Request,
 }
 
 // Guests
+
 /** Replace guest authority and rotate its scope identically for direct and guarded transitions. */
 function setGuestIdentity(session: Request['session'], guest: Guest): void {
     session.auth = {guest};
@@ -709,9 +770,11 @@ function setGuestIdentity(session: Request['session'], guest: Guest): void {
  */
 export async function loginGuest(guestId: string, token: string, session: Request["session"], options?: IdentityTransitionOptions,
     manager?: EntityManager) {
+
     // Token verification returns the persisted guest and its profile. Submitted
     // profile identifiers never choose the identity attached to this session.
     const guest = await identity.requireGuestLoginToken(guestId, token, manager);
+
     // The lookup may have yielded to another tab. Finish the optional admission
     // check before changing authority, then persist the rotated identity together.
     await options?.beforeTransition?.();
@@ -722,6 +785,7 @@ export async function loginGuest(guestId: string, token: string, session: Reques
 /** Reuse guest-token admission under the locked completion transaction, without a second connection. */
 export async function loginGuestWithSession<Result>(guestId: string, token: string, req: Request,
     options: IdentityCompletionOptions<Result>): Promise<IdentityCompletionReceipt<Result>> {
+
     /** Shared validation/authority logic runs only on isolated staging until its result is ready. */
     async function prepareGuestLogin(manager: EntityManager, session: Request['session']): Promise<Result> {
         await loginGuest(guestId, token, session, undefined, manager);
@@ -775,6 +839,7 @@ export async function registerGuestWithSession<Result>(username: string, email: 
 async function commitRegistration<Result>(req: Request, context: string | null,
     prepare: RegistrationPreparation<Result>,
     persistSessionState: boolean): Promise<RegistrationReceipt<Result>> {
+
     // The shared owner finishes all locked persistence before external mail can
     // run. Registration's variant selection is a delivery outcome only.
     const completed = await commitIdentityCompletion(req, context, prepare, persistSessionState);
@@ -789,6 +854,7 @@ async function commitRegistration<Result>(req: Request, context: string | null,
 
 /** A prepared SMTP receipt can report failure after commit, never reject or replay its finished business operation. */
 async function settleIdentityDelivery(receipt: PreparedIdentityEmail): Promise<boolean> {
+
     // Setup, persistence and result validation have already finished. Catch only
     // this opaque external boundary, including an unexpected delivery rejection.
     try { return await receipt.deliver(); }
@@ -808,6 +874,7 @@ async function commitIdentityCompletion<Result>(req: Request, context: string | 
 
     /** Feedback may be omitted, but its old request must never autosave over a newer identity. */
     function rejectOrOmitSuperseded(): IdentityCompletionReceipt<Result> {
+
         // Identity commands still reject before business writes. Only the approved
         // feedback caller supplies this no-op result; never adopt the newer actor.
         if (!superseded) throw new ApiProblem('SESSION_CONTEXT_CHANGED');
@@ -816,6 +883,7 @@ async function commitIdentityCompletion<Result>(req: Request, context: string | 
 
     /** Keep every prepared write and optional completion session on the locked connection. */
     async function prepareLocked(manager: EntityManager, lockedSession: Session | null) {
+
         // The library remains the owner of expiry, destroyed-row and JSON
         // semantics. Recognized sessions must retain their captured authority;
         // absence is allowed only for an admitted, uninitialized server candidate.
@@ -825,6 +893,7 @@ async function commitIdentityCompletion<Result>(req: Request, context: string | 
             if (!lockedSession || !sameFrontendSessionIdentity(req.session, stored)
                 || readFrontendSessionMetadata(stored, sessionId).context !== context) return rejectOrOmitSuperseded();
         } else {
+
             // A login/guest creation can be the browser's first session-changing
             // action. No empty row is saved before credential/business validation.
             // Previously observed, expired or destroyed authority cannot use this path.
@@ -862,6 +931,7 @@ async function commitIdentityCompletion<Result>(req: Request, context: string | 
  */
 export async function completeDocumentFeedback<Result>(req: Request,
     prepare: DocumentFeedbackPreparation<Result>): Promise<Result | undefined> {
+
     // For expiry feedback this is the completed logout's generation, rather than
     // the earlier captured actor. Nothing reloads or adopts another tab's actor.
     const context = readFrontendSessionMetadata(req.session, req.sessionID).context;
@@ -869,6 +939,7 @@ export async function completeDocumentFeedback<Result>(req: Request,
         return prepare(session);
     }
     const completed = await commitIdentityCompletion(req, context, prepareFeedback, true, () => undefined);
+
     // The same staged save acknowledgement prevents Express from writing an old
     // full snapshot after this transaction or after another identity has won.
     req.session = completed.session;
@@ -881,6 +952,7 @@ export async function completeDocumentFeedback<Result>(req: Request,
  * operation neither creates identities nor exposes recovery tokens in its reply.
  */
 export async function recoverGuestAccount(email: string, options?: IdentityLinkOptions) {
+
     // Resolve persisted matches once, then build each private link through its
     // established destination owner. The email owns those links, not an API DTO.
     const guests = await userService.getGuestByEmail(email);
@@ -916,10 +988,12 @@ function profileOwnerCleanupMessage(cleanup: ProfileOwnerCleanup): string {
 
 export function deactivateProfile(body: any, session: Request['session']): Promise<string>;
 export function deactivateProfile(body: any, session: Request['session'], presentation: ProfileDeactivationPresentation): Promise<ProfileOwnerCleanup>;
+
 /** Preserve confirmation, ownership removal and former-owner cleanup.
  * The optional API projection reports facts after the same completed sequence;
  * default callers retain their exact original string and trailing empty suffix. */
 export async function deactivateProfile(body: any, session: Request['session'], presentation?: ProfileDeactivationPresentation): Promise<string> {
+
     // The feature owns confirmation, detach and cleanup; this controller selects presentation only.
     const cleanup = await identity.deactivateProfile(body, session);
     return presentation === 'facts' ? cleanup : `Profile successfully deactivated. ${profileOwnerCleanupMessage(cleanup)}`;
@@ -945,6 +1019,7 @@ export async function changeActiveProfile(session: Request['session'], profileId
 /** Commit an account-owned profile selection with its prepared frontend completion, preserving shared rules. */
 export async function changeActiveProfileWithSession<Result>(profileId: string, req: Request,
     options: IdentityCompletionOptions<Result>): Promise<IdentityCompletionReceipt<Result>> {
+
     /** Keep profile ownership reads and the eventual session write on the same locked manager. */
     async function prepareProfileChange(manager: EntityManager, session: Request['session']): Promise<Result> {
         await changeActiveProfile(session, profileId, undefined, manager);
@@ -957,8 +1032,10 @@ export async function changeActiveProfileWithSession<Result>(profileId: string, 
  * acknowledgement together, preserving the admitted generation without rotation. */
 export async function updateProfileWithSession<Result>(body: any, req: Request,
     options: IdentityCompletionOptions<Result>): Promise<IdentityCompletionReceipt<Result>> {
+
     /** The existing completion owner supplies current staged authority and one manager. */
     async function prepareProfileEdit(manager: EntityManager, session: Request['session']): Promise<Result> {
+
         // Shared feature policy checks locked ownership and saves the fields;
         // only this completion coordinator installs their required Session view.
         session.profile = await identity.updateProfile(body, session, manager);
@@ -975,6 +1052,7 @@ export async function getProfilesForUser(userId: number) {
  * selection and session changes remain with their existing separate workflows. */
 export async function createProfile(body: any, userId: number) {
     const {name} = body;
+
     // Keep submitted form data on form rejection without entering persistence.
     if (name?.trim()?.length === 0) {
         throw new ValidationError("users/profile/create", "Invalid profile name", body, {cause: 'PROFILE_NAME_REQUIRED'});
@@ -989,6 +1067,7 @@ export async function createProfile(body: any, userId: number) {
  * in this administration projection.
  */
 export async function getIdentityProfile(session: SessionLike): Promise<components['schemas']['ProfileSettings']> {
+
     // A persisted session label is not authority after transfer or deletion.
     const profile = session.profile ? await userService.getProfileById(session.profile.id) : null;
     if (!profile || !(session.auth?.user || session.auth?.guest)
@@ -1000,6 +1079,7 @@ export async function getIdentityProfile(session: SessionLike): Promise<componen
 
 /** Read an account's own profiles; guests retain their separate single-profile workflow. */
 export async function getIdentityProfiles(session: SessionLike): Promise<components['schemas']['ProfileManagement']> {
+
     // Identity is server-selected. No request field can choose another account.
     if (!session.auth?.user) throw new ApiProblem(session.auth?.guest ? 'FORBIDDEN' : 'AUTH_REQUIRED');
     const profiles = await userService.getProfilesForUser(session.auth.user.id);
@@ -1013,6 +1093,7 @@ export async function getIdentityProfiles(session: SessionLike): Promise<compone
  * this read never consumes the token or changes ownership/previous-owner cleanup.
  */
 export async function getProfileMigrationPreview(session: SessionLike, token: string): Promise<components['schemas']['ProfileMigrationPreviewOutcome']> {
+
     // Keep account admission with the business owner. The transport separately
     // authenticates the captured session/context and validates the submitted shape.
     if (!hasAccountProfile(session)) throw new ApiProblem(session.auth?.guest ? 'FORBIDDEN' : 'AUTH_REQUIRED');
@@ -1020,6 +1101,7 @@ export async function getProfileMigrationPreview(session: SessionLike, token: st
     try {
         profile = await identity.getProfileToMigrate(token);
     } catch (error) {
+
         // The shared read's known invalid-token result owns a full 401 message,
         // not authentication loss. Preserve that presentation without clearing an
         // otherwise valid account or interpreting arbitrary exception prose.
@@ -1041,6 +1123,7 @@ export async function getProfileMigrationPreview(session: SessionLike, token: st
 /** Share document and mounted-navigation admission without returning private fields. */
 export function getProfileAdministrationEntry(session: SessionLike,
     view: operations['getProfileAdministrationEntry']['parameters']['query']['view'], returnTo?: unknown): components['schemas']['PageEntryOutcome'] {
+
     // A guest remains a valid identity when a full-account page redirects to login.
     // The adapter supplies the view; the established account owner decides admission.
     const defaultPath = view === 'edit' ? '/users/profile' : `/users/profile/${view}`;
@@ -1053,6 +1136,7 @@ export function getProfileAdministrationEntry(session: SessionLike,
 /** Read-only workflow admission; selecting a page never issues or consumes its capability. */
 export function getProfileWorkflowEntry(session: SessionLike,
     kind: ProfileWorkflowWorkflowKind, returnTo?: unknown): components['schemas']['ProfileWorkflowEntry'] {
+
     // Token issuance and account deletion retain guest support. Transfer and
     // deactivation remain full-account workflows, independently of page rendering.
     const view = kind === 'entry' || kind === 'deactivate' ? 'manage' : 'edit';
@@ -1069,6 +1153,7 @@ function requireProfileWorkflow(session: SessionLike, accountOnly: boolean): voi
 export function requestProfileMigrationToken(session: SessionLike): Promise<components['schemas']['ProfileMigrationToken']>;
 export function requestProfileMigrationToken<Result>(session: SessionLike,
     prepareResult: ProfileMigrationTokenPreparation<Result>): Promise<Result>;
+
 /** Coordinate captured admission and locked business issuance, including any precommit transport preparation. */
 export async function requestProfileMigrationToken<Result>(session: SessionLike,
     prepareResult?: ProfileMigrationTokenPreparation<Result>): Promise<Result | components['schemas']['ProfileMigrationToken']> {
@@ -1077,6 +1162,7 @@ export async function requestProfileMigrationToken<Result>(session: SessionLike,
         return await identity.issueMigrationToken<Result | components['schemas']['ProfileMigrationToken']>(session, prepareResult ?? (result => result));
     } catch (error) {
         if (error instanceof ApiProblem) throw error;
+
         // Token persistence may already have replaced the previous capability.
         throw new ApiProblem('WORKFLOW_OUTCOME_UNKNOWN');
     }
@@ -1090,6 +1176,7 @@ export async function requestProfileMigrationToken<Result>(session: SessionLike,
 function profileWorkflowCompletion(req: Request, destination: string, messageKey: MessageKey, redirect: string | null = null,
     session: Request['session'] = req.session):
     components['schemas']['ProfileWorkflowCompletion'] {
+
     // Explicit selection/logout rotates a complete metadata pair. A transfer
     // preserves the admitted actor, including read-only stored-data fallback when a
     // stored generation is partial. Its raw context alone is not that actor's scope.
@@ -1110,11 +1197,13 @@ const profileWorkflowNoticeKeys = {
 
 export function executeIdentityProfileMigration(req: Request, token: string): Promise<components['schemas']['ProfileWorkflowCompletion']>;
 export function executeIdentityProfileMigration<Result>(req: Request, token: string, prepareResult: ProfileWorkflowPreparation<Result>): Promise<Result>;
+
 /** Coordinate admitted transfer and precommit response preparation without rotating the recipient's Session. */
 export async function executeIdentityProfileMigration<Result>(req: Request, token: string,
     prepareResult?: ProfileWorkflowPreparation<Result>): Promise<Result | components['schemas']['ProfileWorkflowCompletion']> {
     requireProfileWorkflow(req.apiActor!, true);
     try {
+
         /** The feature invokes this while ownership, cleanup and result preparation may still roll back. */
         function prepareCompletion(cleanup: ProfileOwnerCleanup) {
             const completion = profileWorkflowCompletion(req, '/users/profile/manage', profileWorkflowNoticeKeys.migration[cleanup]);
@@ -1122,6 +1211,7 @@ export async function executeIdentityProfileMigration<Result>(req: Request, toke
         }
         return await identity.migrateProfile(req.apiActor!.auth!.user!.id, token, prepareCompletion);
     } catch (error) {
+
         // Current-token and locked admission rejections precede mutation. An
         // unclassified error or uncertain commit must never invite automatic replay.
         if ((error instanceof ExpectedError && error.cause === 'TOKEN_INVALID') || error instanceof ApiProblem) throw error;
@@ -1134,10 +1224,12 @@ export async function deactivateIdentityProfile(req: Request, body: components['
     Promise<components['schemas']['ProfileWorkflowCompletion']> {
     requireProfileWorkflow(req.apiActor!, true);
     try {
+
         // Confirmation validation is the shared operation's first step. Its
         // existing separate deactivation and selection commits remain unchanged.
         const cleanup = await deactivateProfile(body, req.session, 'facts');
         if (cleanup === 'account-deleted') {
+
             // The final User no longer exists. Retain the detached Profile and
             // finish ordinary local sign-out, without a new transaction or provider request.
             await oidc.logoutLocal(req.session);
@@ -1146,9 +1238,11 @@ export async function deactivateIdentityProfile(req: Request, body: components['
         await changeActiveProfile(req.session);
         return profileWorkflowCompletion(req, '/users/profile/manage', profileWorkflowNoticeKeys.deactivation[cleanup]);
     } catch (error) {
+
         // Only confirmation or the feature's exact pre-detach ownership denial
         // is a known rejection. A matching API code from a later phase is not.
         if (error instanceof ValidationError || identity.isDeactivationOwnershipRejection(error)) throw error;
+
         // Cleanup, remaining-profile selection and local save can fail after
         // detach. Do not report those later failures as a definite rejection.
         throw new ApiProblem('WORKFLOW_OUTCOME_UNKNOWN');
@@ -1158,6 +1252,7 @@ export async function deactivateIdentityProfile(req: Request, body: components['
 export function deleteIdentityAccount(req: Request, body: components['schemas']['AccountDeletionInput']): Promise<components['schemas']['ProfileWorkflowCompletion']>;
 export function deleteIdentityAccount<Result>(req: Request, body: components['schemas']['AccountDeletionInput'],
     prepareResult: ProfileWorkflowPreparation<Result>): Promise<Result>;
+
 /** Commit account deletion and local anonymous authority once, preparing every
  * local receipt before commit. Provider discovery and optional URL serialization
  * are guarded delivery work with a prepared warning fallback, never a second
@@ -1166,6 +1261,7 @@ export async function deleteIdentityAccount<Result>(req: Request, body: componen
     prepareResult?: ProfileWorkflowPreparation<Result>): Promise<Result | components['schemas']['ProfileWorkflowCompletion']> {
     requireProfileWorkflow(req.apiActor!, false);
     try {
+
         /** Actual adapters only validate/serialize this scalar receipt; they do
          * not query, persist or change authority. Precommit failures still roll back. */
         async function prepareCompletion(completion: components['schemas']['ProfileWorkflowCompletion']) {
@@ -1175,6 +1271,7 @@ export async function deleteIdentityAccount<Result>(req: Request, body: componen
         /** Prepare deletion, mail content, anonymous authority and fallbacks on
          * the original identity owner's locked Session/database connection. */
         async function prepareDeletion(manager: EntityManager, session: Request['session']) {
+
             // Fresh stored tokens choose external delivery only. They never bypass
             // deletion confirmation or select another account/profile to remove.
             const providerEvidence = session.tokens ? {idTokenHint: session.tokens.id_token} : null;
@@ -1196,11 +1293,13 @@ export async function deleteIdentityAccount<Result>(req: Request, body: componen
         req.session = committed.session;
         const delivered = await identity.deliverPreparedIdentityEmails(committed.result.emails);
         if (!committed.result.providerEvidence) return committed.result.result;
+
         // Keep failed-mail confirmation visible locally, including the fact that
         // no external provider termination has occurred. Never replay deletion.
         if (!delivered) return committed.result.deliveryWarning;
 
         try {
+
             // Discovery follows committed local sign-out. A dynamic provider URL
             // is delivery data, so all preparation failures select the already
             // validated local warning without changing business confirmation.

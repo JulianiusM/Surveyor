@@ -3,10 +3,11 @@ import type {TestPermissionStorageHandles} from '../../src/types/TestPermissionT
 import type {TestResourceReferenceRow} from '../../src/types/TestDomainTypes';
 import type {EntityManager, QueryRunner} from 'typeorm';
 import {QueryFailedError} from 'typeorm';
-import type {PermissionCell} from '../../src/types/PermissionDraftTypes';
-import type {PermissionCompiledSourceRow} from '../../src/types/PermissionCompiledTypes';
-import type {PermissionPair, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionCellParent, PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
+import type {
+    PermissionCell, PermissionCompiledSourceRow, PermissionPair, PermissionResourceReference, PermissionCellParent,
+    PermissionHeaderTarget, PermissionStoredDecision,
+} from '../../src/types/PermissionTypes';
+
 import type {EntityType} from '../../src/types/UtilTypes';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -22,8 +23,12 @@ import {EventRegistration} from '../../src/backend/modules/database/entities/eve
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
 import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey';
 import {EntityPermissions} from '../../src/backend/modules/database/entities/permissions/EntityPermissions';
-import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
-import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
+import {
+    PermissionPersonalPolicy,
+} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
+import {
+    PermissionAudiencePolicy,
+} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
@@ -34,6 +39,7 @@ import {Session} from '../../src/backend/modules/database/entities/session/Sessi
 import * as admin from '../../src/backend/modules/database/services/EntityAdminService';
 import * as lifecycle from '../../src/backend/modules/database/services/EntityLifecycleService';
 import * as storage from '../../src/backend/modules/database/services/PermissionStorageService';
+import {PermissionStorageScopeError} from '../../src/backend/modules/database/services/PermissionStorageScopeError';
 import {readCompiledPermissionSources} from '../../src/backend/modules/database/services/PermissionSourceService';
 import * as policies from '../../src/backend/modules/permissions/policies';
 import {compilePermissionPolicy, PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/compilation';
@@ -50,10 +56,14 @@ import {cleanupOrphanPermissionState, runPermissionCleanup} from '../../src/back
 import {generateUniqueToken} from '../../src/backend/modules/lib/util';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 import {withPermissionIdentityTextStorage} from '../support/permissionIdentityStorage';
-import {isProfileReferenceDiscoveryQuery, isSharedLockQuery, observeQuery, pauseAfterQuery, requireQueryAttempt} from '../support/queryScheduling';
+import {
+    isProfileReferenceDiscoveryQuery, isSharedLockQuery, observeQuery, pauseAfterQuery, requireQueryAttempt,
+} from '../support/queryScheduling';
 
 const reading: PermissionPair = {capability: 'resource.read', responsibility: 'use'};
 const description: PermissionPair = {capability: 'description.read', responsibility: 'use'};
@@ -149,6 +159,7 @@ async function expectSourcesRemoved(resource: PermissionResourceReference, group
 /** Model retained physical evidence which ordinary admitted writers correctly refuse to create. */
 async function seedPhysicalPermissionEvidence(resource: TestResourceReferenceRow, issuerProfileId: string) {
     const reference = {...resource, resourceType: resource.resourceType as EntityType};
+
     // Separate owners with the same physical reference expose destructive scope
     // expansion as well as discovery collapse; fixed selections must survive too.
     const group = await AppDataSource.getRepository(PermissionGroup).save({policyData: inlinePolicyData('survey'), ...reference, name: `Physical evidence ${randomUUID()}`});
@@ -160,6 +171,7 @@ async function seedPhysicalPermissionEvidence(resource: TestResourceReferenceRow
 
 describe('canonical permission persistence', () => {
     beforeAll(async function preparePermissionStorage() {
+
         // Runtime service cases use the actual synchronized application schema.
         // Migration bootstrap equivalence has its own complete physical-schema case.
         await withIntegrationDatabaseFixture(initializeIntegrationDatabase)();
@@ -175,6 +187,7 @@ describe('canonical permission persistence', () => {
         const live = await createResource('survey');
         const liveSources = await seedSources(live.resource, live.owner.id);
         await archiveEntity({type: 'survey', id: live.root.id}, {}, {profile: live.owner, auth: {user: live.owner.user!}});
+
         // One complete graph owns common parent/FK-child deletion. The five
         // additional references are deliberately disjoint: another family's
         // inventory cannot accidentally discover their absent roots for them.
@@ -266,6 +279,7 @@ describe('canonical permission persistence', () => {
             fixtures.push({variant, retained, canonical});
         }
         try {
+
             // Page one crosses every byte-distinct tuple. The canonical sentinels
             // prove progress instead of only observing that invalid rows survived.
             const result = await cleanupOrphanPermissionState(1);
@@ -299,6 +313,7 @@ describe('canonical permission persistence', () => {
             await Promise.race([held.reached, sweep.then(() => { throw new Error('Sweep bypassed the real absent-root lock'); })]);
             attempt = observeQuery((query, parameters) => query.startsWith('INSERT INTO `drivers_lists`')
                 && Boolean(parameters?.includes(resource.resourceId)));
+
             // Creation itself must wait for the worker's absent-PK fence. A
             // normalized Save admits the actual born Root through its own entry;
             // an earlier absent-root callback supplies no later write authority.
@@ -316,6 +331,7 @@ describe('canonical permission persistence', () => {
             expect(await personalPolicy(resource, owner.id)).toBeDefined();
             expect((await admin.readPermissionAccess([resource], PERMISSION_WORD_COUNT * 4))[0]?.personal
                 .find(policy => policy.target.kind === 'personal' && policy.target.profileId === owner.id)?.decisions).toEqual([allowRead]);
+
             // A later managed deletion and sweep may overlap, but both must remain idempotent.
             await Promise.all([deleteManagedResource(resource, owner), runPermissionCleanup()]);
             expect(await AppDataSource.getRepository(PermissionPersonalPolicy).countBy(resource)).toBe(0);
@@ -363,6 +379,7 @@ describe('canonical permission persistence', () => {
                     await storage.visitPermissionResourceReferences(async reference => {
                         const key = `${reference.resourceType}:${reference.resourceId}`;
                         if (!expected.has(key)) return;
+
                         // Stop a regression immediately instead of leaving an unbounded
                         // background scan running after the test runner's timeout.
                         if (seen.has(key)) throw new Error('Cleanup cursor repeated a physical reference');
@@ -513,6 +530,7 @@ describe('canonical permission persistence', () => {
         const runner = AppDataSource.createQueryRunner();
         await runner.connect();
         try {
+
             // This controlled FK fixture exercises actual SQL actions, rather than inferring
             // them from TypeScript navigation or a successful metadata synchronization.
             await runner.query('UPDATE profiles SET id = ? WHERE id = ?', [nextId, subject.id]);
@@ -571,6 +589,7 @@ describe('canonical permission persistence', () => {
         const first: PermissionPair = {capability: 'a:b' as PermissionPair['capability'], responsibility: 'c' as PermissionPair['responsibility']};
         const second: PermissionPair = {capability: 'a' as PermissionPair['capability'], responsibility: 'b:c' as PermissionPair['responsibility']};
         try {
+
             // These are deliberately future symbolic identities at the mechanical
             // DBAL boundary. The feature separately owns finite catalogue admission.
             await locked(child.resource, manager => storage.replacePermissionAcceptedPairs(manager, child.resource, [first, second]));
@@ -612,6 +631,7 @@ describe('canonical permission persistence', () => {
             const stored = (await storage.readPermissionLinks(child.resource)).find(value => value.id === link.id)!;
             expect(stored.pairs).toHaveLength(pairs.length);
             expect(stored.pairs).toEqual(expect.arrayContaining(pairs));
+
             // Transformer-backed WHERE parameters remove only their actual binary primary-key values.
             await locked(child.resource, manager => storage.replacePermissionAcceptedPairs(manager, child.resource, [pairs[0]!, pairs[3]!]));
             expect((await admin.readPermissionAccess([child.resource], PERMISSION_WORD_COUNT * 4))[0]!.acceptedPairs)
@@ -642,6 +662,7 @@ describe('canonical permission persistence', () => {
     }));
 
     it.each(['utf8mb4_general_ci', 'utf8mb4_bin'] as const)('[mysql] preserves Group and Link UUID values on %s storage', withIntegrationDatabaseFixture(async function preservesPermissionUuidStorage(collation) {
+
         // One physical fixture serves all admission, read/write and adverse cases for this encoding.
         // Existing suite preparation and the fixture's exact restoration replace per-assertion schema resets.
         await withPermissionIdentityTextStorage(async function exerciseUuidStorage() {
@@ -650,6 +671,7 @@ describe('canonical permission persistence', () => {
             const groupId = `ABCDEF${group.id.slice(6).toUpperCase()}`;
             const linkId = `ABCDEF${link.id.slice(6).toUpperCase()}`;
             try {
+
                 // ORM PK writes expose a legitimate retained uppercase spelling; real FK cascades
                 // govern the direct memberships/pairs without rewriting any unrelated fixture row.
                 await AppDataSource.getRepository(PermissionGroup).update(group.id, {id: groupId});
@@ -662,6 +684,7 @@ describe('canonical permission persistence', () => {
                         const current = await storage.readPermissionGroupPolicyForWrite(manager, resource, selected, PERMISSION_WORD_COUNT * 4);
                         expect(current.parent).toEqual({kind: 'group', id: groupId});
                         expect(current.canonical.cells).toEqual(expect.arrayContaining([allowRead, {...description, value: 'allow'}]));
+
                         // A direct prepared Group write must resolve the same physical parent too.
                         await storage.writePreparedPermissionPolicy(manager, {kind: 'group', id: selected},
                             compilePermissionPolicy(resource.resourceType, current.canonical.cells));
@@ -684,23 +707,25 @@ describe('canonical permission persistence', () => {
                     const malformedGroup = `À${groupId.slice(1)}`;
                     const members = AppDataSource.getRepository(PermissionGroupMember);
                     try {
+
                         // A physically resolving FK still needs the selected Group's actual UUID value.
                         await members.update({groupId}, {groupId: malformedGroup});
                         expect(await members.findBy({groupId})).toEqual([expect.objectContaining({groupId: malformedGroup})]);
                         await expect(locked(resource, manager => storage.replacePermissionGroupMembers(manager, resource, groupId, [owner.id]), [owner.id]))
-                            .rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                            .rejects.toBeInstanceOf(PermissionStorageScopeError);
                     } finally {
                         await members.update({groupId: malformedGroup}, {groupId});
                     }
                     const malformedChild = `À${linkId.slice(1)}`;
                     const pairs = AppDataSource.getRepository(PermissionLinkPair);
                     try {
+
                         // The real CI FK still resolves, but its malformed logical ID cannot erase a fixed operation.
                         await pairs.update({linkId}, {linkId: malformedChild});
                         expect(await pairs.findBy({linkId})).toEqual([expect.objectContaining({linkId: malformedChild})]);
-                        await expect(storage.readPermissionLinks(resource)).rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                        await expect(storage.readPermissionLinks(resource)).rejects.toBeInstanceOf(PermissionStorageScopeError);
                         await expect(locked(resource, manager => storage.readCurrentPermissionLinks(manager, resource)))
-                            .rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                            .rejects.toBeInstanceOf(PermissionStorageScopeError);
                     } finally {
                         await pairs.update({linkId: malformedChild}, {linkId});
                     }
@@ -732,19 +757,20 @@ describe('canonical permission persistence', () => {
                 expect(await AppDataSource.getRepository(PermissionLink).countBy(resource)).toBe(1);
 
                 if (collation === 'utf8mb4_bin') {
+
                     // Distinct binary spellings are corrupt duplicate owners, never an arbitrary selected winner.
                     await AppDataSource.getRepository(PermissionGroup).insert({...resource, id: groupId.toLowerCase(),
                         name: 'Competing physical Group', policyData: inlinePolicyData(resource.resourceType)});
                     await AppDataSource.getRepository(PermissionLink).insert({...resource, id: linkId.toLowerCase(), token: generateUniqueToken(),
                         issuerProfileId: owner.id, remainingUses: 99, revoked: false});
                     await expect(locked(resource, manager => storage.renamePermissionGroup(manager, resource, groupId, 'Must refuse ambiguity')))
-                        .rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                        .rejects.toBeInstanceOf(PermissionStorageScopeError);
                     await expect(locked(resource, manager => storage.writePreparedPermissionPolicy(manager, {kind: 'group', id: groupId},
-                        compilePermissionPolicy(resource.resourceType, [])))).rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
-                    await expect(storage.readPermissionLinkToken(resource, linkId)).rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
-                    await expect(storage.readPermissionLinks(resource)).rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                        compilePermissionPolicy(resource.resourceType, [])))).rejects.toBeInstanceOf(PermissionStorageScopeError);
+                    await expect(storage.readPermissionLinkToken(resource, linkId)).rejects.toBeInstanceOf(PermissionStorageScopeError);
+                    await expect(storage.readPermissionLinks(resource)).rejects.toBeInstanceOf(PermissionStorageScopeError);
                     await expect(locked(resource, manager => storage.updatePermissionLinkMetadata(manager, resource, linkId, {remainingUses: 1})))
-                        .rejects.toBeInstanceOf(storage.PermissionStorageScopeError);
+                        .rejects.toBeInstanceOf(PermissionStorageScopeError);
                     await AppDataSource.getRepository(PermissionGroup).delete(groupId.toLowerCase());
                     await AppDataSource.getRepository(PermissionLink).delete(linkId.toLowerCase());
                 }
@@ -755,6 +781,7 @@ describe('canonical permission persistence', () => {
                 expect(await AppDataSource.getRepository(PermissionGroupMember).countBy({groupId})).toBe(0);
                 expect(await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: linkId})).toMatchObject({id: linkId, revoked: true});
             } finally {
+
                 // Remove only this fixture's Root through its actual cleanup/deletion owner before exact restoration.
                 await deleteManagedResource(resource, owner);
             }
@@ -791,6 +818,7 @@ describe('canonical permission persistence', () => {
         const actor = {profile: owner, auth: {user: owner.user!}};
         const repository = AppDataSource.getRepository(PermissionAcceptance);
         await changeEntityEvent('packing', root, {eventId: first.root.id, expectedEventId: null}, actor);
+
         // The supported case-only spelling belongs to this root. The accented kind
         // remains separate evidence even though ordinary MariaDB equality matches it.
         await repository.insert([{...resource, resourceId: resource.resourceId.toUpperCase(), ...reading},
@@ -863,6 +891,7 @@ describe('canonical permission persistence', () => {
                 await policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: recipient.id}, [allowRead]);
             }, [owner.id, guest.profile.id, recipient.id])
                 .finally(() => { settled = true; });
+
             // The receiver is a real second policy target of this same Save, so its owner
             // legitimately belongs to the complete planned set. Transfer retains that owner.
             await Promise.race([attempted.promise,
@@ -910,6 +939,7 @@ describe('canonical permission persistence', () => {
         let insertsStarted = false;
         let membershipSettled = false;
         let waitingForMembershipOwner = false;
+
         // The default edit retains its real owner/Profile locks. The permission command
         // must now wait at that SAME owner, before retaining any membership FK locks.
         const queryObserver = vi.spyOn(AppDataSource.logger, 'logQuery').mockImplementation((query, parameters, runner) => {
@@ -931,6 +961,7 @@ describe('canonical permission persistence', () => {
             expect(membershipSettled).toBe(false);
             held.release();
             await Promise.all([defaultEdit, membership]);
+
             // Both complete operations must commit; accepting a native rollback would
             // hide the exact cycle this production-owner regression is intended to fix.
             expect(await AppDataSource.getRepository(PermissionGroupMember).countBy({groupId: group.id})).toBe(memberIds.length);
@@ -1133,6 +1164,7 @@ describe('canonical permission persistence', () => {
         await expect(locked(resource, manager => storage.replacePermissionGroupMembers(manager, resource, group.id, [owner.id, proposed.id]), [owner.id]))
             .rejects.toThrow();
         await expect(AppDataSource.transaction(async manager => {
+
             // This real INSERT has already acquired its Profile FK lock. Supplying
             // that transaction to the entry must fail rather than acquire owners late.
             await manager.getRepository(PermissionGroupMember).insert({groupId: group.id, profileId: proposed.id});
@@ -1156,6 +1188,7 @@ describe('canonical permission persistence', () => {
         const writes = Promise.all([first.resource, second.resource].map(resource => locked(resource,
             manager => policies.writePermissionDecisions(manager, resource, {kind: 'personal', profileId: subject.id}, [allowRead]), [subject.id])));
         try {
+
             // Both real transactions retain their Profile S lock before either header
             // lookup. A joined FOR UPDATE would now create a reproducible S→X cycle.
             await requireQueryAttempt(held.reached, writes);
@@ -1194,6 +1227,7 @@ describe('canonical permission persistence', () => {
     }));
 
     it('commits a combined Save after a real User-to-User Profile transfer between discovery and locks', withIntegrationDatabaseFixture(async () => {
+
         // No mail is prepared for this fixture's former owner. A spare Profile keeps
         // that actual User alive, so this test concerns transfer rather than cleanup.
         const source = await persistIntegrationProfile({email: ''});
@@ -1289,6 +1323,7 @@ describe('canonical permission persistence', () => {
         const realCreateRunner = AppDataSource.createQueryRunner.bind(AppDataSource);
         let selectedReader = false;
         let intercepted = false;
+
         // This is scheduling instrumentation only: every query and returned row remains real.
         // Pausing after a personal-policy fetch exposes a personal/Group mismatch
         // deterministically if the later statements leave the original snapshot.
@@ -1340,9 +1375,11 @@ describe('canonical permission persistence', () => {
         await supplied.connect();
         await supplied.startTransaction('REPEATABLE READ');
         try {
+
             // Pin a real old consistent snapshot before a different source transaction commits.
             expect((await policyCells('personal', original.id, supplied.manager))[0])
                 .toMatchObject({value: 'allow'});
+
             // The same pinned snapshot also predates this Profile. Current source
             // reads must not discard its new personal policy or Group membership.
             const recipient = await persistIntegrationProfile();
@@ -1366,6 +1403,7 @@ describe('canonical permission persistence', () => {
             expect(current.audiences).toContainEqual(expect.objectContaining({target: {kind: 'audience', audience: 'guest'}}));
             const guest = current.audiences.find(policy => policy.target.kind === 'audience' && policy.target.audience === 'guest');
             expect(guest).toBeDefined();
+
             // Current reads may compose with an existing source transaction, but a write
             // cannot retrofit its identity scope after that transaction has root locks.
             await expect(policies.ensurePermissionPolicy(supplied.manager, resource, {kind: 'audience', audience: 'guest'}))
@@ -1427,6 +1465,7 @@ describe('canonical permission persistence', () => {
         await seedCleanupMarker(resource);
         const actor = {profile: owner, auth: {user: owner.user!}};
         let remove: TestValueFactory<Promise<unknown>>;
+
         // Each real hook receives the previously loaded feature row. Admission
         // must consume the later locked row rather than trust that captured owner.
         switch (type) {
@@ -1462,6 +1501,7 @@ describe('canonical permission persistence', () => {
 
     it.each(['event', 'activity', 'packing', 'drivers', 'survey'] as const)('cleans normalized state through the actual %s feature deletion owner', withIntegrationDatabaseFixture(async type => {
         const {owner, resource} = await createResource(type);
+
         // Packing is the complete normalized-family witness. Every other native
         // adapter still proves its own binding with a target marker and an actual
         // same-UUID root of another type whose marker must survive.
@@ -1470,6 +1510,7 @@ describe('canonical permission persistence', () => {
         const survivor = await createResource(type === 'survey' ? 'packing' : 'survey', owner, undefined, resource.resourceId);
         const survivorMarker = await seedCleanupMarker(survivor.resource);
         await AppDataSource.getRepository(EntityPermissions).save({entityType: type, entityId: resource.resourceId, audience: 'public', perms: 1});
+
         // Ownership is the same UUID identity even when Session spelling differs
         // from the native FK; every actual hook retains this positive admission.
         await deleteManagedResource(resource, owner, owner.id.toUpperCase());
@@ -1508,6 +1549,7 @@ describe('canonical permission persistence', () => {
         const registrations = AppDataSource.getRepository(EventRegistration);
         const registration = await registrations.save({event: {id: parent.root.id}, profile: {id: child.owner.id},
             arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+
         // Pause the real post-discovery child read before its current root lock.
         // The former host admission cannot outlive a lost relationship or attendance.
         // Native relation loading first selects DISTINCT ids; only its later
@@ -1516,6 +1558,7 @@ describe('canonical permission persistence', () => {
             && query.includes('header_img') && !query.startsWith('SELECT DISTINCT')
             && !query.includes('FOR UPDATE') && parameters?.includes(child.root.id) === true);
         const deletion = eventController.deleteEventChild(parent.root.id, 'packing', child.root.id, actor);
+
         // The complete child read has already returned its old relationship at
         // this boundary. Its later held Root must reject the relink; attendance
         // is independently rechecked during the same current admission.
@@ -1566,6 +1609,7 @@ describe('canonical permission persistence', () => {
         const runner = AppDataSource.createQueryRunner();
         let triggerCreated = false;
         try {
+
             // Own setup as well as behavior: a privilege/setup refusal must still release this runner.
             await runner.connect();
             await runner.query("CREATE TRIGGER permission_test_reject_root_delete BEFORE DELETE ON packing_lists FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture root delete rejection'");
@@ -1582,12 +1626,14 @@ describe('canonical permission persistence', () => {
             expect(await AppDataSource.getRepository(PackingList).findOneBy({id: resource.resourceId})).not.toBeNull();
         } finally {
             try {
+
                 // Remove only a trigger this fixture proved it created, never a pre-existing same-named object.
                 if (triggerCreated) await runner.query('DROP TRIGGER permission_test_reject_root_delete');
             } finally {
                 try {
                     if (!runner.isReleased) await runner.release();
                 } finally {
+
                     // A DROP/release failure cannot bypass cleanup of this case's independent retained evidence.
                     for (const evidence of [uppercase, unsupported]) {
                         await AppDataSource.getRepository(PermissionGroup).delete(evidence.group.id);
@@ -1630,6 +1676,7 @@ describe('canonical permission persistence', () => {
         const physical = await getMigrationColumnStorage(runner, 'permission_groups', 'resource_id');
         if (!physical) throw new Error('Expected physical resource reference column');
         const original = table.findColumnByName('resource_id')!.clone();
+
         // The ORM omits attributes matching server defaults. Snapshot actual storage
         // before changing it so restoration explicitly reinstates those attributes.
         original.charset = physical.characterSet ?? undefined;
@@ -1640,6 +1687,7 @@ describe('canonical permission persistence', () => {
         let changed = false;
         let groupId: string | undefined;
         try {
+
             // The native same-type column change preserves physical rows/attributes.
             // Only this disposable fixture's text comparison is changed temporarily.
             await runner.changeColumn(table, original, binary);
@@ -1675,6 +1723,7 @@ describe('canonical permission persistence', () => {
         await AppDataSource.getRepository(PermissionGroupMember).insert({groupId: group.id, profileId: owner.id});
         await AppDataSource.getRepository(PermissionAcceptance).insert({...physical, ...reading});
         try {
+
             // Go through the real admitted reference/root-lock entry. A numeric
             // parent or separately selected group/link ID cannot widen that scope.
             for (const target of [{kind: 'personal', profileId: owner.id}, {kind: 'audience', audience: 'profile'}] as const) {
@@ -1729,6 +1778,7 @@ describe('canonical permission persistence', () => {
         await setPolicyCells('audience', header.id, [{...reading, value: 'deny'}]);
         const target = {kind: 'audience', audience: 'profile'} as const;
         try {
+
             // MariaDB's real enum canonicalizes these accepted spellings. The
             // persisted value, not the attempted fixture text, defines this header.
             expect(await repository.findOneBy({id: header.id})).toMatchObject({audience: 'profile'});
@@ -1759,6 +1809,7 @@ describe('canonical permission persistence', () => {
         const data = inlinePolicyData(resource.resourceType);
         data.canonical = {version: 1, cells: invalid.map(cell => [cell.capability, cell.responsibility, cell.value])};
         await repository.update(parent.id as never, {policyData: data});
+
         // This deliberate canonical-only maintenance corruption is rejected by the fresh writer;
         // ordinary compact reads are governed by their separate compiled-frame contract.
         for (const value of ['inherit', 'allow'] as const) {

@@ -114,6 +114,7 @@ describe('retired route module recovery', () => {
             expect(router.currentRoute.value.path).toBe('/help');
             expect(context.updates.available.value).toBe(true);
             expect(context.updates.requestReload()).toBe(false);
+
             // Help requires deliberate recovery even when clean. That explicit
             // action must still consult the retained editor's discard guard.
             expect(context.updates.requestRecoveryReload()).toBe(false);
@@ -147,6 +148,7 @@ describe('dynamic-content automatic document replacement', () => {
     const eventAdmin = `/event/${firstList}/admin`;
 
     const staticPaths = [
+
         // Creation/copy/guest visits remain deliberate recovery in every family,
         // even when their saved detail/admin counterpart is dynamic content.
         ...families.flatMap(family => [`/${family}/create`,
@@ -165,6 +167,7 @@ describe('dynamic-content automatic document replacement', () => {
     it('classifies every declared recovery URL through the actual route metadata without loading its component', () => {
         const router = createRouter({history: createMemoryHistory(), routes: [...frontendRoutes]});
         try {
+
             // Route resolution reads the production declarations without invoking
             // lazy factories. Keep the complete URL inventory here; the startup
             // cases below exercise the actual coordinator for each policy class.
@@ -184,6 +187,7 @@ describe('dynamic-content automatic document replacement', () => {
         const application = createFrontendApp({session, initialUrl: path}, true);
         const {router, context} = application;
         try {
+
             // Dispatch before the first route commits: policy must already know
             // this URL without waiting for a feature to mount or register a guard.
             context.updates.chunkFailed();
@@ -267,6 +271,7 @@ describe('dynamic-content automatic document replacement', () => {
         const {router, context} = createFrontendApp({session, initialUrl: packing}, true);
         try {
             await router.isReady();
+
             // Exercise the real history boundary independently of route commitment.
             // Back/Forward exposes this same address mismatch while asynchronous
             // admission or a lazy component is still pending. Reload would use

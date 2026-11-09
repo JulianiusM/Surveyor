@@ -5,8 +5,10 @@
  * You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import {normalizeListMetadataPatch as normalizePackingMetadataPatch} from '../../../controller/entityAdminController';
+/** Adapt Packing reads and commands to version-one contracts through shared route factories and the existing controller.
+ * Preserve its result-delivery boundary, independently grantable description/item methods, comparison baselines and guest-flow composition. */
 
+import {normalizeListMetadataPatch as normalizePackingMetadataPatch} from '../../../controller/entityAdminController';
 
 import {Router} from 'express';
 import * as packingApi from '../../../controller/packingController';
@@ -14,12 +16,13 @@ import {createGuestFlowApiRouter, createGuestFlowGuestRouter} from '../../../mid
 import {packingFlow} from '../../packingFlow';
 import {asyncHandler} from '../../../modules/lib/asyncHandler';
 import {requireApiContext} from '../../../modules/api/session';
-import {createEntityAdminApiRouter, createEntityArchiveApiRouter, createEntityPropertyApiRouter,
-    createUserSearchApiRouter} from '../../../middleware/adminApiFactory';
+import {
+    createEntityAdminApiRouter, createEntityArchiveApiRouter, createEntityPropertyApiRouter,
+    createUserSearchApiRouter,
+} from '../../../middleware/adminApiFactory';
 import {attachAssignRoutes} from '../../../middleware/assignFlowFactory';
 import {createEntityHeaderUpdateRouter} from '../../../middleware/entityHeaderUpdateHandler';
 import {sendValidatedJson, validateOperationRequest} from '../../../modules/api/transport';
-
 
 const router = Router();
 router.use(createGuestFlowApiRouter(packingFlow));
@@ -39,14 +42,20 @@ createEntityPropertyApiRouter<'packing'>(router, {
 
 // The existing description method is publicly grantable. Its separate adapter keeps
 // the mixed root-property endpoint and its event/archive projection profile-only.
-router.get('/:listId/description', asyncHandler(async function getPackingDescription(req, res) {
+router.get('/:listId/description', asyncHandler(
+
+    /** Return only the independently admitted Packing description and its comparison evidence. */
+    async function getPackingDescription(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getPackingDescription');
     const baseline = await packingApi.readPackingDescription(String(req.params.listId), actor);
     sendValidatedJson(req, res, 'getPackingDescription', 200, baseline, baseline.editToken);
 }));
 
-router.patch('/:listId/description', asyncHandler(async function updatePackingDescription(req, res) {
+router.patch('/:listId/description', asyncHandler(
+
+    /** Validate a sparse description patch and return its controller-owned comparison baseline. */
+    async function updatePackingDescription(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'updatePackingDescription', normalizePackingMetadataPatch);
     const baseline = await packingApi.patchPackingDescription(String(req.params.listId), req.body, req.get('If-Match'), actor);
@@ -62,17 +71,24 @@ attachAssignRoutes(router, {
         execute: ({entityId, itemId, actor}) => packingApi.setPackingSelfAssignment(entityId, itemId, false, actor)},
 });
 
-router.get('/:listId/settings', asyncHandler(async function getPackingSettings(req, res) {
+router.get('/:listId/settings', asyncHandler(
+
+    /** Read the Profile-admitted Packing settings through their existing controller. */
+    async function getPackingSettings(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'getPackingSettings');
     sendValidatedJson(req, res, 'getPackingSettings', 200, await packingApi.readPackingSettings(String(req.params.listId), actor));
 }));
 
-router.post('/:listId/items', asyncHandler(async function createPackingItem(req, res) {
+router.post('/:listId/items', asyncHandler(
+
+    /** Create one item through the Packing feature, then identify its row in the ordered parent representation. */
+    async function createPackingItem(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'createPackingItem');
     const id = String(req.params.listId);
     const result = await packingApi.createPackingItem(id, req.body, actor);
+
     // The ordered parent representation is authoritative for item reads. The fragment identifies
     // its newly created row without promising an unsupported single-item GET endpoint.
     res.location(`/api/v1/packing-lists/${encodeURIComponent(id)}#${encodeURIComponent(result.id)}`);
@@ -81,52 +97,76 @@ router.post('/:listId/items', asyncHandler(async function createPackingItem(req,
 
 // Independently granted methods need reviewable baselines without revealing the
 // linked detail page, assignments, parent context or unrelated edit fields.
-router.get('/:listId/items/:itemId/edit-baseline', asyncHandler(async function getPackingItemEditBaseline(req, res) {
+router.get('/:listId/items/:itemId/edit-baseline', asyncHandler(
+
+    /** Return a narrow field-edit baseline without requiring the whole linked list view. */
+    async function getPackingItemEditBaseline(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getPackingItemEditBaseline');
     const baseline = await packingApi.readPackingItemEditBaseline(String(req.params.listId), String(req.params.itemId), actor);
     sendValidatedJson(req, res, 'getPackingItemEditBaseline', 200, baseline, baseline.editToken);
 }));
 
-router.patch('/:listId/items/:itemId', asyncHandler(async function updatePackingItem(req, res) {
+router.patch('/:listId/items/:itemId', asyncHandler(
+
+    /** Decode a reviewed sparse item patch and preserve the Packing controller's result-delivery boundary. */
+    async function updatePackingItem(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'updatePackingItem');
     sendValidatedJson(req, res, 'updatePackingItem', 200, await packingApi.updatePackingItem(String(req.params.listId), String(req.params.itemId), req.body, req.get('If-Match'), actor));
 }));
 
-router.delete('/:listId/items/:itemId', asyncHandler(async function deletePackingItem(req, res) {
+router.delete('/:listId/items/:itemId', asyncHandler(
+
+    /** Remove one item through the existing feature authority and dependent-record cleanup. */
+    async function deletePackingItem(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'deletePackingItem');
     sendValidatedJson(req, res, 'deletePackingItem', 200, await packingApi.deletePackingItem(String(req.params.listId), String(req.params.itemId), actor));
 }));
 
-router.get('/:listId/item-order', asyncHandler(async function getPackingItemOrderBaseline(req, res) {
+router.get('/:listId/item-order', asyncHandler(
+
+    /** Read the complete current item-order comparison baseline without disclosing unrelated list data. */
+    async function getPackingItemOrderBaseline(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getPackingItemOrderBaseline');
     const baseline = await packingApi.readPackingItemOrderBaseline(String(req.params.listId), actor);
     sendValidatedJson(req, res, 'getPackingItemOrderBaseline', 200, baseline, baseline.orderToken);
 }));
 
-router.put('/:listId/item-order', asyncHandler(async function reorderPackingItems(req, res) {
+router.put('/:listId/item-order', asyncHandler(
+
+    /** Submit the reviewed complete item order to the existing controller without replay. */
+    async function reorderPackingItems(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'reorderPackingItems');
     sendValidatedJson(req, res, 'reorderPackingItems', 200, await packingApi.reorderPackingItems(String(req.params.listId), req.body, req.get('If-Match'), actor));
 }));
 
-router.delete('/:listId/assignments/:assignmentId', asyncHandler(async function deletePackingAssignment(req, res) {
+router.delete('/:listId/assignments/:assignmentId', asyncHandler(
+
+    /** Remove one scoped assignment through the existing Packing operation. */
+    async function deletePackingAssignment(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'deletePackingAssignment');
     sendValidatedJson(req, res, 'deletePackingAssignment', 200, await packingApi.deletePackingAssignment(String(req.params.listId), String(req.params.assignmentId), actor));
 }));
 
-router.get('/:listId/default-permissions', asyncHandler(async function getPackingDefaultsBaseline(req, res) {
+router.get('/:listId/default-permissions', asyncHandler(
+
+    /** Return the independently admitted audience-default values and comparison token. */
+    async function getPackingDefaultsBaseline(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getPackingDefaultsBaseline');
     const baseline = await packingApi.readPackingDefaultsBaseline(String(req.params.listId), actor);
     sendValidatedJson(req, res, 'getPackingDefaultsBaseline', 200, baseline, baseline.editToken);
 }));
 
-router.put('/:listId/default-permissions', asyncHandler(async function updatePackingDefaults(req, res) {
+router.put('/:listId/default-permissions', asyncHandler(
+
+    /** Submit current compared audience defaults through the shared permission business owner. */
+    async function updatePackingDefaults(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'updatePackingDefaults');
     sendValidatedJson(req, res, 'updatePackingDefaults', 200, await packingApi.updatePackingDefaults(String(req.params.listId), req.body, actor, req.get('If-Match')));
@@ -161,7 +201,10 @@ createUserSearchApiRouter<'packing'>(router, {
         }},
 });
 
-router.get('/:listId/header/edit-baseline', asyncHandler(async function getPackingHeaderBaseline(req, res) {
+router.get('/:listId/header/edit-baseline', asyncHandler(
+
+    /** Return header-edit admission and comparison evidence independently of header byte access. */
+    async function getPackingHeaderBaseline(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getPackingHeaderBaseline');
     const baseline = await packingApi.readPackingHeaderBaseline(String(req.params.listId), actor);

@@ -1,6 +1,14 @@
 <script setup lang="ts">
-import type {OverviewRegionEmits, OverviewRegionPendingRemovalTypeId, OverviewRegionPendingFocusKeyScope, OverviewRegionReturnPositionEventIdFilters, OverviewRegionLastConfirmedScopeData, OverviewRegionDeniedReadScopeError, OverviewRegionReadTargetSignal, OverviewQuery as Query, OverviewNavigationAction as NavigationAction, OverviewNavigationRead as NavigationRead, FrontendOverviewRegionProps} from '../../../types/FrontendOverviewTypes';
-import type {FrontendEntityCardInteraction, FrontendRequestScope, FrontendAsyncOperation} from '../../../types/FrontendUiTypes';
+import type {
+    OverviewRegionEmits, OverviewRegionPendingRemovalTypeId, OverviewRegionPendingFocusKeyScope,
+    OverviewRegionReturnPositionEventIdFilters, OverviewRegionLastConfirmedScopeData,
+    OverviewRegionDeniedReadScopeError, OverviewRegionReadTargetSignal, OverviewQuery as Query,
+    OverviewNavigationAction as NavigationAction, OverviewNavigationRead as NavigationRead,
+    FrontendOverviewRegionProps, FrontendOverviewQueryField,
+} from '../../../types/FrontendOverviewTypes';
+import type {
+    FrontendEntityCardInteraction, FrontendRequestScope, FrontendAsyncOperation,
+} from '../../../types/FrontendUiTypes';
 import type {LocationQuery, NavigationFailure, RouteLocationNormalized} from 'vue-router';
 import type {components} from '../../../types/api/v1';
 import {parameterFieldAttributes} from '../../../../.generated/api/v1/policy.mjs';
@@ -21,10 +29,15 @@ import {isOrdinaryNavigation, useConfirmedNavigation} from '../../composables/pa
 import {useDebouncedValue} from '../../composables/debounced';
 import {useReadRetry, useReadRetryAt} from '../../composables/feedback';
 import {observePageNavigation} from '../../composables/pageNavigation';
-import {ApiFailure, isReadDenial, isTerminalReadFailure, ObsoleteRequestError} from '../../app/transport';
+import {isReadDenial, isTerminalReadFailure} from '../../app/transport';
+import {ApiFailure} from '../../app/apiFailure';
+import {ObsoleteRequestError} from '../../app/obsoleteRequestError';
 import {overviewKeys} from '../../app/queryKeys';
 import {frontendOverviewPath} from '../../../common/lib/frontendIdentity';
-import {observeQueryReads, refetchFreshQueries, refetchFreshQuery, retireQueryFamily, useQueryAdmission, useQueryInvalidation} from '../../app/queryCache';
+import {
+    observeQueryReads, refetchFreshQueries, refetchFreshQuery, retireQueryFamily, useQueryAdmission,
+    useQueryInvalidation,
+} from '../../app/queryCache';
 import ActionButton from '../../components/ActionButton.vue';
 import RefreshButton from '../../components/RefreshButton.vue';
 import StatusNotice from '../../components/StatusNotice.vue';
@@ -33,7 +46,6 @@ import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
 import AppNavigationDropdown from '../../components/AppNavigationDropdown.vue';
 import EntityCard from '../../components/EntityCard.vue';
 import OverviewItems from './OverviewItems.vue';
-import type {FrontendOverviewQueryField} from '../../../types/FrontendOverviewTypes';
 
 const props = withDefaults(defineProps<FrontendOverviewRegionProps>(), {active: true});
 const emit = defineEmits<OverviewRegionEmits>();
@@ -44,13 +56,16 @@ const eventApi = useEventApi(context);
 const driversApi = useDriversApi(context);
 const surveyApi = useSurveysApi(context);
 const activityApi = useActivityApi(context);
+
 // The mixed projection owns feature command dispatch. Cards receive operations
 // from this owner, keeping their presentation independent of feature endpoints.
 const packingInteraction: FrontendEntityCardInteraction = {clientNavigation: true, readHeader: packingApi.header.bind(packingApi)};
 const documentInteraction: FrontendEntityCardInteraction = {clientNavigation: false};
+
 // Typed identity is presentation only: different entity families may share a UUID.
 // The existing command remains the only request, authority and outcome owner.
 const pendingRemoval = shallowRef<OverviewRegionPendingRemovalTypeId | null>(null);
+
 // Menu disclosure closes before its asynchronous command finishes. Keep only
 // the initiating card's identity; the existing command owns actual progress.
 const pendingMenu = shallowRef<OverviewRegionPendingRemovalTypeId | null>(null);
@@ -70,9 +85,11 @@ const {messages} = context;
 const jitter = context.browser ? Math.round(Math.random() * 3000) : 0;
 const route = useRoute();
 const router = useRouter();
+
 // Visible/hidden regions coexist, including across collections. Keep confirmed
 // delivery scoped to this logical region through any actor-driven remount.
 const destination = useConfirmedNavigation(props.collection + ':' + props.region);
+
 // Each collection/region retains its own navigation and command lifetime while
 // matching cards share the same card presentation and feature API owners.
 let readGeneration = 0;
@@ -91,6 +108,7 @@ const title = computed(() =>
 const prefix = computed(() => props.collection + '_' + props.region + '_');
 const regionId = computed(() => 'overview-' + props.collection + '-' + props.region);
 const pendingRead = shallowRef<NavigationRead | null>(null);
+
 // Ordinary reconciliation owns no command recovery lease. This initiating
 // presentation lifetime spans every existing family read without copying data.
 const refreshingOverview = ref(false);
@@ -115,6 +133,7 @@ useDebouncedValue(search, 300, finishTypedSearch);
 watch(
     () => query.value.q,
     (value) => {
+
         // Back may commit while the next typed search is still debouncing. Preserve
         // that input; its filter will apply to the settled/pending destination below.
         if (!searchPending.value) search.value = value ?? '';
@@ -135,10 +154,12 @@ const overview = useQuery({
         props.active !== false && context.mayRead() && context.visible.value
             ? refreshInterval(value.state.error, value.state.fetchFailureCount, jitter) : false,
 });
+
 // A navigation failure retains readable cards, never new edit authority. Keep only this
 // region's confirmed projection, fenced by actor/locale and discarded on a known denial.
 const currentDenial = computed(() => deniedRead.value && context.isCurrent(deniedRead.value.scope, true)
     ? deniedRead.value : undefined);
+
 // A later failed recovery owns its current diagnostic and server deadline. The
 // original denial remains an authority barrier, including while another key has
 // no error, until an actual successful read restores this region's projection.
@@ -148,6 +169,7 @@ const displayed = computed(() => {
     if (overview.data.value) return overview.data.value;
     return lastConfirmed.value && context.isCurrent(lastConfirmed.value.scope, true) ? lastConfirmed.value.data : undefined;
 });
+
 // A failed target can have no query timestamp of its own. Keep the last successful
 // receipt with its scoped projection, never borrow a date from unrelated or denied data.
 const lastUpdatedAt = computed(() => {
@@ -155,6 +177,7 @@ const lastUpdatedAt = computed(() => {
     return confirmed && toRaw(displayed.value) === toRaw(confirmed.data) && context.isCurrent(confirmed.scope, true)
         ? confirmed.updatedAt : undefined;
 });
+
 // Every mounted region resolves independently. Keep confirmed cards and focused filters
 // during background refreshes; only missing, pending authority receives card shapes.
 const initialLoading = computed(() => props.active !== false && !displayed.value
@@ -162,14 +185,17 @@ const initialLoading = computed(() => props.active !== false && !displayed.value
 const filterTypes = computed(() => {
     const types = displayed.value?.availableTypes ?? [];
     const selected = displayed.value?.type;
+
     // A saved filter can outlive its last visible member after another client's edit or a
     // personal hide. Retain the validated choice so an empty result does not claim All types.
     return selected && selected !== 'all' && !types.includes(selected) ? [...types, selected] : types;
 });
+
 // Empty membership keeps the omission of search/filter controls. Refresh
 // remains available independently, so this region can recover new remote content.
 const showSearchControls = computed(() => Boolean(!displayed.value || displayed.value.regionEntities || displayed.value.q
     || displayed.value.type !== 'all' || searchPending.value || search.value));
+
 // Cards retain their identity when an equal JSON result is structurally shared.
 // An actual readable response supplies its successful-read timestamp and an
 // explicit presentation-recovery hint. Neither grants command authority; healthy
@@ -181,14 +207,17 @@ const stopOverviewReads = observeQueryReads<components['schemas']['OverviewRegio
 onBeforeUnmount(stopOverviewReads);
 
 function finishOverviewRead(value: components['schemas']['OverviewRegion'], updatedAt: number): void {
+
     // The shared owner supplies this exact key's actual DTO and success receipt.
     // Do not depend on observer notification timing or compare its reactive proxy
     // with raw cache action data; the feature's route/actor fences own admission.
     const scope = context.capture();
     if (!mayPresentRead(scope, readGeneration) || deniedRead.value) return;
+
     // Equal JSON can retain the same object, so the data watcher alone cannot
     // record a later successful refresh. Count emissions still belong to that watcher.
     lastConfirmed.value = {scope, data: value, updatedAt};
+
     // Parent badges use the same actual successful receipt, including equal reads.
     // Only its key/lifetime crosses this boundary; no numeric snapshot is duplicated.
     emit('counts', {scope, key: overviewKey.value, updatedAt}, scope);
@@ -196,11 +225,13 @@ function finishOverviewRead(value: components['schemas']['OverviewRegion'], upda
 }
 
 watch(overview.data,
+
     /** Adopt this observer's admitted receipt without overwriting a newer typed
  * search or target navigation. Its scoped timestamp/counts remain read evidence,
  * independently of command or image authority. */
     (value) => {
         if (value && !deniedRead.value) {
+
             // Bookmarked reads render the server's normalized query. Adopt it
             // only while this field still represents the route's unchanged input;
             // a newer typed draft or target navigation owns its separate confirmation.
@@ -208,6 +239,7 @@ watch(overview.data,
             if (!searchPending.value && !pendingRead.value && search.value === (query.value.q ?? '')
                 && search.value !== value.q) search.value = value.q;
             lastConfirmed.value = {scope: context.capture(), data: value, updatedAt: overview.dataUpdatedAt.value};
+
             // Initial SSR/cached delivery is already admitted by this observer's scope.
             // Subsequent network receipts advance independently through finishOverviewRead.
             const scope = context.capture();
@@ -218,12 +250,14 @@ watch([overview.dataUpdatedAt, overview.isFetching, overview.error], restoreComm
 const retryAvailable = useReadRetry(() => navigationError.value ?? readError.value);
 const retryAt = useReadRetryAt(() => navigationError.value ?? readError.value, retryAvailable);
 watch([context.epoch, context.locale], retirePresentation, {flush: 'sync'});
+
 /** Recover this exact terminal region or refresh all currently active Overview
  * regions after a shared preference change. The captured actor/generation fences
  * both paths; closed sibling regions cannot acquire a new read from recovery. */
 async function refresh(): Promise<void> {
     const scope = context.capture();
     const generation = readGeneration;
+
     // A terminal rejection suspends automatic observation. Explicit recovery
     // still admits this exact mounted region, without reviving closed siblings.
     if (isTerminalReadFailure(overview.error.value)) {
@@ -256,15 +290,18 @@ const removal = useEntityRemoval(command, destination);
 const blocked = computed(() => command.action.disabled.value
     || !!destination.target.value);
 const actionsBlocked = computed(() => blocked.value || !!pendingRead.value || !overview.data.value || !displayed.value);
+
 // Invalidated snapshots stay readable but cannot authorize another mutation.
 // Keep this fence separate from navigation, expansion, paging and Refresh admission.
 const writesBlocked = computed(() => actionsBlocked.value || overviewInvalidated.value);
+
 // Filters can replace an earlier in-flight filter. Only their existing admission
 // and command locks apply; Refresh separately waits for current read progress.
 const navigationAction = useActionState({eligible: mayNavigateRegion, blocked: () => blocked.value});
 const retryNavigationAction = useActionState({eligible: mayRetryNavigation,
     pending: () => !!pendingRead.value, blocked: () => blocked.value});
 const refreshAction = useActionState({eligible: mayRefreshRegion,
+
     // Reconciliation refreshes the active family. This region may finish before
     // its siblings; retain this initiating control through the complete read.
     pending: () => refreshingOverview.value || overview.isFetching.value || !!pendingRead.value || command.recovering.value,
@@ -289,6 +326,7 @@ async function refreshOverview(): Promise<void> {
     if (!refreshAction.isAvailable()) return;
     refreshingOverview.value = true;
     try {
+
         // The same visible action also retries failed navigation. Keep either
         // existing read owner admitted until the entire initiating action settles.
         if (failedRead.value) { await retryNavigation(); return; }
@@ -333,6 +371,7 @@ function retireDeniedRegion(scope: FrontendRequestScope, error: ApiFailure): voi
     lastConfirmed.value = null;
     returnPosition = undefined;
     deniedRead.value = {scope, error};
+
     // This region's aggregate authority disappears with its cards. A sibling
     // region can retain its own independently admitted receipt in the parent.
     emit('counts', null, scope);
@@ -358,6 +397,7 @@ function mayPresentRead(scope: FrontendRequestScope, generation: number): boolea
  * Its own prepared read stays attached to that destination; sibling regions
  * retain their requests and only a later admitted render may restore focus. */
 function rememberNavigation(to: RouteLocationNormalized): void {
+
     // Back/Forward can start outside this component. Only changed parameters for this
     // region retire its requests; another region's navigation must leave them running.
     const parameters = ['q', 'type', 'page', 'childPage', 'event'];
@@ -409,10 +449,12 @@ watch(() => props.active, active => {
     searchPending.value = false;
     retireReads();
 });
+
 /** Merge this region's sparse parameters into the latest requested whole-page
  * URL. Undefined removes only its own field; other collections, selected events
  * and hidden-region disclosure survive independent navigation in a sibling. */
 function navigationQuery(values: Record<string, string | undefined>) {
+
     // Typing during Back targets the requested destination rather than the
     // still-rendered old event. Merge only this region into the latest whole-page URL.
     const next = {...(navigation.destination.value?.query ?? route.query)};
@@ -531,6 +573,7 @@ async function deliverNavigation(read: NavigationRead): Promise<void> {
 
 /** Commit this region's admitted target while preserving the latest sibling URL fields. */
 function targetQuery(parameters: Query): LocationQuery {
+
     // Start from current/pending whole-page navigation, then replace only this prefix.
     const result = navigationQuery({});
     const values = {q: parameters.q, type: parameters.type, page: parameters.page,
@@ -553,6 +596,7 @@ function expand(card: components['schemas']['EntityCard']): void {
 /** Restore focus only after a matching successful read renders. Focused search controls
  * take precedence; failed/obsolete/background and other-region reads move neither focus nor scroll. */
 async function restoreCommittedFocus(): Promise<void> {
+
     // Require the intended region/actor and a completed readable projection before
     // waiting for its DOM. Background or unrelated reads own no navigation intent.
     const intent = pendingFocus;
@@ -589,6 +633,7 @@ async function restoreCommittedFocus(): Promise<void> {
     // without imitating the old document-submit jump to its heading.
     element.value?.querySelector<HTMLElement>('.js-overview-heading')?.focus({preventScroll: true});
 }
+
 // GET search submits this region's controls, preserves other regions and the selected
 // event, and drops both old pagers. Navigation needs no server-held per-tab state.
 const searchQueryFields = computed(() => Object.entries(route.query).filter(([key, value]) => typeof value === 'string'
@@ -600,11 +645,13 @@ function expandHref(card: components['schemas']['EntityCard']): string {
     return navigationHref({event: card.id, childPage: undefined});
 }
 function filterType(type: string): void {
+
     // Type buttons submit the search field's current draft as well. Preserve that
     // behavior and reset both pagers without disturbing the selected event or other regions.
     void navigate({q: search.value || undefined, type: type === 'all' ? undefined : type,
         page: undefined, childPage: undefined}, 'replace');
 }
+
 /** Change only this actor's placement, independently of shared archival.
  * The server checks membership; the region's command owner refreshes current
  * projections without turning the selected visibility label into authority. */
@@ -623,7 +670,7 @@ async function setVisibility(
  * Fresh server policy remains authoritative; the command refreshes affected
  * regions and cannot silently turn restore/archive into personal hiding. */
 async function archive(card: components['schemas']['EntityCard'], restore: boolean): Promise<void> {
-    if (writesBlocked.value) return;
+    if (writesBlocked.value || !card.capabilities?.[restore ? 'restore' : 'archive']) return;
     const lifecycle = card.type === 'event' ? eventLifecycle : card.type === 'drivers' ? driversLifecycle
         : card.type === 'survey' ? surveyLifecycle : card.type === 'activity' ? activityLifecycle : packingLifecycle;
     await presentMenuCommand(card, () => lifecycle.archive(card.id, restore, card.inheritedArchived,
@@ -673,19 +720,23 @@ function page(next: number): void {
 }
 </script>
 <template>
+
     <!-- The collection supplies its existing accordion heading. Its Refresh
          consumes this region's state/read owner and never moves on empty reads. -->
     <slot name="header" :refresh-action="refreshAction" :refresh="refreshOverview" />
     <div :id="collapseId" :class="{'accordion-collapse collapse show': collapseId}"
         v-show="!collapseId || active">
         <div :class="{'accordion-body': collapseId}">
+
             <!-- Keep initial skeleton status unsuppressed; only confirmed content is busy
                  during background reads, which leave cards and focused controls mounted. -->
             <section ref="element" :id="regionId" class="js-overview-region" :data-collection="collection" :data-region="region"
                 :aria-busy="!!displayed && (overview.isFetching.value || !!pendingRead)">
+
                 <!-- Lifecycle/visibility results use common notifications. Read
                      failures and unknown outcomes retain this region's recovery surface. -->
                 <CommandFeedback :feedback="command.feedback" :disabled="command.pending.value || command.recovering.value" />
+
                 <!-- The shared notice owner suppresses only the exact failed GET already
                      presented by common delivery recovery. Independent reads stay visible. -->
                 <StatusNotice v-if="readError || failedRead" kind="warning" :last-updated-at="lastUpdatedAt" :retry-at="retryAt"
@@ -693,6 +744,7 @@ function page(next: number): void {
                     :action="{state: refreshAction, label: messages.t('common.retry'), class: 'ms-2'}" @action="refreshOverview">{{
                     messages.t(displayed ? 'state.stale' : 'state.loadFailed')
                 }}</StatusNotice>
+
                 <!-- Pending authority and an unsent local search draft keep the
                      progressive search controls mounted. An empty unfiltered region keeps
                      Refresh through this same command/read owner. Its form and heading
@@ -703,6 +755,7 @@ function page(next: number): void {
                     method="get" :action="frontendOverviewPath"
                     @submit.prevent="submitSearch"
                 >
+
                     <!-- Keep this navigation focus target visually hidden;
                          the existing collection heading already names empty membership. -->
                     <h3 class="js-overview-heading visually-hidden mb-0" tabindex="-1">{{ title }}</h3>
@@ -733,6 +786,7 @@ function page(next: number): void {
                             :name="prefix + 'type'" :value="query.type ?? 'all'">{{
                             messages.t('overview.search')
                         }}</ActionButton>
+
                         <!-- Preserve the Filter disclosure and ordinary type submit buttons.
                              Search stays first in DOM order so Enter retains the current type. The
                              shared disclosure owns dismissal/focus; this region owns URL selection. -->

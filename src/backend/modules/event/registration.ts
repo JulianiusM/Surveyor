@@ -5,13 +5,12 @@ import type {EntityManager} from 'typeorm';
 import type {Event} from '../database/entities/event/Event';
 import type {EventRegistration} from '../database/entities/event/EventRegistration';
 import type {EventRegBypassLink} from '../database/entities/event/EventRegBypassLink';
-import type {DIETARY} from '../../../types/EventTypes';
+import type {DIETARY, RegistrationLinkUseResult} from '../../../types/EventTypes';
 import type {SessionLike} from '../../../types/PermissionTypes';
 import {eventDietaryChoices, eventDietaryGroups} from '../../../common/generated/domainChoices';
 import * as eventService from '../database/services/EventService';
-import {APIError} from '../lib/errors';
+import {APIError} from '../lib/apiError';
 import {isWithinWindow, normalizeToArray} from '../lib/util';
-import type {RegistrationLinkUseResult} from '../../../types/EventTypes';
 
 /** Validate and persist current-profile attendance against one locked Event context.
  * Root and pool coordination precede deadline-token locking. All decisions and
@@ -23,6 +22,7 @@ export async function registerAttendance(event: Event, body: any, session: Sessi
 
     /** Decide admission and save attendance while the DBAL retains root/pool locks. */
     async function saveRegistration(manager: EntityManager, current: Event | null): Promise<void> {
+
         // Missing/deleted Events remain a feature rejection; the DBAL only returns rows.
         if (!current) throw new APIError('Event not found', body, 404);
         const registration = await eventService.getRegistrationFor(profileId, current.id, manager);
@@ -81,6 +81,7 @@ export async function registerAttendance(event: Event, body: any, session: Sessi
             }
             await eventService.consumeDeadlineBypassToken(link.id, profileId, manager);
         }
+
         // Every dependent write shares this commit. Re-entering pool coordination
         // reuses the same connection and already-held locks; rollback cannot spend a token.
         await eventService.register(current.id, value.arrivalDate, value.departureDate, profileId, dietary,
@@ -98,6 +99,7 @@ function normalizeDietaryNote(value: string | null | undefined): string | null {
 
 /** Compare saved dietary choices and authored notes without rewriting unchanged registration inputs. */
 function isDietaryEqual(reg: EventRegistration, dietary: DIETARY[], allergyNotes: string, dietComment: string) {
+
     // Separate stored choices from special allergy/comment text before comparing the submitted set.
     const localDiets: Set<DIETARY> = new Set();
     let localAllergy;
@@ -127,6 +129,7 @@ function isDietaryEqual(reg: EventRegistration, dietary: DIETARY[], allergyNotes
 
 /** Keep the dietary combinations and note requirements under one business owner. */
 function checkMeals(dietary: DIETARY[], allergyNotes: string, dietComment: string, body: any) {
+
     // A selected supplementary category needs its own note before meal-combination checks.
     if (dietary.includes("ALLERGIES") && !allergyNotes) {
         throw new APIError('Allergies require additional information', body, 400, {cause: 'EVENT_ALLERGY_INFO_REQUIRED'});
@@ -159,6 +162,7 @@ function checkMeals(dietary: DIETARY[], allergyNotes: string, dietComment: strin
 
 /** Cancel the active profile's attendance under its independent post-deadline rule. */
 export async function cancelRegistration(event: Event, session: SessionLike) {
+
     // Cancellation has its own event flag; date/diet update flags confer no cancellation right.
     if (event.bindingDeadline && new Date(Date.parse(event.bindingDeadline)) < new Date() && !event.allowRegCancelationAfterDeadline) {
         throw new APIError('Cancellation is not allowed after registration deadline has passed', {}, 403, {cause: 'EVENT_CANCELLATION_CLOSED'});
@@ -182,6 +186,7 @@ export function eventCapacityReached(limit: number | null | undefined, registrat
 export async function isEventFull(eventId: string): Promise<boolean> {
     const event = await eventService.getEventById(eventId);
     if (!event) throw new APIError('Event not found', {}, 404);
+
     // Presentation is a read-only snapshot. Admission separately retains the root
     // lock while this same capacity policy decides whether a new row may be saved.
     const registrationCount = event.maxParticipants == null ? 0 : await eventService.getEventRegistrationCount(eventId);
@@ -205,6 +210,7 @@ export async function canBypassDeadlineWithToken(eventId: string, token?: string
 
 /** Present existing registration links with the shared lifecycle status, without changing token state. */
 export async function listDeadlineBypassLinks(event: Event) {
+
     // Load only this event links, then project existing usage/revocation/expiry evidence.
     const links = await eventService.listDeadlineBypassLinks(event.id);
     return links.map(function presentLink(link) {

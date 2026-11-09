@@ -7,18 +7,21 @@ import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory
 export const eventFlow = createGuestFlow<'event', Event>({
     entityType: 'event', parameter: 'eventId', apiPath: '/api/v1/events',
     loadRoot: service.getEventById,
+
     /** Retain Event existence and administration grants in its established read snapshot. */
     withRoot(id, operation) {
+
         // Pass the original manager through unchanged while adapting the callback argument order.
         return service.withEventReadSnapshot(id, (manager, root) => operation(root, manager));
     },
     async pageAdmission(_root, actor) { return actor.profile ? 'render' : 'guest'; },
     adminAdmission(root, actor, manager) {
+
         // Event's existing read owner always supplies this same snapshot manager.
         return controller.canAccessEventAdministration(root, actor, manager!);
     },
     detailAddress: 'requested', guestAddress: 'stored',
-    profiles: {duplicate: false, header: false},
+    profiles: {detail: true, duplicate: false, header: false},
     formContext: controller.eventFormContext,
     readCreateContext: controller.readEventCreateContext,
     requireCreation: controller.requireEventCreation,

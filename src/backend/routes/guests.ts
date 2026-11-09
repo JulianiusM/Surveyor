@@ -4,7 +4,7 @@ import {captureApiActor} from '../modules/api/session';
 import {renderFrontend} from '../modules/frontendRenderer';
 import type {IdentityCompletionReceipt} from '../../types/IdentityTypes';
 import * as userController from '../controller/userController';
-import {ExpectedError} from '../modules/lib/errors';
+import {ExpectedError} from '../modules/lib/expectedError';
 import {bootstrap, applyPresentationLocale, flashPageNotice, frontendReturn} from '../middleware/frontendDocuments';
 
 const router = Router();
@@ -26,8 +26,10 @@ router.get('/:guestId/login/:token', asyncHandler(/** Complete the emailed GET
         const destination = frontendReturn(req, req.query.next);
         let committed: IdentityCompletionReceipt<string>;
         try {
+
             // Emailed capability links have always authenticated on GET. Keep that workflow
             // with its established completion and destination.
+
             /** Prepare feedback after token admission on isolated staging, preserving the existing 302. */
             function prepareGuestCompletion(staged: Request['session']): string {
                 flashPageNotice(req, {kind: 'success', messageKey: 'auth.loginDone'}, staged);
@@ -44,6 +46,7 @@ router.get('/:guestId/login/:token', asyncHandler(/** Complete the emailed GET
             await renderFrontend(res, req.originalUrl, state);
             return;
         }
+
         // The admitted identity and notice are already durable; do not resave a
         // possibly superseded actor or classify redirect delivery as token rejection.
         req.session = committed.session;

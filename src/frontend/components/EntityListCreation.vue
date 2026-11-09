@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="TCopy extends FrontendListCreationCopy">
-import type {EntityListCreationProps} from '../../types/FrontendEntityDialogTypes';
+import type {EntityListCreationProps} from '../../types/FrontendEntityTypes';
 import type {components} from '../../types/api/v1';
 import type {FrontendPlainMessageKey, FrontendRequestScope} from '../../types/FrontendUiTypes';
 import type {FrontendListCreationCopy} from '../../types/FrontendListTypes';
@@ -54,10 +54,12 @@ function initialDuplicate(): TCopy | undefined {
 }
 const title = ref('');
 const description = ref('');
+
 // A contextual URL is resolved before becoming draft state. Subsequent picker reads
 // can retire a label while retaining an actual user choice for explicit recovery.
 const eventId = ref<string | null>(null);
 const selectedEvent = ref<components['schemas']['EventPickerOption'] | null>(null);
+
 // Warm creation/duplicate routes can retain the same form node. Its chooser must
 // release old bytes when the committed route releases this feature-owned draft;
 // the shared FileField observes this value without keeping another File copy.
@@ -65,6 +67,7 @@ const image = ref<File | null>(null);
 const defaults = ref<components['schemas']['PermissionDefaults'] | null>(null);
 const baseline = ref<string | null>(null);
 const retainedContext = ref<components['schemas']['EntityCreationContext'] | null>(null);
+
 // Vue reuses this route component between creation/duplicate URLs. A confirmed navigation
 // starts a new draft instead of retaining a previous list's copied values or uploaded file.
 // Watch each identity value independently. Router replaces its query object on a
@@ -88,6 +91,7 @@ function resetCreationDraft(): void {
 const creation = usePageEntry({
     key: computed(() => props.source.creationKey(context.session.value?.context, initialEventId.value)),
     initial: initialCreationEntry(),
+
     // Duplicate GET supplies its own admitted form definitions. The separate
     // create-context endpoint retains the account-only create GET policy.
     enabled: computed(() => !sourceId.value && !bootstrapError.value),
@@ -96,6 +100,7 @@ const creation = usePageEntry({
 function readCreationEntry(scope: FrontendRequestScope, signal: AbortSignal): Promise<components['schemas']['EntityCreationEntry']> {
     return props.source.createEntry(scope, signal, route.fullPath, initialEventId.value);
 }
+
 // A locale entry read must not unmount a focused creation draft. Retain only this
 // actor/route's admitted form definitions; the committed-route watcher releases them.
 function receiveCreationEntry(): void {
@@ -105,6 +110,7 @@ function receiveCreationEntry(): void {
         retainedContext.value = value.context;
 }
 watch([creation.data, creation.reading, creation.error], receiveCreationEntry, {immediate: true});
+
 // A confirmed creation denial retires server-owned definitions, while entered
 // values, the selected file and the dirty baseline remain this user's local draft.
 watch([creation.error, creation.outcome], retireDeniedCreationContext, {flush: 'sync'});
@@ -146,6 +152,7 @@ const formContext = computed(() => sourceId.value ? duplicate.data.value?.formCo
 const loadError = computed(() => sourceId.value ? duplicate.error.value : creation.error.value);
 const retryAvailable = useReadRetry(() => loadError.value);
 const retryAt = useReadRetryAt(() => loadError.value, retryAvailable);
+
 // Only an admitted current source/read can supply freshness. A copied draft stays
 // independent of a later source denial; its form values are never a read receipt.
 const lastUpdatedAt = computed(() => {
@@ -167,6 +174,7 @@ function mayRetryCreationRead(): boolean {
  * Query state owns progress and recovered errors; this operation never submits the form. */
 async function retryRead(): Promise<void> {
     if (!readAction.isAvailable()) return;
+
     // Explicit recovery remains available when terminal errors disable observation.
     if (sourceId.value) await duplicate.refetch({cancelRefetch: false});
     else await creation.retry();
@@ -198,6 +206,7 @@ function initializeForm(): void {
     selectedEvent.value = (copy ? copy.selectedEvent : creation.data.value?.selectedEvent) ?? null;
     eventId.value = selectedEvent.value?.id ?? null;
     defaults.value = {...(copy?.defaultPermissions ?? create.defaults)};
+
     // The feature initializes its independent collection before we capture one
     // root-plus-collection dirty baseline. Later reads never repeat this step.
     props.source.initialize?.(copy);
@@ -243,13 +252,16 @@ function collectCreation() {
 </script>
 
 <template>
+
     <!-- Standalone creation title/description controls have no HTML length caps. Keep
          their browser input behavior; the generated command contract and persistence
          retain their independent structural/storage bounds. Metadata editing has
          different limits and must not lend them to this creation form. -->
+
     <!-- Shared feedback presents rejected creation through the common notification
          scope. Admission denials retain their separate full Error/Home outcome. -->
     <CommandFeedback v-if="!admissionError" :feedback="command.feedback" part="error" error-kind="danger" />
+
     <!-- Use the shared error card/Home action for initial route denials. These
          denials mount no form, issue no resource queries and disclose no copy. -->
     <PageMessage v-if="admissionError" kind="error" :message="admissionError" :renewal="admissionMessage" />
@@ -264,18 +276,23 @@ function collectCreation() {
                 :submission="{error: submissionAdmissionError, lastUpdatedAt: submissionAdmittedAt,
                     retryAt: submissionRetryAt, action: submissionRetryAction}"
                 @retry-read="retryRead" @retry-submission="retrySubmissionAdmission" />
+
             <!-- Both create and duplicate use one admitted initial projection. The
                  event picker loads independently; a refresh never replaces this draft. -->
             <LoadingSkeleton v-if="initialLoading" v-bind="route.meta.loadingSkeleton" />
+
             <!-- An initialized local draft keeps its controls/FileList on
                  confirmed denial. Retire server-owned definitions below and disable
                  submission until fresh admission; a cold denied visit has no form. -->
             <form v-if="defaults && (formContext || baseline !== null)" :aria-busy="reading" @submit.prevent="create">
+
                 <!-- Additional draft controls opt in to the shared mount boundary.
                      Hydration restores their models without submitting or replaying actions. -->
                 <fieldset :disabled="blocked || !formContext">
+
                     <!-- Features with dated roots supply their title/date row;
                          title still belongs to this shared creation draft owner. -->
+
                     <!-- Only Create's admission/write lifetime can own Enter focus;
                          unrelated admission recovery still uses the wider blocked policy. -->
                     <slot name="root-fields" :title="title" :update-title="(value: string) => title = value" :context="formContext"

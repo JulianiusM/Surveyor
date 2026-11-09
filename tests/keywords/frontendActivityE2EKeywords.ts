@@ -1,4 +1,5 @@
 import type {TestValueFactory} from '../../src/types/TestTypes';
+import type {TestActivityActionView} from '../../src/types/TestFrontendTypes';
 import type {components} from '../../src/types/api/v1';
 import type {Locale} from '../../src/types/LocalizationTypes';
 import {expect, type APIRequestContext, type Locator, type Page, type TestInfo} from '@playwright/test';
@@ -6,7 +7,10 @@ import {randomUUID} from 'node:crypto';
 import {writeFile} from 'node:fs/promises';
 import {createTranslator} from '../../src/common/localization/translator';
 import {createE2EActivityPlan, createE2ELogin} from '../factories/e2eCoreFactory';
-import {commandHeadersForE2E, createResourceViaForm, loginForE2E, projectCreationPermissionDisclosure, readVisiblePresentation, expectUsableFrontendLayout} from './e2eCoreKeywords';
+import {
+    commandHeadersForE2E, createResourceViaForm, loginForE2E, projectCreationPermissionDisclosure,
+    readVisiblePresentation, expectUsableFrontendLayout,
+} from './e2eCoreKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from './frontendEventE2EKeywords';
 
 /** Create persisted Activity inputs through the admitted production operations. */
@@ -29,10 +33,10 @@ export async function createActivityForE2E(request: APIRequestContext, eventId?:
 }
 
 /** Read the bounded Activity projection without starting recommendation work. */
-export async function readActivityForE2E(request: APIRequestContext, planId: string): Promise<components['schemas']['ActivityView']> {
+export async function readActivityForE2E(request: APIRequestContext, planId: string): Promise<TestActivityActionView> {
     const response = await request.get(`/api/v1/activity-plans/${planId}`, {headers: await frontendEventHeaders(request)});
     expect(response.status()).toBe(200);
-    return response.json() as Promise<components['schemas']['ActivityView']>;
+    return response.json() as Promise<TestActivityActionView>;
 }
 
 /** Settings are a separately admitted projection; persisted automation state is
@@ -59,9 +63,11 @@ export async function expectActivityTabKeyboard(page: Page): Promise<void> {
     const tabs = page.locator('main .nav-tabs [role="tab"]');
     const count = await tabs.count();
     expect(count).toBeGreaterThan(1);
+
     // Keyboard entry starts at the selected roving tab, after its actual click
     // has activated the associated panel.
     await page.locator('main .nav-tabs [role="tab"][aria-selected="true"]').evaluate(element => (element as HTMLElement).focus({preventScroll: true}));
+
     // Opening Rules may already have started Bootstrap's smooth scrolling, and
     // Vue renders its focus-selected panel asynchronously. Observe the actual
     // browser position until that setup settles, without canceling its motion.
@@ -91,12 +97,14 @@ export async function expectActivityTabKeyboard(page: Page): Promise<void> {
         const selected = tabs.nth(step.index);
         await expect(selected).toBeFocused();
         await expect(selected).toHaveAttribute('aria-selected', 'true');
+
         // The shared tab owner declares its selected panel explicitly.
         const controls = await selected.getAttribute('aria-controls');
         expect(controls).toBeTruthy();
         const target = '#' + controls;
         expect(target).toMatch(/^#tab-(?:schedule|participants|rules)$/u);
         await expect(page.locator(target)).toBeVisible();
+
         // Page keys keep the browser's default scroll, which may still settle
         // when the final Home restores Schedule. Measure only the preceding keys.
         if (index < 8) expect(await page.evaluate(() => window.scrollY), `Scroll after ${step.key}`).toBe(before);

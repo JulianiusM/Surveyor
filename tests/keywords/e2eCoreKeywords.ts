@@ -1,10 +1,19 @@
-import type {TestCredentialWorkflowExercise, TestE2eCoreKeywordsAccountContact, E2ELoginCredentials, E2eCoreKeywordsReadGuestRegistrationCountsForE2EGuestsProfiles, E2eCoreKeywordsReadAccountRegistrationCountsForE2EAccountsProfiles, E2EProfileWorkflowFixture} from '../../src/types/TestIdentityTypes';
+import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
+import type {
+    TestCredentialWorkflowExercise, TestE2eCoreKeywordsAccountContact, E2ELoginCredentials,
+    E2eCoreKeywordsReadGuestRegistrationCountsForE2EGuestsProfiles,
+    E2eCoreKeywordsReadAccountRegistrationCountsForE2EAccountsProfiles, E2EProfileWorkflowFixture,
+} from '../../src/types/TestIdentityTypes';
 import type {TestValueCallback, TestNamedRow, TestIdentifierRow} from '../../src/types/TestTypes';
 import type {E2eCoreKeywordsUpdateEntityDefaultsForE2EEditToken} from '../../src/types/TestPermissionTypes';
-import type {E2eCoreKeywordsEntitySettingsHeadersForE2ESettingsToken} from '../../src/types/TestDomainTypes';
+import type {
+    E2eCoreKeywordsEntitySettingsHeadersForE2ESettingsToken,
+    E2eCoreKeywordsUpdateEntityEventForE2EDataEventIdExpectedEventId, CreatedResource, E2ECreateCase,
+    E2ECreateForm,
+} from '../../src/types/TestDomainTypes';
 import type {TestBuiltDatabaseExercise} from '../../src/types/TestMigrationTypes';
 import type {BrowserPresentationSelection} from '../../src/types/TestFrontendTypes';
-import type {E2eCoreKeywordsUpdateEntityEventForE2EDataEventIdExpectedEventId, CreatedResource, E2ECreateCase, E2ECreateForm} from '../../src/types/TestDomainTypes';
+
 import type {components} from '../../src/types/api/v1';
 import {expect, type APIRequestContext, type APIResponse, type Locator, type Page} from '@playwright/test';
 import 'reflect-metadata';
@@ -34,6 +43,7 @@ export async function readNamedControlContracts(surface: Locator, names: readonl
     for (const name of names) {
         const control = surface.locator(`[name="${name}"]`);
         await expect(control, `Expected one field named ${name}`).toHaveCount(1);
+
         // Native modal visibility starts before its fade has painted the field.
         // Read the same real control after that lifecycle, never an absent entry.
         await expect.poll(readPaintedField, {message: `Field ${name} must be painted before comparison`}).toHaveLength(1);
@@ -48,11 +58,13 @@ export async function readNamedControlContracts(surface: Locator, names: readonl
  * A dialog portal or independently composed personal region must keep their
  * native readability treatment. Heading layout and exact pixels stay separate. */
 export async function readSecondaryInstructionColors(surface: Locator): Promise<string[]> {
+
     // A dialog's subtitle is new contextual presentation, not a native body
     // instruction. Ordinary history/ledger callers already select their region.
     await expect(surface).toBeVisible();
     const body = surface.locator('.modal-body');
     const content = await body.count() ? body : surface;
+
     // Native opening can finish asynchronously after the delegated button click.
     // Read painted instructions after that lifecycle, independent of their tag.
     await expect.poll(readColors, {message: 'Meaningful secondary instructions must be painted before comparison'})
@@ -70,12 +82,14 @@ export async function readSecondaryInstructionColors(surface: Locator): Promise<
 /** Use the ordinary shared dismissal when a confirmed notification covers the
  * next control. Errors and durable reconciliation notices are never suppressed. */
 export async function dismissFrontendSuccessNotifications(page: Page): Promise<void> {
+
     // A modal can leave background notices painted but inaccessible. Select its
     // actual accessible Close controls, excluding errors and durable feedback.
     const closes = page.getByRole('button').and(page.locator(
         '[data-frontend-notices] .frontend-notification.alert-success.alert-dismissible > button.btn-close'));
     const initialCount = await closes.count();
     for (let remaining = initialCount; remaining > 0; remaining--) {
+
         // Normal dismissal changes the list; retain no positional locator from
         // the previous iteration. Natural expiry can already have emptied it.
         if (!await closes.count()) return;
@@ -102,6 +116,7 @@ export async function expectEmbeddedFrontendRefresh(surface: Locator): Promise<v
         const heading = control.closest('.frontend-page-heading')!.querySelector('h1')!.getBoundingClientRect();
         const actions = [...control.closest('.frontend-page-heading-actions')!.querySelectorAll('a,button')]
             .filter(action => action !== control).map(action => action.getBoundingClientRect());
+
         // Header controls can wrap together on narrow screens. They must stay
         // inside the header and cannot paint over the title or another action.
         return {width: own.width, height: own.height,
@@ -256,12 +271,14 @@ function inspectBrowserPresentation(roots: Element[], selection: BrowserPresenta
             if (child.nodeType === Node.TEXT_NODE) text += child.textContent ?? '';
             else if (child instanceof HTMLElement) {
                 const display = getComputedStyle(child).display;
+
                 // A hidden subtree's own innerText can fall back to textContent.
                 // Keep it omitted, while display:contents retains its painted children.
                 if (!visible(child) && display !== 'contents') continue;
                 if (child.tagName === 'BR') text += '\n';
                 else {
                     const content = textWithoutClipped(child, clipped);
+
                     // Inline wrappers keep punctuation/word adjacency. Real
                     // block/table boundaries retain the separation innerText
                     // supplies to the untouched native comparator.
@@ -301,6 +318,7 @@ function inspectBrowserPresentation(roots: Element[], selection: BrowserPresenta
      * Checkbox/radio machine values and button submit mechanics differ
      * legitimately between document forms and explicit SPA commands. */
     function contract(element: Element) {
+
         // :disabled includes the actual fieldset/option-group boundary;
         // a control's own disabled property cannot establish availability.
         if (element instanceof HTMLInputElement) {
@@ -324,6 +342,7 @@ function inspectBrowserPresentation(roots: Element[], selection: BrowserPresenta
                 options: [...element.options].map(option => ({text: option.text, value: option.value, disabled: option.matches(':disabled')}))};
         }
         if (element instanceof HTMLButtonElement) return {disabled: element.matches(':disabled')};
+
         // A shared disclosure can expose the same action through semantic
         // summary markup; its wrapper must not erase disabled-state checks.
         if (element.getAttribute('role') === 'button') return {disabled: element.getAttribute('aria-disabled') === 'true'};
@@ -366,6 +385,7 @@ export async function expectUsableFrontendLayout(surface: Locator): Promise<void
             const box = element.getBoundingClientRect();
             if (box.width <= 0 || box.height <= 0) continue;
             if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) {
+
                 // Native mismatched/empty for attributes are not a migration
                 // requirement. Check actual accessible naming in the new renderer,
                 // including slotted controls and explicit ARIA references.
@@ -376,6 +396,7 @@ export async function expectUsableFrontendLayout(surface: Locator): Promise<void
                     || !!element.getAttribute('title')?.trim();
                 if (!named) failures.push(`Unnamed ${element.tagName}: ${element.id || element.getAttribute('name') || element.type}`);
             }
+
             // A semantic table's intentionally wide cells remain reachable through
             // its scroll owner. This check targets clipped ordinary controls.
             if (element.closest('.table-responsive, table')) continue;
@@ -395,6 +416,7 @@ export async function expectUsableFrontendLayout(surface: Locator): Promise<void
 }
 
 export async function loginForE2E(request: APIRequestContext, credentials: E2ELoginCredentials): Promise<void> {
+
     // Fixture setup uses the same protected JSON command as the production page.
     // Reading session admission supplies its current CSRF/context pair; writes are
     // single attempts, so an uncertain response never silently replays a command.
@@ -482,6 +504,7 @@ export async function updateEntityMetadataForE2E(request: APIRequestContext, col
     const path = `/api/v1/${collection}/${id}/metadata`;
     const baseline = await request.get(path, {headers: await commandHeadersForE2E(request)});
     expect(baseline.status()).toBe(200);
+
     // Packing's metadata comparison is its HTTP representation ETag; the other
     // metadata projections carry their authored editToken in the body.
     const editToken = collection === 'packing-lists' ? baseline.headers().etag : (await baseline.json()).editToken;
@@ -521,6 +544,7 @@ export async function withPasswordResetAccountForE2E(
     exercise: TestCredentialWorkflowExercise,
     existingPassword = 'Previous-password!A1',
 ): Promise<void> {
+
     /** Keep fixture insertion, exercise and exact-row cleanup inside the selected connection owner. */
     async function exerciseAccount(datasource: DataSource, requireBuilt: ReturnType<typeof createRequire>): Promise<void> {
         const {User} = requireBuilt('./dist/backend/modules/database/entities/user/User.js') as typeof import('../../src/backend/modules/database/entities/user/User');
@@ -528,6 +552,7 @@ export async function withPasswordResetAccountForE2E(
         let userId: number | undefined;
 
         try {
+
             // Persist only this factory's isolated account/profile after the wrapper
             // has checked the actual database selected by the test configuration.
             // Direct fixture insertion can represent an existing credential;
@@ -540,6 +565,7 @@ export async function withPasswordResetAccountForE2E(
             await exercise(user.username, password, fixture.user.resetToken!);
         } finally {
             if (userId !== undefined) {
+
                 // User deletion detaches profiles in the application, so remove this fixture's
                 // own profile explicitly before its account rather than leaving an orphan.
                 await datasource.getRepository(Profile).delete({user: {id: userId}});
@@ -573,6 +599,7 @@ export async function withProfileWorkflowFixtureForE2E(
         const profileIds: string[] = [];
 
         try {
+
             // Use a unique account rather than mutating the shared seeded identity.
             // Direct account deletion skips mail for this existing empty-contact case.
             const user = await datasource.getRepository(User).save({username: `workflow-${suffix}`, name: `Workflow ${suffix}`,
@@ -588,6 +615,7 @@ export async function withProfileWorkflowFixtureForE2E(
                 guest: {id: guest.id, username: guest.username, profileId: guest.profile.id,
                     loginPath: `/guest/${guest.id}/login/${guest.token}`}});
         } finally {
+
             // Profile deletion/deactivation retains historical rows, and a transfer
             // may replace their owner. Exact captured IDs keep cleanup bounded.
             if (profileIds.length) await datasource.getRepository(Profile).delete({id: In(profileIds)});
@@ -739,6 +767,7 @@ async function withBuiltE2EDatabase<Result>(
 }
 
 export async function createResourceViaForm(request: APIRequestContext, testCase: E2ECreateCase<E2ECreateForm>): Promise<CreatedResource> {
+
     // Historical fixture factories describe user inputs. Serialize them through
     // the current production command, including its actual permission catalog,
     // instead of keeping retired document POST adapters alive for test setup.
@@ -772,6 +801,7 @@ export async function createResourceViaForm(request: APIRequestContext, testCase
         if (family !== 'event') fields.eventId = form.eventId || form.event_id || url.searchParams.get('eventId') || null;
         if (family === 'packing') fields.items = JSON.parse(String(form.items));
         if (family === 'activity') {
+
             // Historical fixtures group slots by civil day and call order `pos`.
             // The authored command carries a flat, closed slot shape instead.
             const groups = JSON.parse(String(form.slots)) as Record<string, Array<Record<string, unknown>>>;
@@ -814,10 +844,28 @@ export async function expectPageContainsAll(responsePromise: Promise<APIResponse
 }
 
 export async function expectCreatedResourceLoaded(page: Page, resource: CreatedResource, expectedTexts: string[]): Promise<void> {
+
     // The canonical document initially carries a loading skeleton. A useful
     // system canary proves that the integrated client loaded persisted fields.
     const response = await page.goto(resource.path + '?locale=en');
     expect(response?.status(), `${resource.title} should load successfully`).toBe(200);
     await waitForFrontendHydration(page);
     for (const expected of expectedTexts) await expect(page.locator('main')).toContainText(expected);
+}
+
+/** Inspect the actual document projection rather than manufacturing a successful
+ * creation bootstrap. Browser hydration is asserted separately in the same journey. */
+export function frontendDocumentState(html: string): FrontendBootstrap {
+    const serialized = html.match(/<script id="surveyor-frontend-state" type="application\/json">([^<]+)<\/script>/u)?.[1];
+    expect(serialized).toBeTruthy();
+    return JSON.parse(serialized!) as FrontendBootstrap;
+}
+
+/** Verify structured rejection status, privacy headers and stable public fields. */
+export async function expectApiProblem(response: APIResponse, status: number, code: string): Promise<void> {
+    expect(response.status()).toBe(status);
+    expect(response.headers()['content-type']).toContain('application/problem+json');
+    expect(response.headers().location).toBeUndefined();
+    expect(response.headers()['cache-control']).toContain('no-store');
+    expect(await response.json()).toMatchObject({status, code, requestId: expect.any(String), messageKey: expect.any(String)});
 }

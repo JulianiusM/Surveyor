@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-import type {SurveyLockAction} from '../../../../types/SurveyServerTypes';
+import type {SurveyLockAction, MonthlySurveyDate} from '../../../../types/SurveyServerTypes';
 import type {EntityManager} from 'typeorm';
-import type {BasicEntityPropertyPatch} from '../../../../types/EntityPropertyTypes';
+import type {BasicEntityPropertyPatch} from '../../../../types/EntityTypes';
 import type {BasePicked, GroupedResponses, SurveyAnswer, WeekDay, WeekInMonth} from '../../../../types/SurveyTypes';
 import {generateUniqueId, uuidKey} from '../../lib/util';
 import {sqlUuidEqual} from '../utils/textComparison';
@@ -26,7 +26,6 @@ import {Survey} from '../entities/surveys/Survey';
 import {SurveyCombination} from '../entities/surveys/SurveyCombination';
 import {SurveyResponse} from '../entities/surveys/SurveyResponse';
 import {preparedRootReference} from './EntityLifecycleService';
-import type {MonthlySurveyDate} from '../../../../types/SurveyServerTypes';
 
 // Surveys
 
@@ -45,6 +44,7 @@ export async function getCombinationsBySurveyId(surveyId: string, manager: Entit
 /** Persist one generated Survey root and its selected combination rows in the same transaction. */
 export async function createSurveyTx(ownerId: string, title: string, desc: string, combinations: MonthlySurveyDate[], headerImg?: string | null,): Promise<string> {
     return await AppDataSource.transaction(
+
         /** Insert the new root first, then materialize combinations without carrying response rows from another survey. */
         async (manager) => {
             const surveyId = uuidKey(generateUniqueId());
@@ -63,6 +63,7 @@ export async function createSurveyTx(ownerId: string, title: string, desc: strin
 
             const plainCombos = combinations.map(c => ({
                 entity: {id: surveyId},
+
                 // Survey combinations inherit the generic item title column; keep it deterministic
                 // so form-created surveys persist with the same production entity shape as other item lists.
                 title: `${c.week} ${c.weekday}`,
@@ -109,6 +110,7 @@ export async function getSurveysByParticipant(profileId: string) {
 export function getSurveyParticipationQuery(profileId: string, manager: EntityManager = AppDataSource.manager) {
     const query = manager.getRepository(Survey).createQueryBuilder('survey');
     if (!profileId) return query.where('0');
+
     // A response of any value still establishes participation, but only through
     // the actual Profile/root identities, never a collation-expanded alias.
     return query

@@ -14,12 +14,14 @@
  * limitations under the License.
  */
 
-import type {ParentItemRelation} from '../../../../../types/EntityRelationTypes';
+/** Persist a role offered by one Activity slot and its optional capacity.
+ * Slot/role uniqueness and cascading relations support the allocation model; assignment admission stays with Activity operations. */
 
+import type {ParentItemRelation} from '../../../../../types/EntityTypes';
 
 import {Column, Entity, JoinColumn, ManyToOne, RelationId, Unique} from 'typeorm';
 
-import {NumericBase} from '../abstract/TrackedBase';
+import {NumericBase} from '../abstract/NumericBase';
 import {ActivityRole} from './ActivityRole';
 import {ActivitySlot} from './ActivitySlot';
 
@@ -44,6 +46,7 @@ export class ActivitySlotRole extends NumericBase implements ParentItemRelation 
     roleId!: number;
 
     @ManyToOne(() => ActivityRole, {
+
         // A removed role cannot retain a slot quota, including root cascades.
         onDelete: "CASCADE",
         onUpdate: "CASCADE",

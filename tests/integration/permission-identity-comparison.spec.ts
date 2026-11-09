@@ -1,11 +1,17 @@
 import type {QueryRunner} from 'typeorm';
-import type {TestPermissionIdentityColumn, TestPermissionIdentityColumnPair, TestPermissionIdentityComparisonCase, TestPermissionIdentityComparisonRow, TestPermissionIdentityComparisonKind, TestPermissionIdentityKeysRow, TestPermissionIdentityTargetRow} from '../../src/types/TestPermissionTypes';
+import type {
+    TestPermissionIdentityColumn, TestPermissionIdentityColumnPair, TestPermissionIdentityComparisonCase,
+    TestPermissionIdentityComparisonRow, TestPermissionIdentityComparisonKind, TestPermissionIdentityKeysRow,
+    TestPermissionIdentityTargetRow,
+} from '../../src/types/TestPermissionTypes';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import {AppDataSource, initDataSource} from '../../src/backend/modules/database/dataSource';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {sqlTextEqual, sqlUuidEqual, sqlUuidKey} from '../../src/backend/modules/database/utils/textComparison';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture,
+} from '../support/database';
 
 const table = `permission_identity_${randomUUID().replaceAll('-', '')}`;
 const uuid = 'a1234567-b89c-4def-a123-456789abcdef';
@@ -88,6 +94,7 @@ async function compareBoundMany(column: TestPermissionIdentityColumn,
 /** Keep connection and temporary-table preparation registered if its hook expires. */
 async function prepareIdentityComparisonFixture(): Promise<void> {
     if (!/test/i.test(process.env.TEST_DB_NAME ?? '')) throw new Error('Identity comparison requires a disposable test database');
+
     // This connection-only suite never synchronizes or clears the application schema.
     await initDataSource();
     runner = AppDataSource.createQueryRunner();
@@ -97,6 +104,7 @@ async function prepareIdentityComparisonFixture(): Promise<void> {
     const type = AppDataSource.driver.normalizeType(AppDataSource.getMetadata(Profile).primaryColumns[0]!);
     if (type !== 'uuid' && type !== 'varchar') throw new Error(`Unsupported driver UUID fixture storage: ${type}`);
     const uuidDefinition = type === 'uuid' ? 'uuid' : 'varchar(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin';
+
     // A temporary table belongs only to this held runner, including on a failed assertion.
     await runner.query(`CREATE TEMPORARY TABLE \`${table}\` (
         id int PRIMARY KEY,
@@ -128,6 +136,7 @@ describe('UUID values and exact text on actual driver column types', () => {
         await compareMany('uuid_left', 'uuid_right', uuidCases, 'uuid');
         await runner.manager.createQueryBuilder().update(table).set({utf8_bin: uuid.toUpperCase()})
             .where('id = :id', {id: 1}).execute();
+
         // The source graph labels common UTF-8 bytes before binary transport; an unlabelled UCS2 cast loses its encoding.
         const rows = await runner.manager.createQueryBuilder()
             .select(sqlUuidKey('BINARY CONVERT(identity.utf8_bin USING utf8mb4)'), 'leftKey')

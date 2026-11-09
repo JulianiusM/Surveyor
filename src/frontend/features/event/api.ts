@@ -5,8 +5,12 @@ import type {FrontendApi} from '../../app/api';
 import type {FrontendInputField} from '../../../types/FrontendFeedbackTypes';
 import {createFeatureApiResolver} from '../../app/api';
 import {validateGuestEntry} from '../../../../.generated/api/v1/browser/validateGuestEntry.mjs';
-import {validateEventCreatedRegistrationLink} from '../../../../.generated/api/v1/browser/validateEventCreatedRegistrationLink.mjs';
-import {validateEventRegistrationLinkInput} from '../../../../.generated/api/v1/browser/validateEventRegistrationLinkInput.mjs';
+import {
+    validateEventCreatedRegistrationLink,
+} from '../../../../.generated/api/v1/browser/validateEventCreatedRegistrationLink.mjs';
+import {
+    validateEventRegistrationLinkInput,
+} from '../../../../.generated/api/v1/browser/validateEventRegistrationLinkInput.mjs';
 import {validateEventRegistrationDates} from '../../../../.generated/api/v1/browser/validateEventRegistrationDates.mjs';
 import {validateEventRegistrationInput} from '../../../../.generated/api/v1/browser/validateEventRegistrationInput.mjs';
 import {createMultipartForm, generatedInputError} from '../../app/transport';
@@ -19,12 +23,14 @@ import {validateEventMetadataPatch} from '../../../../.generated/api/v1/browser/
 import {validateEventResourceEntry} from '../../../../.generated/api/v1/browser/validateEventResourceEntry.mjs';
 import {validateEventSettings} from '../../../../.generated/api/v1/browser/validateEventSettings.mjs';
 import {validateMutationResult} from '../../../../.generated/api/v1/browser/validateMutationResult.mjs';
-import {validateEntityAdministratorProfileOptions} from '../../../../.generated/api/v1/browser/validateEntityAdministratorProfileOptions.mjs';
+import {
+    validateEntityAdministratorProfileOptions,
+} from '../../../../.generated/api/v1/browser/validateEntityAdministratorProfileOptions.mjs';
 import {validateEventView} from '../../../../.generated/api/v1/browser/validateEventView.mjs';
 import {validateEventParticipants} from '../../../../.generated/api/v1/browser/validateEventParticipants.mjs';
 import {validateEventRegistrationLinks} from '../../../../.generated/api/v1/browser/validateEventRegistrationLinks.mjs';
 import {validateEventThingsToDo} from '../../../../.generated/api/v1/browser/validateEventThingsToDo.mjs';
-import type {EntityRouteIntent} from '../../../types/FrontendEntityEntryTypes';
+import type {EntityRouteIntent} from '../../../types/FrontendEntityTypes';
 
 /** Events select generated operations while the existing transport owns captured actor admission. */
 export class EventApi {
@@ -51,12 +57,14 @@ export class EventApi {
      * valid field data; neither the previous token nor saved values renew authority. */
     async saveMetadata(eventId: string, patch: components['schemas']['EventMetadataPatch'], etag: string,
         scope: FrontendRequestScope): Promise<FrontendRead<Metadata>> {
+
         // Structural validation precedes transport; business/field checks remain server-owned.
         if (!validateEventMetadataPatch(patch)) throw generatedInputError(validateEventMetadataPatch.errors, eventInputField);
 
         const result = this.transport.read('updateEventMetadata', await this.transport.client.PATCH('/events/{eventId}/metadata', {
             params: {path: {eventId}, header: {...this.transport.headers(scope), 'If-Match': etag}}, body: patch, cache: 'no-store',
         }), validateEventMetadata, scope);
+
         // Response headers use the same generated bound as every field-token body.
         this.transport.requireComparison(result.etag);
         return result;
@@ -186,6 +194,7 @@ export class EventApi {
      * identifies the request. The controller owns image admission, locked comparison and
      * committed cleanup; this adapter confirms only a validated mutation receipt. */
     async uploadHeader(eventId: string, image: File, token: string, scope: FrontendRequestScope) {
+
         // Keep the chosen bytes separate from their generated filename placeholder.
         // The serializer supplies the actual multipart body without copying upload policy.
         const form = createMultipartForm(null, image);
@@ -262,6 +271,7 @@ export class EventApi {
     /** Dispatch one deliberate shared operation; an unconfirmed delivery never replays. */
     async saveRegistration(eventId: string, input: components['schemas']['EventRegistrationInput'], scope: FrontendRequestScope): Promise<components['schemas']['MutationResult']> {
         if (!validateEventRegistrationInput(input)) throw generatedInputError(validateEventRegistrationInput.errors, () => undefined);
+
         // The captured actor/CSRF headers remain identical through response classification.
         const result = await this.transport.client.PUT('/events/{eventId}/registration', {
             params: {path: {eventId}, header: this.transport.headers(scope)}, body: input, cache: 'no-store',
@@ -271,6 +281,7 @@ export class EventApi {
 
     /** Dispatch one deliberate shared operation; an unconfirmed delivery never replays. */
     async cancelRegistration(eventId: string, scope: FrontendRequestScope): Promise<components['schemas']['MutationResult']> {
+
         // The captured actor/CSRF headers remain identical through response classification.
         const result = await this.transport.client.DELETE('/events/{eventId}/registration', {
             params: {path: {eventId}, header: this.transport.headers(scope)}, cache: 'no-store',
@@ -281,6 +292,7 @@ export class EventApi {
     /** Dispatch one deliberate shared operation; an unconfirmed delivery never replays. */
     async updateRegistrationDates(eventId: string, registrationId: string, input: components['schemas']['EventRegistrationDates'], scope: FrontendRequestScope): Promise<components['schemas']['MutationResult']> {
         if (!validateEventRegistrationDates(input)) throw generatedInputError(validateEventRegistrationDates.errors, () => undefined);
+
         // The captured actor/CSRF headers remain identical through response classification.
         const result = await this.transport.client.PATCH('/events/{eventId}/registrations/{registrationId}', {
             params: {path: {eventId, registrationId}, header: this.transport.headers(scope)}, body: input, cache: 'no-store',
@@ -290,6 +302,7 @@ export class EventApi {
 
     /** Dispatch one deliberate shared operation; an unconfirmed delivery never replays. */
     async removeRegistration(eventId: string, registrationId: string, scope: FrontendRequestScope): Promise<components['schemas']['MutationResult']> {
+
         // The captured actor/CSRF headers remain identical through response classification.
         const result = await this.transport.client.DELETE('/events/{eventId}/registrations/{registrationId}', {
             params: {path: {eventId, registrationId}, header: this.transport.headers(scope)}, cache: 'no-store',
@@ -300,6 +313,7 @@ export class EventApi {
     /** Dispatch one deliberate shared operation; an unconfirmed delivery never replays. */
     async createLink(eventId: string, input: components['schemas']['EventRegistrationLinkInput'], scope: FrontendRequestScope): Promise<components['schemas']['EventCreatedRegistrationLink']> {
         if (!validateEventRegistrationLinkInput(input)) throw generatedInputError(validateEventRegistrationLinkInput.errors, () => undefined);
+
         // The captured actor/CSRF headers remain identical through response classification.
         const result = await this.transport.client.POST('/events/{eventId}/links', {
             params: {path: {eventId}, header: this.transport.headers(scope)}, body: input, cache: 'no-store',
@@ -309,6 +323,7 @@ export class EventApi {
 
     /** Dispatch one deliberate shared operation; an unconfirmed delivery never replays. */
     async revokeLink(eventId: string, linkId: string, scope: FrontendRequestScope): Promise<components['schemas']['MutationResult']> {
+
         // The captured actor/CSRF headers remain identical through response classification.
         const result = await this.transport.client.DELETE('/events/{eventId}/links/{linkId}', {
             params: {path: {eventId, linkId}, header: this.transport.headers(scope)}, cache: 'no-store',

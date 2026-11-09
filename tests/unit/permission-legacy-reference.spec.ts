@@ -13,6 +13,7 @@ const guest = Object.assign({} as Guest, {id: 'abcdef00-0000-4000-8000-000000000
 
 describe('legacy permission comparison reference', () => {
     it.each([profileId.toUpperCase()])('compares owner UUID values synchronously for %s', ownerId => {
+
         // Letter case does not create another UUID or require Profile namespace retrieval.
         const session: SessionLike = {profile: accountProfile, auth: {user: account}};
         const owns = isOwner(session, ownerId);
@@ -20,6 +21,7 @@ describe('legacy permission comparison reference', () => {
     });
 
     it('does not confuse another Profile of the same account with the resource owner', () => {
+
         // One account can own several Profiles; resource ownership belongs to the selected one.
         const sibling = createProfileFixture(account, {id: otherProfileId});
         expect(isOwner({profile: sibling, auth: {user: account}}, profileId)).toBe(false);
@@ -31,7 +33,8 @@ describe('legacy permission comparison reference', () => {
     });
 
     it('activates ordinary account audiences through the active Profile', () => {
-        // This is the old bitmask audience model; P3 account branches remain separate.
+
+        // This is the old bitmask audience model; normalized account branches remain separate.
         const session: SessionLike = {profile: accountProfile, auth: {user: account}};
         expect(getEntityPermissionQueryScope(session, 'ACCESS_VIEW')).toEqual({profileId,
             audiences: ['public', 'authenticated', 'guest'], requiredMask: PERM.ACCESS_VIEW});

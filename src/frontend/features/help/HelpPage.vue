@@ -11,7 +11,7 @@ import {pageReadinessKey} from '../../composables/pageNavigation';
 import {useReadRetry, useReadRetryAt} from '../../composables/feedback';
 import {helpKeys} from '../../app/queryKeys';
 import {useQueryAdmission} from '../../app/queryCache';
-import {ApiFailure} from '../../app/transport';
+import {ApiFailure} from '../../app/apiFailure';
 import {frontendHelpUrl, resolveFrontendHelpQuery} from '../../../common/lib/helpNavigation';
 import {createTranslator} from '../../../common/localization/translator';
 import PageMessage from '../../components/PageMessage.vue';
@@ -25,6 +25,7 @@ const {messages, locale} = context;
 const englishMessages = createTranslator('en');
 const route = useRoute();
 const router = useRouter();
+
 // Explicit path aliases and ordinary frontend query links share the SSR resolver.
 // Ignored parameters must never become a different article/search after hydration.
 const query = computed(() => resolveFrontendHelpQuery(route.params.doc, route.query));
@@ -40,23 +41,28 @@ const help = useQuery({
     staleTime: Infinity,
     ...readAdmission,
 });
+
 // A language switch must never display an old translated body under the new interface language.
 const page = computed(() => help.data.value?.locale === locale.value ? help.data.value : undefined);
+
 // Source language is independent of the selected interface. Fallback is already
 // decided by the trusted renderer, so SSR, hydration and no-JavaScript reads agree.
 const contentLocale = computed(() => page.value?.contentLocale ?? locale.value);
 function isEnglishFallback(sourceLocale?: string): boolean {
     return locale.value !== 'en' && sourceLocale === 'en';
 }
+
 /** Keep a result's section sentence in its actual source language so its lang
  * attribute describes both the introductory words and the authored heading. */
 function sectionDescription(title: string, sourceLocale?: string): string {
     const translator = isEnglishFallback(sourceLocale) ? englishMessages : messages.value;
     return translator.t('help.inSection', {title});
 }
+
 // A validated missing-document rejection owns the complete Error page. An
 // unconfirmed transport/read failure instead retains the warning and confirmed article.
 const notFound = computed(() => help.error.value instanceof ApiFailure && help.error.value.problem?.code === 'NOT_FOUND');
+
 // Skeletons describe missing authority only. Complete SSR/cached articles remain mounted
 // during reads, and a terminal read error must never be accompanied by indefinite loading.
 const initialLoading = computed(() => !page.value && help.isPending.value && !help.error.value);
@@ -83,6 +89,7 @@ function submitSearch(): void {
             q: search.value, locale: locale.value,
         }});
 }
+
 /** Static help does not poll. Deliberate Refresh and failed-read recovery use
  * the same server cooldown and current article/locale key.
  * Refetch retains the mounted search draft and never navigates or replays a command. */
@@ -93,6 +100,7 @@ async function retryHelp(): Promise<void> {
     if (!retryAction.isAvailable()) return;
     await help.refetch();
 }
+
 /** Enhance ordinary reviewed article links only. Modified clicks and packaged
  * image/full-size links keep their href, while article navigation retains
  * the selected interface locale through the shared Help URL adapter. */
@@ -101,6 +109,7 @@ function followContentLink(event: MouseEvent): void {
     if (!anchor || !isOrdinaryNavigation(event, anchor)) return;
     const href = anchor.getAttribute('href') ?? '';
     const target = helpRoute(href);
+
     // Help assets share the route namespace but remain separate files.
     // Do not route a full-size image link into the article component.
     if (!target.startsWith('/help') || target.startsWith('/help/assets/')) return;
@@ -111,6 +120,7 @@ function followContentLink(event: MouseEvent): void {
 // The locale query and ignored parameters do not identify another article
 // visit. Only the resolved article/search, actual path and requested fragment do.
 const anchorVisit = computed(() => JSON.stringify([route.path, query.value, route.hash]));
+
 // Router alone owns anchors and browser restoration. A late read signals its
 // rendered readiness instead of replaying the fragment over a saved position.
 const pageReadiness = inject(pageReadinessKey, undefined);
@@ -134,6 +144,7 @@ function retainReadingSpace(): void {
         retainedReadingHeight.value = undefined;
         return;
     }
+
     // A different article/search owns fresh navigation. Failed reads also release
     // the temporary placeholder rather than leaving a large empty document.
     if (readableVisit !== anchorVisit.value || help.error.value) {
@@ -148,6 +159,7 @@ function retainReadingSpace(): void {
 </script>
 
 <template>
+
     <!-- A missing document keeps its explanation while explicit read recovery
          is offered. Its action shares the responsive notice layout and lifetime. -->
     <PageMessage v-if="notFound" kind="error" renewal="help.notFound" :message="messages.t('help.notFound')"
@@ -194,6 +206,7 @@ function retainReadingSpace(): void {
                                                 :class="page.currentDoc === doc.path ? 'active bg-primary' : 'bg-dark text-white border-secondary'"
                                                 :aria-current="page.currentDoc === doc.path ? 'page' : undefined">
                                         <span :lang="doc.contentLocale ?? locale">{{ doc.title }}</span>
+
                                         <!-- Keep a real text separator: Vue can remove template whitespace
                                              between these language segments during compilation. -->
                                         <span v-if="isEnglishFallback(doc.contentLocale)" class="small ms-1">{{ ' ' }}({{ messages.t('help.englishFallbackLabel') }})</span>
@@ -202,6 +215,7 @@ function retainReadingSpace(): void {
                             </div>
                         </div>
                     </nav>
+
                     <!-- The article owns the accessible loading announcement. This companion
                          shape reserves the topic column without duplicating its live status. -->
                     <section v-else-if="initialLoading" class="card bg-dark text-white" aria-hidden="true">
@@ -209,6 +223,7 @@ function retainReadingSpace(): void {
                         <div class="card-body"><LoadingSkeleton :rows="6" /></div>
                     </section>
                 </aside>
+
                 <!-- Initial skeleton status stays outside a busy subtree so its announcement
                      is delivered while loading. Confirmed content may be busy during refresh. -->
                 <div class="col-lg-9" :aria-busy="!!page && help.isFetching.value">
@@ -246,6 +261,7 @@ function retainReadingSpace(): void {
                     <div v-else-if="page" class="row g-3">
                         <article :lang="contentLocale" :class="page.toc.length ? 'col-xl-9' : 'col-12'">
                             <div class="card bg-dark text-white">
+
                                 <!-- This HTML is the existing server's validated, release-shipped Markdown. -->
                                 <div class="card-body help-content" @click="followContentLink" v-html="content"></div>
                             </div>

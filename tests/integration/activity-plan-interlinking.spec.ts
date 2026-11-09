@@ -2,8 +2,12 @@ import type {TestVoidCallback} from '../../src/types/TestTypes';
 import type {RecommendationInput} from '../../src/types/ActivityTypes';
 import {quickAddSlot, addActivityRole, assignActivityAssignmentRole} from '../../src/backend/modules/activity/slots';
 import {getAssignmentWarningPreview} from '../../src/backend/modules/activity/recommendations';
-import {applyRecommendations, getRecommendationWarningPreview} from '../../src/backend/modules/activity/recommendations';
-import {buildPlanRecommendationContext, saveGeneratedRecommendations} from '../../src/backend/modules/activity/autoAssignment';
+import {
+    applyRecommendations, getRecommendationWarningPreview,
+} from '../../src/backend/modules/activity/recommendations';
+import {
+    buildPlanRecommendationContext, saveGeneratedRecommendations,
+} from '../../src/backend/modules/activity/autoAssignment';
 
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import {Request} from 'express';
@@ -11,7 +15,7 @@ import {randomUUID} from 'node:crypto';
 import * as activityController from '../../src/backend/controller/activityController';
 import {changeEntityEvent} from '../../src/backend/modules/event/linkage';
 import {generateFairRecommendations} from '../../src/backend/modules/activity/fairAssignment';
-import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationJobs';
+import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationFingerprint';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
@@ -20,7 +24,9 @@ import * as activityService from '../../src/backend/modules/database/services/Ac
 import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
 import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
 import {createStayRequirementSchedule} from '../factories/activityRequirementFactory';
-import {createIntegrationEvent, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
+import {
+    createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
+} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
@@ -91,6 +97,7 @@ describe('activity plan interlinking', () => {
         await assign(first.slot.id, preview.overlapConfirmation);
         expect(await activityService.getActivitySlotAssignments(first.id, participant.id)).toEqual([first.slot.id]);
         expect(await activityService.getActivitySlotAssignments(second.id, participant.id)).toEqual([second.slot.id]);
+
         // Existing assignment/role additions remain idempotent and need no fresh placement acknowledgement.
         await assign(first.slot.id);
     }));
@@ -192,6 +199,7 @@ describe('activity plan interlinking', () => {
         await requireOneShift(second.id);
         await assign(second.slot.id);
         expect(generateFairRecommendations(await buildPlanRecommendationContext(first.id))).toEqual([]);
+
         // A previously computed proposal may encounter a sibling conflict only at review time.
         await recommendationService.replaceRecommendations(first.id, [{
             itemId: first.slot.id, profileId: participant.id, status: 'PENDING', manual: false,
@@ -279,6 +287,7 @@ describe('activity plan interlinking', () => {
         });
         const pending: Promise<unknown>[] = [changing];
         try {
+
             // A failed lock acquisition must reject rather than leave the test
             // waiting for an announcement its transaction can no longer make.
             await Promise.race([locked, changing]);
@@ -293,6 +302,7 @@ describe('activity plan interlinking', () => {
             await rejected;
             expect(await recommendationService.getRecommendations(first.id)).toEqual([]);
         } finally {
+
             // Release the actual transaction even if scheduling or assertions
             // fail, then await both writers before the datasource can retire.
             releaseWrite();

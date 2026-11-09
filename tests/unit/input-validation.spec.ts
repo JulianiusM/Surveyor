@@ -1,5 +1,5 @@
 import type {TestValueFactory} from '../../src/types/TestTypes';
-import type {ApiOperationId} from '../../src/types/ApiTransportTypes';
+import type {ApiOperationId} from '../../src/types/ApiTypes';
 import {describe, expect, it} from 'vitest';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {ApiProblem, validatedProblemBody} from '../../src/backend/modules/api/problem';

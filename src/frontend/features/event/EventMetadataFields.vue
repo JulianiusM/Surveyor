@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import type {EventMetadataFieldsProps, EventMetadataFieldsEmits} from '../../../types/FrontendEventTypes';
+import type {FrontendEditorEmits} from '../../../types/FrontendComponentTypes';
+
+import type {EventMetadataFieldsProps} from '../../../types/FrontendEventTypes';
 import type {components} from '../../../types/api/v1';
-import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../../types/FrontendEntityMetadataTypes';
+import type {EntityMetadataSnapshot, EntityMetadataValues} from '../../../types/FrontendEntityTypes';
 import type {FrontendRead, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {computed, ref} from 'vue';
 import {useEventApi} from './api';
@@ -14,7 +16,7 @@ import EntityMetadataEditor from '../../components/EntityMetadataEditor.vue';
 // Event owns its permitted fields and local deadline/capacity semantics; the shared
 // editor owns admitted reads, sparse drafts, confirmation and explicit recovery.
 const props = withDefaults(defineProps<EventMetadataFieldsProps>(), {active: true});
-const emit = defineEmits<EventMetadataFieldsEmits>();
+const emit = defineEmits<FrontendEditorEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useEventApi(context);
@@ -28,12 +30,15 @@ const families = [
     {key: 'registration', label: 'event.propertyRegistration', fields: ['maxParticipants', 'allowRegDateUpdatesAfterDeadline', 'allowRegCancelationAfterDeadline']},
     {key: 'dietary', label: 'event.propertyDietary', fields: ['requireDietaryInfo', 'allowDietComment', 'allowRegDietUpdateAfterDeadline']},
 ] as const;
+
 /** Omit empty property families while retaining the order and first-open rule. */
 function admittedFamilies(fields: readonly string[]) {
+
     // A family appears only for its own current field grants; peer field grants
     // never expose values or controls from another property responsibility.
     return families.filter(family => family.fields.some(field => fields.includes(field)));
 }
+
 /** Numeric controls compare their DOM spelling without changing controller coercion. */
 function normalizeCapacity(value: EntityMetadataValues[string]): EntityMetadataValues[string] { return value === '' || value === null ? null : String(value); }
 function fieldLabel(field: string): string {
@@ -43,6 +48,7 @@ function fieldLabel(field: string): string {
         allowRegCancelationAfterDeadline: 'event.cancelUpdates', allowRegDietUpdateAfterDeadline: 'event.dietUpdates'} as const;
     return messages.value.t(key[field as keyof typeof key] ?? 'packing.properties');
 }
+
 /** Zone changes apply to the displayed local deadline. Unrelated changes omit
  * both fields and preserve the stored instant; no client-side timezone coercion occurs. */
 function preparePatch(patch: EntityMetadataValues, values: EntityMetadataValues): EntityMetadataValues {
@@ -56,6 +62,7 @@ function read(id: string, scope: FrontendRequestScope, signal?: AbortSignal, pre
 function save(id: string, patch: EntityMetadataValues, token: string, scope: FrontendRequestScope) {
     return api.saveMetadata(id, patch as components['schemas']['EventMetadataPatch'], token, scope);
 }
+
 // Settings calls the shared editor's public workflow, preserving one draft owner.
 defineExpose(useMetadataEditorHandle(editor));
 </script>
@@ -66,6 +73,7 @@ defineExpose(useMetadataEditorHandle(editor));
         :field-policy="fieldPolicy" :field-label="fieldLabel" :prepare-patch="preparePatch" :read="read" :save="save"
         @saved="emit('saved')" @close="emit('close')" @access-lost="emit('accessLost')">
         <template #default="{values, fields, pending}">
+
             <!-- Event property families are permitted by the controller independently. -->
             <details v-for="(family, index) in admittedFamilies(fields)" :key="family.key"
                 class="entity-property-group mb-3" :open="index === 0">

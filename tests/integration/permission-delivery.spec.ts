@@ -7,8 +7,10 @@ import express from 'express';
 import session from 'express-session';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
+import type {
+    PermissionResourceReference, PermissionHeaderTarget, PermissionStoredDecision,
+} from '../../src/types/PermissionTypes';
+
 import {createPermissionHeaderHandler} from '../../src/backend/middleware/entityHeaderDownloadHandler';
 import {captureApiActor} from '../../src/backend/modules/api/session';
 import {handleApiProblem} from '../../src/backend/modules/api/problem';
@@ -25,8 +27,10 @@ import {asyncHandler} from '../../src/backend/modules/lib/asyncHandler';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
 import settings from '../../src/backend/modules/settings';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 const reading: PermissionStoredDecision = {capability: 'resource.read', responsibility: 'use', value: 'allow'};
 let ownedDirectory: string;
@@ -57,6 +61,7 @@ async function deliveryServer(profiles: readonly Profile[]) {
     const app = express();
     app.use(session({secret: 'permission-delivery-owned-fixture', resave: false, saveUninitialized: false, store}));
     app.post('/fixture-session/:profileId', asyncHandler(async (req, res) => {
+
         // Only this server-owned finite roster can be seeded; browser data never supplies account/controller facts.
         const profile = profiles.find(candidate => candidate.id === req.params.profileId);
         if (!profile?.user) { res.status(404).end(); return; }
@@ -67,6 +72,7 @@ async function deliveryServer(profiles: readonly Profile[]) {
     }));
     app.get('/packing/:headerId/header', createPermissionHeaderHandler('packing'));
     app.get('/events/:eventId/pools/:poolId/invoices/:invoiceId/proof', asyncHandler(async (req, res) => {
+
         // Actor capture and the retained-own source guard both precede filesystem access and private binary delivery.
         const actor = await captureApiActor(req);
         const proof = await readPermissionOwnInvoiceProof(String(req.params.eventId), String(req.params.poolId), Number(req.params.invoiceId), actor);
@@ -137,6 +143,7 @@ describe('staged normalized actual binary delivery', () => {
         await closeIntegrationDatabase();
         if (!ownedDirectory) return;
         const resolved = path.resolve(ownedDirectory);
+
         // Only the absolute mkdtemp child owned by this fixture may be recursively removed, including on Windows.
         if (path.dirname(resolved) !== path.resolve(os.tmpdir()) || !path.basename(resolved).startsWith('surveyor-permission-delivery-')) {
             throw new Error('Refusing unsafe delivery fixture cleanup');

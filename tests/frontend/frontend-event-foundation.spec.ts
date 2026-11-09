@@ -3,7 +3,7 @@ import type {TestValueFactory, TestValueCallback, TestVoidCallback} from '../../
 import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
 import type {components} from '../../src/types/api/v1';
 import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
-import type {EntityMetadataEditorHandle} from '../../src/types/FrontendEntityMetadataTypes';
+import type {EntityMetadataEditorHandle} from '../../src/types/FrontendEntityTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -23,6 +23,7 @@ import TimezonePicker from '../../src/frontend/components/TimezonePicker.vue';
 beforeAll(() => prepareFrontendInputContracts([
     'getEventCreateEntry',
     'createEvent',
+
     // Successful creation reaches the fixture's real duplicate reader through
     // its destination binding; preparation imports definitions, never that read.
     'getEventDuplicate',
@@ -79,10 +80,12 @@ async function mounted(component: Component, handler: TestValueCallback<Request,
             plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}], [I18NextVue, {i18next: context.i18next}]],
             provide: {[frontendContextKey as symbol]: context},
             stubs: {AppDialog: defineComponent({template: '<section role="dialog"><slot name="navigation" /><slot /><slot name="footer" /></section>'}),
+
                 // Entry assertions exercise the real admission/router/query owners;
                 // its separately tested detail body cannot manufacture admission.
                 EventPage: defineComponent({template: '<p data-test="event-admitted">Admitted Event</p>'})},
         }});
+
     // Own the mounted lifetime before asynchronous validator/read work. A case
     // deadline during that first drain must still leave teardown its real owner.
     cleanups.push(async () => {root.unmount(); stopInitial(); await context.queryClient.cancelQueries(); context.queryClient.clear();});
@@ -122,6 +125,7 @@ describe('Event foundation production consumers', () => {
             if (holdAdmin && view === 'admin') return new Promise<Response>(resolve => {
                 releaseAdmin = () => resolve(json({entry: {kind: 'render'}, guest: null}));
             });
+
             // A current account's explicit guest visit redirects without issuing
             // an identity command, while leaving its own admission query warm.
             return json({entry: view === 'guest' ? {kind: 'redirect', url: detail, notice: null} : {kind: 'render'}, guest: null});
@@ -239,6 +243,7 @@ describe('Event foundation production consumers', () => {
         const start = `/event/${eventId}/duplicate`;
         const {wrapper, router, context, request} = await mounted(EventCreatePage, readCreation, start);
         vi.stubGlobal('confirm', vi.fn(() => true));
+
         // Warm the destination through real admission before starting local work.
         await router.push(`/event/${secondId}/duplicate`); await flushPromises();
         await router.push(start); await flushPromises();
@@ -281,6 +286,7 @@ describe('Event foundation production consumers', () => {
                 .toMatchObject({reads: 1, ready: true, visible: true, state: {status: 'success', error: null}});
             expect(wrapper.find('[name="title"]').exists()).toBe(true);
         });
+
         // The feature adapter exposes the mounted shared editor's live workflow;
         // Settings must observe this same draft instead of a copied flag set.
         const handle = wrapper.vm as unknown as EntityMetadataEditorHandle;
@@ -298,6 +304,7 @@ describe('Event foundation production consumers', () => {
         expect(patches).toEqual([{title: 'Changed title'}]);
         expect(handle.dirty).toBe(false);
         expect(handle.pending).toBe(false);
+
         // Independent property families retain the native first-open disclosure.
         const families = wrapper.findAll('details.entity-property-group');
         expect(families[0]!.attributes('open')).toBeDefined();

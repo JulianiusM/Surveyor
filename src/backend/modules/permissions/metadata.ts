@@ -1,7 +1,11 @@
-import type {PermissionDescriptionProjection, PermissionRootMetadata} from '../../../types/PermissionInformationTypes';
-import type {PermissionResourceReadRequest} from '../../../types/PermissionReadTypes';
+/** Deliver independently readable root metadata and description values before selectors, prefills or browser snapshots. */
+
+import type {
+    PermissionDescriptionProjection, PermissionRootMetadata, PermissionResourceReadRequest,
+} from '../../../types/PermissionTypes';
+
 import {getPreparedRootMetadata} from '../database/services/EntityLifecycleService';
-import {APIError} from '../lib/errors';
+import {APIError} from '../lib/apiError';
 import {projectPermissionDescription} from './information';
 import {permissionReadAllows, withPermissionResourceRead} from './reading';
 
@@ -18,6 +22,7 @@ export function readPermissionRootMetadata(request: PermissionResourceReadReques
  * Edit authority cannot supply denied field values or comparison baselines. */
 export function readPermissionDescription(request: PermissionResourceReadRequest): Promise<Required<PermissionDescriptionProjection>> {
     return withPermissionResourceRead(request, async (manager, context) => {
+
         // A field-specific request must reject before loading any denied value, even when an editor has action Use.
         if (!permissionReadAllows(context, {capability: 'description.read', responsibility: 'use'})) {
             throw new APIError('Description Read not allowed', {}, 403);

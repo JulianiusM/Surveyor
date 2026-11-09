@@ -1,3 +1,5 @@
+/** Publish the declared independent responsibilities, local decision values and fixed permission audiences. */
+
 // Scalar storage and semantic vocabulary have one dependency-light runtime owner.
 // Capability definitions, settings and database metadata must not be imported here.
 // Each independent responsibility declares the authority required to change its cells.

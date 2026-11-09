@@ -16,7 +16,7 @@
 
 import {NextFunction, Request, Response, Router} from 'express';
 import {asyncParamHandler} from '../modules/lib/asyncHandler';
-import {ExpectedError} from '../modules/lib/errors';
+import {ExpectedError} from '../modules/lib/expectedError';
 import {isUuidIdentity} from '../modules/lib/util';
 import type {ResourceLoader} from '../../types/UtilTypes';
 
@@ -46,12 +46,14 @@ async function handle(
     next: NextFunction,
     error?: Error,
 ) {
+
     // Document paths retain their existing 404 contract. Internal DBAL callers
     // still reject malformed UUIDs, while JSON routes keep generated decoding.
     if (!isUuidIdentity(id)) {
         if (error) throw error;
         return next();
     }
+
     // Syntax-only registration adds no read, preloading or transaction to flows
     // whose feature controller already owns existence and current admission.
     if (!getById) return next();
@@ -62,6 +64,7 @@ async function handle(
     }
     if (!entity) {
         if (error) throw error;
+
         // No error --> Optional resource
         return next();
     }

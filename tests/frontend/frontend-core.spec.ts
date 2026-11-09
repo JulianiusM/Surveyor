@@ -1,6 +1,9 @@
 import type {TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
 import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
-import type {FrontendCoreResultTitle, FrontendCoreMetadata as Metadata, FrontendCoreValues as Values, FrontendCoreSnapshot as Snapshot} from '../../src/types/TestFrontendTypes';
+import type {
+    FrontendCoreResultTitle, FrontendCoreMetadata as Metadata, FrontendCoreValues as Values,
+    FrontendCoreSnapshot as Snapshot,
+} from '../../src/types/TestFrontendTypes';
 import type {components} from '../../src/types/api/v1';
 import type {FrontendMetadataFieldPolicy, FrontendRequestScope} from '../../src/types/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
@@ -9,7 +12,10 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {MetadataDraft} from '../../src/frontend/composables/metadataDraft';
 import {readPacked, writePacked} from '../../src/frontend/features/packing/packed';
 import {FrontendApi} from '../../src/frontend/app/api';
-import {ApiFailure, InvalidInputError, ObsoleteRequestError, UnconfirmedResponseError} from '../../src/frontend/app/transport';
+import {ApiFailure} from '../../src/frontend/app/apiFailure';
+import {InvalidInputError} from '../../src/frontend/app/invalidInputError';
+import {ObsoleteRequestError} from '../../src/frontend/app/obsoleteRequestError';
+import {UnconfirmedResponseError} from '../../src/frontend/app/unconfirmedResponseError';
 import {PackingApi} from '../../src/frontend/features/packing/api';
 import {useHelpApi} from '../../src/frontend/features/help/api';
 import {canRetryRead, createFrontendContext, refreshInterval} from '../../src/frontend/app/context';
@@ -40,6 +46,7 @@ function session(context = scope.context, locale = 'en'): components['schemas'][
         loginUrl: '/users/login', logoutUrl: '/users/logout', shell: {version: 'fixture', imprintUrl: '/imprint',
             privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'Identity provider'}};
 }
+
 /** Public bootstrap retains the complete shell without a stored visitor identifier. */
 function sessionless(): components['schemas']['SessionView'] {
     return {...session(), kind: 'anonymous', context: null, csrfToken: null,
@@ -360,6 +367,7 @@ describe('typed frontend transport', () => {
 
     it.each([undefined, 'W/"stale"', '"' + 'a'.repeat(5000) + '"'])(
         'rejects unusable metadata comparison headers after reads and confirmed writes: %s', async etag => {
+
             // Headers are outside the metadata DTO. A valid body cannot renew editing
             // authority when its reviewed token violates the shared authored contract.
             const api = new PackingApi(new FrontendApi(() => true, () => {}, vi.fn(async () =>
@@ -400,6 +408,7 @@ describe('typed frontend transport', () => {
         const controller = new AbortController();
         const reading = canceled.metadata(listId, scope, controller.signal, previous);
         const retired = expect(reading).rejects.toBeInstanceOf(ObsoleteRequestError);
+
         // Exercise cancellation of an actual dispatched conditional read. A
         // cancellation during lazy admission has its own nondelivery coverage.
         await flushPromises();
@@ -431,6 +440,7 @@ describe('typed frontend transport', () => {
             else if (status === 403) body = {...error, code: 'FORBIDDEN', messageKey: 'api:errors.FORBIDDEN', params: {}};
             else body = {...error, code: 'FUTURE_RETRYABLE_READ'};
             const headers = {ETag: '"retired"', ...(status === 429 || status === 503 ? {'Retry-After': '90'} : {})};
+
             // Headers can arrive before a native body stream completes. Keep that
             // actual generated decoder active; an early fetch-only guard is insufficient.
             const stream = new ReadableStream<Uint8Array>({start(controller) {
@@ -459,6 +469,7 @@ describe('typed frontend transport', () => {
             else held.resolve(response(body, status, headers));
             await retired;
             expect(invalidate).not.toHaveBeenCalled();
+
             // An obsolete error has no cooldown lease. A fresh read must reach HTTP,
             // including after canceled 429/503, and retain ordinary success validation.
             await expect(api.metadata(listId, scope)).resolves.toMatchObject({data: metadata(), etag: '"current"'});
@@ -842,6 +853,7 @@ describe('identity, refresh and local state boundaries', () => {
     });
 
     it('suppresses obsolete/confirmed-denial polling and honors server retry delay', () => {
+
         // Keep direct scheduling policy in this one inexpensive case. Mounted
         // consumers separately prove disclosure, cancellation and recovery.
         expect(refreshInterval(null, 0, 2000)).toBe(32_000);
@@ -865,6 +877,7 @@ describe('identity, refresh and local state boundaries', () => {
         const read = vi.fn(async () => { throw failure; });
         const result = context.queryClient.fetchQuery({queryKey: ['jittered-read'], queryFn: read}).catch(error => error);
         try {
+
             // Observe the real QueryClient scheduler, not a copied delay formula.
             // Neither retry can run before its randomized boundary, and no fourth
             // request follows after the existing two-retry budget is exhausted.
@@ -904,8 +917,6 @@ describe('identity, refresh and local state boundaries', () => {
         expect(JSON.parse(encoded)).toEqual(bootstrap);
     });
 });
-
-
 
 describe('authorized binary transport', () => {
     const session = {context: scope.context, csrfToken: scope.csrfToken};
@@ -988,8 +999,6 @@ describe('authorized binary transport', () => {
     });
 });
 
-
-
 /** Keep a real cache read pending so a locale command must decide its lifetime.
  * Seeded data makes invalidation observable separately from cancellation; only
  * this test's delivery promise is held, without replacing Query or context logic. */
@@ -1001,12 +1010,14 @@ function holdLocaleRead(context: ReturnType<typeof createFrontendContext>, query
     /** Consume Query's real signal while retaining the original cached value. */
     function readSnapshot({signal}: FrontendFinanceReadSnapshotSignal): Promise<unknown> {
         received.signal = signal;
+
         // The caller releases delivery after checking which reads were aborted.
         return new Promise(function holdSnapshot(resolve) { complete = resolve; });
     }
 
     function acceptCancellation(): void { /* Expected canceled reads have no delivered replacement. */ }
     function finish(): void { complete?.(value); }
+
     // The cache's ordinary freshness must not replace the pending read under
     // examination with its just-seeded value.
     const settled = context.queryClient.fetchQuery({queryKey, queryFn: readSnapshot, staleTime: 0}).catch(acceptCancellation);
@@ -1039,6 +1050,7 @@ describe('translated Finance query ownership', () => {
                     protectedReads.push(holdLocaleRead(context, eventKeys.detail(actor, resource, admin), {title: 'Saved Event'}),
                         holdLocaleRead(context, [...eventKeys.finance(otherActor, resource, admin), 'en'], {saved: 'foreign ledger'}),
                         holdLocaleRead(context, [...eventKeys.financeBreakdown(otherActor, resource, poolId, '2', admin), 'en'], {saved: 'foreign explanation'}));
+
                     // Metadata has one machine key shared by both audiences.
                     if (!admin) protectedReads.push(holdLocaleRead(context, eventKeys.metadata(actor, resource), {title: 'Reviewed title'}));
                 }
@@ -1084,6 +1096,7 @@ describe('required and optional query refresh families', () => {
             staleTime: Infinity, queryFn});
         const unsubscribe = observer.subscribe(() => {});
         try {
+
             // The family is present and active. Optional absence must never turn
             // its real failed read into successful recovery or fresh authority.
             await expect(refetchFreshQueries(client, {queryKey: ['dependent'], type: 'active'}, () => true,

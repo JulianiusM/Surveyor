@@ -4,21 +4,19 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  */
 
-import type {FairAssignmentTargetScore, FairAssignmentMetric} from '../../../types/ActivityTypes';
+import type {
+    FairAssignmentTargetScore, FairAssignmentMetric, RecommendationInput, AssignmentCandidate, AttendancePolicy,
+    FairAssignmentSlot, FairAssignmentContext, ParticipantState, PendingAssignment, FairAssignmentChoice,
+} from '../../../types/ActivityTypes';
 import {
     toAssignmentCandidate, collectAssignmentWarnings, findOverlapConflicts,
 } from './availability';
-import type {RecommendationInput, AssignmentCandidate, AttendancePolicy, FairAssignmentSlot, FairAssignmentContext} from '../../../types/ActivityTypes';
-
-
-
-
-
 
 import type {ParticipantAttendance} from '../../../types/ActivityRequirementTypes';
-import {calculateRequirementsForParticipants, countInclusiveDays, hasCompleteStayRequirements, toParticipantKey} from '../../../common/activity/requirements';
+import {
+    calculateRequirementsForParticipants, countInclusiveDays, hasCompleteStayRequirements, toParticipantKey,
+} from '../../../common/activity/requirements';
 import {compareSlotsByDayAndTime} from './timebox';
-import type {ParticipantState, PendingAssignment, FairAssignmentChoice} from '../../../types/ActivityTypes';
 
 const MAX_REPAIR_DEPTH = 4;
 const MAX_REPAIR_NODES = 2_000;
@@ -80,8 +78,10 @@ function normalizedAttendanceMoment(
  * the earliest unused anchor. Exhausted anchors retain the midpoint fallback;
  * the caller's positions are never reordered or modified. */
 function nextTemporalAnchor(positions: number[], required: number): number {
+
     // Center each required assignment's target within its equal share of the stay.
     const available = Array.from({length: required}, (_, index) => (index + 0.5) / required);
+
     // Consume the closest remaining target for each existing position before
     // choosing the next one; sorted positions keep greedy matching deterministic.
     for (const position of [...positions].sort((a, b) => a - b)) {
@@ -94,18 +94,19 @@ function nextTemporalAnchor(positions: number[], required: number): number {
         }
         available.splice(closestIndex, 1);
     }
+
     // When several anchors are still unused, allocate them in chronological
     // order. This prevents identical participants from consuming one another's
     // late anchors during the first fairness round.
     return available[0] ?? 0.5;
 }
 
-
 /**
  * Allocates only default-role recommendations. Named roles stay a manual decision;
  * their capacities affect requirement analysis, not this recommendation output.
  */
 export function generateFairRecommendations(context: FairAssignmentContext): RecommendationInput[] {
+
     // FREE mode has no targets, so it must remain a constant-time bypass.
     if (context.plan.assignmentMode === "FREE") return [];
 
@@ -133,6 +134,7 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
     const lockedRecommendations: Record<string, AssignmentCandidate[]> = {};
     const reviewedTargets: Record<string, AssignmentCandidate[]> = {};
     for (const recommendation of context.existingRecommendations ?? []) {
+
         // Manual drafts and reviewed moves reserve their targets without releasing sources
         // or changing the established count/temporal model for approved ASSIGN rows.
         const operation = recommendation.operation ?? 'ASSIGN';
@@ -270,8 +272,10 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
 
     const pendingForParticipant = (participantKey: string): PendingAssignment[] =>
         [...(pendingByParticipant.get(participantKey) ?? [])];
+
     /** Count captured commitments plus pending additions, without counting moves twice. */
     const participantCount = (participantKey: string): number => {
+
         // Relocations already retain their source commitment in actualCount.
         const state = participantByKey.get(participantKey);
         const addedAssignments = pendingForParticipant(participantKey)
@@ -287,16 +291,19 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
         const capacity = slotById.get(slotId)?.maxAssignees;
         return capacity == null ? Number.POSITIVE_INFINITY : Math.max(0, capacity);
     };
+
     /** Project this participant's current trial commitments for eligibility/scoring.
      * An excluded trial move is omitted; other moved sources are replaced with
      * their proposed targets without changing captured assignments. */
     const assignmentsForParticipant = (participantKey: string, excluded?: PendingAssignment): AssignmentCandidate[] => {
+
         // Build the same trial view from the remaining pending operations.
         const relevantPending = pendingForParticipant(participantKey)
             .filter((assignment) => assignment !== excluded);
         const movedSourceSlots = new Set(
             relevantPending.map((assignment) => assignment.sourceSlotId).filter(Boolean) as string[],
         );
+
         // Remove only source slots replaced by those moves, retaining fixed and
         // approved commitments before adding their known proposed target slots.
         const actual = [
@@ -309,10 +316,12 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
             .map((slot) => toAssignmentCandidate(slot));
         return [...actual, ...proposed];
     };
+
     /** Find the next unused distribution anchor within this participant's stay.
      * Zero requirements keep the existing bypass; trial exclusions use the same
      * commitment projection as the surrounding repair/scoring operations. */
     const temporalTarget = (state: ParticipantState, excluded?: PendingAssignment): number => {
+
         // Normalize current commitments before selecting the next required anchor.
         if (state.required <= 0) return 0;
         const current = assignmentsForParticipant(state.key, excluded)
@@ -329,15 +338,18 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
         const distance = candidate - target;
         return distance * distance;
     };
+
     /** Test this trial target against rejection memory, baseline and current trial conflicts.
      * Reviewed targets and sibling commitments reserve their established timeboxes;
      * the helper only evaluates eligibility and never modifies pending work. */
     const canTake = (state: ParticipantState, slot: FairAssignmentSlot, excluded?: PendingAssignment): boolean => {
+
         // Cheap remembered/baseline exclusions precede the current trial projection.
         if (rejected.has(`${slot.id}:${state.participant.profileId}`)) return false;
         if (!baseEligibility.get(state.key)?.has(slot.id)) return false;
         const currentAssignments = [...assignmentsForParticipant(state.key, excluded), ...(reviewedTargets[state.key] ?? [])];
         if (currentAssignments.some((assignment) => assignment.id === slot.id)) return false;
+
         // Apply shared attendance/overlap policy against the same
         // trial commitments plus captured sibling-plan reservations.
         const warnings = collectAssignmentWarnings(
@@ -348,6 +360,7 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
         );
         return !warnings.some((warning) => isBlockingWarning(warning.type));
     };
+
     /** Check a local default-role source against retained review and current trial
      * commitments without moving it. The repair caller owns capacity and rollback;
      * this predicate applies the same attendance/overlap policy as new placements. */
@@ -357,6 +370,7 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
         source: AssignmentCandidate,
     ): boolean => {
         if (source.id === slot.id || source.hasNamedRole) return false;
+
         // A manual/approved removal still owns its local source until it is applied.
         // Automatic repair must not invalidate that retained operation.
         if ((context.existingRecommendations ?? []).some((recommendation) =>
@@ -365,10 +379,12 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
             && (recommendation.manual || recommendation.status === 'APPROVED')
             && (recommendation.operation === 'REASSIGN' ? recommendation.sourceItemId
                 : recommendation.operation === 'UNASSIGN' ? recommendation.itemId : null) === source.id)) return false;
+
         // One source cannot back two trial operations, and remembered rejections
         // remain binding even when an existing assignment supplies the work.
         if (pending.some((assignment) => assignment.sourceSlotId === source.id)) return false;
         if (rejected.has(`${slot.id}:${state.participant.profileId}`)) return false;
+
         // Replace only this source in the projected local commitments. Reviewed
         // targets and sibling-plan reservations still participate in conflicts.
         const projected = [...assignmentsForParticipant(state.key), ...(reviewedTargets[state.key] ?? [])]
@@ -421,10 +437,12 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
         });
 
     let repairNodes = 0;
+
     /** Fill a vacancy through bounded in-memory augmenting paths. Successful paths
      * retain their trial moves; failed branches restore them. Existing saved
      * assignments stay untouched, including immovable named/reviewed sources. */
     const repairHole = (slot: FairAssignmentSlot, depth: number, visitedSlots: Set<string>): boolean => {
+
         // The node budget spans all attempted paths, including failed branches.
         if (depth > MAX_REPAIR_DEPTH || repairNodes >= MAX_REPAIR_NODES) return false;
         repairNodes += 1;
@@ -502,8 +520,10 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
         if (a.alternativeCount !== b.alternativeCount) return a.alternativeCount - b.alternativeCount;
         return a.key.localeCompare(b.key);
     };
+
     /** Compare score tuples lexicographically, retaining the current choice on ties. */
     const precedesScore = (candidate: number[], current: number[]): boolean => {
+
         // The first unequal dimension alone chooses the better existing score.
         for (let index = 0; index < candidate.length; index += 1) {
             if (candidate[index] !== current[index]) return candidate[index] < current[index];
@@ -642,6 +662,7 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
     // bounded repair and permitted overlap-free overfill have exhausted their opportunities.
     // Keep this phase separate so a good temporal anchor never outweighs avoiding an overlap.
     // It adds local proposals, never moves foreign assignments or changes local shift targets.
+
     /** Choose a remaining required target that conflicts only with foreign FREE
      * work after ordinary placement/repair is exhausted. Rank eligible targets
      * deterministically; this selection never edits the foreign commitments. */
@@ -650,6 +671,7 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
         const local = [...assignmentsForParticipant(state.key), ...(reviewedTargets[state.key] ?? [])];
         let selected: FairAssignmentSlot | undefined;
         let selectedScore: number[] | undefined;
+
         // Keep local rejection, capacity and attendance rules before considering
         // the narrow priority exception for sibling-plan commitments.
         for (let index = 0; index < slots.length; index++) {
@@ -659,12 +681,14 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
             if (!context.plan.allowOverfillAfterFull && slotCount(slot.id) >= slotCapacity(slot.id)) continue;
             const warnings = collectAssignmentWarnings(toAssignmentCandidate(slot), state.participant, local, policy);
             if (warnings.some((warning) => isBlockingWarning(warning.type))) continue;
+
             // A priority proposal must overlap foreign optional work, and none
             // of those conflicts may belong to a REQUIRED plan.
             const conflicts = findOverlapConflicts(toAssignmentCandidate(slot), linked);
             if (!conflicts.length) continue;
             const overlapping = linked.filter((assignment) => conflicts.includes(assignment.id));
             if (overlapping.some((assignment) => assignment.assignmentMode !== 'FREE')) continue;
+
             // Prefer fewer conflicts, then less overfill, temporal/boundary fit
             // and finally the stable slot order used by ordinary placement.
             const score = [
@@ -701,6 +725,7 @@ export function generateFairRecommendations(context: FairAssignmentContext): Rec
             status: "PENDING",
             operation: assignment.sourceSlotId ? "REASSIGN" : "ASSIGN",
             sourceItemId: assignment.sourceSlotId ?? null,
+
             // The allocator constructs independent moves, never inferred swaps.
             swapGroup: null,
         }))

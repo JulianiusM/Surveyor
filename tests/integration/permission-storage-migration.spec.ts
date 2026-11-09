@@ -17,8 +17,10 @@ import {generateUniqueToken} from '../../src/backend/modules/lib/util';
 import {createPackingItemEntity} from '../factories/integrationEntityFactory';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 import {readPrimaryKeyColumns, snapshotMigrationDatabase} from '../support/migrationSnapshot';
 
 const migration = new AddPermissionStorage1793923200000();
@@ -29,6 +31,7 @@ let runner: QueryRunner;
 let ownerId: string;
 let rootId: string;
 let itemId: string;
+
 /** Compare actual persisted columns, keys and foreign keys while ignoring generated constraint names. */
 async function permissionSchema() {
     const descriptions = [];
@@ -105,6 +108,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     beforeAll(async () => {
         await drainIntegrationDatabaseFixtures();
         await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
+
             // Initialization checks the dedicated disposable TEST_DB_NAME. All subsequent DDL uses
             // that same query runner; schema-sync provides metadata comparison, never migration proof.
             await initializeIntegrationDatabase();
@@ -155,6 +159,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         await migration.up(runner);
         expect(await permissionSchema()).toEqual(synchronized);
         expect(await existingDatabaseSnapshot()).toEqual(existing);
+
         // Down removes only unused new storage. Original policies and business fixtures remain,
         // creating a populated historical schema before actual migration SQL rebuilds the feature.
         await migration.down(runner);
@@ -175,6 +180,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
 
     it('recovers an interrupted additive application without rewriting surviving tables or source rows', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const complete = await permissionSchema();
+
         // A final dependent table can be absent after DDL implicitly commits earlier statements.
         // Reapplication must create only that missing table and retain the already-created schema.
         await runner.query('DROP TABLE `permission_link_pairs`');
@@ -184,6 +190,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     }));
 
     it('[mysql] creates compact policy columns and exact UTF-8 binary pair keys without scalar decision tables', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
+
         // Physical key order and tracking belong to this real migration
         // golden; pure prototype inheritance is checked without a connection
         // by permission-storage-metadata.spec.ts.
@@ -280,6 +287,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
             await migration.down(runner);
             const before = await existingDatabaseSnapshot();
             definitionsUnavailable = true;
+
             // With the real permission tables absent, both directions must
             // use actual ownership discovery without requiring definitions.
             await migration.down(runner);
@@ -363,6 +371,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     }));
 
     it('permits harmless future schema additions during historical bootstrap without discarding them', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
+
         // First isolate the ordinary-index-only refusal; another future
         // column must not become an accidental cause for that oracle.
         await runner.query('CREATE INDEX idx_permission_group_future_name ON permission_groups (name)');
@@ -374,6 +383,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         } finally {
             await runner.query('DROP INDEX idx_permission_group_future_name ON permission_groups');
         }
+
         // A frozen historical migration must also accept a later entity schema at fresh bootstrap.
         await runner.query('ALTER TABLE `permission_groups` ADD COLUMN `future_description` varchar(64) NULL');
         await runner.query('CREATE INDEX `idx_permission_groups_future_description` ON `permission_groups` (`future_description`)');
@@ -381,6 +391,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
             const before = await permissionFixtureSnapshot();
             await migration.up(runner);
             expect(await permissionFixtureSnapshot()).toEqual(before);
+
             // Down must not silently discard even a later nullable column/index.
             await expect(migration.down(runner)).rejects.toThrow();
             expect(await permissionFixtureSnapshot()).toEqual(before);
@@ -488,6 +499,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         }));
 
     it('preserves a redundant owned-column unique key without discarding future schema or data', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
+
         // Including the full existing primary key adds no restriction to independently
         // named groups. This differs from an unapproved global UNIQUE(name).
         await runner.query('ALTER TABLE permission_groups ADD UNIQUE INDEX idx_redundant_group_identity (id, name)');
@@ -551,6 +563,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     }));
 
     it.each(['check', 'trigger'] as const)('preserves a later %s on up and refuses destructive down', withIntegrationDatabaseFixture(async function ownedMigrationCase(kind) {
+
         // Up never writes existing rows or alters existing tables, so later current-schema
         // checks/triggers cannot be discarded or frozen out of historical fresh bootstrap.
         const create = kind === 'check'
@@ -590,6 +603,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
                 .toEqual([{id: 7001, profileId: ownerId, createdBy: 42, createdAt: instant, updatedAt: instant}]);
             expect(await runner.query('SELECT id, audience, created_at AS createdAt, updated_at AS updatedAt FROM permission_audience_policies WHERE id = ?', [7001]))
                 .toEqual([{id: 7001, audience: 'profile', createdAt: instant, updatedAt: instant}]);
+
             // Even empty policy rows carry identity/lifetime meaning; this older down remains non-destructive.
             await expect(migration.down(runner)).rejects.toThrow();
             expect(await permissionFixtureSnapshot()).toEqual(before);
@@ -627,6 +641,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
     it('refuses a case-distinct external dependent in the same disposable schema before any destructive DDL', withIntegrationDatabaseFixture(async function ownedMigrationCase() {
         const [{mode}] = await runner.query('SELECT @@lower_case_table_names AS mode') as Array<PermissionStorageMigrationMode>;
         expect(Number(mode), 'Case-sensitive migration coverage requires lower_case_table_names=0').toBe(0);
+
         // information_schema uses a case-insensitive text collation even when actual table
         // identities are case-sensitive. This companion must not be mistaken for our owner.
         const existing = await runner.query(`SELECT TABLE_NAME FROM information_schema.TABLES
@@ -651,6 +666,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         const existing = await runner.query(`SELECT TABLE_NAME FROM information_schema.TABLES
                 WHERE BINARY TABLE_SCHEMA = BINARY DATABASE() AND BINARY TABLE_NAME = BINARY ?`, ['Permission_Links']);
         expect(existing).toEqual([]);
+
         // A structurally identical but differently named table is still another physical owner.
         const complete = await permissionSchema();
         await runner.query('CREATE TABLE `Permission_Links` LIKE `permission_links`');
@@ -662,6 +678,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`, ['permission_links']) as Array<PermissionStorageMigrationCount>;
             expect(lookup).toBeUndefined();
             expect(Number(count)).toBe(0);
+
             // This actual lctn0 driver lookup distinguishes physical names, so bootstrap must
             // create every canonical owner and preserve the unrelated uppercase source.
             await migration.up(runner);
@@ -686,6 +703,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         await migration.down(runner);
         const realQuery = runner.query.bind(runner);
         let injected = false;
+
         // Insert a genuine metadata race only after the first real CREATE has committed.
         // No SQL result or error is fabricated: the database rejects the later duplicate FK name.
         const observer = vi.spyOn(runner, 'query').mockImplementation(async (...args: Parameters<typeof runner.query>) => {
@@ -747,6 +765,7 @@ describe('final direct permission migration', {timeout: 60_000}, () => {
         const invalidProfileId = randomUUID();
         const data = inlinePolicyData('packing');
         try {
+
             // Restore this connection's checks before running the migration; only the intentional
             // historical fixture insertion bypasses them, leaving a real declared but violated FK.
             await runner.query('SET FOREIGN_KEY_CHECKS = 0');

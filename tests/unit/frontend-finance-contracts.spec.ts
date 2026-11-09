@@ -1,7 +1,8 @@
 import {beforeAll, describe, expect, it, vi} from 'vitest';
 import {FinanceApi} from '../../src/frontend/features/finance/api';
 import {FrontendApi} from '../../src/frontend/app/api';
-import {InvalidInputError, UnconfirmedResponseError} from '../../src/frontend/app/transport';
+import {InvalidInputError} from '../../src/frontend/app/invalidInputError';
+import {UnconfirmedResponseError} from '../../src/frontend/app/unconfirmedResponseError';
 import {financeDecimal} from '../../src/frontend/features/finance/numbers';
 import {contractValidator, operationContract} from '../../src/backend/modules/api/contracts';
 import {formatInputDiagnostic} from '../../src/common/localization/inputValidation';
@@ -62,6 +63,7 @@ describe('finance decimal transport preserves existing business inputs', () => {
         const request = vi.fn(async () => new Response('{}'));
         const api = new FinanceApi(new FrontendApi(() => true, vi.fn(), request));
         const scope = {context: null, csrfToken: null, epoch: 0, locale: 'en'};
+
         // These malformed internal drafts exercise the actual generated gates;
         // no request, validator or feature transport is replaced by the test.
         const result = kind === 'calculation'
@@ -94,6 +96,7 @@ describe('finance decimal transport preserves existing business inputs', () => {
             expect(amount).toBe(expected);
             expect(validate({amount})).toBe(true);
         }
+
         // JSON numbers are the superseded wire representation, not a second
         // accepted API shape. Semantic invoice validation still belongs server-side.
         expect(validate({amount: 13.5})).toBe(false);
@@ -116,6 +119,7 @@ describe('finance decimal transport preserves existing business inputs', () => {
     });
 
     it('preserves significant digits after long interior zero runs without rounding factors', () => {
+
         // A finite amount may have far more precision than JavaScript numbers.
         // Transport keeps that exact spelling, including the final nonzero digit.
         const draft = '1.' + '0'.repeat(30_000) + '1';

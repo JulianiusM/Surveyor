@@ -14,19 +14,37 @@
  * limitations under the License.
  */
 
+/** Add the Event dietary-comment setting and COMMENT dietary-choice value.
+ * Rollback refuses saved comment choices or enabled comment admission before restoring the earlier schema. */
+
 import {MigrationInterface, QueryRunner} from 'typeorm';
-import {addColumnIfNotExists, dropColumnIfExists} from '../modules/database/utils/migration-helper';
+import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migration-helper';
 
 export class AddDietaryComment1784007497812 implements MigrationInterface {
     name = 'AddDietaryComment1784007497812'
 
+    /** Add default-disabled comment admission and expand the saved dietary-choice enum. */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
+        // Add the policy input before allowing the corresponding stored dietary-choice kind.
         await addColumnIfNotExists(queryRunner, "events", "allow_diet_comment", "tinyint(1)", "NOT NULL DEFAULT '0'");
         await queryRunner.query(`ALTER TABLE \`event_registration_dietary\`
             CHANGE \`choice\` \`choice\` enum ('MEAT', 'FISH', 'VEGETARIAN', 'VEGAN', 'HALAL', 'KOSHER', 'ALLERGIES', 'COMMENT') NOT NULL`);
     }
 
+    /** Restore the old enum and disabled default only when no newer dietary evidence is retained. */
     public async down(queryRunner: QueryRunner): Promise<void> {
+
+        // Refuse before any deletion or DDL; the older schema cannot represent comments or enabled admission.
+        await assertMigrationRollbackPreservesData(queryRunner, [
+            {table: 'event_registration_dietary', column: 'choice',
+                predicate: "`choice` IS NULL OR BINARY `choice` NOT IN ('MEAT', 'FISH', 'VEGETARIAN', 'VEGAN', 'HALAL', 'KOSHER', 'ALLERGIES')",
+                reason: 'saved dietary choices require the expanded enum'},
+            {table: 'events', column: 'allow_diet_comment', predicate: '`allow_diet_comment` IS NULL OR `allow_diet_comment` <> 0',
+                reason: 'enabled dietary comments require their policy setting'},
+        ]);
+
+        // Preserve the historical transition order after proving that its COMMENT deletion affects no rows.
         await queryRunner.query(`DELETE
                                  FROM \`event_registration_dietary\`
                                  WHERE \`choice\` = 'COMMENT'`);

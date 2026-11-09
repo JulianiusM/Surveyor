@@ -22,6 +22,7 @@ const selectedFigure = process.argv.find(argument => argument.startsWith('--figu
 if (!['all', 'navigation', 'survey', 'packing'].includes(selectedFigure)) throw new Error('Choose navigation, survey, packing or all.');
 const catalogPath = `src/common/locales/${locale}.json`;
 const catalog = JSON.parse(await fs.readFile(path.join(root, catalogPath), 'utf8'));
+
 // Both source labels and generated pictures belong to the approved runtime corpus. Keeping
 // one fixed destination keeps authoring within the locale's reviewed Help corpus.
 const outputRoot = 'docs/user-guide';
@@ -33,6 +34,7 @@ const evidence = path.join(root, `.temp/help-visuals-${locale}`);
 const ui = catalog.resources.ui;
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
 // The diagram demonstrates the existing add-combination form. Its sample choice
 // has occurrence one; the catalog still owns every displayed control/answer label.
 const surveyFigureLabels = {
@@ -50,6 +52,7 @@ const surveyFigureLabels = {
 /** Resolve bounded figure aliases to the same UI catalog as their real controls.
  * Explanatory prose remains language-owned; neither source can supply raw HTML. */
 function replaceFigureLabel(_match, key) {
+
     // Existing app/packing bindings retain precedence; Survey admits only the
     // explicit control/sample aliases above, never arbitrary catalog traversal.
     const translation = ui.packing[key] ?? ui.app[key] ?? surveyFigureLabels[key];
@@ -59,6 +62,7 @@ function replaceFigureLabel(_match, key) {
 
 /** Bind authored aliases before escaping the complete visible figure text. */
 function text(value) {
+
     // Catalog labels are text, just like the surrounding explanatory sentences.
     return escape(value.replace(/\{\{([a-z]+)\}\}/gu, replaceFigureLabel));
 }
@@ -71,6 +75,7 @@ const entry = manifest['src/frontend/app/entry-client.ts'];
 const builtCss = (await Promise.all(entry.css.map(name => fs.readFile(path.join(root, 'dist/public/app', name), 'utf8')))).join('\n');
 const embeddedFonts = new Map();
 const assetHashes = {};
+
 // The manifest supplies the same font files as the real browser. Embed those
 // release bytes only for this server-free capture, without another CSS inventory
 // or a network fallback that could silently differ from the built application.
@@ -83,6 +88,7 @@ for (const name of entry.assets ?? []) {
 }
 const applicationCss = builtCss.replace(/url\((["']?)(\/app\/assets\/[^"'()\s]+)\1\)/gu,
     function embedBuiltFont(_match, _quote, url) {
+
         // Upstream cache suffixes do not belong on a data URL. Only fonts
         // declared by this build may replace a stylesheet resource reference.
         const source = embeddedFonts.get(url.split(/[?#]/u, 1)[0]);
@@ -94,6 +100,7 @@ const renderer = await import(pathToFileURL(path.join(root, 'dist/frontend-serve
 const profile = {id: '00000000-0000-4000-8000-000000000001', name: labels.fictionalProfile};
 const rendered = await renderer.render(`/help?locale=${locale}`, {session: {
         kind: 'account', context: 'fictional-help-figure', csrfToken: 'fictional-not-a-token', locale,
+
         // The actual shell requires deployment metadata even for a server-only
         // figure. Reuse its generated compatibility owner; this fixture never sends commands.
         deployment: {buildId: 'fictional-help-figure', apiCompatibility},
@@ -105,6 +112,7 @@ const browser = await chromium.launch({headless: true});
 const page = await browser.newPage({viewport: {width: 1344, height: 1080}, deviceScaleFactor: 1});
 const exports = [];
 try {
+
     // Keep the application markup and translated labels intact. Only resolve its
     // shipped image URL to inline bytes so this source capture stays server-free.
     await page.setContent(`<!doctype html><html lang="${locale}" data-bs-theme="dark"><head><style>${applicationCss}</style></head><body>${rendered.html.replaceAll('/img/logo.png', `data:image/png;base64,${logo.toString('base64')}`)}</body></html>`);
@@ -194,6 +202,7 @@ try {
         if (overflow.length) throw new Error(`Figure has overflowing content: ${name}: ${overflow.join(', ')}`);
         const bytes = await page.locator('.figure').screenshot({path: path.join(output, name), animations: 'disabled'});
         exports.push({name, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), sha256: hash(bytes)});
+
         // Export exact browser-scaled image previews for separate human inspection.
         for (const width of [768, 298]) {
             await page.setContent(`<html><body style="margin:0;background:#161d23"><img style="display:block;width:${width}px;height:auto" src="data:image/png;base64,${bytes.toString('base64')}"></body></html>`);

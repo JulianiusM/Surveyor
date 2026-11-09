@@ -186,6 +186,7 @@ describe('drafts entered before hydration', () => {
         'exposes %s controls only after initialization and keeps their drafts in the actual multipart command',
         async mode => {
             let submitted: components['schemas']['PackingCreateInput'] | undefined;
+
             // The HTTP callback records its actual multipart value. Keep that
             // asynchronous observation in a holder rather than casting an initial
             // null variable into the expected uploaded File after submission.
@@ -204,6 +205,7 @@ describe('drafts entered before hydration', () => {
                 const body = await captured.formData();
                 submitted = JSON.parse(String(body.get('data'))) as components['schemas']['PackingCreateInput'];
                 capturedUpload.value = body.get('image');
+
                 // A known validated rejection keeps this production form mounted for observation.
                 // Its command has crossed the real generated serializer; no destination stub is needed.
                 return creationResponse({type: 'about:blank', title: 'Rejected', status: 400,
@@ -263,6 +265,7 @@ describe('drafts entered before hydration', () => {
             }
             selectEarlyImage(image);
             image.dispatchEvent(new Event('change', {bubbles: true}));
+
             // Browser events update only mounted draft owners. Initialization
             // itself never creates a list or submits the selected file.
             expect(posts).toBe(0);
@@ -394,6 +397,7 @@ describe('drafts entered before hydration', () => {
         container.querySelector<HTMLSelectElement>('#retired-select')!.value = 'second';
         container.querySelector<HTMLSelectElement>('#new-options')!.value = 'second';
         selectEarlyImage(container.querySelector<HTMLInputElement>('#retired-file')!);
+
         // The actual mounted owner retires admission before restoration completes.
         // The updated original controls and replacement must not receive captured edits.
         const application = createSSRApp(Fixture);

@@ -1,3 +1,4 @@
+import type {FrontendCloseEmits} from './FrontendComponentTypes';
 import type {components} from './api/v1';
 import type {FrontendPlainMessageKey, FrontendRequestScope} from './FrontendUiTypes';
 import type {Component} from 'vue';
@@ -32,6 +33,7 @@ export interface FinanceInvoiceReviewInput {
     open: boolean;
     active: boolean;
     inline?: boolean;
+
     /** Own-history Close uses its existing participant operation only. */
     participant?: boolean;
     refresh: () => Promise<void>;
@@ -54,6 +56,7 @@ export interface FinanceHistoryProps {
     eventId?: string;
     pool?: components['schemas']['FinancePool'];
     refreshSaved?: () => Promise<void>;
+
     /** The parent composes editable review; read-only evidence imports no dialog. */
     reviewComponent?: Component;
 }
@@ -89,8 +92,6 @@ export type FinanceAdjustmentsProps = {
     active: boolean;
     refresh: () => Promise<void>;
 };
-
-export type FinanceAdjustmentsEmits = {close: []};
 
 export type FinanceAssignmentsDraftIdName = {id: string; name: string; email?: string | null; selected: boolean; factor: string; exempt: boolean};
 

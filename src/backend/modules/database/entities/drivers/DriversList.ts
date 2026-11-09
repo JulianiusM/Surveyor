@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist a ride-list root with an optional actual Event association, offers and passenger assignments.
+ * Event deletion cascades the stored relation; route admission, relinking and passenger capacity remain feature/service operations. */
+
 import {Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import {DefaultEntity} from '../abstract/BaseEntity';
+import {DefaultEntity} from '../abstract/DefaultEntity';
 import {Event} from '../event/Event';
 import {DriversAssignment} from './DriversAssignment';
 import {DriversItem} from './DriversItem';

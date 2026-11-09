@@ -1,18 +1,16 @@
 import type {PermissionCompilationDetailedFactsDefinitionsTargetCells} from '../../src/types/TestPermissionTypes';
 import type {
-    PermissionCompiledInputStorage,
-    PermissionCompiledPolicySource,
-    PermissionCompiledSourceStorage
-} from '../../src/types/PermissionCompiledTypes';
-import type {
-    PermissionPair, PermissionPolicyTarget, PermissionRecipient, PermissionSourceFacts,
-} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
+    PermissionCompiledInputStorage, PermissionCompiledPolicySource, PermissionCompiledSourceStorage,
+    PermissionPair, PermissionPolicyTarget, PermissionRecipient, PermissionSourceFacts, PermissionStoredDecision,
+} from '../../src/types/PermissionTypes';
+
 import {describe, expect, it} from 'vitest';
-import {compilePermissionPolicy, PERMISSION_COMPILED_LAYOUT, PermissionCompiledFrameError,
-    permissionPairIndex, prepareCompiledPermissionMask, preparedPermissionsAllow, readCanonicalPolicy,
-    PERMISSION_RUNTIME_CATALOGUE_KEY, PERMISSION_WORD_COUNT, supportedPermissionWords,
-    validateCompiledPermissionFrame} from '../../src/backend/modules/permissions/compilation';
+import {
+    compilePermissionPolicy, PERMISSION_COMPILED_LAYOUT, permissionPairIndex, prepareCompiledPermissionMask,
+    preparedPermissionsAllow, readCanonicalPolicy, PERMISSION_RUNTIME_CATALOGUE_KEY, PERMISSION_WORD_COUNT,
+    supportedPermissionWords, validateCompiledPermissionFrame,
+} from '../../src/backend/modules/permissions/compilation';
+import {PermissionCompiledFrameError} from '../../src/backend/modules/permissions/PermissionCompiledFrameError';
 import {evaluatePermissionFacts} from '../../src/backend/modules/permissions/evaluation';
 import {permissionAudiencePosition} from '../../src/backend/modules/permissions/resolution';
 import historicalPairIdentities from '../fixtures/permissions/permanent-pair-identities-2026-11-05.json';
@@ -177,6 +175,7 @@ describe('writer-produced permission words', () => {
             const prefix = pair.capability.split('.')[0]!;
             const applicableHost = (['packing', 'drivers', 'activity', 'survey', 'event'].includes(prefix)
                 ? prefix : 'packing') as PermissionCompiledInputStorage['resource']['resourceType'];
+
             // Bit allocation is host-independent. Preserve every literal once,
             // then check each host's separately constructed applicability mask.
             const expected = Array<number>(word + 1).fill(0);
@@ -185,6 +184,7 @@ describe('writer-produced permission words', () => {
             expect(compiled.allow).toEqual(expected);
             expect(compiled.deny).toEqual([]);
             for (const type of ['packing', 'drivers', 'activity', 'survey', 'event'] as const) {
+
                 // Historical feature-prefixed capabilities belong only to that
                 // host; the other historical capabilities are shared.
                 const applicable = !['packing', 'drivers', 'activity', 'survey', 'event'].includes(prefix) || prefix === type;
@@ -205,6 +205,7 @@ describe('writer-produced permission words', () => {
         const local = input('packing', definitions.map(entry => ({target: entry.target,
             compiled: compilePermissionPolicy('packing', entry.cells).compiled})));
         const prepared = prepareCompiledPermissionMask({input: local, participant: false, eventSource: null}, recipient);
+
         // Permanent IDs 0, 4 and 8 are independently frozen in the historical
         // fixture: Read/Description survive and Participants is denied.
         expect(prepared.allowed).toEqual([0x11]);
@@ -229,6 +230,7 @@ describe('writer-produced permission words', () => {
             const definitions = [{target, cells: [read, connection, manage].map(pair => ({...pair, value: 'allow' as const}))}];
             const event = input('event', definitions.map(entry => ({target: entry.target,
                 compiled: compilePermissionPolicy('event', entry.cells).compiled})));
+
             // Local and Event participation disagree. Broad inherited winners
             // require Event registration; named/group winners do not.
             const expected = position >= 5 || eventParticipant;

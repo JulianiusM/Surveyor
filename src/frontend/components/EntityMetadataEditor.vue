@@ -1,10 +1,9 @@
 <script setup lang="ts">
+import type {FrontendEditorEmits} from '../../types/FrontendComponentTypes';
+
 import type {
-    EntityMetadataEditorEmits,
-    EntityMetadataEditorProps,
-    EntityMetadataSnapshot,
-    EntityMetadataValues
-} from '../../types/FrontendEntityMetadataTypes';
+    EntityMetadataEditorProps, EntityMetadataSnapshot, EntityMetadataValues,
+} from '../../types/FrontendEntityTypes';
 import type {components} from '../../types/api/v1';
 import type {FrontendRead, FrontendRequestScope} from '../../types/FrontendUiTypes';
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
@@ -23,7 +22,7 @@ import LoadingSkeleton from './LoadingSkeleton.vue';
 // Mutation admission and pending interaction are distinct. An uncertain parent
 // blocks another write while its retained editor must still offer read/review.
 const props = withDefaults(defineProps<EntityMetadataEditorProps>(), {active: true});
-const emit = defineEmits<EntityMetadataEditorEmits>();
+const emit = defineEmits<FrontendEditorEmits>();
 const context = useFrontend();
 const {messages} = context;
 const draft = ref<MetadataDraft<EntityMetadataValues, EntityMetadataSnapshot> | null>(null);
@@ -84,17 +83,21 @@ const retryAt = useReadRetryAt(() => metadata.error.value, retryAvailable);
 watch(
     () => [metadata.data.value, metadata.dataUpdatedAt.value, metadata.isFetching.value, metadata.error.value] as const,
     ([result, _updatedAt, fetching, failure]) => {
+
         // Initial readable data may already be cached. Later confirmed authority
         // is adopted by an actual read success, rather than observer idle alone.
         if (!result?.etag || fetching || failure) return;
         if (!draft.value) draft.value = new MetadataDraft<EntityMetadataValues, EntityMetadataSnapshot>(result.data, result.etag, props.fieldPolicy);
+
         // Reads may start before PATCH commits and finish afterward. During a command
         // they may narrow visible grants, but cannot advance its value/token baseline.
         // The command's own post-confirmation read adopts authority explicitly below.
         else if (pending.value || refreshing.value) return;
+
         // Idle can follow cancellation with retained data. Only an actual read
         // success below, or the explicit fresh-read continuation, grants authority.
         else if (discardAfterSettings || draft.value.awaitingAuthority) return;
+
         // A background read updates the cache, but cannot decide what happened to a lost
         // command response. Keep that editor's baseline until its explicit recovery read.
         else if (!unknown.value) draft.value.receive(result.data, result.etag);
@@ -118,6 +121,7 @@ function receiveMetadataRead(result: FrontendRead<EntityMetadataSnapshot>): void
     }
 }
 watch(metadata.error, (failure) => {
+
     // Only validated denial establishes lost access. An unusable response retains
     // this editor's values and baseline while the ordinary read warning recovers.
     if (isReadDenial(failure)) emit('accessLost');
@@ -135,6 +139,7 @@ const fieldAccessChanged = computed(
 const canReview = computed(
     () => draft.value?.remote && draft.value.conflicts.every((field) => draft.value?.choices[field]),
 );
+
 // Selecting field choices is not acknowledgement. Only Review advances the draft's
 // baseline/token; prevent another stale write until that deliberate step completes.
 const requiresReview = computed(() => !!draft.value?.remote);
@@ -163,6 +168,7 @@ function mayLeave(): boolean {
     if (unknown.value) return window.confirm(messages.value.t('draft.leaveUnknown'));
     return !dirty.value || window.confirm(messages.value.t('draft.discard'));
 }
+
 // EntitySettingsDialog owns navigation and identity decisions for the complete dialog and
 // reads the exposed draft state once; separate child guards would prompt twice.
 
@@ -172,10 +178,12 @@ async function refresh(discard = false): Promise<void> {
     discardAfterSettings ||= discard;
     let current = false;
     try {
+
         // The query owns this resource's failed-read warning. Retain the shared
         // recovery lifetime without creating a second identical command message.
         current = await command.recover(undefined, false);
     } catch {
+
         // A failed read keeps metadata.error and the draft/unknown baseline intact.
         // Settings' refreshAfterSettings still propagates failure to its own command.
     }
@@ -203,10 +211,12 @@ async function readMetadata(): Promise<void> {
     if (!mayPresentResult(scope, resource) || !result.etag || !draft.value) return;
     clearRecoveredError('state.loadFailed');
     if (discardAfterSettings || draft.value.awaitingAuthority) {
+
         // Confirmed relinks honor the dialog's discard decision. Confirmed metadata
         // supplies clean values only; this later read supplies current grants/token.
         acceptReadAuthority(result);
     } else if (unknown.value) {
+
         // A read cannot prove whether a lost PATCH succeeded. Even unchanged authority
         // needs deliberate review before releasing uncertainty or permitting reapply.
         draft.value.offerReview(result.data, result.etag);
@@ -243,6 +253,7 @@ function review(): void {
 /** Present each comparison snapshot without changing its draft or wire value.
  * False and zero are meaningful settings; only absent/empty scalars use the placeholder. */
 function comparisonValue(value: EntityMetadataValues[string]): string {
+
     // Keep empty presentation separate from feature-owned normalization: the
     // review must still distinguish a disabled setting from an absent value.
     if (value === null || value === undefined || value === '') return '—';
@@ -266,6 +277,7 @@ async function save(): Promise<void> {
     )
         return;
     if (!form.value || !reportPropertyValidity(form.value)) return;
+
     // Save remains available for a pristine form and explains the no-op.
     // This receipt never opens a command lease or submits an empty PATCH.
     if (!draft.value.dirty) {
@@ -274,6 +286,7 @@ async function save(): Promise<void> {
     }
     const resource = props.resourceId;
     const submittedDraft = draft.value;
+
     // A feature may coordinate related submitted fields, such as a local wall
     // deadline and its changed zone. Sparse draft comparison remains shared.
     const patch = props.preparePatch?.(submittedDraft.patch, submittedDraft.values) ?? submittedDraft.patch;
@@ -293,6 +306,7 @@ async function save(): Promise<void> {
     const result = await command.run(saveSubmittedMetadata, true, true,
         {success: 'metadata.updated'});
     if (result && publishConfirmation && active && resource === props.resourceId && !lostAuthority.value) {
+
         // Related settings refresh owns its own failure; the metadata write stays
         // confirmed and its accepted values remain visible if either read fails.
         emit('saved');
@@ -304,6 +318,7 @@ async function save(): Promise<void> {
  * asking the browser to focus/report it. novalidate lets this owner perform that
  * reveal first; constraints still precede both pristine feedback and any PATCH. */
 function reportPropertyValidity(target: HTMLFormElement): boolean {
+
     // The frontend's disabled-state fieldset can itself match :invalid because of
     // its descendants. Inspect actual candidate controls so the collapsed field,
     // rather than that outer container, determines which ancestors must open.
@@ -326,6 +341,7 @@ defineExpose({mayLeave, pending, refreshing, unknown, dirty, awaitingAuthority, 
 
 <template>
     <CommandFeedback v-if="!draft" :feedback="command.feedback" :part="command.uncertain.value ? 'all' : 'error'" />
+
     <!-- One recovery action covers uncertainty, confirmed values awaiting authority
          and failed reads. Keep its node while an unknown command's read fails so
          the focused control is retained rather than replaced by another Refresh. -->
@@ -340,6 +356,7 @@ defineExpose({mayLeave, pending, refreshing, unknown, dirty, awaitingAuthority, 
     <StatusNotice v-if="lostAuthority || fieldAccessChanged" kind="warning">{{
         messages.t('state.forbidden')
     }}</StatusNotice>
+
     <!-- A recoverable read failure also belongs to a retained draft. Show its
          warning/retry without replacing fields or treating the failure as denial. -->
     <StatusNotice v-if="metadata.error.value && !lostAuthority" kind="warning"
@@ -347,12 +364,15 @@ defineExpose({mayLeave, pending, refreshing, unknown, dirty, awaitingAuthority, 
         :retry-at="retryAt" :read-error="metadata.error.value">
         <p class="mb-2">{{ messages.t(metadata.data.value ? 'state.stale' : 'state.loadFailed') }}</p>
     </StatusNotice>
+
     <!-- A placeholder belongs to the first read only. Locale/background reads
          retain the same form, focused input and original edit baseline. -->
     <LoadingSkeleton v-if="!draft && metadata.isPending.value" variant="form" :rows="2" />
     <section v-if="draft" data-entity-section="properties">
+
         <!-- Metadata owns its baseline and focused draft while the settings dialog switches
                  panels. Other commands never discard or implicitly submit these fields. -->
+
         <!-- Shared transient notifications retain the command receipt; durable
              recovery stays available beside this independently owned draft. -->
         <div aria-live="polite">
@@ -361,11 +381,13 @@ defineExpose({mayLeave, pending, refreshing, unknown, dirty, awaitingAuthority, 
         <form ref="form" :id="formId" novalidate @submit.prevent="save">
             <fieldset :disabled="disabled || busy || pending || refreshing || unknown || awaitingAuthority || lostAuthority"
                 :aria-busy="pending || refreshing || metadata.isFetching.value">
+
                 <!-- Enter belongs to this save, while reads and sibling settings
                      retain their independent broader fieldset blocking policy. -->
                 <slot :values="draft.values" :fields="fields" :pending="pending" />
             </fieldset>
             <section v-if="draft.remote && !lostAuthority" class="border border-warning rounded p-3 mb-3">
+
                 <!-- A lost response requires review even when authority is unchanged. Describe
                      that uncertainty without claiming another client changed the list. -->
                 <h3 class="h6">{{ messages.t(unknown ? 'draft.review' : 'draft.changed') }}</h3>

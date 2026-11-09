@@ -20,9 +20,11 @@ const {messages, hydrated} = useFrontend();
 </template>
 
 <style scoped>
+
 /* Keep the compact button's normal hit area while its icon font is loading. */
 .frontend-refresh-button { min-width: 1.9375rem; min-height: 1.9375rem; }
 @media (max-width: 767.98px) {
+
     /* Bootstrap's normal button metrics apply even to a standalone Refresh.
        The existing action-row owner supplies its placement and spacing. */
     .frontend-refresh-button { width: 100%; --bs-btn-padding-y: .375rem; --bs-btn-padding-x: .75rem;

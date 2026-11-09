@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
+/** Persist original invoice evidence, optional participant attribution and independent recorder audit.
+ * Corrections and review state retain the original submission; proof metadata refers to files managed by the proof feature. */
+
 import type {InvoiceStatus} from '../../../../../types/InvoicePoolTypes';
 
-
 import {Column, Entity, JoinColumn, ManyToOne, RelationId,} from 'typeorm';
-import {NumericBase} from '../abstract/TrackedBase';
+import {NumericBase} from '../abstract/NumericBase';
 import {Profile} from '../user/Profile';
 import {EventInvoicePool} from './EventInvoicePool';
 import {EventRegistration} from './EventRegistration';

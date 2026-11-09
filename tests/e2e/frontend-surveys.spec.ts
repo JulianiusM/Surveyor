@@ -5,9 +5,11 @@ import {createE2ELogin} from '../factories/e2eCoreFactory';
 import {expectEmbeddedFrontendRefresh, loginForE2E, readControlContracts} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
-import {captureSurveyPresentation, createFrontendSurveyFixture, expectSurveyCardLayout, expectSurveyPageContained, observeSurveyCommand,
-    expectSurveyStickyParticipantVisible, readSurveyCardLayout, readSurveyForE2E,
-    readSurveyPageOverflow, scrollSurveyTable} from '../keywords/frontendSurveyE2EKeywords';
+import {
+    captureSurveyPresentation, createFrontendSurveyFixture, expectSurveyCardLayout, expectSurveyPageContained,
+    observeSurveyCommand, expectSurveyStickyParticipantVisible, readSurveyCardLayout, readSurveyForE2E,
+    readSurveyPageOverflow, scrollSurveyTable,
+} from '../keywords/frontendSurveyE2EKeywords';
 
 /** This fixture saved Yes for its first choice and omitted every later choice.
  * The assertions retain the real clipped radios' checked contracts
@@ -69,6 +71,7 @@ for (const width of [390]) {
             await captureSurveyPresentation(page, info, `${label}-survey-empty-results`, notice, []);
             const layout = await readSurveyCardLayout(card);
             expectSurveyCardLayout(layout);
+
             // Keep the whole surrounding card available for human inspection;
             // the layout check above retains all corresponding sections.
             await captureSurveyPresentation(page, info, `${label}-survey-empty-card`, card,
@@ -177,6 +180,7 @@ for (const width of [390]) {
         await page.setViewportSize({width, height: 900});
         const survey = await createFrontendSurveyFixture(page.request, '', {wide: true});
         const initial = await readSurveyForE2E(page.request, survey.id);
+
         // A partial real ballot keeps both the named answer and omitted No
         // cells in the wide results. No client document or HTTP response is mocked.
         expect((await page.request.put(`/api/v1/surveys/${survey.id}/ballot`, {
@@ -196,6 +200,7 @@ for (const width of [390]) {
                 ['th', 'td', 'input', 'label']);
             await expectSurveyStickyParticipantVisible(table);
             if (kind === 'ballot') await expectCompleteBallotContract(table, initial.combinations.length);
+
             // Real table scrolling must remain possible; wrapping may
             // improve the required width without reproducing native pixels.
             expect(movement.width).toBeGreaterThan(0);
@@ -203,6 +208,7 @@ for (const width of [390]) {
             expect(movement.scroll).toBeGreaterThan(0);
             await expectSurveyPageContained(page, info, `vue-survey-page-after-${kind}`);
         }
+
         // Keep actual document movement as evidence alongside local table scrolling.
         const overflow = await readSurveyPageOverflow(page);
         await info.attach(`${label}-survey-page-overflow`, {body: JSON.stringify(overflow, null, 2), contentType: 'application/json'});
@@ -281,6 +287,7 @@ test('creates and duplicates a standalone Survey with image and monthly choices 
     await page.locator('#addCombinationBtn').click();
     await page.locator('#combinationTable tr').nth(1).locator('select').nth(0).selectOption('WED');
     await page.locator('#combinationTable tr').nth(1).locator('select').nth(1).selectOption('3');
+
     // Draft rows retain independent DOM identity even while their selections
     // match. The persisted schema forbids identical recurring choices, so remove
     // this temporary peer before submitting the valid two-choice creation.

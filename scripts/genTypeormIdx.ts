@@ -33,6 +33,7 @@ const CONFIG: SectionConfig[] = [
         dir: "src/backend/modules/database/subscribers",
         exclude: ["index.ts"],
         filePattern: /\.ts$/,
+
         // support both styles for subscribers
         matchStrategy: "interface:EntitySubscriberInterface",
     },
@@ -82,8 +83,10 @@ function extractExportsByStrategy(tsCode: string, strategy: SectionConfig["match
 
     switch (strategy) {
         case "interface:MigrationInterface": {
+
             // Named export: export class Foo implements MigrationInterface
             const reNamed = /export\s+class\s+([A-Za-z0-9_]+)\s+implements\s+MigrationInterface\b/g;
+
             // Default export: export default class Foo implements MigrationInterface
             const reDefault = /export\s+default\s+class\s+([A-Za-z0-9_]+)\s+implements\s+MigrationInterface\b/g;
 
@@ -94,6 +97,7 @@ function extractExportsByStrategy(tsCode: string, strategy: SectionConfig["match
         }
 
         case "decorator:Entity": {
+
             // Heuristic: find classes with @Entity decorator
             // Matches e.g.:
             //   @Entity() export class User { ... }
@@ -221,6 +225,7 @@ function generate() {
     const header = `// ⚠️ AUTO-GENERATED FILE — do not edit manually.\n`;
     const output = `${header}${allImports.join("\n")}\n\n${sectionExports.join("\n\n")}\n`;
     fs.mkdirSync(path.dirname(OUTPUT_FILE), {recursive: true});
+
     // Publish a complete new index instead of overwriting a file already read by
     // the type-checking host. On Windows that host can retain the original file
     // handle; a failed write must never truncate the only usable generated index.
@@ -229,6 +234,7 @@ function generate() {
         fs.writeFileSync(pendingFile, output, {encoding: 'utf8', flag: 'wx'});
         fs.renameSync(pendingFile, OUTPUT_FILE);
     } catch (error) {
+
         // Preserve the publication failure if best-effort temporary cleanup also
         // fails. The previous published index remains the consumer's input.
         try { fs.unlinkSync(pendingFile); } catch { /* No completed temporary file to retire. */ }

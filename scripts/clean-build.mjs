@@ -5,6 +5,7 @@ import {dirname, relative, resolve} from 'node:path';
 /** Remove only this checkout's generated build tree before assembling a release.
  * A full rebuild must not ship stale routes, views or browser assets retired from source. */
 async function cleanBuild() {
+
     // Derive the fixed output from this script, never the caller's working directory or input.
     const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..');
     const output = resolve(repository, 'dist');

@@ -1,12 +1,8 @@
 <script setup lang="ts">
 import type {
-    EntityAccessEditorPendingActionKindId,
-    EntityAccessEditorAdminsOriginalValue,
-    EntityAccessSettings as Settings,
-    EntityAccessDefaults as Defaults,
-    EntityAccessDefaultsSnapshot as DefaultsSnapshot,
-    EntityAccessEditorProps
-} from '../../types/FrontendEntityAccessTypes';
+    EntityAccessEditorPendingActionKindId, EntityAccessEditorAdminsOriginalValue, EntityAccessSettings as Settings,
+    EntityAccessDefaults as Defaults, EntityAccessDefaultsSnapshot as DefaultsSnapshot, EntityAccessEditorProps,
+} from '../../types/FrontendEntityTypes';
 import type {components} from '../../types/api/v1';
 import type {MessageKey} from '../../types/LocalizationTypes';
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
@@ -35,6 +31,7 @@ const api = props.operations;
 const data = computed(() => props.settings);
 const blocked = computed(() => props.blocked);
 const controlsPending = computed(() => props.controlsPending);
+
 // The dialog's command is shared across panels and rows. Keep only the local
 // initiating presentation identity, so blocked siblings never claim its focus.
 const pendingAction = ref<EntityAccessEditorPendingActionKindId | null>(null);
@@ -51,6 +48,7 @@ const profileSearch = useDebouncedValue(profileSearchInput);
 const selectedProfile = ref('');
 const preset = ref('');
 const openAdmin = ref<string | null>(null);
+
 // A confirmed write may outlive its failed read. Keep its clean local value separate
 // from the last authoritative original/token until a successful read supplies authority.
 const defaults = ref<MetadataDraft<Defaults, DefaultsSnapshot> | null>(null);
@@ -62,9 +60,11 @@ const accessTabs = computed(() => [
 const dirtyDefaults = computed(() => !!defaults.value?.dirty);
 const defaultsPatch = computed<components['schemas']['PermissionDefaultsPatch']>(() => defaults.value?.patch ?? {});
 const defaultsConflict = computed(() => !!defaults.value?.overlappingChanges);
+
 /** Retain a removed administrator's local draft beside current admitted rows so
  * the user can review removal without silently losing or recreating the grant. */
 const displayedAdmins = computed(() => {
+
     // Current rows supply authoritative display; only absent draft rows supplement
     // them. Their retained original mask/token remains unavailable for blind saving.
     const current = data.value?.access?.admins ?? [];
@@ -91,6 +91,7 @@ watch(profiles.error, retireDeniedProfiles, {flush: 'sync'});
 const profileRetryAction = useActionState({eligible: mayRetryProfiles, pending: () => profiles.isFetching.value});
 
 watch(profileQuery, () => {
+
     // A datalist choice is the returned username (or ID for guests without email).
     // Retain that result set when selected; searching the display text again can
     // lose a valid choice. Arbitrary edits immediately remove its saved identity.
@@ -144,6 +145,7 @@ function receiveAdmins(value: Settings): void {
                 isGuest: admin.isGuest,
             };
         } else if (draft.confirmed !== undefined) {
+
             // A completed command acknowledges this baseline, not newer authority.
             // Adopt the read token only when it agrees with that confirmed mask;
             // otherwise the differing remote mask still needs deliberate Review.
@@ -169,6 +171,7 @@ function adminConflict(id: string): boolean {
 
 /** Describe a retained draft's absence from the currently admitted ACL projection. */
 function adminRemoved(id: string): boolean {
+
     // A local draft is not evidence that the saved administrator still exists.
     return !data.value?.access?.admins.some(admin => admin.profileId === id);
 }
@@ -242,6 +245,7 @@ function cancelAddAdmin(): void {
 
 function reviewDefaults(): void {
     if (controlsPending.value || !defaults.value || !data.value?.access) return;
+
     // Permission Review retains every entered mask as one explicit choice.
     // Metadata's per-field Mine/Current controls remain a separate presentation.
     const draft = defaults.value;
@@ -255,6 +259,7 @@ function reviewDefaults(): void {
 async function saveDefaults(): Promise<void> {
     if (!defaults.value || blocked.value || defaultsConflict.value) return;
     if (!Object.keys(defaultsPatch.value).length) {
+
         // Sparse conditional commands preserve the no-empty-PATCH boundary.
         // A pristine save retains permission feedback and renews its receipt.
         command.setNotice('permissions.updated');
@@ -297,6 +302,7 @@ function reviewAdmin(id: string): void {
         admins.value[id]!.token = current.editToken;
         admins.value[id]!.regrantReviewed = false;
     } else if (!current && admins.value[id] && data.value?.access) {
+
         // The current settings snapshot proves only that this grant is absent. Reviewing
         // retains the requested mask and admits a deliberate new grant on the next Save.
         admins.value[id]!.token = data.value.settingsToken;
@@ -342,6 +348,7 @@ async function saveAdmin(id: string): Promise<void> {
  * this does not silently acknowledge or recreate a conflicting permission draft. */
 async function removeAdmin(id: string): Promise<void> {
     if (blocked.value) return;
+
     // Remote removal has already happened. Closing this retained local draft
     // issues no DELETE and must not accidentally recreate its reviewed mask.
     if (adminRemoved(id)) {
@@ -401,6 +408,7 @@ async function addAdmin(): Promise<void> {
 
 /** Preserve the two-letter avatar derived from the admitted display name. */
 function initials(name: string): string {
+
     // Normalize word separators, then use the first two initials for the compact badge.
     return name
         .split(/\s+/u)
@@ -424,10 +432,12 @@ function toggleAdmin(id: string): void {
 function permissionLabel(key: string): string {
     return translatedPermissionLabel(key, messages.value.t);
 }
+
 /** Reconcile independently saved access drafts only against admitted settings. */
 function receiveSettings(value: Settings, fresh = false): void {
     last.value = value;
     if (fresh) completedSettingsReads++;
+
     // Canceled warm observers cannot release confirmed comparison evidence.
     // In-flight writes preserve their captured baseline until causal recovery.
     if (!fresh && (command.pending.value || command.recovering.value || awaitingAuthority.value)) return;
@@ -569,6 +579,7 @@ defineExpose({dirty, awaitingAuthority, receiveSettings});
                                                 >{{ messages.t(adminRemoved(admin.profileId) ? 'packing.reviewAdminRegrant' : 'draft.review') }}</ActionButton>
                                         </template></StatusNotice
                                     >
+
                                     <!-- PermissionFields retains the last group's mb-3 inside its fieldset;
                                          avoid adding a second gap before the Save/Remove row. -->
                                     <div class="frontend-action-row justify-content-between">
@@ -601,6 +612,7 @@ defineExpose({dirty, awaitingAuthority, receiveSettings});
                         data-entity-section="administrator-add"
                         @submit.prevent="addAdmin"
                     >
+
                         <!-- Match the inline form's title and field-group spacing. -->
                         <div class="mb-2">
                             <h5 class="modal-title">{{ messages.t('packing.addAdministrator') }}</h5>

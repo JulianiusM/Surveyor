@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import {fieldAttributes as registrationFields} from '../../../../.generated/api/v1/browser/validateRegistrationInput.mjs';
+import {
+    fieldAttributes as registrationFields,
+} from '../../../../.generated/api/v1/browser/validateRegistrationInput.mjs';
 import {fieldAttributes as loginFields} from '../../../../.generated/api/v1/browser/validateLoginInput.mjs';
 import {computed, onMounted, reactive, ref, shallowRef, watch} from 'vue';
 import {RouterLink, useRoute, useRouter} from 'vue-router';
@@ -17,8 +19,12 @@ import ActionButton from '../../components/ActionButton.vue';
 import CommandFeedback from '../../components/CommandFeedback.vue';
 import PageMessage from '../../components/PageMessage.vue';
 import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
-import {ApiFailure, ObsoleteRequestError} from '../../app/transport';
-import {frontendDocumentUrl, frontendIdentityMessageFeedback, frontendIdentityPageEntry, frontendIdentityProblemKey, isNewPasswordValid, passwordCriteria, safeFrontendReturn} from '../../../common/lib/frontendIdentity';
+import {ApiFailure} from '../../app/apiFailure';
+import {ObsoleteRequestError} from '../../app/obsoleteRequestError';
+import {
+    frontendDocumentUrl, frontendIdentityMessageFeedback, frontendIdentityPageEntry, frontendIdentityProblemKey,
+    isNewPasswordValid, passwordCriteria, safeFrontendReturn,
+} from '../../../common/lib/frontendIdentity';
 import {newPasswordPolicy} from '../../../common/generated/passwordPolicy';
 import {isPlainMessageKey} from '../../../common/localization/translator';
 
@@ -32,6 +38,7 @@ const mode = computed(
 );
 const next = computed(() => safeFrontendReturn(route.query.next));
 const initialBootstrap = context.initialDocumentFor(route.fullPath);
+
 // New-password admission is shared by registration/reset. Login keeps accepting
 // the exact existing credential without imposing the new-password policy.
 // Passwords belong only to this mounted form; neither bootstrap nor persistent recovery stores them.
@@ -42,10 +49,12 @@ const fields = reactive({
     displayname: '',
     email: '',
 });
+
 // Preserve Login's current browser presentation independently of new-password
 // code-point/byte policy. The Login API keeps its own existing admission.
 const loginPasswordMinLength = 8;
 const finished = ref(!!initialBootstrap?.identityFeedback && frontendIdentityMessageFeedback.includes(initialBootstrap.identityFeedback));
+
 // Signup completion stays on this visit's existing message surface. SMTP failure
 // changes its advisory text, never its confirmed account-creation outcome.
 const registrationEmailFailed = ref(false);
@@ -53,6 +62,7 @@ const finishedMessage = computed(() => mode.value === 'register'
     ? registrationEmailFailed.value ? 'auth.registeredEmailFailed' : 'auth.registered'
     : mode.value === 'forgot' ? 'auth.resetSent' : 'auth.resetDone');
 const identityConfigurationProblem = shallowRef<components['schemas']['Problem'] | null>(null);
+
 // A URL is not evidence that a command succeeded. Enhanced completion is an in-memory
 // receipt scoped to its actor and exact destination. Returning after another
 // committed visit cannot reconstruct that old success from a URL alone.
@@ -78,14 +88,17 @@ const command = useCommand(context.refreshSession, true, {dirty: isDirty,
     unknownMessage: 'auth.leaveUnknown', problemKey: identityProblemKey,
     recoveryEligible: () => sessionRetryAvailable.value});
 const reconciling = command.recovering;
+
 // The recovery form shares command protection with sign-in, but has its own
 // initiating button and pending presentation.
 const recoveringAccess = ref(false);
+
 // The two mounted forms share one command lease. Only the submitted form owns
 // pending focus; the other form retains its existing disabled-only fence.
 const submittingIdentity = computed(() => command.pending.value && !recoveringAccess.value);
 const submittingRecovery = computed(() => command.pending.value && recoveringAccess.value);
 const formLocation = computed(() => {
+
     // A new return destination is a new form visit, even when Vue reuses its
     // component. Locale presentation and fragment movement retain the current draft.
     const {locale: _locale, ...query} = route.query;
@@ -125,10 +138,12 @@ function acceptIdentityRejection(failure: unknown, scope: FrontendRequestScope):
 const initialDocument = computed(() => context.initialDocumentFor(route.fullPath));
 const configuredEntry = computed(() => context.session.value
     ? frontendIdentityPageEntry(mode.value, context.session.value.shell, next.value) : {kind: 'render' as const});
+
 // A trusted GET denial belongs to this visit. Do not redirect a rejected entry
 // merely because its configured counterpart normally enters an external provider.
 const needsOidc = computed(() => initialDocument.value?.pageEntry?.kind !== 'denied'
     && !initialDocument.value?.identityProblem && configuredEntry.value.kind === 'redirect');
+
 // Initial document/command denials take precedence over a shell's configured GET
 // entry. This keeps a rejected entry on its complete error presentation instead
 // of redirecting it to a provider or reopening a form under different settings.
@@ -139,6 +154,7 @@ const identityDenial = computed(() => {
     }
     const initial = initialDocument.value?.identityProblem;
     if (initial) return problemMessage(messages.value, initial, identityProblemKey);
+
     // Configuration may change after the page shell was read. Its validated command
     // rejection still owns the same complete Error document instead of an inline form.
     if (identityConfigurationProblem.value) {
@@ -149,6 +165,7 @@ const identityDenial = computed(() => {
         isPlainMessageKey(configuredEntry.value.messageKey) ? configuredEntry.value.messageKey : 'common.error');
     return null;
 });
+
 /** OIDC entry is a document navigation, preserving the configured-provider owner. */
 function enterConfiguredProvider(redirect: boolean): void {
     const entry = configuredEntry.value;
@@ -157,6 +174,7 @@ function enterConfiguredProvider(redirect: boolean): void {
 watch(needsOidc, enterConfiguredProvider, {immediate: true});
 
 const resetAdmission = shallowRef<components['schemas']['PasswordResetCheck'] | components['schemas']['Problem'] | null>(null);
+
 // Keep the actual read failure so server cooldowns and validated diagnostics survive
 // presentation. A boolean would allow enabled Retry while the transport still waits.
 const resetReadFailure = shallowRef<Error | null>(null);
@@ -164,6 +182,7 @@ const resetRetryAvailable = useReadRetry(() => resetReadFailure.value);
 const resetRetryAt = useReadRetryAt(() => resetReadFailure.value, resetRetryAvailable);
 const resetAttempt = ref(0);
 let usedInitialReset = false;
+
 // Only this exact initial route may consume the server admission. Reused Vue routes
 // must obtain their own read, and an obsolete token response cannot reveal a form.
 watch(() => [mode.value, route.params.token, initialDocument.value, context.epoch.value, context.ready.value, resetAttempt.value, pageCompleted.value],
@@ -240,6 +259,7 @@ async function refreshIdentityState(): Promise<void> {
 function identityProblemKey(problem: components['schemas']['Problem']) {
     return frontendIdentityProblemKey(mode.value, problem.code);
 }
+
 // Page and submit presentation share one definition per existing identity form.
 // Keeping label/icon choices together keeps each form definition explicit and reviewable.
 const signInPresentation = {title: 'app.login', icon: 'bi-box-arrow-in-right',
@@ -269,10 +289,12 @@ const resultTitle = computed(() => {
     return undefined;
 });
 const title = computed(() => resultTitle.value ?? messages.value.t(presentation.value.title));
+
 // Recovery documents have their own titles; their visible form headings
 // remain conversational. Confirmed/denied outcomes still share one result title.
 const documentTitle = computed(() => resultTitle.value ?? messages.value.t(
     'documentTitle' in presentation.value ? presentation.value.documentTitle : presentation.value.title));
+
 // Semantic denial identity renews a full message; translation alone changes its
 // presentation. Initial page entries, configured denial and reset checks retain
 // their existing owners instead of comparing translated text or inventing receipts.
@@ -292,11 +314,13 @@ const submitIcon = computed(() => presentation.value.submitIcon);
 
 /** Dispatch the current form through one command owner after local, feature-specific validation. */
 async function submit(): Promise<void> {
+
     // A confirmed command awaiting destination delivery can only retry navigation.
     // The shared receipt survives the private view's identity-driven remount.
     if (blocked.value || finished.value) return;
     if (identityDenial.value || needsOidc.value || mode.value === 'reset' && !resetAllowed.value) return;
     if (newPasswordMode.value && !newPasswordReady.value) {
+
         // Both new-password forms use the same policy and retain unsent secrets
         // for correction. Only an actual server rejection clears those secrets.
         showPasswordCriteria.value = !newPasswordValid.value;
@@ -316,6 +340,7 @@ async function submit(): Promise<void> {
     }
     const result = await command.run(submitIdentityForm, false);
     if (result) {
+
         // The generated receipt confirms registration independently of mail
         // acceptance. Release credentials once and never replay a completed form.
         if (mode.value === 'register') {
@@ -324,6 +349,7 @@ async function submit(): Promise<void> {
         finished.value = mode.value !== 'activate';
         clearFields();
         if (mode.value === 'activate') {
+
             // Activation consumes a token. Delivery failure can retry the confirmed
             // login destination only; it must never run activation a second time.
             const destination = router.resolve({path: '/users/login', query: {next: next.value}}).fullPath;
@@ -351,6 +377,7 @@ async function signIn(scope: FrontendRequestScope): Promise<components['schemas'
  * invalid reset tokens retire admission, while unconfirmed delivery remains unknown. */
 async function submitIdentityForm(scope: FrontendRequestScope) {
     try {
+
         // Await inside this boundary so every confirmed server rejection releases secrets.
         // Returning an unawaited promise would bypass the redisplay handling below.
         if (mode.value === 'register') {
@@ -389,6 +416,7 @@ async function recover(): Promise<void> {
     const origin = route.fullPath;
     recoveringAccess.value = true;
     try {
+
         // The receipt controls whether input may be released. Destination
         // recovery never resends a mail request with uncertain delivery.
         if (await command.run(requestRecovery, false)) {
@@ -418,6 +446,7 @@ onMounted(() => {
     <PageMessage v-else-if="pageCompleted" kind="success" :renewal="context.pageCompletion.value"
         :message="messages.t(mode === 'reset' ? 'auth.resetDone' : 'auth.recoverySent')" />
     <template v-else>
+
         <!-- Identity validation and activation feedback occupy the same shared region
              above the form card as account pages. Keep it outside the form. -->
         <CommandFeedback :feedback="command.feedback" part="error" error-kind="danger"
@@ -427,6 +456,7 @@ onMounted(() => {
                 <i class="bi me-2" :class="titleIcon" aria-hidden="true"></i>{{ title }}
             </h1>
             <div class="card-body">
+
                 <!-- After initial JavaScript initialization, only admission-dependent
                      fields wait. Errors retain their existing presentation owner. -->
                 <LoadingSkeleton v-if="needsOidc || mode === 'reset' && !resetAllowed"
@@ -444,6 +474,7 @@ onMounted(() => {
                 <form v-if="mode !== 'recovery' && !needsOidc && (mode !== 'reset' || resetAllowed)" class="row gy-3 justify-content-center"
                     @submit.prevent="submit">
                     <template v-if="context.session.value?.shell.localLoginEnabled || mode === 'guest-login'">
+
                         <!-- Registration name limits count Unicode code points in the
                              shared generated validator. Native maxlength counts UTF-16
                              units and would reject valid supplementary characters;
@@ -577,6 +608,7 @@ onMounted(() => {
                         >
                     </div>
                 </form>
+
                 <!-- Both entry points share the same form, draft and command.
                      A direct recovery visit never starts a provider/login flow. -->
                 <template v-if="mode === 'recovery' || mode === 'login' && !needsOidc">

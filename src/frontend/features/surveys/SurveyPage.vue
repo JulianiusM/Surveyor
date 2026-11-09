@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type {SurveyCombinationDraft} from '../../../types/FrontendSurveyTypes';
+import type {SurveyCombinationDraft, SurveyPendingAction} from '../../../types/FrontendSurveyTypes';
 import type {components} from '../../../types/api/v1';
 import type {SurveyAnswer} from '../../../types/SurveyTypes';
 import type {FrontendRead} from '../../../types/FrontendUiTypes';
@@ -21,9 +21,9 @@ import EntityDetailReadState from '../../components/EntityDetailReadState.vue';
 import RefreshButton from '../../components/RefreshButton.vue';
 import SurveyBallot from './SurveyBallot.vue';
 import SurveyResults from './SurveyResults.vue';
+import SurveyCombinationHeaders from './SurveyCombinationHeaders.vue';
 import CombinationFields from './CombinationFields.vue';
 import SurveySettings from './SurveySettings.vue';
-import type {SurveyPendingAction} from '../../../types/FrontendSurveyTypes';
 
 const context = useFrontend();
 const {messages} = context;
@@ -35,6 +35,7 @@ const editorOpen = ref(false);
 const answers = reactive<Record<string, Exclude<SurveyAnswer, null>>>({});
 const baseline = ref<Record<string, Exclude<SurveyAnswer, null>>>({});
 const combination = reactive<SurveyCombinationDraft>({weekday: 'MON', nthWeek: '1'});
+
 // Both forms share command protection, but only the deliberate initiating form
 // owns its pending spinner and temporary focus.
 const pendingControl = ref<SurveyPendingAction | null>(null);
@@ -48,19 +49,19 @@ const {command, blocked, readAction, retryAt, refresh, retireSettingsAccess, rev
     active: isActive, denied: () => denied.value, reading: () => list.isFetching.value,
     error: () => list.error.value, refresh: refreshBallot,
 }, {dirty: () => ballotDirty.value || combinationDirty.value, unknownMessage: 'draft.leaveUnknown'});
-const ballotAction = useActionState({eligible: () => !!data.value?.capabilities.submitBallot,
+const ballotAction = useActionState({eligible: () => !!data.value?.capabilities?.submitBallot
+    && data.value.ownAnswers !== undefined && data.value.profileName !== undefined,
     pending: () => command.pending.value && pendingControl.value === 'ballot', blocked: () => blocked.value});
-const combinationAction = useActionState({eligible: () => !!data.value?.capabilities.addCombination,
+const combinationAction = useActionState({eligible: () => !!data.value?.capabilities?.addCombination,
     pending: () => command.pending.value && pendingControl.value === 'combination', blocked: () => blocked.value});
 usePageTitle(() => messages.value.t('survey.documentTitle', {title: data.value?.title ?? messages.value.t('app.survey')}), true);
-watch(data, value => {
-    if (!command.pending.value && !command.recovering.value) receiveBallot(value);
-}, {immediate: true});
+watch(data, value => receiveBallot(value), {immediate: true});
 const stopReads = observeQueryReads<FrontendRead<components['schemas']['SurveyView']>>(context.queryClient, () => key.value, result => {
+
     // Equal successful responses can refresh untouched personal values too.
     // Reads concurrent with a command cannot replace its confirmed baseline;
     // the command's causal follow-up below adopts only its own fresh response.
-    if (isActive() && !command.pending.value && !command.recovering.value) receiveBallot(result.data);
+    if (isActive()) receiveBallot(result.data);
 });
 onBeforeUnmount(stopReads);
 watch([surveyId, context.epoch], resetDrafts, {flush: 'sync'});
@@ -68,8 +69,18 @@ watch([surveyId, context.epoch], resetDrafts, {flush: 'sync'});
 /** Background reads update untouched radio values while preserving a personal
  * unsaved selection. New combinations appear as No in both DOM and payload;
  * removed columns release their obsolete draft instead of submitting foreign IDs. */
-function receiveBallot(value: components['schemas']['SurveyView'] | null | undefined): void {
+function receiveBallot(value: components['schemas']['SurveyView'] | null | undefined, confirmedRead = false): void {
     if (!value) return;
+
+    // Personal source withdrawal releases those values, while action metadata
+    // omission alone retains the current readable ballot and its local draft.
+    if (value.ownAnswers === undefined || value.profileName === undefined) {
+        for (const id of Object.keys(answers)) delete answers[id];
+        baseline.value = {};
+        return;
+    }
+    if (!confirmedRead && (command.pending.value || command.recovering.value)) return;
+
     // Compare each local answer against its previous admitted personal value,
     // then advance the baseline independently of any retained local edit.
     const current: Record<string, Exclude<SurveyAnswer, null>> = {};
@@ -85,6 +96,7 @@ function receiveBallot(value: components['schemas']['SurveyView'] | null | undef
 /** Accepted route/actor changes release old personal values and uncertainty.
  * A canceled departure never reaches this watcher or clears the open ballot. */
 function resetDrafts(): void {
+
     // Scope change follows the root departure decision, so these personal
     // values cannot appear for a different survey or active profile.
     command.acknowledge();
@@ -97,6 +109,7 @@ function resetDrafts(): void {
 /** A validated detail denial releases personal/server values immediately.
  * Settings and overview caches retire through the existing query owner. */
 function revokeAccess(failure: Error): void {
+
     // Close private presentation before asynchronous cache retirement starts.
     editorOpen.value = false;
     for (const id of Object.keys(answers)) delete answers[id];
@@ -118,10 +131,11 @@ async function settingsAccessLost(): Promise<void> {
 /** Explicit recovery can read after denial. Only a successful new GET restores
  * personal state; a retained cache snapshot cannot acknowledge an unknown write. */
 async function refreshBallot(): Promise<void> {
+
     // readFresh enforces the current visit and actual network receipt before
     // this explicit path adopts radio values while command recovery is pending.
     await readFresh();
-    if (isActive() && !denied.value) receiveBallot(data.value);
+    if (isActive() && !denied.value) receiveBallot(data.value, true);
 }
 
 /** Submit exactly the radio values shown for the currently admitted columns.
@@ -134,6 +148,7 @@ async function submitBallot(): Promise<void> {
     try {
         await command.run(async scope => {
             const result = await api.submitBallot(surveyId.value, {answers: submitted}, scope);
+
             // Mutation confirmation is sufficient to release local edits, but only
             // the fresh GET below supplies the next shared result/authority snapshot.
             if (isActive() && context.isCurrent(scope)) baseline.value = {...submitted};
@@ -146,6 +161,7 @@ async function submitBallot(): Promise<void> {
  * needs explicit review because a resource read cannot identify the new row. */
 async function addCombination(): Promise<void> {
     if (!combinationAction.isAvailable()) return;
+
     // An already displayed choice needs no write or recovery warning. Compare
     // both recurring fields against the admitted data, retaining the selection
     // and ballot while the shared notice owner presents this ordinary no-op.
@@ -154,6 +170,7 @@ async function addCombination(): Promise<void> {
         command.setInformation('survey.combinationAlreadyPresent');
         return;
     }
+
     // Capture both select values before sending. Only confirmed creation releases
     // them; rejected and unknown outcomes retain the visible combination draft.
     const submitted = {...combination};
@@ -173,7 +190,7 @@ async function addCombination(): Promise<void> {
     <section class="card bg-dark text-white mb-3">
         <EntityHeader :resource-id="surveyId" :title="data?.title ?? messages.t('app.survey')" icon="bi-clipboard-check"
             :image-version="data?.headerVersion" :image-enabled="!!data && !denied" :image-query-key="key" :read-image="api.header.bind(api)"
-            :settings-available="!!data?.capabilities.manageSettings" :settings-disabled="blocked" @settings="editorOpen = true">
+            :settings-available="!!data?.capabilities?.manageSettings" :settings-disabled="blocked" @settings="editorOpen = true">
             <template #actions><RefreshButton :state="readAction" @refresh="refresh" /></template>
         </EntityHeader>
         <div class="card-body">
@@ -182,15 +199,21 @@ async function addCombination(): Promise<void> {
             </EntityDetailReadState>
             <template v-if="data">
                 <StatusNotice v-if="data.archived" kind="info">{{ messages.t('packing.archived') }}</StatusNotice>
-                <!-- Approved Survey correction reveals the saved instructions
-                     through the same escaped multiline owner as matching lists. -->
+
+                <!-- Saved instructions use the same escaped multiline presentation as matching lists. -->
                 <EntityDescription :description="data.description" />
-                <SurveyBallot :combinations="data.combinations" :answers="answers" :profile-name="data.profileName" :disabled="blocked" :action="ballotAction"
+                <div v-if="(data.ownAnswers === undefined || data.profileName === undefined) && data.responses === undefined" class="table-responsive">
+                    <table class="table table-bordered table-dark"><thead><tr>
+                        <SurveyCombinationHeaders :combinations="data.combinations" />
+                    </tr></thead></table>
+                </div>
+                <SurveyBallot v-if="data.ownAnswers !== undefined && data.profileName !== undefined"
+                    :combinations="data.combinations" :answers="answers" :profile-name="data.profileName" :disabled="blocked || !ballotAction.available.value" :action="ballotAction"
                     @answer="(id, answer) => answers[id] = answer" @submit="submitBallot" />
-                <SurveyResults :combinations="data.combinations" :responses="data.responses" />
-                <h2 class="text-center mt-5 mb-3"><i class="bi bi-calendar-plus-fill me-2" aria-hidden="true"></i>{{ messages.t('survey.addNewCombination') }}</h2>
-                <form id="survey-add-combination" class="row g-3 justify-content-center" @submit.prevent="addCombination">
-                    <CombinationFields v-model:weekday="combination.weekday" v-model:nth-week="combination.nthWeek" prefix="survey-add" :disabled="blocked" />
+                <SurveyResults v-if="data.responses !== undefined" :combinations="data.combinations" :responses="data.responses" />
+                <h2 v-if="data.capabilities?.addCombination || combinationDirty" class="text-center mt-5 mb-3"><i class="bi bi-calendar-plus-fill me-2" aria-hidden="true"></i>{{ messages.t('survey.addNewCombination') }}</h2>
+                <form v-if="data.capabilities?.addCombination || combinationDirty" id="survey-add-combination" class="row g-3 justify-content-center" @submit.prevent="addCombination">
+                    <CombinationFields v-model:weekday="combination.weekday" v-model:nth-week="combination.nthWeek" prefix="survey-add" :disabled="blocked || !combinationAction.available.value" />
                     <div class="col-12 text-center d-grid mt-3"><ActionButton type="submit" variant="outline-primary" :state="combinationAction"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>{{ messages.t('survey.add') }}</ActionButton></div>
                 </form>
             </template>

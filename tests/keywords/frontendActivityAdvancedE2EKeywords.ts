@@ -1,10 +1,16 @@
 import type {AdvancedActivityFixtureOptions, ActivitySwapFixtureSelection} from '../../src/types/TestDomainTypes';
 import type {TestNamedIdentifierRow} from '../../src/types/TestTypes';
-import type {FrontendActivityAdvancedE2EKeywordsOpenActivityRulesForE2EPlanPathDays} from '../../src/types/TestFrontendTypes';
+import type {
+    FrontendActivityAdvancedE2EKeywordsOpenActivityRulesForE2EPlanPathDays,
+} from '../../src/types/TestFrontendTypes';
 import type {components} from '../../src/types/api/v1';
-import {patchActivitySlotForE2E, createActivityRoleForE2E, createActivityForE2E,
-    assignActivityForE2E, captureActivityPresentation, readActivityForE2E} from './frontendActivityE2EKeywords';
-import {commandHeadersForE2E, createProfileForE2E, selectProfileForE2E, updateEntityMetadataForE2E} from './e2eCoreKeywords';
+import {
+    patchActivitySlotForE2E, createActivityRoleForE2E, createActivityForE2E, assignActivityForE2E,
+    captureActivityPresentation, readActivityForE2E,
+} from './frontendActivityE2EKeywords';
+import {
+    commandHeadersForE2E, createProfileForE2E, selectProfileForE2E, updateEntityMetadataForE2E,
+} from './e2eCoreKeywords';
 import {expect, type APIRequestContext, type Locator, type Page, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createFrontendEventFixture, frontendEventHeaders} from './frontendEventE2EKeywords';
@@ -16,6 +22,7 @@ export async function createAdvancedActivityForE2E(request: APIRequestContext,
     options: AdvancedActivityFixtureOptions = {}) {
     const event = await createFrontendEventFixture(request);
     const attendance = options.period ?? {startDate: '2030-06-01', endDate: '2030-06-04'};
+
     // Calendar scenarios reuse the existing Event operation before either real
     // registration. Ordinary fixtures retain their original four-day Event and
     // two-day plan; no business or attendance rule is bypassed for the test.
@@ -85,6 +92,7 @@ export async function savePendingActivityRecommendationsForE2E(request: APIReque
 export async function createActivitySwapPairsForE2E(request: APIRequestContext) {
     const plan = await createAdvancedActivityForE2E(request, {assigned: true, secondAssigned: true});
     const [first, second] = plan.view.slots;
+
     // Each slot needs two real occupants. Increasing the existing second slot
     // keeps capacity warnings separate from the review-pairing regression.
     await patchActivitySlotForE2E(request, plan.id, second!.id, {maxAssignees: 2});
@@ -105,6 +113,7 @@ export async function createActivitySwapPairsForE2E(request: APIRequestContext) 
             additional.push({id: profile!.id, name});
         }
     } finally {
+
         // The page under test belongs to the original organizer, independently
         // of which fixture registration/assignment last changed the session.
         await selectProfileForE2E(request, plan.owner.id);
@@ -120,6 +129,7 @@ export async function stageActivitySwapForE2E(page: Page,
     selection: ActivitySwapFixtureSelection, stageLabel = 'Stage as approved'): Promise<void> {
     await page.locator(`.slot[data-slot-id="${selection.targetSlotId}"] [data-add-recommendation]`).click();
     const dialog = page.locator('#addRecommendationModal');
+
     // Use the real participant/source controls so pairing is established by
     // the same intentional staging gesture as an organizer's ordinary swap.
     await dialog.locator('#addRecommendationOperation').selectOption('SWAP');
@@ -146,6 +156,7 @@ export async function openActivityRulesForE2E(page: Page, plan: FrontendActivity
  * actual surface before capturing, keeping production positioning untouched. */
 export async function captureAdvancedActivityPresentation(page: Page, info: TestInfo, name: string, surface: Locator,
     selectors: string[]) {
+
     // Explicitly settle the browser's real scrolling and sticky layout before
     // the shared screenshot/metric owner measures the unmodified presentation.
     await surface.evaluate(element => element.scrollIntoView({block: 'start', inline: 'nearest', behavior: 'instant'}));

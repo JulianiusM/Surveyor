@@ -5,12 +5,18 @@ import type {EntityType} from '../../src/types/UtilTypes';
 import type {EntityBase} from '../../src/types/UserTypes';
 import type {GuestFlow} from '../../src/types/GuestFlowTypes';
 import {describe, expect, it} from 'vitest';
-import {getAccountPageEntry, loginUserWithSession, registerUserWithSession, resetPasswordWithSession} from '../../src/backend/controller/userController';
+import {
+    getAccountPageEntry, loginUserWithSession, registerUserWithSession, resetPasswordWithSession,
+} from '../../src/backend/controller/userController';
 import {getEntityViewAdmission} from '../../src/backend/modules/event/linkage';
 import {requirePackingCreation} from '../../src/backend/controller/packingController';
 import {requireDriversCreation} from '../../src/backend/controller/driversController';
-import {preprocessCreate as preprocessSurveyCreation, requireSurveyCreation} from '../../src/backend/controller/surveyController';
-import {preprocessCreate as preprocessActivityCreation, readActivityCreateContext} from '../../src/backend/controller/activityController';
+import {
+    preprocessCreate as preprocessSurveyCreation, requireSurveyCreation,
+} from '../../src/backend/controller/surveyController';
+import {
+    preprocessCreate as preprocessActivityCreation, readActivityCreateContext,
+} from '../../src/backend/controller/activityController';
 import {eventFormContext, requireEventCreation} from '../../src/backend/controller/eventController';
 import {createGuestFlow} from '../../src/backend/middleware/guestFlowFactory';
 import {packingFlow} from '../../src/backend/routes/packingFlow';
@@ -54,8 +60,7 @@ const requireCreation = {
 
 describe('shared server-owned page admission', () => {
 
-
-    it('preserves standalone guest entry and attached anonymous denial before any DB-dependent checks', async () => {
+it('preserves standalone guest entry and attached anonymous denial before any DB-dependent checks', async () => {
         const root = {id: 'source', ownerId: 'owner', eventId: null};
         expect(await getEntityViewAdmission('packing', root, {})).toBe('guest');
         expect(await getEntityViewAdmission('packing', {...root, eventId: 'event'}, {})).toBe('event-registration-required');
@@ -154,6 +159,7 @@ describe('shared server-owned page admission', () => {
         expect(() => requireCreation[type]({profile, auth: {guest: new Guest()}}))
             .toThrowError(expect.objectContaining({code: 'FORBIDDEN'}));
         expect(() => requireCreation[type]({profile, auth: {user: new User()}})).not.toThrow();
+
         // Event historically admits an account's profile object; other commands
         // require an identifier. Preserve that contract rather than tightening it.
         const idless = {profile: new Profile(), auth: {user: new User()}};
@@ -176,6 +182,7 @@ describe('shared server-owned page admission', () => {
         await expect(captureApiActor(document)).rejects.toMatchObject({code: 'AUTH_REQUIRED'});
         expect(document.session.tokens).toEqual({id_token: 'provider-logout-evidence'});
         expect(document.session.auth?.user).toBeDefined();
+
         // Admission rejects invalid server evidence without clearing it. Explicit
         // native logout remains the owner of provider cleanup and session writes.
     });
@@ -198,6 +205,7 @@ describe('native creation and identity early rejection wiring', () => {
             .toThrow('combinations');
     });
     it('retains native controller validation wording, cause and renderer data from the shared catalog', async () => {
+
         // These production early-rejection paths require no persistence or mail.
         // Literal expectations remain independent of the catalog implementation.
         const req = {} as Request;

@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist one ride offer's saved provider ownership, passenger capacity and display position.
+ * Passenger assignments are separate records; the provider's identity does not itself occupy a passenger place. */
+
 import {Column, Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import {UuidDefaultEntityItem} from '../abstract/ProfileEntityItem';
+import {UuidDefaultEntityItem} from '../abstract/UuidDefaultEntityItem';
 import {DriversAssignment} from './DriversAssignment';
 import {DriversList} from './DriversList';
 

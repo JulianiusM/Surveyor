@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import type {
-    ActivityRecommendationEditorProps,
-    ActivityRecommendationEditorEmits,
-    ActivityManualRecommendation
-} from '../../../types/FrontendActivityRecommendationTypes';
+    ActivityRecommendationEditorProps, ActivityRecommendationEditorEmits, ActivityManualRecommendation,
+} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendPlainMessageKey} from '../../../types/FrontendUiTypes';
 import {computed, onBeforeUnmount, reactive, ref, shallowRef, watch} from 'vue';
@@ -14,7 +12,9 @@ import StatusNotice from '../../components/StatusNotice.vue';
 import AppDialog from '../../components/AppDialog.vue';
 import FormField from '../../components/FormField.vue';
 import {activityDateLabel, activityParticipantName, activityWarningLabel} from './presentation';
-import {manualRecommendationRows, RecommendationDraftError, rolelessRecommendationAssignments} from './recommendationDraft';
+import {
+    manualRecommendationRows, RecommendationDraftError, rolelessRecommendationAssignments,
+} from './recommendationDraft';
 
 // A manual dialog retains its own selections. Preview never persists either leg;
 // the containing review receives both rows together only after explicit staging.
@@ -31,8 +31,10 @@ onBeforeUnmount(() => { active = false; sequence++; });
 useDraftProtection({dirty: () => !!form.profileId || form.operation !== 'ASSIGN', unknownMessage: 'draft.leaveUnknown'});
 const target = computed(() => props.workspace.slots.find(slot => slot.id === props.slotId));
 const participants = computed(() => props.workspace.participantOptions.filter(isAvailableParticipant));
+
 /** Match attendance/source option filtering without granting authority. */
 function isAvailableParticipant(person: components['schemas']['ActivityRecommendations']['participantOptions'][number]): boolean {
+
     // Preserve the option filter. Warning and submission decisions remain
     // server-owned, including its attendance and roleless-source checks.
     if (!person.profileId || props.workspace.existingAssignments.some(assignment => assignment.item.id === props.slotId && assignment.profile.id === person.profileId)) return false;
@@ -49,6 +51,7 @@ watch([participants, sources, swaps], reconcileSelections);
 /** A fresh admitted snapshot can release a participant or source assignment.
  * Clear only those unavailable choices so visible controls and staged IDs agree. */
 function reconcileSelections(): void {
+
     // Preserve the operation and every still-valid choice. Dependent source
     // input belongs to its selected participant and retires with that choice.
     if (form.profileId && !participants.value.some(person => person.profileId === form.profileId)) {
@@ -77,6 +80,7 @@ async function checkWarnings(): Promise<void> {
     issue.value = null;
     if (!ready.value || props.disabled || !context.mayRead()) return;
     try {
+
         // Build both swap legs before requesting the complete batch projection.
         const rows = manualRecommendationRows(props.workspace, props.rows, {...form});
         const result = await props.preview(rows);
@@ -94,6 +98,7 @@ function stage(): void {
     if (props.disabled) return;
     if (!ready.value) { issue.value = 'activity.recommendations.selectEvery'; return; }
     try {
+
         // Construct every leg before publishing; a failed swap choice cannot
         // leave a half-operation in the containing draft.
         emit('stage', manualRecommendationRows(props.workspace, props.rows, {...form}));
@@ -101,8 +106,10 @@ function stage(): void {
         issue.value = failure instanceof RecommendationDraftError ? failure.messageKey : 'activity.recommendations.selectParticipant';
     }
 }
+
 /** Append shared civil-day attendance labels to the admitted participant name. */
 function participantLabel(person: components['schemas']['ActivityRecommendations']['participantOptions'][number]): string {
+
     // Missing bounds retain start/end wording; the submitted profile ID
     // stays separate from this purely presentational label.
     const arrival = person.arrivalDate ? activityDateLabel(person.arrivalDate, messages.value.locale) : '';

@@ -6,6 +6,7 @@ export function composedSubquery<T extends ObjectLiteral>(facts: SelectQueryBuil
     const sql = source.getQuery();
     const namespace = `${prefix}_source${Object.keys(facts.getParameters()).length}`;
     const names = new Map<string, string>();
+
     // Source-module parameter names are private to that query. Rename at composition
     // so two recipients/predicates cannot overwrite each other's real registration checks.
     for (const [key, value] of Object.entries(source.getParameters())) {
@@ -13,6 +14,7 @@ export function composedSubquery<T extends ObjectLiteral>(facts: SelectQueryBuil
         names.set(key, name);
         facts.setParameter(name, value);
     }
+
     // Rewrite each bound token once, including native spread parameters. Per-key
     // whole-query scans become quadratic for complete multi-chunk selections.
     const bound = sql.replace(/:(\.\.\.)?([A-Za-z0-9_.]+)/g, (match, spread: string | undefined, key: string) => {

@@ -1,5 +1,5 @@
-import type {PermissionResourceType} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
+import type {PermissionResourceType, PermissionStoredDecision} from '../../src/types/PermissionTypes';
+
 import {compilePermissionPolicy} from '../../src/backend/modules/permissions/compilation';
 import {permissionPreparedColumns} from '../../src/backend/modules/database/services/PermissionStorageService';
 

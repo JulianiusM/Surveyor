@@ -1,10 +1,11 @@
-import type {PermissionCapabilityId, PermissionPolicyTarget, PermissionResourceType} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionCell, PermissionPolicyDraft, PermissionPresetResourceType,
-    PermissionTaskPresetId} from '../../src/types/PermissionDraftTypes';
+import type {
+    PermissionCapabilityId, PermissionPolicyTarget, PermissionResourceType, PermissionCell, PermissionPolicyDraft,
+    PermissionPresetResourceType, PermissionTaskPresetId,
+} from '../../src/types/PermissionTypes';
 
 export const settledPermissionResourceTypes = ['packing', 'drivers', 'activity'] as const;
 
-/** Exact shared meanings from EC01 and the finite shared contract, independent of host operations. */
+/** Finite shared capability meanings remain independent of current host operations. */
 export const expectedCommonPermissionCapabilities = [
     'resource.read', 'description.read', 'participants.read', 'self.contribute', 'items.add', 'items.title.edit',
     'items.description.edit', 'items.remove', 'items.own.manage', 'assignments.others.manage', 'resource.title.edit',

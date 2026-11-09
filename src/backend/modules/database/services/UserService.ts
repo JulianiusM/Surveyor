@@ -1,3 +1,5 @@
+import type {UtilityIdentityRow, DatabaseManagerAction, EntityType} from '../../../../types/UtilTypes';
+
 /*
  * Copyright 2026 Julian Malovanij
  *
@@ -14,14 +16,21 @@
  * limitations under the License.
  */
 
-import type { IdentitySessionAction, MigrationProfileAction, ProfileReferenceAction } from '../../../../types/UserTypes';
-import type {DatabaseManagerAction} from '../../../../types/UtilTypes';
+import type {
+    IdentitySessionAction, MigrationProfileAction, ProfileReferenceAction, Entity, OverviewCollection,
+    OverviewQuery, OverviewReadResult, ProfileReferenceFact, ProfileReferenceScopeFailure, OverviewSource,
+    OverviewRootRow, OverviewDisplayRow, OverviewTypeCount, OverviewChildCount, OverviewPageCounts,
+    ProfileReferenceLockState,
+} from '../../../../types/UserTypes';
+
 import bcrypt from 'bcryptjs';
 import {TypeormStore} from 'connect-typeorm';
-import { Brackets, EntityManager, Equal, In, Like, MoreThan, Raw, type DeepPartial, type FindOptionsWhere, type ObjectLiteral, type SelectQueryBuilder } from 'typeorm';
+import {
+    Brackets, EntityManager, Equal, In, Like, MoreThan, Raw, type DeepPartial, type FindOptionsWhere,
+    type ObjectLiteral, type SelectQueryBuilder,
+} from 'typeorm';
 import type {ArchiveReference, PersonalVisibility} from '../../../../types/ArchiveTypes';
-import type {Entity, OverviewCollection, OverviewQuery, OverviewReadResult, ProfileReferenceFact, ProfileReferenceScopeFailure} from '../../../../types/UserTypes';
-import type {EntityType} from '../../../../types/UtilTypes';
+
 import {archiveKey} from '../../archive/policy';
 import { convertEntity, generateUniqueToken, isUuidIdentity, uuidKey } from '../../lib/util';
 import {AppDataSource} from '../dataSource';
@@ -36,13 +45,18 @@ import { sqlTextEqual, sqlUuidEqual, sqlUuidKey } from '../utils/textComparison'
 import {getActivityParticipationQuery} from './ActivityService';
 import {getDriversParticipationQuery} from './DriverService';
 import {createManagedEntityQuery} from './EntityAdminService';
-import { addOverviewArchiveProjection, getArchiveSnapshot, getRootEventColumn, getRootRepository, RootIdentityScopeError } from './EntityLifecycleService';
+import {
+    addOverviewArchiveProjection, getArchiveSnapshot, getRootEventColumn, getRootRepository,
+    RootIdentityScopeError,
+} from './EntityLifecycleService';
 import {getEventParticipationQuery} from './EventService';
 import {getPackingParticipationQuery} from './PackingService';
 import {getSurveyParticipationQuery} from './SurveyService';
-import type {OverviewSource, OverviewRootRow, OverviewDisplayRow, OverviewTypeCount, OverviewChildCount, ProfileIdentityRow, OverviewPageCounts, ProfileReferenceLockState} from '../../../../types/UserTypes';
-import type {PermissionOverviewDescriptionRow, PermissionOverviewRelations} from '../../../../types/PermissionDiscoveryTypes';
-import type {PermissionQueryScope} from '../../../../types/PermissionQueryTypes';
+
+import type {
+    PermissionOverviewDescriptionRow, PermissionOverviewRelations, PermissionQueryScope,
+} from '../../../../types/PermissionTypes';
+
 import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
 import {PermissionGroup} from '../entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../entities/permissions/PermissionGroupMember';
@@ -50,8 +64,10 @@ import {composedSubquery} from './QueryCompositionService';
 
 /** Persist the account/default profile using standalone transaction scope or the supplied registration manager. */
 export async function registerUser(username: string, name: string, password: string, email: string, manager?: EntityManager) {
+
     /** Retain existing password storage and both related writes within the caller's persistence unit. */
     async function saveUser(em: EntityManager) {
+
         // Password storage and identifiers retain their existing DBAL owner;
         // controller validation/activation preparation remain outside this module.
         const repo = em.getRepository(User);
@@ -131,6 +147,7 @@ export async function verifyActivationToken(token: string, manager: EntityManage
             activationToken: token,
             activationTokenExpiration: MoreThan(new Date())
         },
+
         // Atomic frontend completion holds the token row as well as its session.
         // Distinct sessions therefore cannot both consume the same capability.
         ...(lock ? {lock: {mode: 'pessimistic_write' as const}} : {}),
@@ -173,6 +190,7 @@ export async function verifyPasswordResetToken(token: string, manager: EntityMan
             resetToken: token,
             resetTokenExpiration: MoreThan(new Date())
         },
+
         // Ordinary reads keep their current projection; locked callers also need
         // expiry evidence to recheck a token after waiting for another consumer.
         ...(lock ? {lock: {mode: 'pessimistic_write' as const}} : {}),
@@ -205,8 +223,10 @@ export async function resetPassword(username: string, newPassword: string, manag
  * that same manager so all three records share its eventual commit or rollback.
  */
 export async function createGuest(username: string, email: string | null = null, manager?: EntityManager) {
+
     /** Insert both related rows on this caller's transaction without selecting identity policy. */
     async function saveGuest(em: EntityManager) {
+
         // The controller has selected the name/contact details. This DBAL owns
         // identifiers and both related inserts, without any identity admission.
         const repo = em.getRepository(Guest);
@@ -237,6 +257,7 @@ export async function createGuest(username: string, email: string | null = null,
  * same connection; constructing a store does not perform cleanup or open a pool.
  */
 export function createSessionStore(manager: EntityManager): TypeormStore {
+
     // These are the existing application options. Cleanup runs only on set;
     // the library remains the owner of TTL, soft-delete and JSON semantics.
     const repository = manager.getRepository(Session);
@@ -245,6 +266,7 @@ export function createSessionStore(manager: EntityManager): TypeormStore {
 
     /** Acknowledge ordinary renewal once, after the existing expiry update settles. */
     store.touch = function renewStoredSession(sessionId, _session, callback): void {
+
         // connect-typeorm 2.0.0 acknowledges expiry-cookie sessions before this
         // write, then calls back again. Keep its fixed TTL and expiry-only SQL.
         // The promise boundary also catches synchronous query-builder failures.
@@ -266,12 +288,14 @@ export function createSessionStore(manager: EntityManager): TypeormStore {
      * destruction early and leaking rejected deletes as unhandled rejections. */
     store.destroy = function destroyStoredSessions(sessionIds, callback): void {
         const ids = Array.isArray(sessionIds) ? sessionIds : [sessionIds];
+
         // Keep library soft-delete and multi-ID semantics on the caller's manager.
         // Starting from a promise also routes synchronous adapter failures here.
         const deletions = ids.map(id => Promise.resolve().then(() => repository.softDelete({id})));
         void Promise.all(deletions).then(function destroyed(): void {
             callback?.();
         }, function destructionFailed(error: unknown): void {
+
             // The factory has no custom onError; preserve the library's default
             // disconnect notification as well as its optional completion callback.
             callback?.(error);
@@ -288,8 +312,10 @@ export function createSessionStore(manager: EntityManager): TypeormStore {
  */
 export async function withIdentitySessionTransaction<Result>(sessionId: string,
     operation: IdentitySessionAction<Result>): Promise<Result> {
+
     /** Acquire the session first and keep the supplied operation on that same connection. */
     async function createWithSession(manager: EntityManager): Promise<Result> {
+
         // Session writers use this same SQL row. Retain its lock through the
         // account/guest/profile or token writes, output preparation and optional session write.
         const stored = await lockIdentitySession(manager, sessionId);
@@ -367,6 +393,7 @@ export async function usernameExists(username: string): Promise<boolean> {
  * lookups. The ordinary predicate still narrows indexed candidates under the
  * installed collation; its common-encoding binary companion rejects case/Unicode/padding aliases. */
 function oidcIdentityWhere(oidcIssuer: string, oidcSub: string): FindOptionsWhere<User> {
+
     // Keep both opaque identifiers unchanged. Parameter binding remains with
     // TypeORM; SQL identifier aliases come only from the ORM's own query builder.
     return {
@@ -427,6 +454,7 @@ export async function findUserByNameOrEmail(identifier: string | number): Promis
     }
 
     if (raw.includes('@')) {
+
         // case-insensitive email; avoid LOWER() on column to keep indexes usable where possible
         const [user] = await repo.find({where: [{email: raw}, {email: Like(raw)}, {username: raw}]});
         return user ?? null;
@@ -439,6 +467,7 @@ export async function findUserByNameOrEmail(identifier: string | number): Promis
 
 /** Query admitted account-profile prefixes; callers own input limits and safe display projection. */
 export async function queryUserProfiles(prefix: string, limit: number): Promise<Profile[]> {
+
     // Preserve the account-only join, prefix matching, visible-name order and row limit.
     const likePrefix = prefix + '%';
     return AppDataSource.getRepository(Profile).createQueryBuilder('p')
@@ -469,6 +498,7 @@ export async function getProfilesByIds(ids: string[], manager: EntityManager = A
     const uniqueIds = [...new Set(ids.filter(Boolean).map(uuidKey))];
     const profiles: Pick<Profile, 'id' | 'name'>[] = [];
     const batchSize = settings.value.identityLookupBatchSize;
+
     // Keep the same minimal projection and missing-row behavior. Bounded native
     // predicates include retained uppercase UUIDs without accepting CI aliases.
     for (let offset = 0; offset < uniqueIds.length; offset += batchSize) {
@@ -531,6 +561,7 @@ export function permissionOverviewScope(manager: EntityManager, profileId: strin
             roots.select(`${roots.alias}.id`, 'id');
             eligible.push(`${scope.alias}.id IN ${composedSubquery(parameters, roots, `discovery_${collection}_${type}`)}`);
             if (type !== 'event') continue;
+
             // Independently readable context Events need not themselves belong to this overview collection.
             for (const childType of OVERVIEW_TYPES) {
                 const eventColumn = getRootEventColumn(manager, childType);
@@ -580,10 +611,12 @@ function overviewRootQuery(manager: EntityManager, profileId: string, collection
         : overviewMembershipQuery(manager, profileId, collection, type);
     const alias = query.alias;
     if (permissions) {
+
         // Eligibility is not permission. This inner relation removes denied roots before any searchable predicate.
         query.innerJoin(`overviewRead_${type}`, 'overviewRead', `overviewRead.id = ${alias}.id`)
             .leftJoin(`overviewDescription_${type}`, 'overviewDescription', `overviewDescription.id = ${alias}.id`);
     }
+
     // UUIDs contain ASCII only. Keep their temporary-table representation narrow;
     // retaining the root tables' utf8mb4 allocation spills large unions to disk.
     // The parent lookup keeps its primary-key expression unwrapped so MariaDB
@@ -622,6 +655,7 @@ function overviewUnionBranch(query: SelectQueryBuilder<BaseEntity>, type: Entity
 
 /** Attach ordered native CTEs and the generated UNION's distinct binds to one executable builder. */
 function withOverviewSource<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, source: OverviewSource): SelectQueryBuilder<T> {
+
     // Every CTE refers only to an earlier sibling. Only the UNION needs generated
     // SQL composition; placement, filtering and grouping remain native builders.
     for (const expression of source.expressions) query.addCommonTableExpression(expression.query, expression.alias);
@@ -632,6 +666,7 @@ function withOverviewSource<T extends ObjectLiteral>(query: SelectQueryBuilder<T
 function overviewSource(manager: EntityManager, profileId: string, input: OverviewQuery, permissions?: PermissionOverviewRelations): OverviewSource {
     const branches: string[] = [];
     const parameters: ObjectLiteral = {};
+
     // Branch-local namespaces prevent a later resource from replacing an earlier
     // type/profile/search bind. Ordinary membership callers keep their existing API.
     for (const type of OVERVIEW_TYPES) {
@@ -644,6 +679,7 @@ function overviewSource(manager: EntityManager, profileId: string, input: Overvi
     // Parent membership is a small event-only relation. Joining the complete
     // heterogeneous union again would materialize every child a second time.
     const eventQuery = overviewRootQuery(manager, profileId, input.collection, 'event', input, true, permissions);
+
     // This is the single SQL translation of isHiddenInOverview. Parent preference
     // does not occur here: only shared parent archival affects a child's default.
     return {
@@ -659,6 +695,7 @@ function overviewSource(manager: EntityManager, profileId: string, input: Overvi
 
 /** Project personal placement without turning the CTE itself into a handwritten query. */
 function overviewPlacementQuery(manager: EntityManager, source: string): SelectQueryBuilder<ObjectLiteral> {
+
     // source is one of the private CTE identifiers above, never request input.
     return manager.createQueryBuilder().from(source, 'root').select('root.*')
         .addSelect(`CASE WHEN root.visibility = 'HIDDEN' THEN 1
@@ -680,6 +717,7 @@ function addOverviewMatchProjection(builder: SelectQueryBuilder<BaseEntity>, typ
         return;
     }
     if (query.q) {
+
         // Use an explicit escape character rather than depending on the server's
         // NO_BACKSLASH_ESCAPES mode. A user's percent/underscore is ordinary text.
         const pattern = `%${query.q.toLowerCase().replace(/[!%_]/g, '!$&')}%`;
@@ -749,6 +787,7 @@ function overviewCard(row: OverviewRootRow & OverviewDisplayRow, visibility: Map
 async function loadOverviewCards(manager: EntityManager, rows: OverviewRootRow[], visibility: Map<string, PersonalVisibility>,
     permissions?: PermissionOverviewRelations): Promise<Entity[]> {
     const fields = new Map<string, OverviewDisplayRow & Partial<PermissionOverviewDescriptionRow>>();
+
     // Hydrate only selected identities, batching by physical resource table.
     // Wide descriptions/images stay outside membership UNION/pagination queries.
     for (const type of OVERVIEW_TYPES) {
@@ -769,6 +808,7 @@ async function loadOverviewCards(manager: EntityManager, rows: OverviewRootRow[]
         const displayRows = await displayQuery.getRawMany<OverviewDisplayRow & Partial<PermissionOverviewDescriptionRow>>();
         for (const row of displayRows) fields.set(archiveKey({type, id: row.id}), row);
     }
+
     // Rejoin display data in the page's original mixed order. A disappeared row
     // contributes no placeholder card or new membership.
     const cards: Entity[] = [];
@@ -792,6 +832,7 @@ async function loadOverviewCards(manager: EntityManager, rows: OverviewRootRow[]
 function overviewCardPage(manager: EntityManager, query: OverviewQuery, children = false, normalized = false): SelectQueryBuilder<ObjectLiteral> {
     const page = manager.createQueryBuilder().select('card.*')
         .from(children ? 'overview_region' : 'overview_cards', 'card');
+
     // Resource-qualified title lookups avoid collisions between table-local IDs
     // while retaining the deterministic title/type/id ordering before LIMIT.
     const titles: string[] = [];
@@ -807,6 +848,7 @@ function overviewCardPage(manager: EntityManager, query: OverviewQuery, children
         .addOrderBy('card.type').addOrderBy('card.id')
         .limit(OVERVIEW_PAGE_SIZE)
         .offset(((children ? query.childPage : query.page) - 1) * OVERVIEW_PAGE_SIZE);
+
     // A child page is constrained to the selected event and current search;
     // representative pages use the already grouped eligible card set.
     if (children) page.where(`${normalized ? sqlUuidEqual('card.eventId', ':overviewSelectedEvent') : 'card.eventId = :overviewSelectedEvent'} AND card.matches = 1`,
@@ -823,8 +865,10 @@ async function overviewChildCounts(manager: EntityManager, source: OverviewSourc
         .addSelect('COUNT(*)', 'total').addSelect('SUM(child.matches)', 'matching')
         .groupBy(normalized ? sqlUuidKey('child.eventId') : 'child.eventId');
     if (normalized) {
+
         // One logical parent can have retained case variants in historical CI foreign keys. Count them once.
         query.where(new Brackets(where => {
+
             // Each bounded displayed parent contributes one logical predicate; their physical spellings can differ from child FKs.
             for (const [index, id] of eventIds.entries()) {
                 where.orWhere(sqlUuidEqual('child.eventId', `:overviewChildEvent${index}`), {[`overviewChildEvent${index}`]: id});
@@ -839,6 +883,7 @@ async function overviewChildCounts(manager: EntityManager, source: OverviewSourc
 /** Read one surface using a caller-owned transaction, never an event's full relations. */
 async function readOverviewRegion(manager: EntityManager, profileId: string, input: OverviewQuery,
     permissions?: PermissionOverviewRelations): Promise<OverviewReadResult> {
+
     // Navigation is validated and normalized by userController before this DBAL call.
     // Keep a local copy because bounded pagination adjusts page numbers in the read result.
     const query = {...input};
@@ -864,6 +909,7 @@ async function readOverviewRegion(manager: EntityManager, profileId: string, inp
             result.types.push(count.type);
         }
     }
+
     // Empty collections need no representative or card queries. Counts still let
     // the renderer distinguish a genuinely empty collection from hidden content.
     if (!result.regionTotal) {
@@ -879,6 +925,7 @@ async function readOverviewRegion(manager: EntityManager, profileId: string, inp
     query.page = clampOverviewPage(query.page, result.cardTotal);
 
     if (query.eventId) {
+
         // A stale/forged selection cannot act as a container. Its surviving
         // children naturally reappear in the mixed grid through the same query.
         const parent = manager.createQueryBuilder().from('overview_parent_region', 'parent')
@@ -886,6 +933,7 @@ async function readOverviewRegion(manager: EntityManager, profileId: string, inp
                 {overviewSelectedEvent: query.eventId}).limit(1);
         const parents = await withOverviewSource(parent, region).getRawMany<OverviewRootRow>();
         if (parents.length) {
+
             // The selected value is a logical UUID; source loaders/page navigation retain the proved physical key.
             if (permissions) query.eventId = parents[0]!.id;
             [result.event] = await loadOverviewCards(manager, parents, result.visibility, permissions);
@@ -925,11 +973,13 @@ async function readOverviewRegion(manager: EntityManager, profileId: string, inp
  * the controller must check their ACCESS_VIEW before revealing a title/link.
  */
 export async function getOverviewPages(profileId: string, queries: OverviewQuery[]): Promise<OverviewReadResult[]> {
+
     /** Read ordered bounded surfaces, then attach one shared lifecycle and context-parent snapshot. */
     async function readPages(manager: EntityManager): Promise<OverviewReadResult[]> {
         const results: OverviewReadResult[] = [];
         const references: ArchiveReference[] = [];
         const contextIds = new Set<string>();
+
         // Sequential reads share one connection/snapshot; parallel transaction
         // queries do not gain database concurrency and obscure read ordering.
         for (const query of queries) {
@@ -941,6 +991,7 @@ export async function getOverviewPages(profileId: string, queries: OverviewQuery
             }
             if (result.event) references.push(result.event);
         }
+
         // Batch lifecycle/context inputs after page selection. Repeated parent
         // IDs need one context read; these parents never become extra members.
         const archives = await getArchiveSnapshot(references, manager);
@@ -951,6 +1002,7 @@ export async function getOverviewPages(profileId: string, queries: OverviewQuery
                 .where({id: In(Array.from(contextIds))}).getRawMany<Pick<OverviewDisplayRow, 'id' | 'title' | 'ownerId'>>();
             for (const parent of parents) contextEvents.push(convertEntity(parent, 'event'));
         }
+
         // Every returned surface receives the same completed context objects
         // from this connection, rather than racing a later page-specific read.
         for (const result of results) {
@@ -1000,6 +1052,7 @@ export async function getPermissionOverviewPages(manager: EntityManager, profile
 
 /** Test actual managed-or-participating overview membership on the visibility writer's manager, without granting generic view access. */
 export async function isOverviewMember(profileId: string, ref: ArchiveReference, manager: EntityManager): Promise<boolean> {
+
     // Either overview permits a private choice. The managed query already includes
     // ownership and explicit administration assignments, so do not reduce
     // this to an owner check or accept an arbitrary entity just because it is viewable.
@@ -1027,6 +1080,7 @@ export async function isOverviewMember(profileId: string, ref: ArchiveReference,
  * through the profile foreign key. Do not use this table to discover overview entities.
  */
 export async function getVisibilityPreferences(profileId: string, refs: ArchiveReference[]): Promise<Map<string, PersonalVisibility>> {
+
     // Administration and participation may contain the same root. Resolve its one
     // profile-specific choice once, then apply it to both existing appearances.
     const unique = new Map<string, ArchiveReference>();
@@ -1047,6 +1101,7 @@ export async function getVisibilityPreferences(profileId: string, refs: ArchiveR
         }
         const rows = await repository.find({where: targets});
         for (const row of rows) {
+
             // Translate the storage enum at this boundary. Missing map entries mean
             // 'default'; callers do not need to know how explicit choices are stored.
             const key = archiveKey({type: row.entityType, id: row.entityId});
@@ -1060,6 +1115,7 @@ export async function getVisibilityPreferences(profileId: string, refs: ArchiveR
 export async function setVisibility(profileId: string, ref: ArchiveReference, visibility: PersonalVisibility, manager: EntityManager = AppDataSource.manager): Promise<void> {
     const repository = manager.getRepository(EntityVisibilityPreference);
     const target = {entityType: ref.type, entityId: ref.id, profile: {id: profileId}};
+
     // Absence is the storage representation of the default. The compound identity ensures
     // this statement cannot remove another profile's preference or any shared entity data.
     if (visibility === 'default') {
@@ -1073,6 +1129,7 @@ export async function setVisibility(profileId: string, ref: ArchiveReference, vi
 /** Replace one migration capability on the caller's already admitted transaction. */
 export async function generateMigrationToken(profileId: string, manager: EntityManager = AppDataSource.manager) {
     const repo = manager.getRepository(Profile);
+
     // Token generation and its lifetime stay in the established persistence owner.
     const token = generateUniqueToken();
     const expiration = new Date(Date.now() + (3_600_000 * 24));
@@ -1101,8 +1158,10 @@ export async function verifyMigrationToken(token: string) {
 export function withMigrationProfileTransaction<Result>(profileId: string,
     operation: MigrationProfileAction<Result>,
     source?: Pick<Profile, 'userId' | 'guestId'>, recipientId?: number): Promise<Result> {
+
     /** Reissuance and consumption serialize on the same profile, with no request or policy dependency. */
     async function lockProfile(manager: EntityManager): Promise<Result> {
+
         // Share the established lock order with manager-bound profile editing;
         // this standalone migration entry retains its original transaction.
         const profile = await lockProfileForOwner(profileId, manager, source, recipientId);
@@ -1115,6 +1174,7 @@ export function withMigrationProfileTransaction<Result>(profileId: string,
  * Business callers decide whether the returned profile still belongs to that owner. */
 export async function lockProfileForOwner(profileId: string, manager: EntityManager,
     source?: Pick<Profile, 'userId' | 'guestId'>, recipientId?: number): Promise<Profile | null> {
+
     // Transfers and edits share owner-before-profile ordering with deletion's
     // FK writes. Stable User order also serializes reciprocal transfers.
     const userIds = [...new Set([source?.userId, recipientId].filter((id): id is number => typeof id === 'number'))].sort((a, b) => a - b);
@@ -1129,6 +1189,7 @@ export async function lockProfileForOwner(profileId: string, manager: EntityMana
 
 /** Read/retain an identity owner lock on the caller's transaction. */
 export async function lockIdentityOwner(profile: Pick<Profile, 'userId' | 'guestId'>, manager: EntityManager): Promise<User | Guest | null> {
+
     // Transfer prelocks candidate owner rows before its profile; deletion calls
     // this before its FK changes. READ COMMITTED observes prior committed cleanup.
     // A preserved numeric zero is still a User reference; only nullish values mean absence.
@@ -1191,6 +1252,7 @@ export async function getProfileReferences(manager: EntityManager = AppDataSourc
     const ids = [...new Set(profileIds.map(uuidKey))].sort();
     const result = new Map<string, ProfileReferenceFact>();
     const batchSize = settings.value.identityLookupBatchSize;
+
     // Keep the same minimal facts and read phase; do not select a survivor before
     // existing owner/Profile locking or hide aliases behind a partial fast lookup.
     for (let offset = 0; offset < ids.length; offset += batchSize) {
@@ -1205,6 +1267,7 @@ export async function getProfileReferences(manager: EntityManager = AppDataSourc
 function constrainProfileIdentities(query: SelectQueryBuilder<Profile>, ids: readonly string[]): SelectQueryBuilder<Profile> {
     if (!ids.length) return query.andWhere('0');
     return query.andWhere(new Brackets(where => {
+
         // Callers establish UUID equivalence before entering this private query;
         // every value remains bound and arbitrary physical casing stays visible.
         for (const [index, id] of ids.entries()) {
@@ -1223,6 +1286,7 @@ export function getProfileIdentityQuery(manager: EntityManager, profileId: strin
 
 /** Compose Profile-FK identity inside an existing query; only case fallback requires one physical Profile. */
 export function profileReferencePredicate(manager: EntityManager, stored: string, key: string): string {
+
     // Expressions are trusted DBAL identifiers/binds. The native generated count
     // shares this statement/snapshot and adds no Profile, owner or contact read stage.
     const count = profileReferenceQuery(manager).select('COUNT(*)')
@@ -1238,6 +1302,7 @@ export function profileReference(profileId: string) {
 
 /** Share exact-reference retention and conditional UUID casing between source queries and prepared writes. */
 function qualifiedProfileReference(stored: string, key: string, caseFallback: string): string {
+
     // Keep the shared outer predicate visible for native FK index lookup. Exact
     // bytes retain the existing exact-reference branch without a new gate.
     return `(${sqlUuidEqual(stored, key)} AND (${sqlTextEqual(stored, key)} OR ${caseFallback}))`;
@@ -1245,12 +1310,13 @@ function qualifiedProfileReference(stored: string, key: string, caseFallback: st
 
 /** Prepare the case-only reference proof on a plain read before an originally unlocked native mutation. */
 export async function prepareProfileReference(manager: EntityManager, profileId: string) {
+
     // Exact stored references remain usable even when no current Profile exists
     // or its UUID has companions. Only added UUID-case equivalence needs proof.
     // Keep this SELECT outside the mutation: a subquery in DELETE can acquire
     // implicit source locks under MariaDB's statement/mixed logging modes.
     const rows = isUuidIdentity(profileId)
-        ? await getProfileIdentityQuery(manager, profileId).limit(2).getRawMany<ProfileIdentityRow>() : [];
+        ? await getProfileIdentityQuery(manager, profileId).limit(2).getRawMany<UtilityIdentityRow>() : [];
     return Raw(alias => profileId ? qualifiedProfileReference(alias, ':preparedProfileId', ':preparedProfileCase = 1') : '0',
         {preparedProfileId: profileId, preparedProfileCase: rows.length === 1 ? 1 : 0});
 }
@@ -1276,6 +1342,7 @@ export async function lockProfileReferences(manager: EntityManager, profileIds: 
         if (profile.guestId === null) continue;
         const key = uuidKey(profile.guestId);
         const previous = guests.get(key);
+
         // Canonical ordering cannot merge distinct binary-text owner keys. Refuse
         // observed ambiguity before locking rather than silently dropping a fence.
         if (previous !== undefined && previous !== profile.guestId) throw new ProfileReferenceScopeError('ambiguous-owner');
@@ -1285,6 +1352,7 @@ export async function lockProfileReferences(manager: EntityManager, profileIds: 
     for (const guestKey of [...guests.keys()].sort()) await lockIdentityOwner({guestId: guests.get(guestKey)!}, manager);
 
     const current: ProfileReferenceFact[] = [];
+
     // Shared Profile reads are current even after stale discovery. A control change to
     // another planned owner is revalidated normally; never chase an unplanned owner late.
     for (const id of ids) {
@@ -1304,6 +1372,7 @@ export async function lockProfileReferences(manager: EntityManager, profileIds: 
 // This private callback registry admits only the exact reference set whose SQL owner/Profile
 // locks were just acquired. It is not authorization, a Session mirror or a substitute for locks.
 const profileReferenceScopes = new WeakMap<EntityManager, ProfileReferenceLockState>();
+
 // Entry reservation rejects overlap before the asynchronous locking phase. It contains
 // no facts and never satisfies a reference assertion or claims that SQL locks exist.
 const profileReferenceEntries = new WeakSet<EntityManager>();
@@ -1325,10 +1394,12 @@ export async function withProfileReferenceLocks<Result>(manager: EntityManager, 
             throw new Error('Profile reference locking requires the same active transaction');
         }
         const facts = locked.map(fact => Object.freeze({...fact}));
+
         // Register only after the real database locks exist, never from caller flags or structural evidence.
         profileReferenceScopes.set(manager, {runner, facts: new Map(facts.map(fact => [uuidKey(fact.id), fact]))});
         return await action(Object.freeze(facts));
     } finally {
+
         // The callback lifetime cannot admit later writes when a manager/connection is reused.
         profileReferenceScopes.delete(manager);
         profileReferenceEntries.delete(manager);
@@ -1341,6 +1412,7 @@ export function assertProfileReferenceScope(manager: EntityManager, profileIds: 
     if (!scope || manager.queryRunner !== scope.runner || !scope.runner.isTransactionActive || scope.runner.isReleased) {
         throw new ProfileReferenceScopeError('unplanned-profile');
     }
+
     // Empty sets still require the actual entry callback; a root-only legacy transaction is not an entry.
     if (!Array.isArray(profileIds)) throw new ProfileReferenceScopeError('unplanned-profile');
     for (const id of profileIds) {
@@ -1360,10 +1432,12 @@ export async function addProfileToUser(profileId: string, userId: number, em?: E
  * Return the former owner for shared feature cleanup, using the caller's
  * transaction when supplied; absent profiles/associations remain undefined. */
 export async function removeProfileFromOwner(profileId: string, em?: EntityManager) {
+
     // Read both possible ownership relations through the same selected manager.
     const repo = em ? em.getRepository(Profile) : AppDataSource.getRepository(Profile);
     const profile = await repo.findOne({where: {id: profileId}, relations: {user: true, guest: true}});
     let owner;
+
     // Preserve user-first selection and clear only that stored association.
     if (profile?.user) {
         owner = profile.user;
@@ -1383,11 +1457,14 @@ export async function removeMigrationToken(profileId: string, em?: EntityManager
 
 /** Move ownership and retire its token on the supplied transaction, or one standalone transaction. */
 export async function moveProfileToUserTx(profileId: string, userId: number, manager?: EntityManager) {
+
     /** Preserve the existing mutation order; feature admission and cleanup use the same manager when supplied. */
     async function moveProfile(em: EntityManager) {
+
         // Clear the source/default relationship before assigning the destination.
         const owner = await removeProfileFromOwner(profileId, em);
         await addProfileToUser(profileId, userId, em);
+
         // Retire the same capability before any transfer transaction can commit.
         await removeMigrationToken(profileId, em);
         return owner;
@@ -1416,6 +1493,7 @@ export async function getProfilesForUser(userId: number, manager: EntityManager 
 
 /** Update the exact supplied name on the caller's connection. */
 export async function updateProfileName(profileId: string, name: string, manager: EntityManager = AppDataSource.manager) {
+
     // Atomic editing supplies its completion manager; other callers retain the
     // ordinary sparse write without starting another transaction.
     const repo = manager.getRepository(Profile);
@@ -1424,13 +1502,16 @@ export async function updateProfileName(profileId: string, name: string, manager
 
 /** Change a profile's default flag atomically, clearing peer defaults only when selecting it. */
 export async function updateProfileDefault(profileId: string, isDefault: boolean, manager?: EntityManager) {
+
     /** Clear defaults for this profile's stored account/guest owner before updating the selected row. */
     async function saveDefault(em: EntityManager): Promise<void> {
         const repo = em.getRepository(Profile);
         if (isDefault) {
+
             // Remove all other defaults for the owner of this profile if a new one is set
             const profile = await repo.findOneByOrFail({id: profileId});
             if (profile.userId !== undefined && profile.userId !== null) {
+
                 // The equality operator keeps zero present while TypeORM maps
                 // the User relation to its existing stored foreign key.
                 await repo.update({user: {id: Equal(profile.userId)}}, {defaultForOwner: false});
@@ -1439,10 +1520,12 @@ export async function updateProfileDefault(profileId: string, isDefault: boolean
                 await repo.update({guest: {id: profile.guestId}}, {defaultForOwner: false});
             }
         }
+
         // Unselecting skips peer lookups/updates entirely; selecting preserves
         // the existing user and guest owner branches in their original order.
         await repo.update({id: profileId}, {defaultForOwner: isDefault});
     }
+
     // A supplied manager is already inside the approved editing transaction.
     // Direct DBAL callers retain the existing standalone default transaction.
     if (manager) await saveDefault(manager);
@@ -1465,6 +1548,7 @@ export function findOidcAccount(oidcIssuer: string, oidcSub: string): Promise<Us
  * with the feature operation; locking never activates or replaces a binding. */
 export async function findOidcEmailAccount(email: string, manager: EntityManager = AppDataSource.manager,
     lock = false): Promise<User | null> {
+
     // Only the account row needs the write fence. Separate roster loading keeps
     // profile rows out of the new linking lock while retaining their projection.
     const user = await manager.getRepository(User).findOne({where: {email},

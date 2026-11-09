@@ -43,6 +43,7 @@ async function apiRoutingFixture() {
     app.use(session({secret: 'api-routing-fixture', store, resave: false, saveUninitialized: false}));
     app.use('/api', apiRouter);
     app.use(function applicationMissingRoute(req, res) {
+
         // Unregistered versions fall through to their application's ordinary
         // missing-route owner, outside v1's generated Problem contract.
         res.status(404).type('text/plain').send(`Application route missing: ${req.originalUrl}`);
@@ -83,6 +84,7 @@ describe('layered API route composition', () => {
         const privateInput = 'private-parser-input';
         const headers = {...fixture.commandHeaders, 'X-Surveyor-Locale': 'de'};
         const malformed = `{"password":"${privateInput}",`;
+
         // Express mounts are case-insensitive and admit a trailing slash. Early
         // parser failures must select the same version as ordinary dispatch.
         for (const route of ['/api/v1/locale', '/api/V1/locale/']) {

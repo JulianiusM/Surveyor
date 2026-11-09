@@ -25,5 +25,6 @@ export class HelpApi {
 }
 
 // The transport is application/request-local and survives each component's useFrontend wrapper.
+
 /** Reuse this feature adapter for its application-local transport. */
 export const useHelpApi = createFeatureApiResolver(HelpApi);

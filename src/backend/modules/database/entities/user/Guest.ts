@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist a guest login credential and optional contact address for the identity feature.
+ * Its one Profile carries domain participation; this row does not itself hold entity grants or choose an active Session. */
+
 import {Column, Entity, OneToOne} from 'typeorm';
-import {UuidBase} from '../abstract/TrackedBase';
+import {UuidBase} from '../abstract/UuidBase';
 import {Profile} from './Profile';
 
 @Entity("guests", {schema: "surveyor"})

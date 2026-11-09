@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
-import type {PlanRequirementSettings, RequirementConfiguration} from '../../../../types/ActivityTypes';
+import type {
+    PlanRequirementSettings, RequirementConfiguration, ActivityRequirementSource,
+} from '../../../../types/ActivityTypes';
 
 import type {
     RequirementOverrideInput, RoleRequirementInput, StayRequirementInput, RequirementPageSection,
@@ -33,8 +35,6 @@ import {sameUuid} from '../../lib/util';
 import {sqlUuidEqual} from '../utils/textComparison';
 import {preparedRootReference} from './EntityLifecycleService';
 
-import type {ActivityRequirementSource} from '../../../../types/ActivityTypes';
-
 /** A loaded role from another plan cannot become this plan's requirement input. */
 class ActivityRequirementScopeError extends Error {
     constructor() {
@@ -50,6 +50,7 @@ function assertRequirementRole(row: ActivityRequirementSource): void {
 
 /** Count and fetch one bounded SQL page without hydrating the complete saved collection. */
 async function readRequirementRows<Row extends ObjectLiteral>(query: SelectQueryBuilder<Row>, requestedPage: number) {
+
     // Counts do not materialize rows. Clamp before applying the SQL offset so an
     // out-of-range request still returns the final existing page deterministically.
     const total = await query.getCount();
@@ -65,6 +66,7 @@ export async function getRequirementPage(planId: string, section: RequirementPag
     manager: EntityManager = AppDataSource.manager) {
     const empty = {roleRequirements: [] as ActivityPlanRequirement[], stayRequirements: [] as ActivityPlanStayRequirement[],
         overrides: [] as ActivityPlanRequirementOverride[]};
+
     // Each branch chooses its actual relation projection, preserving the saved
     // row identities/names while the common page owner bounds every SQL read.
     if (section === 'roles') {
@@ -100,6 +102,7 @@ export async function getRequirementConfiguration(
     manager: EntityManager = AppDataSource.manager,
     includeStayRequirements = true,
 ): Promise<RequirementConfiguration | null> {
+
     // Hydrate only the established settings projection and related requirement data.
     const planRepo = manager.getRepository(ActivityPlan);
     const plan = await planRepo.createQueryBuilder('plan').setFindOptions({
@@ -119,6 +122,7 @@ export async function getRequirementConfiguration(
         },
         take: 1,
     })
+
         // Keep optional collections in LEFT JOIN conditions. Native FK joins
         // remain index candidates; their logical guards exclude retained aliases
         // without requiring a role/override or changing the settings projection.
@@ -158,8 +162,10 @@ export async function getRequirementConfiguration(
  * An empty supplied collection clears the plan's rows; validation belongs to the
  * controller and no additional locks or business defaults are introduced here. */
 export async function replaceRoleRequirements(planId: string, requirements: RoleRequirementInput[]): Promise<void> {
+
     /** Delete and recreate only this plan's role requirement rows atomically. */
     await AppDataSource.transaction(async (manager) => {
+
         // Clear the old set first, including the deliberate empty-set operation.
         const repo = manager.getRepository(ActivityPlanRequirement);
         await repo.delete({entity: preparedRootReference(planId)});
@@ -182,8 +188,10 @@ export async function replaceRoleRequirements(planId: string, requirements: Role
  * Preserve submitted row IDs and existing nullable role/profile mapping; caller
  * validation and the separately scoped requirement workflow remain unchanged. */
 export async function replaceRequirementOverrides(planId: string, overrides: RequirementOverrideInput[]): Promise<void> {
+
     /** Clear and recreate only the selected plan's override collection. */
     await AppDataSource.transaction(async (manager) => {
+
         // Empty input intentionally commits the deletion without creating rows.
         const repo = manager.getRepository(ActivityPlanRequirementOverride);
         await repo.delete({entity: {id: planId}});
@@ -216,8 +224,10 @@ export async function replaceRequirements(
     manager?: EntityManager,
     stayReplacementThrough?: number,
 ): Promise<void> {
+
     // The controller supplies validated, reconciled rows under its plan lock. This callback
     // only maps those rows to persistence and participates in that same transaction.
+
     /** Replace controller-validated requirement collections on this transaction.
      * Omitted settings remain stored; empty collections intentionally clear their previous rows. */
     async function persistRequirements(manager: EntityManager): Promise<void> {
@@ -225,6 +235,7 @@ export async function replaceRequirements(
         const overrideRepo = manager.getRepository(ActivityPlanRequirementOverride);
         const stayRepo = manager.getRepository(ActivityPlanStayRequirement);
         const planRepo = manager.getRepository(ActivityPlan);
+
         // Omitted settings are deliberately excluded from the SQL patch. Validation and
         // defaults have already been decided by the controller; omission preserves storage.
         const planPatch: PlanRequirementSettings = {};

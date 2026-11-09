@@ -1,7 +1,10 @@
 import {shallowRef, watch} from 'vue';
 import type {InjectionKey} from 'vue';
 import type {NavigationFailure, RouteLocationNormalized, Router} from 'vue-router';
-import type {FrontendPageNavigation, FrontendPageNavigationOptions, FrontendPageReadiness, FrontendPageReadinessSource, FrontendVoidCallback} from '../../types/FrontendUiTypes';
+import type {
+    FrontendPageNavigation, FrontendPageNavigationOptions, FrontendPageReadiness, FrontendPageReadinessSource,
+    FrontendVoidCallback,
+} from '../../types/FrontendUiTypes';
 import {frontendDocumentUrl} from '../../common/lib/frontendIdentity';
 
 export const pageReadinessKey: InjectionKey<FrontendPageReadiness> = Symbol('frontend.page-readiness');
@@ -18,12 +21,14 @@ export function createPageReadiness(router: Router): FrontendPageReadiness {
      * A retiring page may release only its own registration, never its successor. */
     function register(current: FrontendPageReadinessSource): FrontendVoidCallback {
         if (disposed) return () => {};
+
         // Readiness stays with the page's existing computed values rather than
         // being copied into a second loading or authorization flag.
         source.value = current;
         return function releaseReadiness(): void {
             if (source.value !== current) return;
             source.value = undefined;
+
             // Unmount can retire a renderer before another route commits. Its
             // pending scroll work must not wait forever for disposed content.
             for (const cancel of waiting) cancel();
@@ -35,10 +40,12 @@ export function createPageReadiness(router: Router): FrontendPageReadiness {
     function wait(destination: RouteLocationNormalized): Promise<boolean> {
         if (disposed) return Promise.resolve(false);
         return new Promise(
+
             /** Subscribe before checking rendered readiness. Either a settled visit
          * or explicit cancellation removes its watcher and waiter; a replaced
          * destination resolves false rather than borrowing another renderer. */
             function awaitRenderedVisit(resolve) {
+
                 // Subscribe before checking so a mounted/cached owner can complete
                 // synchronously without leaving an orphaned watcher behind.
                 const stop = watch(settled, finish, {flush: 'post'});
@@ -106,6 +113,7 @@ export function observePageNavigation(router: Router, options: FrontendPageNavig
     }
 
     function failDestination(_error: unknown, to: RouteLocationNormalized): void {
+
         // Preserve the existing delivery-error callback shape: this is not an
         // accepted route commitment or a synthetic NavigationFailure receipt.
         finishDestination(to);

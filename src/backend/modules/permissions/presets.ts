@@ -1,11 +1,11 @@
+/** Transform selected permission drafts using finite task recipes and explicit editable cells; no preview grants authority. */
+
 import type {
-    PermissionCapabilityId, PermissionLocalValue, PermissionPair, PermissionPairValidationOptions, PermissionResponsibility,
-    PermissionResourceType,
-} from '../../../types/PermissionPolicyTypes';
-import type {
-    PermissionBulkResult, PermissionCell, PermissionPolicyDraft, PermissionPolicyPatch,
-    PermissionPresetResult, PermissionTaskPreset, PermissionTaskPresetId,
-} from '../../../types/PermissionDraftTypes';
+    PermissionCapabilityId, PermissionLocalValue, PermissionPair, PermissionPairValidationOptions,
+    PermissionResponsibility, PermissionResourceType, PermissionBulkResult, PermissionCell, PermissionPolicyDraft,
+    PermissionPolicyPatch, PermissionPresetResult, PermissionTaskPreset, PermissionTaskPresetId,
+} from '../../../types/PermissionTypes';
+
 import {getPermissionPairs} from './catalogue';
 import {assertPermissionPairs, samePermissionPair, samePermissionPolicyTarget} from './resolution';
 import {PERMISSION_AUDIENCES, PERMISSION_RESPONSIBILITIES, PERMISSION_LOCAL_VALUES} from './values';
@@ -20,6 +20,7 @@ const draftPairValidationOptions: PermissionPairValidationOptions = {
 
 /** Preserve valid unusual draft combinations; reject only malformed scalar or duplicate cells. */
 function assertDraft(draft: PermissionPolicyDraft): void {
+
     // An empty draft still belongs to a finite root and exactly one selected local policy.
     // Check these before cell iteration so absence cannot hide unsupported scope.
     if (!isEntityType(draft.resourceType)) throw new RangeError('The permission resource type is invalid.');

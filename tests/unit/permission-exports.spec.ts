@@ -3,9 +3,11 @@ import {renderFile} from 'pug';
 import {describe, expect, it} from 'vitest';
 import type {ContentTable} from 'pdfmake/interfaces';
 import type {EventDietaryExportData} from '../../src/types/EventTypes';
-import type {PermissionActivityContent, PermissionEventInformation} from '../../src/types/PermissionInformationTypes';
+import type {PermissionActivityContent, PermissionEventInformation} from '../../src/types/PermissionTypes';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
-import {buildParticipantsPdfDefinition, buildPermissionParticipantsPdfDefinition} from '../../src/backend/controller/eventController';
+import {
+    buildParticipantsPdfDefinition, buildPermissionParticipantsPdfDefinition,
+} from '../../src/backend/controller/eventController';
 import {presentPermissionActivitySchedule} from '../../src/backend/controller/activityController';
 import {civilDateWindow} from '../../src/common/lib/civilDate';
 

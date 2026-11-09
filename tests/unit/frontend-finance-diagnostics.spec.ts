@@ -3,11 +3,13 @@ import type {EventInvoicePool} from '../../src/backend/modules/database/entities
 import type {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {describe, expect, it} from 'vitest';
 import {preparePoolCalculation} from '../../src/backend/modules/invoice/calculation';
-import {prepareTakeoverRequest, prepareSurchargeRequest, prepareOrganizerInvoice, prepareSubmittedInvoice,
-    prepareInvoiceAcceptance, preparePoolAssignments} from '../../src/backend/modules/invoice/requests';
+import {
+    prepareTakeoverRequest, prepareSurchargeRequest, prepareOrganizerInvoice, prepareSubmittedInvoice,
+    prepareInvoiceAcceptance, preparePoolAssignments,
+} from '../../src/backend/modules/invoice/requests';
 import {assertConfirmedInvoiceChange, assertPositiveInvoiceAmount} from '../../src/backend/modules/invoice/validation';
 import {invoiceText} from '../../src/backend/modules/invoice/wording';
-import {APIError} from '../../src/backend/modules/lib/errors';
+import {APIError} from '../../src/backend/modules/lib/apiError';
 import {classifyApiError, validatedProblemBody} from '../../src/backend/modules/api/problem';
 
 /** Exercise actual domain rejections and their transport projection together.
@@ -49,9 +51,7 @@ describe('Finance user-facing rejection identities', () => {
         expect(classifyApiError(error).code).toBe('FINANCE_THE_POOL_CHANGED_RELOAD_AND_REVIEW_THE_INVOICE_AGAIN_409');
     });
 
-
-
-    it('explains an unavailable payer from the existing pool membership check', () => {
+it('explains an unavailable payer from the existing pool membership check', () => {
         const pool = {assignAll: true, takeovers: []} as unknown as EventInvoicePool;
         const registrations = [{id: 1}] as EventRegistration[];
         const error = rejection(() => prepareTakeoverRequest(pool, {payerId: 2, beneficiaries: []}, registrations, 1, true));
@@ -72,6 +72,7 @@ describe('Finance user-facing rejection identities', () => {
         const error = rejection(() => prepareSurchargeRequest({registrationId: 1, amount: 1.001, note: 'Saved rebate', subtractFromPool: true}));
         expect(error.status).toBe(400);
         expect(classifyApiError(error).code).toBe('FINANCE_ADJUSTMENT_AMOUNT_INVALID_400');
+
         // Initial participant submission and acceptance retain their existing
         // normalization contract; the new diagnostic adds no precision rule.
         expect(prepareSubmittedInvoice({amount: 1.001}).amount).toBe(1.001);

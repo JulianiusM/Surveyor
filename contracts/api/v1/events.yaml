@@ -39,17 +39,12 @@ schemas:
         type: string
         format: uuid
   EventPickerOption:
-    description: Authorized event choice shared by selectors; feature endpoints decide which records may be projected.
+    description: Authorized event choice shared by selectors; private calendar, archive, deadline and description facts are present only when separately admitted.
     type: object
     additionalProperties: false
     required:
       - id
       - title
-      - startDate
-      - endDate
-      - archived
-      - description
-      - deadlinePassed
     properties:
       id:
         $ref: './common.yaml#/schemas/Uuid'
@@ -75,6 +70,9 @@ schemas:
       - selected
       - nextCursor
     properties:
+      supportsDetailFilters:
+        description: False for an admitted title-only source that cannot query private calendar, archive or deadline details. Existing full-detail sources may omit this field.
+        type: boolean
       items:
         type: array
         items:
@@ -360,6 +358,7 @@ schemas:
         type: string
         pattern: ^\d{4}-\d{2}-\d{2}$
   EventView:
+    description: Ordinary Event and own-registration facts, with independently supplied action and finance context.
     type: object
     additionalProperties: false
     required:
@@ -380,9 +379,7 @@ schemas:
       - allowRegDietUpdateAfterDeadline
       - isFull
       - registration
-      - capabilities
       - archive
-      - hasInvoicePools
     properties:
       id:
         $ref: ./common.yaml#/schemas/Uuid
@@ -437,6 +434,14 @@ schemas:
         anyOf:
           - $ref: "#/schemas/EventRegistration"
           - type: "null"
+      information:
+        description: Independent entry into admitted participant and attachment sources; no command authority is implied.
+        type: object
+        additionalProperties: false
+        required: [participants, attachments]
+        properties:
+          participants: {type: boolean}
+          attachments: {type: boolean}
       capabilities:
         type: object
         additionalProperties: false

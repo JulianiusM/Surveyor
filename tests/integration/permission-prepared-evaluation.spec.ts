@@ -1,7 +1,9 @@
 import type {TestPermissionPreparedEvaluationType} from '../../src/types/TestPermissionTypes';
-import type {PermissionPreparedResult} from '../../src/types/PermissionCompiledTypes';
-import type {PermissionContext, PermissionPair, PermissionRecipient, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionHeaderTarget, PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
+import type {
+    PermissionPreparedResult, PermissionContext, PermissionPair, PermissionRecipient, PermissionResourceReference,
+    PermissionHeaderTarget, PermissionStoredDecision,
+} from '../../src/types/PermissionTypes';
+
 import {randomUUID} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -9,20 +11,28 @@ import settings from '../../src/backend/modules/settings';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
-import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
-import {readPermissionAccess, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {
+    PermissionAudiencePolicy,
+} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
+import {
+    readPermissionAccess, withLockedPermissionWrite,
+} from '../../src/backend/modules/database/services/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionSourceService';
-import {checkPermissions, closePermissionPolicyCache, createPermissionCheck, evaluatePermissionBatch, evaluatePermissions,
-    getPermissionPolicyCacheStats, getPreparedPermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluator';
+import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/PermissionReadSnapshotService';
+import {
+    checkPermissions, closePermissionPolicyCache, createPermissionCheck, evaluatePermissionBatch,
+    evaluatePermissions, getPermissionPolicyCacheStats, getPreparedPermissions, withPermissionQuery,
+} from '../../src/backend/modules/permissions/evaluator';
 import * as cacheBoundary from '../../src/backend/modules/permissions/cache';
 import {PERMISSION_WORD_COUNT, preparedPermissionsAllow} from '../../src/backend/modules/permissions/compilation';
 import * as physicalEncoding from '../../src/backend/modules/database/utils/permissionPolicyEncoding';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/policies';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 import {pauseAfterQuery, requireQueryAttempt} from '../support/queryScheduling';
 
 const read: PermissionPair = {capability: 'resource.read', responsibility: 'use'};
@@ -75,6 +85,7 @@ describe('ordinary prepared permission evaluation', () => {
         closePermissionPolicyCache();
         elapsed = 100;
         settings.value.permissionPolicyCacheTtlMs = 1000;
+
         // Only the monotonic clock is controlled; driver I/O and timers stay real.
         vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
     });
@@ -103,6 +114,7 @@ describe('ordinary prepared permission evaluation', () => {
             expect(await checkPermissions({...request, pairs: [read]})).toEqual({status: 'complete', allowed: true});
             expect(await fixed(request)).toEqual({status: 'complete', allowed: true});
             await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'deny'}]);
+
             // A complete old ordinary result is permitted until TTL. Every other mode remains current.
             expect(await fixed(request)).toEqual({status: 'complete', allowed: true});
             expect(preparedPermissionsAllow(complete(await getPreparedPermissions({...request, context: 'sourceInspection'})), [read])).toBe(false);
@@ -136,6 +148,7 @@ describe('ordinary prepared permission evaluation', () => {
             expect(statements.some(sql => /^\s*(INSERT|UPDATE|DELETE|REPLACE|ALTER|CREATE|DROP)\b/i.test(sql))).toBe(false);
             expect(Object.isFrozen(first)).toBe(true);
             expect(Object.isFrozen(first.allowed)).toBe(true);
+
             // The cached envelope is shared too; replacing it must not poison later boolean checks.
             expect(Object.isFrozen(loaded)).toBe(true);
             expect(Reflect.set(loaded, 'policy', {...first, allowed: first.allowed.map(() => 0xffffffff)})).toBe(false);
@@ -171,6 +184,7 @@ describe('ordinary prepared permission evaluation', () => {
         const all = Promise.all(loads);
         try {
             await requireQueryAttempt(paused.reached, all);
+
             // The first completed real SELECT establishes the reader's RR snapshot.
             // Writers use separate real transactions while later transport chunks are paused.
             for (const root of roots) await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'deny'}]);
@@ -217,6 +231,7 @@ describe('ordinary prepared permission evaluation', () => {
         try {
             await requireQueryAttempt(paused.reached, Promise.all([first, alias]));
             const runners = vi.spyOn(AppDataSource, 'createQueryRunner');
+
             // pauseAfterQuery already owns this spy and its first real runner.
             // Compare new calls instead of mistaking that retained history for an overflow acquisition.
             const existingRunners = runners.mock.calls.length;
@@ -242,6 +257,7 @@ describe('ordinary prepared permission evaluation', () => {
         for (const root of roots) await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}]);
         const malformed = Buffer.from([0xc3, 0x28]);
         const bad = roots[1]!;
+
         // Bypass only the entity transformer to reproduce corrupt retained bytes.
         // The actual ORM sends bound values; no service, query result or decoder is replaced.
         await AppDataSource.createQueryBuilder().insert().into(PermissionAcceptance).values({
@@ -257,6 +273,7 @@ describe('ordinary prepared permission evaluation', () => {
             expect(preparedPermissionsAllow(complete(results[2]!), [read])).toBe(true);
             const sourceCalls = queries.mock.calls.filter(([sql]) => /^\s*(SELECT|WITH)\b/i.test(sql)
                 && sql.includes('compiledPolicy') && sql.includes('permission_audience_policies'));
+
             // One batch attempt plus three isolated reads all retain one actual snapshot.
             expect(sourceCalls).toHaveLength(4);
             expect(new Set(sourceCalls.map(([, , runner]) => runner)).size).toBe(1);
@@ -308,6 +325,7 @@ describe('ordinary prepared permission evaluation', () => {
             context: 'ordinary' as const};
         const decoder = vi.spyOn(physicalEncoding, 'decodePermissionWords');
         try {
+
             // The actual database contains the oversized value. Neither protected
             // ownership nor a valid zero prefix makes incomplete evidence usable.
             expect(await getPreparedPermissions(request)).toEqual({status: 'failed', reason: 'unavailable'});
@@ -346,6 +364,7 @@ describe('ordinary prepared permission evaluation', () => {
         expect(await checker(request)).toEqual({status: 'complete', allowed: true});
         expect(await checker({...request, context: 'access'})).toEqual({status: 'complete', allowed: false});
         for (const localPolicy of [undefined, {kind: 'audience' as const, audience: 'everyone' as const}]) {
+
             // Presence, including an explicitly undefined field, selects fresh
             // inspection. It must not replace the retained ordinary result.
             const inspectionRequest = {...request, localPolicy};
@@ -412,6 +431,7 @@ describe('ordinary prepared permission evaluation', () => {
             .toEqual(beforeFailure);
         if (failure === 'absent') await getRootRepository(AppDataSource.manager, 'packing').insert({id: root.resourceId,
             owner: {id: owner.id}, title: 'Previously absent source'});
+
         // The explicit feature writer repairs changed policy data and its projection.
         // The failed read neither rewrites the bad frame nor retains failed authority.
         await policy(root, {kind: 'audience', audience: 'everyone'}, [{...read, value: 'allow'}]);
@@ -437,6 +457,7 @@ describe('ordinary prepared permission evaluation', () => {
         expect(await checkPermissions({...request, resource: independent})).toEqual({status: 'complete', allowed: false});
         expect(await checkPermissions({...request, recipient: {...request.recipient, profileId: other.id}}))
             .toEqual({status: 'complete', allowed: false});
+
         // The adapter receives already admitted actors. Reusing a Profile spelling
         // must still not collide across distinct supplied account-kind branches.
         expect(await checkPermissions({...request, recipient: {accountKind: 'guest', profileId: actor.id}}))
@@ -568,6 +589,7 @@ describe('ordinary prepared permission evaluation', () => {
             {resource: first, pairs: [description, read]},
             {resource: {...event, resourceId: event.resourceId.toUpperCase()}, pairs: [description]},
         ].map(request => ({...request, context: 'ordinary' as const}));
+
         // DBAL returns each logical root once. Each caller still owns its pair
         // subset and position, even when that root is also another entry's Event.
         const expected = [];

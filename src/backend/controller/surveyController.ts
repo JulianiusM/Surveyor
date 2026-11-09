@@ -16,9 +16,13 @@
 
 import {hasAccountProfile} from './userController';
 import {QueryFailedError, type EntityManager} from 'typeorm';
-import {getEntityPropertyPresentation, normalizeBasicProperties, requireEntityPropertyUpdate} from './entityAdminController';
+import {
+    getEntityPropertyPresentation, normalizeBasicProperties, requireEntityPropertyUpdate,
+} from './entityAdminController';
 import {assertEntityPropertyContext} from '../modules/event/linkage';
-import {archiveEntity, classifyArchiveCommandError, getArchivePresentations, restoreEntity} from '../modules/entityArchival';
+import {
+    archiveEntity, classifyArchiveCommandError, getArchivePresentations, restoreEntity,
+} from '../modules/entityArchival';
 import {comparisonToken, entityTag} from '../modules/api/transport';
 import Joi from 'joi';
 import {Survey} from '../modules/database/entities/surveys/Survey';
@@ -26,16 +30,18 @@ import {SurveyCombination} from '../modules/database/entities/surveys/SurveyComb
 
 import * as surveyService from '../modules/database/services/SurveyService';
 import {deleteRootWithPermissionState} from '../modules/permissions/cleanup';
-import {ValidationError} from '../modules/lib/errors';
+import {ValidationError} from '../modules/lib/validationError';
 import {checkNewImage, performImageSwap, removeImage} from '../modules/lib/fileCommons';
 import {ApiProblem} from '../modules/api/problem';
 import {addCombination, submitResponses} from '../modules/survey';
 import {requireApiProfileId} from '../modules/api/session';
 import {archiveKey} from '../modules/archive/policy';
-import {getHeaderImageVersion} from '../modules/lib/util';
+import {projectEntityHeader} from '../modules/lib/util';
+import {presentSurveyView} from '../modules/survey/presentation';
+import type {SurveyViewContext} from '../../types/SurveyTypes';
 import {isOwner} from '../modules/permissionEngine';
 import type {SessionLike} from '../../types/PermissionTypes';
-import type {BasicEntityPropertyPatch} from '../../types/EntityPropertyTypes';
+import type {BasicEntityPropertyPatch} from '../../types/EntityTypes';
 import type {components} from '../../types/api/v1';
 import type {SurveyMutationPreparation, WeekDay, WeekInMonth} from '../../types/SurveyTypes';
 import type {EntityBase} from '../../types/UserTypes';
@@ -53,12 +59,14 @@ function isNumericOccurrence(value: string): boolean {
 /** Normalize legacy form combinations, validate the closed creation shape and
  * project its week values into the existing persisted nthWeek representation. */
 export function preprocessCreate(body: any): Partial<Survey> & SurveyCombinationInput {
+
     // The form parser can supply numeric-keyed objects. Missing input becomes
     // an empty set so the existing minimum-choice validator owns its rejection.
     let combos = body.combinations;
     if (!combos) {
         combos = [];
     } else if (!Array.isArray(combos)) {
+
         // qs parsing gives an object with numeric keys
         combos = Object.values(combos);
     }
@@ -96,8 +104,10 @@ export function preprocessCreate(body: any): Partial<Survey> & SurveyCombination
     );
 
     if (error) {
+
         // Combine all messages into one
         const msg = error.details.map((d: any) => d.message).join(', ');
+
         // Throw a ValidationError to be caught by your centralized error handler
         throw new ValidationError(CREATE_TEMPLATE, msg, {body});
     }
@@ -123,6 +133,7 @@ export async function createEntity(
     ownerId: string,
     p: Partial<Survey> & SurveyCombinationInput,
 ) {
+
     // Translate the controller's nthWeek spelling into the existing DBAL input;
     // the service owns related inserts and no Event association is introduced here.
     return surveyService.createSurveyTx(
@@ -136,7 +147,6 @@ export async function createEntity(
         p.headerImg,
     );
 }
-
 
 /** Preserve the independent read order for both presentation consumers. */
 export async function fetchForView(survey: Survey) {
@@ -154,6 +164,7 @@ async function fetchForDuplicate(survey: Survey) {
 export async function deleteEntity(survey: Survey, session: SessionLike) {
     return deleteRootWithPermissionState({type: 'survey', id: survey.id},
         async function removeStoredSurvey(manager, current) {
+
             // The existing Survey projection owns the current file reference;
             // no header fields are added to generic lifecycle/source contracts.
             const stored = await requireSurvey(current.id, manager);
@@ -191,6 +202,7 @@ export async function updateProperties(entity: EntityBase, body: unknown) {
  * response from the same current row without a fallible postcommit read. */
 async function saveSurveyProperties(id: string, patch: BasicEntityPropertyPatch, session?: SessionLike) {
     return surveyService.withSurveyLock(id, async function saveLocked(manager, current) {
+
         // Direct-call admission remains with its existing adapter. The added transport
         // checks its own actor against current ownership before the shared write.
         assertEntityPropertyContext(current);
@@ -217,13 +229,6 @@ async function requireSurvey(id: string, manager?: EntityManager): Promise<Surve
     return survey;
 }
 
-/** Stored image references stay on the server; consumers get an admitted URL
- * and an opaque presentation version through the existing shared image helper. */
-function surveyHeaderProjection(survey: Survey) {
-    return {headerUrl: survey.headerImg ? `/api/v1/surveys/${encodeURIComponent(survey.id)}/header` : null,
-        headerVersion: getHeaderImageVersion(survey.headerImg)};
-}
-
 /** Project named answers from the same shared reads as the voting projection.
  * Missing choices remain omitted and display No in the client. No profile email,
  * account identity, raw response handle or stored image path crosses this boundary. */
@@ -240,14 +245,16 @@ export async function readSurvey(id: string, session: SessionLike) {
         for (const answer of answers) values[String(answer.combinationId)] = answer.answer ?? 'no';
         results.push({profileId: respondentId, name: answers[0].name, answers: values});
     }
-    const data: components['schemas']['SurveyView'] = {
-        entityType: 'survey', id, title: survey.title, description: survey.description ?? null,
-        ...surveyHeaderProjection(survey), archived: Boolean(survey.archivedAt),
-        combinations: combinations.map(combination => ({id: String(combination.id), weekday: combination.weekday, nthWeek: combination.nthWeek})),
+    const context = {
         responses: results, ownAnswers: results.find(response => response.profileId === profileId)?.answers ?? {},
         profileName: session.profile!.name ?? '',
         capabilities: {manageSettings: isOwner(session, survey.ownerId), addCombination: true, submitBallot: true},
-    };
+    } satisfies Required<SurveyViewContext>;
+
+    // Existing voting and named-result owners provide their exact current context. The same shared view
+    // builder accepts ordinary structure alone for staged read-only delivery without fabricating ballots.
+    const data = presentSurveyView({id, title: survey.title, description: survey.description ?? null, combinations},
+        {...projectEntityHeader('survey', survey), archived: Boolean(survey.archivedAt)}, context);
     return {data, etag: entityTag('survey-view', {data, profileId})};
 }
 
@@ -329,7 +336,7 @@ export async function readSurveySettings(id: string, session: SessionLike): Prom
 
     // Settings tokens describe the rendered image only. Header writes deliberately
     // retain their existing last-write behavior instead of adding a concurrency rule.
-    return {id, title: survey.title, ...surveyHeaderProjection(survey),
+    return {id, title: survey.title, ...projectEntityHeader('survey', survey),
         settingsToken: comparisonToken('survey-settings', id, session, {header: survey.headerImg ?? null}),
         editableFields: ['title', 'description'], currentEvent: null, access: null,
         capabilities: {editHeader: properties.canEditHeader, linkEvent: false, managePermissions: false,
@@ -350,6 +357,7 @@ export async function addSurveyCombination(id: string, body: components['schemas
     try {
         await addCombination(survey, body.weekday, body.nthWeek);
     } catch (failure) {
+
         // This operation inserts only one generated-ID recurring choice. Its
         // duplicate-key rejection confirms that the weekday/occurrence already
         // exists; classify it without exposing driver text or adding a racy
@@ -409,6 +417,7 @@ export async function setSurveyArchived(id: string, archived: boolean, session: 
     prepare?: SurveyMutationPreparation): Promise<components['schemas']['MutationResult']> {
     requireApiProfileId(session);
     try {
+
         // The existing lifecycle owner performs every decision and persistence
         // step; this adapter has no separate timestamp or automation policy.
         prepare?.({changed: true});

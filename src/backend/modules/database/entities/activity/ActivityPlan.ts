@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-import type {ActivityAssignmentMode} from '../../../../../types/ActivityRequirementTypes';
+import type {ActivityAssignmentMode, RoundingMode} from '../../../../../types/ActivityRequirementTypes';
 import {Column, Entity, Index, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import type {RoundingMode} from '../../../../../types/ActivityRequirementTypes';
-import {DefaultEntity} from '../abstract/BaseEntity';
+
+import {DefaultEntity} from '../abstract/DefaultEntity';
 import {Event} from '../event/Event';
 import {ActivityAssignment} from './ActivityAssignment';
 import {ActivityAssignmentRecommendation} from './ActivityAssignmentRecommendation';
@@ -29,10 +29,12 @@ import {ActivityRole} from './ActivityRole';
 import {ActivitySlot} from './ActivitySlot';
 
 @Entity("activity_plans", {schema: "surveyor"})
+
 // Match the automatic sweep's eligibility filters and (endDate, id) batch cursor.
 // event IS NULL limits the schedule to standalone plans without scanning linked ones.
 @Index("idx_activity_plans_auto_archive", ["archivedAt", "autoArchivePaused", "event", "endDate", "id"])
 export class ActivityPlan extends DefaultEntity {
+
     /**
      * Applies only to standalone plans; linked plans follow their event's schedule.
      * Restoring a standalone plan sets this flag so its expired period is not archived

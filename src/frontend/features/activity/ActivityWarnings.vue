@@ -11,6 +11,8 @@ import {activityWarningLabel} from './presentation';
 const props = defineProps<ActivityWarningsProps>();
 const emit = defineEmits<ActivityWarningsEmits>();
 const {messages} = useFrontend();
+
+/** Format only the server-admitted warning and supplied visible slots through the shared catalog owner. */
 function description(warning: components['schemas']['ActivityWarning']): string {
     return activityWarningLabel(warning, props.slots, messages.value.t);
 }

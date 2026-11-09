@@ -1,5 +1,8 @@
 import type {OverviewCollection, OverviewRegion} from '../../../src/types/UserTypes';
-import type {FrontendStartupDeliveriesDocumentsCommands, FrontendStartupManifestFileName, StartupDocumentRenderer, TestFrontendElementHandle} from '../../../src/types/TestFrontendTypes';
+import type {
+    FrontendStartupDeliveriesDocumentsCommands, FrontendStartupManifestFileName, StartupDocumentRenderer,
+    TestFrontendElementHandle,
+} from '../../../src/types/TestFrontendTypes';
 import type {TestSessionView as Session} from '../../../src/types/TestIdentityTypes';
 import type {Response} from 'express';
 import type {components} from '../../../src/types/api/v1';
@@ -29,6 +32,7 @@ test('preloads only unambiguous route assets and hydrates the actual login once'
         let html = delivery.html;
         try {
             if (ambiguous) {
+
                 // Only the build-manifest boundary is substituted. Rendering still
                 // resolves the real route; an ambiguous hint must load neither candidate.
                 const conflicting = {...manifest, syntheticDuplicate: {...identity, file: 'assets/ambiguous-view.js'}};
@@ -54,6 +58,7 @@ test('preloads only unambiguous route assets and hydrates the actual login once'
         expect(new Set(preloads).size).toBe(preloads.length);
         expect(preloads).not.toContain('/app/assets/ambiguous-view.js');
         for (const [source, chunk] of Object.entries(manifest)) {
+
             // Other lazy pages retain ordinary navigation ownership. Shared runtime
             // chunks may be hinted, while unrelated complete views stay deferred.
             if (chunk.isDynamicEntry && source !== 'src/frontend/features/identity/IdentityPage.vue') {
@@ -98,9 +103,11 @@ function startupSession(locale: Session['locale'] = 'en'): Session {
  * fixture. Manifest assertions and browser delivery reuse this same renderer. */
 async function prepareStartupHtml(path: string, bootstrap: FrontendBootstrap): Promise<string> {
     const renderer = await import(pathToFileURL(resolve('dist/backend/modules/frontendRenderer.js')).href) as StartupDocumentRenderer;
+
     // Match installed readiness: warm only code, then render each fixture's own
     // public bootstrap through the same owner used by subsequent requests.
     await renderer.initializeFrontendRenderer();
+
     // Only the response/header boundary is substituted. The real renderer owns
     // the complete shell, independent notice/monitor, SSR tree and bootstrap.
     const response: Response = Object.create(null);
@@ -115,6 +122,7 @@ async function prepareStartupHtml(path: string, bootstrap: FrontendBootstrap): P
  * API fixtures retain production decoding while refusing unprovided commands. */
 async function startupDocument(page: Page, path: string, bootstrap: FrontendBootstrap,
     documentHeaders?: Record<string, string>) {
+
     // Preserve the real document unchanged. Every stylesheet/font must be emitted
     // by the application build; no CDN substitute can conceal a remote dependency.
     const html = await prepareStartupHtml(path, bootstrap);
@@ -130,6 +138,7 @@ async function startupDocument(page: Page, path: string, bootstrap: FrontendBoot
         const request = route.request();
         const requestedUrl = new URL(request.url());
         const pathname = requestedUrl.pathname;
+
         // Neither an enhanced API command nor an unhydrated native form POST
         // may leave this isolated boundary. Unknown origins have no server owner.
         if (request.method() !== 'GET') {
@@ -138,6 +147,7 @@ async function startupDocument(page: Page, path: string, bootstrap: FrontendBoot
             return;
         }
         if (requestedUrl.origin !== 'http://surveyor-startup.test') {
+
             // Block every external origin and retain attempted asset requests as
             // explicit failures; successful layout cannot silently rely on a CDN.
             if (['stylesheet', 'script', 'font', 'image'].includes(request.resourceType())) observed.externalAssets.push(request.url());
@@ -146,6 +156,7 @@ async function startupDocument(page: Page, path: string, bootstrap: FrontendBoot
         }
         if (request.isNavigationRequest() && pathname.startsWith('/')) {
             observed.documents++;
+
             // Native href/GET recovery may visit another Help query. Deliver its
             // real shell too; this remains synthetic public data, not a server route
             // admission or search-result/persistence assertion.
@@ -155,6 +166,7 @@ async function startupDocument(page: Page, path: string, bootstrap: FrontendBoot
             return;
         }
         if (pathname.startsWith('/app/assets/')) {
+
             // Restrict reads to a single build-authored asset basename; a URL
             // cannot select another workspace path or substitute executable code.
             const filename = pathname.slice('/app/assets/'.length);
@@ -202,6 +214,7 @@ async function startupDocument(page: Page, path: string, bootstrap: FrontendBoot
  * nonempty pseudo-element alone could still render a missing-font square. */
 async function expectLocalIconReady(page: Page, icon = page.locator('header .bi-house-fill')): Promise<void> {
     await expect(icon).toBeVisible();
+
     // Let the browser's ordinary CSS/font loading finish without explicitly
     // requesting a font that the delivered page never uses by itself.
     await expect.poll(() => icon.evaluate(() => Array.from(document.fonts)
@@ -213,6 +226,7 @@ async function expectLocalIconReady(page: Page, icon = page.locator('header .bi-
         canvas.width = 64;
         canvas.height = 64;
         const context = canvas.getContext('2d')!;
+
         // Compare the actual icon glyph with the system fallback at the same
         // position. A successfully downloaded but unusable face must still fail.
         context.font = '32px ' + style.fontFamily;
@@ -384,6 +398,7 @@ for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width
         expect(geometry.right).toBeLessThanOrEqual(width);
         if (width < 992) expect(Math.abs(geometry.width - geometry.parentWidth)).toBeLessThan(1);
         else {
+
             // The native English menu fits Bootstrap's10rem floor. German
             // may grow for its whole labels without inheriting the old14rem gap.
             if (locale === 'en') expect(geometry.width).toBeLessThanOrEqual(geometry.rootFont * 10 + 1);
@@ -513,6 +528,7 @@ for (const width of [1024, 320] as const) {
             await expect(disclosure).not.toHaveAttribute('open');
         }
         if (width === 1024) {
+
             // A short desktop viewport must retain keyboard access to the final
             // action by scrolling the menu itself, with no document movement.
             await page.setViewportSize({width, height: 180});
@@ -541,6 +557,7 @@ for (const width of [1280, 390]) {
         const delivery = await startupDocument(page, '/help', {session: startupSession('de'), help});
         const diagnostic = 'Die angeforderten Informationen konnten wegen einer vorübergehenden Unterbrechung nicht geladen werden. '.repeat(6);
         await page.route('**/api/v1/help*', async function failHelpRead(route) {
+
             // A future server's safe plain-text detail crosses the real decoding
             // boundary and makes wrapping independent of today's catalog length.
             await route.fulfill({status: 503, contentType: 'application/problem+json', body: JSON.stringify({
@@ -593,6 +610,7 @@ for (const {kind, width} of [{kind: 'anonymous', width: 390}, {kind: 'account', 
         expect(overviewReads).toEqual([]);
         const origin = await page.evaluate(() => performance.timeOrigin);
         const brand = page.locator('header a.navbar-brand');
+
         // The mobile navbar deliberately starts closed; inspect its fixed
         // destination now, then expose and activate that same link below.
         const home = page.locator('header a.nav-link[href="/"]');
@@ -670,11 +688,13 @@ for (const {kind, width} of [{kind: 'anonymous', width: 390}, {kind: 'account', 
 }
 
 test.describe('page-shaped initial loading', function pageShapedInitialLoading() {
+
     // Hold the real entry module pending while the independent startup monitor
     // keeps SSR visible. Disabled JavaScript intentionally hides interactive
     // content, so it cannot provide the approved loading presentation boundary.
     // These public fixtures own browser layout, not backend admission.
     const resourceId = '22222222-2222-4222-8222-222222222222';
+
     // All sixteen route/variant mappings remain in the cheap actual-metadata
     // LoadingSkeleton fixture. Browser work owns these six distinct CSS classes.
     const pages = [
@@ -804,6 +824,7 @@ for (const {width, linked} of [{width: 1280, linked: false}, {width: 1024, linke
                 addItem: false, reorder: false, manageSettings: true},
             counters: {participants: 0, open: 0, empty: 0}, items: [],
         };
+
         // Replace read delivery only. This exercises the actual built entry,
         // shared header, refresh state and feature adoption without a server.
         const refreshed = readGate();
@@ -827,6 +848,7 @@ for (const {width, linked} of [{width: 1280, linked: false}, {width: 1024, linke
         const title = page.locator('main .card-header h1');
         await expect(title).toHaveText(list.title);
         const header = page.locator('main > section > .card-header');
+
         // The actual Packing heading must paint its bundled glyph at each
         // layout width, rather than merely carrying a nonempty CSS class.
         await expectLocalIconReady(page, header.locator('.bi-bag-check'));
@@ -834,6 +856,7 @@ for (const {width, linked} of [{width: 1280, linked: false}, {width: 1024, linke
         const heading = (await title.boundingBox())!;
         if (initialHeaderHeight !== undefined) expect(Math.abs(bounds.height - initialHeaderHeight)).toBeLessThan(1);
         expect(Math.abs(heading.x + heading.width / 2 - bounds.x - bounds.width / 2)).toBeLessThan(1);
+
         // Desktop actions share the heading; phone navigation and each
         // complete action use independent ordinary rows.
         if (width >= 768) {
@@ -896,6 +919,7 @@ for (const {locale, width, admin} of [{locale: 'en', width: 1280, admin: false},
         const action = (await refresh.boundingBox())!;
         if (width >= 768) {
             expect(Math.abs(action.y + action.height / 2 - heading.y - heading.height / 2)).toBeLessThan(1);
+
             // The approved balanced heading contract also applies when
             // no parent or settings action is available in either role.
             expect(Math.abs(heading.x + heading.width / 2 - bounds.x - bounds.width / 2)).toBeLessThan(1);
@@ -968,6 +992,7 @@ for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width
         await expect(grids).toHaveCount(3);
         await expect(grids.first().locator('input[type="checkbox"]')).toHaveCount(4);
         if (width === 390) {
+
             // Native meal words fit at the normal phone width. Unequal
             // intrinsic tracks must not split Vegetarian/Vegetarisch.
             for (const label of await grids.first().locator('label').all()) {
@@ -1071,6 +1096,7 @@ for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
             if (captureStateScreenshots) await page.screenshot({path: testInfo.outputPath('profile-loaded-header.png'), animations: 'disabled'});
             expect(Math.abs(loaded.height - initial.height)).toBeLessThan(1);
+
             // Mobile navigation intentionally collapses only after hydration;
             // header geometry must not add another shift within the page itself.
             if (width >= 992) expect(Math.abs(loaded.y - initial.y)).toBeLessThan(1);
@@ -1094,6 +1120,7 @@ for (const {locale, width, family} of [{locale: 'en', width: 1280, family: 'driv
         await waitForFrontendHydration(page);
         const settings = page.locator('[data-creation-permissions]');
         if (family === 'event') {
+
             // Exercise the real browser's native flag collection. Happy DOM
             // does not exclude descendants of a disabled fieldset in FormData;
             // this built-control case verifies that boundary without a polyfill.
@@ -1250,6 +1277,7 @@ test('initial startup retains editable static Help search and recovers only afte
         expect(delivery.observed.documents).toBe(2);
         expect(delivery.observed.commands).toBe(0);
         await expect(search).toHaveValue('');
+
         // The shell now owns one permanent SSR/client notice below navigation.
         // Successful guarded reload hides that same presentation; it does not
         // remove/recreate the notice or introduce another recovery control.
@@ -1477,6 +1505,7 @@ test('initial startup ends loading with a notice when entry initialization never
         await expect(page.locator('[data-frontend-initial-loading]')).toBeHidden();
         expect(delivery.observed.documents).toBe(1);
         expect(delivery.observed.commands).toBe(0);
+
         // A late successful entry retires the same notice without a reload or
         // replacing its SSR node after the independent deadline already fired.
         const originalNotice = await page.locator('#surveyor-frontend-javascript-required').elementHandle();
@@ -1491,6 +1520,7 @@ test('initial startup ends loading with a notice when entry initialization never
 test('a blocked inline monitor keeps safe fallback below navigation until the real entry hydrates', async ({page}) => {
     const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Synthetic Help',
         content: '<h2>Readable task</h2>', currentDoc: 'fixture.md', docsList: [], docsGroups: [], toc: []};
+
     // Only the response's script policy blocks the inline monitor. The actual
     // external entry and all later production modules retain their normal origin.
     const delivery = await startupDocument(page, '/help', {session: startupSession(), help},
@@ -1521,6 +1551,7 @@ test('a blocked inline monitor keeps safe fallback below navigation until the re
 });
 
 test('initial startup preserves real Help navigation and guarded GET search after partially mounted initialization fails', async ({page}) => {
+
     // The actual context.start reaches this browser API after Vue attached the
     // Help handlers. No production module/error/readiness state is substituted.
     await page.addInitScript(function failIdentityChannelConstruction(): void {
@@ -1579,6 +1610,7 @@ for (const width of [390] as const) {
                     showTitleEdit: false, showCapacityEdit: false, removeItem: false, removeAssignments: false, editRequired: false}})),
         };
         expect(validatePackingListView(list), JSON.stringify(validatePackingListView.errors)).toBe(true);
+
         // Only substitute admitted HTTP reads. Real built Vue handlers and CSS
         // own the gesture, and cancellation must never dispatch a command.
         await page.route('**/api/v1/packing-lists/' + id, async route => {
@@ -1621,6 +1653,7 @@ for (const width of [390] as const) {
     test(`Help retains native table words and column sizing with local overflow at ${width}px`, async ({page}, info) => {
         const {renderTrustedHelpMarkdown} = await import(pathToFileURL(resolve('dist/backend/controller/helpController.js')).href) as
             typeof import('../../../src/backend/controller/helpController');
+
         // Synthetic tables cover plain prose, emphasized first cells and wide
         // data without coupling application checks to maintained Help articles.
         // Both stylesheets render the same trusted Markdown and frame.
@@ -1633,6 +1666,7 @@ for (const width of [390] as const) {
             + '| Another example | 4 | 5 | Read the complete explanation beside these values. |',
         ];
         const articleTables = patterns.map(markdown => renderTrustedHelpMarkdown(markdown, 'Help table fixture').content).join('\n');
+
         // A future authored code value can exceed an ordinary word's intrinsic
         // width. It uses the same local boundary without a code-only size floor.
         const codeTable = renderTrustedHelpMarkdown('| Setting | Description |\n|---|---|\n'
@@ -1654,6 +1688,7 @@ for (const width of [390] as const) {
         })));
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         if (width < 768) {
+
             // Ordinary field/state tables remain visible together. Wider native
             // words retain their width and the last column is reachable locally.
             for (const index of [0]) expect(copied[index]!.content - copied[index]!.viewport,
@@ -1823,6 +1858,7 @@ async function startupFinanceDocument(page: Page, admin: boolean, threePayers = 
     }
     const reads: string[] = [];
     await page.route(`**/api/v1/events/${event.id}/finance**`, async function deliverFinanceLayout(route) {
+
         // Every attempted command still reaches the shared fixture's refusal
         // and counter. This fixture supplies only the three selected GETs.
         if (route.request().method() !== 'GET') return route.fallback();
@@ -1916,7 +1952,6 @@ for (const width of [320, 768, 1024] as const) {
         }
     });
 }
-
 
 /** Supply a fixed tall article corpus through the real built Help API consumer.
  * Renderer, App, Vue Router, Query timers, focus and CSS stay production code;
@@ -2035,9 +2070,6 @@ async function expectHelpAnchorSettled(page: Page, fragment: string | null): Pro
     }, fragment)).toBe(true);
 }
 
-
-
-
 test('Help preserves reading position on Refresh, locale changes and history while explicit anchors remain usable', async ({page}, info) => {
     const delivery = await startupReadingDocument(page);
     await page.goto(delivery.url);
@@ -2129,8 +2161,8 @@ test('Help preserves reading position on Refresh, locale changes and history whi
     await info.attach('help-reading-position', {contentType: 'application/json', body: JSON.stringify({scrollY: await page.evaluate(() => scrollY), reads: delivery.helpReads})});
 });
 
-
 test('Help restores the reader offset after an inactive article expires and returns through a delayed real read', async ({page}, info) => {
+
     // Advance the actual browser Query lifetime. HTTP supplies synthetic admitted
     // articles; cache internals and router results remain actual application code.
     await page.clock.install();
@@ -2170,7 +2202,6 @@ test('Help restores the reader offset after an inactive article expires and retu
     await info.attach('help-delayed-history-restoration', {contentType: 'application/json', body: JSON.stringify({scrollY: await page.evaluate(() => scrollY), reads: delivery.helpReads})});
 });
 
-
 test.describe('fractional-scale calculation preview', () => {
     test.use({viewport: {width: 1280, height: 900}, deviceScaleFactor: 1.25});
 
@@ -2187,6 +2218,7 @@ test.describe('fractional-scale calculation preview', () => {
         const scrollport = preview.locator('.pool-preview-table');
         await expect(scrollport.locator('tbody tr')).toHaveCount(3);
         await scrollport.evaluate(element => {
+
             // Constrain the viewport only. The actual built table, payer rows,
             // columns and sticky header retain their production CSS and markup.
             (element as HTMLElement).style.maxHeight = '72px';
@@ -2203,6 +2235,7 @@ test.describe('fractional-scale calculation preview', () => {
         const rows = scrollport.locator('tbody');
         let withoutRows: Buffer;
         try {
+
             // Visibility changes paint only; both captures retain identical row
             // geometry, fractional CSS zoom and device pixel density.
             await rows.evaluate(element => { element.style.visibility = 'hidden'; });

@@ -39,6 +39,7 @@ describe('invoice settlement emails', () => {
             expect(result.heading).toBe(`Your calculated balance: ${shareAmount.toFixed(2)} · ${shareAmount < 0 ? 'Refunded' : 'Paid'}`);
             expect(result.details).toContainEqual({label: 'Your payment status', value: shareAmount < 0 ? 'Refunded' : 'Paid'});
             expect(result.details).toContainEqual({label: 'Your previous payments or refunds', value: (75 - shareAmount).toFixed(2)});
+
             // The signed heading preserves the original transfer without duplicate or zeroed derived amount rows.
             expect(result.details?.some(detail => ['Your calculated balance', 'Calculated share', 'Your recorded payment or refund',
                 'Your unsettled balance', 'Amount due', 'Amount owed to you'].includes(detail.label))).toBe(false);
@@ -99,6 +100,7 @@ describe('invoice settlement emails', () => {
             result: {label: 'Calculated balance', value: '25.00'},
         });
         expect(JSON.stringify(sections)).not.toMatch(/Alex Jordan|Participant A|Payer A|example|surcharge|rebate|invoice credit/iu);
+
         // Contribution metadata is not an immutable saved note; retain the full
         // calculated formula without inventing a second notes presentation.
         expect(result.sections).toEqual([]);
@@ -122,6 +124,7 @@ describe('invoice settlement emails', () => {
             ]};
         delete input.explanation.adjustmentTotals;
         const result = buildInvoiceSettlementEmail(input);
+
         // Net zero cannot erase the distinction between redistribution and changes added after the split.
         const sections = result.sectionGroups![0].sections;
         expect(sections[0].formula!.terms).toEqual([{label: 'Invoice costs', value: '100.00'},
@@ -156,6 +159,7 @@ describe('invoice settlement emails', () => {
         expect(result.sections).toEqual([{title: 'Saved calculation notes', items: [note]}]);
         expect(sections.some(section => section.items?.includes(note))).toBe(false);
         const rendered = renderEmail('Saved invoice share', result, {name: 'Taylor', address: 'taylor@example.test'});
+
         // Structured notes remain readable text in both representations, never executable email markup.
         expect(rendered.text).toContain(note);
         expect(rendered.html).toContain('&lt;img src=x onerror=alert(1)&gt; &amp; travel rebate');
@@ -214,6 +218,7 @@ describe('invoice settlement emails', () => {
         expect(result.sectionGroups![0].sections.find(section => section.title === 'Base share for Casey Rivera')!.formula!.result.value).toBe('25.00');
         expect(result.sectionGroups).toHaveLength(1);
         const rendered = renderEmail('Saved invoice share', result, {name: 'Taylor Morgan', address: 'taylor@example.test'});
+
         // Balance/status/context and the action remain visible without opening the optional full explanation.
         const actionHtml = rendered.html.indexOf('>View your invoice pool</a>');
         const notesHtml = rendered.html.indexOf('>Saved calculation notes</h2>');
@@ -229,6 +234,7 @@ describe('invoice settlement emails', () => {
             expect(rendered.text.indexOf(item)).toBeLessThan(rendered.text.indexOf('Calculation explanation'));
             expect(rendered.text.indexOf(item)).toBeLessThan(rendered.text.indexOf('Base share for Taylor Morgan'));
         }
+
         // The text alternative includes every real own/covered formula and the signed final result.
         expect(rendered.text).toContain('Base share for Taylor Morgan');
         expect(rendered.text).toContain('Base share for Casey Rivera');

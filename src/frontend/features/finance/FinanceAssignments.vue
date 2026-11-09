@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type {FinanceAdjustmentsProps, FinanceAdjustmentsEmits, FinanceAssignmentsDraftIdName} from '../../../types/FrontendFinanceReviewTypes';
+import type {FrontendCloseEmits} from '../../../types/FrontendComponentTypes';
+
+import type {FinanceAdjustmentsProps, FinanceAssignmentsDraftIdName} from '../../../types/FrontendFinanceReviewTypes';
 import {computed, nextTick, reactive, ref, useId, watch} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
 import {useCommand} from '../../composables/command';
@@ -15,7 +17,7 @@ import FormField from '../../components/FormField.vue';
 // Membership, factors and exemptions form one independent saved-input boundary.
 // Current totals/shares come from the server and are never rebuilt from this draft.
 const props = defineProps<FinanceAdjustmentsProps>();
-const emit = defineEmits<FinanceAdjustmentsEmits>();
+const emit = defineEmits<FrontendCloseEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useFinanceApi(context);
@@ -24,6 +26,7 @@ const search = ref('');
 const dirty = ref(false);
 const draft = reactive({assignAll: false, isDefault: false, subtractPersonalInvoices: true,
     rows: [] as Array<FinanceAssignmentsDraftIdName>});
+
 // This form's saved input baseline survives a confirmed write whose following
 // Query read fails. It contains only form fields, never a second finance projection.
 const baseline = ref('');
@@ -36,10 +39,12 @@ watch([() => props.pool, () => props.participants], receiveSaved, {immediate: tr
 /** Search only presentation; every factor node remains mounted for browser
  * validity checks and to preserve an unfinished value when filtering changes. */
 function visibleRows() {
+
     // Admitted email/name text is data, never a query or permission input.
     const needle = search.value.trim().toLocaleLowerCase();
     return draft.rows.filter(row => `${row.name} ${row.email ?? ''}`.toLocaleLowerCase().includes(needle));
 }
+
 /** An admitted read updates the saved form baseline. Dirty controls remain
  * independent; a pending or unknown write retains its own submitted baseline. */
 function receiveSaved(): void {
@@ -53,6 +58,7 @@ function receiveSaved(): void {
 
 /** Copy one admitted participant's saved input into a lexical local row. */
 function participantDraft(person: typeof props.participants[number]) {
+
     // An absent explicit assignment retains the existing factor-one default.
     // Wire precision does not add trailing zeroes to this clean form;
     // live lexical input is retained separately until this editor releases it.
@@ -64,17 +70,20 @@ function participantDraft(person: typeof props.participants[number]) {
 /** Adopt saved fields only while clean. A sibling save, polling or locale read
  * cannot replace lexical factors and selections belonging to this form. */
 function savedDraft() {
+
     // Keep actual admitted membership distinct from the checkbox's assign-all
     // projection, and retain disabled per-person values for local reselection.
     return {assignAll: props.pool.assignAll, isDefault: props.pool.isDefault,
         subtractPersonalInvoices: props.pool.settings?.subtractPersonalInvoices ?? true,
         rows: props.participants.map(participantDraft)};
 }
+
 /** Reconcile the admitted roster while preserving each surviving participant's
  * independently edited factor, exemption and selection. Names/contact fields
  * follow the fresh roster, and newly admitted people gain ordinary saved defaults. */
 function synchronizeParticipants(): void {
     const current = new Map(draft.rows.map(row => [row.id, row]));
+
     // A removed registration cannot retain a displayed private roster entry;
     // stable IDs keep surviving lexical fields attached to the same person.
     draft.rows = props.participants.map(person => {
@@ -82,6 +91,7 @@ function synchronizeParticipants(): void {
         return previous ? {...previous, ...person} : participantDraft(person);
     });
 }
+
 /** Explicit discard restores this form's latest saved input, including a
  * confirmed submission newer than the last successfully delivered Query. */
 function restoreSaved(): void {
@@ -89,6 +99,7 @@ function restoreSaved(): void {
     dirty.value = false;
 }
 function markDirty(): void { dirty.value = true; }
+
 /** Assign-all changes the rendered selection without replacing the remembered
  * individual draft. Switching it off restores those deliberate selections. */
 function toggleAll(value: boolean): void {
@@ -112,6 +123,7 @@ function discard(): void {
 async function revealInvalid(event: Event): Promise<void> {
     const control = event.target as HTMLInputElement;
     if (!search.value || !control.closest('[data-finance-assignment]')) return;
+
     // Suppress this hidden-control focus attempt, then use the same validity
     // message once the ordinary search has exposed the original mounted node.
     event.preventDefault(); search.value = '';
@@ -126,15 +138,19 @@ async function save(event: Event): Promise<void> {
     const input = {assignAll: draft.assignAll, isDefault: draft.isDefault, subtractPersonalInvoices: draft.subtractPersonalInvoices,
         registrations: selected.map(row => row.id), exemptions: selected.filter(row => row.exempt).map(row => row.id),
         participantFactors: Object.fromEntries(selected.map(row => [row.id, financeDecimal(row.factor, 4)]))};
+
     // This input save leaves a closed pool's saved shares and payments intact.
     const saved = await command.run(scope => api.assignments(props.eventId, props.pool.id, input, scope), true, false,
         {success: props.pool.status === 'CLOSED' ? 'finance.participantsAndFactorsSavedClosed' : 'finance.participantsAndFactorsSaved'});
+
     // Keep the confirmed submitted controls even when the following read failed.
     // A later authoritative snapshot may update this newly clean form.
     if (saved) {
+
         // The follow-up read can admit another registration while pending kept
         // the submitted controls fixed. Include it now without losing old input.
         synchronizeParticipants();
+
         // Deselected factor/exemption fields were not submitted. Preserve their
         // visible local values until dismissal, but discard restores their absent
         // assignment defaults instead of treating those values as persisted.
@@ -148,9 +164,11 @@ async function save(event: Event): Promise<void> {
 async function refresh(): Promise<void> {
     if (props.active && await command.reconcileSafely(props.refresh)) receiveSaved();
 }
+
 /** Close only after this form's pending/unknown/dirty departure decision. */
 function close(): void {
     if (!command.mayLeave()) return;
+
     // Explicit dismissal releases this draft alone; sibling editors stay mounted.
     command.acknowledge(); restoreSaved(); emit('close');
 }

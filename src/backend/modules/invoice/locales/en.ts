@@ -3,6 +3,9 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  */
 
+/** Own complete English invoice messages for shared finance screens, errors, emails and exports.
+ * Stable keys, named placeholders and plural branches are translation inputs; this catalog performs no accounting or access decisions. */
+
 // Maintained English invoice catalog. Translate complete messages and retain their named placeholders.
 export const englishInvoiceCatalog = {
     payer: "Payer",

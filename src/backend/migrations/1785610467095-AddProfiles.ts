@@ -17,25 +17,16 @@
 import type {UserOrGuestKey} from '../../types/UtilTypes';
 import {MigrationInterface, QueryRunner} from 'typeorm';
 import {
-    addColumnIfNotExists,
-    columnExists,
-    createConstraintIfNotExists,
-    createIndexIfNotExists,
-    createUniqueIndexIfNotExists,
-    dropColumnIfExists,
-    dropFkConstraintIfExists,
-    dropIndexIfExists,
-    getMigrationColumnStorage,
-    prepareMigrationReferences,
-    applyMigrationReferences,
-    assertMigrationColumnCanBeRetired,
-    assertMigrationForeignKeyNameAvailable,
-    sameMigrationColumnStorage,
-    migrationIndexMatches,
-    tableExists
+    addColumnIfNotExists, columnExists, createConstraintIfNotExists, createIndexIfNotExists,
+    createUniqueIndexIfNotExists, dropColumnIfExists, dropFkConstraintIfExists, dropIndexIfExists,
+    getMigrationColumnStorage, prepareMigrationReferences, applyMigrationReferences,
+    assertMigrationColumnCanBeRetired, assertMigrationForeignKeyNameAvailable, sameMigrationColumnStorage,
+    migrationIndexMatches, tableExists,
 } from '../modules/database/utils/migration-helper';
-import type {MigrationColumnStorage} from '../../types/MigrationTypes';
-import type {ForeignKeyDef, IndexDef, RelationMapping, ProfileOwnershipMigrationPlan, ProfileMigrationObjectName, ProfileMigrationTextEncoding, ProfileMigrationColumnPrecision} from '../../types/MigrationTypes';
+import type {
+    MigrationColumnStorage, ForeignKeyDef, IndexDef, RelationMapping, ProfileOwnershipMigrationPlan,
+    ProfileMigrationObjectName, ProfileMigrationTextEncoding, ProfileMigrationColumnPrecision,
+} from '../../types/MigrationTypes';
 
 export class AddProfiles1785610467095 implements MigrationInterface {
     name = 'AddProfiles1785610467095';
@@ -58,6 +49,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
 
     /** Preserve every actual automatic-update column during a migration backfill. */
     private async timestampAssignments(queryRunner: QueryRunner, table: string, alias = '', assigned: string[] = []): Promise<string> {
+
         // Explicit self-assignment prevents MariaDB ON UPDATE from replacing historical audit time.
         const columns: ProfileMigrationObjectName[] = await queryRunner.query(`SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND LOWER(EXTRA) LIKE '%on update%'`, [table]);
@@ -72,6 +64,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
             FROM information_schema.TABLES t JOIN information_schema.COLLATIONS c ON c.COLLATION_NAME = t.TABLE_COLLATION
             WHERE t.TABLE_SCHEMA = DATABASE() AND t.TABLE_NAME = ?`, [table]);
         if (existing) return existing as ProfileMigrationTextEncoding;
+
         // Only a not-yet-created profiles table inherits DATABASE defaults.
         if (allowCreation && table === 'profiles') {
             const [defaults] = await queryRunner.query(`SELECT DEFAULT_CHARACTER_SET_NAME AS charset, DEFAULT_COLLATION_NAME AS collation
@@ -86,6 +79,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
         account: UserOrGuestKey, hasProfiles: boolean): Promise<string> {
         if (!await this.populated(queryRunner, table, column)) return 'NULL';
         const source = `${account}s`;
+
         // A populated legacy ID must already match its actual account storage; no cast may invent a match.
         await prepareMigrationReferences(queryRunner, [{table, column, referencedTable: source, referencedColumn: 'id'}]);
         if (hasProfiles) {
@@ -93,6 +87,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
                 AND (SELECT COUNT(*) FROM profiles p WHERE p.${account}_id = t.${this.identifier(column)}) > 1 LIMIT 1`,
                 `multiple profiles for ${table}.${column}`);
         }
+
         // A planned profile key identifies its retained account, not a guessed future UUID.
         const planned = `CONCAT('${account}:', HEX(t.${this.identifier(column)}))`;
         return hasProfiles ? `COALESCE((SELECT CONCAT('profile:', HEX(p.id)) FROM profiles p
@@ -120,6 +115,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
             const keys = metadata.foreignKeys.filter(key => key.columnNames.includes('owner_id'));
             const numeric = /^(?:tinyint|smallint|mediumint|int|bigint)(?:\(| |$)/u.test(owner.columnType);
             const target = numeric ? 'users' : 'profiles';
+
             // Existing owner constraints are proof, and remain installed until a verified replacement is ready.
             for (const key of keys) {
                 if (!key.name || key.columnNames.length !== 1 || key.referencedColumnNames.length !== 1 || key.referencedColumnNames[0] !== 'id'
@@ -140,6 +136,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
                 await assertMigrationColumnCanBeRetired(queryRunner, table, 'owner_id');
             }
             if (await columnExists(queryRunner, table, 'owner_profile_id')) {
+
                 // Every populated temporary value must agree with the still-present original source.
                 if (numeric) {
                     await assertMigrationColumnCanBeRetired(queryRunner, table, 'owner_profile_id');
@@ -192,6 +189,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
                 const current = await this.profileProjection(queryRunner, mapping.table, 'profile_id', hasProfiles);
                 const user = mapping.profile.oldUser ? await this.identityProjection(queryRunner, mapping.table, mapping.profile.oldUser, 'user', hasProfiles) : 'NULL';
                 const guest = mapping.profile.oldGuest ? await this.identityProjection(queryRunner, mapping.table, mapping.profile.oldGuest, 'guest', hasProfiles) : 'NULL';
+
                 // A source that disagrees with another source or destination cannot be dropped.
                 await this.refuseRows(queryRunner, `SELECT 1 FROM ${this.identifier(mapping.table)} t WHERE
                     (${user} IS NOT NULL AND ${guest} IS NOT NULL AND NOT (BINARY (${user}) <=> BINARY (${guest})))
@@ -212,6 +210,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
             }
             projections.set(mapping.table, expressions);
         }
+
         // Administrator assignments have the same loss risks but a separate historical branch.
         const admin = new Map<string, string>();
         if (await columnExists(queryRunner, 'entity_admin_assignments', 'user_id')) {
@@ -278,6 +277,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
 
     /** Compare the complete physical shape of an unchanged authored sibling reference. */
     private async originalReferenceFits(queryRunner: QueryRunner, table: string, parent: string, storage: MigrationColumnStorage): Promise<boolean> {
+
         // The historical definitions are signed INT or VARCHAR(36), never an inferred binary UUID.
         if (parent === 'users' || parent === 'survey_combinations') return /^int(?:\([0-9]+\))?$/u.test(storage.columnType);
         if (storage.columnType !== 'varchar(36)') return false;
@@ -289,6 +289,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
     private async preflightTriggers(queryRunner: QueryRunner, mappings: RelationMapping[], owners: ProfileOwnershipMigrationPlan[]): Promise<void> {
         const updates = [...new Set([...mappings.map(mapping => mapping.table), 'entity_admin_assignments', 'activity_roles',
             'activity_assignments', 'survey_combinations', ...owners.filter(owner => owner.kind === 'user').map(owner => owner.table)])];
+
         // The canonical assignment-role BEFORE INSERT trigger is not on this write inventory.
         await this.refuseRows(queryRunner, `SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()
             AND ((EVENT_OBJECT_TABLE = 'profiles' AND EVENT_MANIPULATION = 'INSERT')
@@ -304,6 +305,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'activity_assignments' AND COLUMN_NAME IN ('updatedAt', 'updated_at')`);
         const source = columns.find(column => column.name === 'updatedAt');
         const destination = columns.find(column => column.name === 'updated_at');
+
         // The unchanged absent-column definition is TIMESTAMP(6). DATETIME carries
         // different range/timezone semantics and needs a separately reviewed conversion.
         if (!source || source.type !== 'timestamp' || source.precision === null
@@ -328,6 +330,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
             const child = adminConversion ? null : await getMigrationColumnStorage(queryRunner, definition.table, column!);
             const storage = parent === 'profiles' && !hasProfiles ? null : await getMigrationColumnStorage(queryRunner, parent!, 'id');
             if (!child || adminConversion) {
+
                 // These sibling branches still author varchar(36) or int. Refuse,
                 // rather than silently widening A23 into their physical conversion.
                 if (storage && !await this.originalReferenceFits(queryRunner, definition.table, parent!, storage)) {
@@ -359,6 +362,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
                 }
                 values.push(expression);
             }
+
             // SQL unique indexes permit repeated rows containing NULL. Compare only complete keys.
             const names = values.map((_, index) => `v${index}`);
             await this.refuseRows(queryRunner, `SELECT 1 FROM (SELECT ${values.map((value, index) => `${value} AS ${names[index]}`).join(', ')}
@@ -376,6 +380,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
         const owners = await this.preflightOwners(queryRunner, hasProfiles);
         await this.preflightTriggers(queryRunner, mappings, owners);
         const projections = await this.preflightRelations(queryRunner, mappings, foreignKeys, hasProfiles);
+
         // Retired sibling fields may have custom checks/generated/incoming dependencies.
         // Such schemas require their own recovery decision, not silent constraint loss.
         const retirements = mappings.flatMap(mapping => [mapping.profile?.oldUser, mapping.profile?.oldGuest,
@@ -444,6 +449,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
         await applyMigrationReferences(queryRunner, references);
         await this.verifyTemporaryOwner(queryRunner, table);
         const timestamps = await this.timestampAssignments(queryRunner, table, 't');
+
         // Retain original owner and audit values while the exact replacement is populated.
         await queryRunner.query(
             `UPDATE \`${table}\` t
@@ -454,6 +460,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
         );
         await this.verifyTemporaryOwner(queryRunner, table, true);
         const storage = references[0]!.storage;
+
         // One ALTER retires the validated old column and renames its replacement;
         // a separate DROP must never leave a populated table without its owner.
         const drops = plan.protectedForeignKeys.map(name => `DROP FOREIGN KEY ${this.identifier(name)}`);
@@ -463,6 +470,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
 
     /** Recover numeric user ownership from profile references during rollback. */
     private async migrateOwnerToUser(queryRunner: QueryRunner, table: string): Promise<void> {
+
         // Skip absent/already numeric references and retain NULL for profiles with
         // no matching user, as the pre-profile ownership model requires.
         if (!await columnExists(queryRunner, table, 'owner_id')) {
@@ -510,6 +518,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
     /** Backfill a table's declared profile/entity/item references before dropping
      * its old columns, preserving any already populated destination values. */
     private async migrateRelationColumnsUp(queryRunner: QueryRunner, mapping: RelationMapping): Promise<void> {
+
         // Resolve user/guest references through profiles only when the corresponding
         // legacy columns are present; existing profile identifiers take precedence.
         if (mapping.profile) {
@@ -579,6 +588,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
 
     /** Restore legacy relation columns using the still-available shared references. */
     private async migrateRelationColumnsDown(queryRunner: QueryRunner, mapping: RelationMapping): Promise<void> {
+
         // Recreate destinations first. Profile lookup must finish before the shared
         // profile table is removed by the enclosing rollback.
         const hasProfiles = await tableExists(queryRunner, 'profiles');
@@ -644,6 +654,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
     /** Migrate legacy identity references to profiles and shared relation columns,
      * restoring foreign-key checking even if an intermediate DDL operation fails. */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
         // These inventories preserve the original constraint/index and table order;
         // dependent references are rebuilt only after their data has been converted.
         const oldForeignKeys = [
@@ -1008,6 +1019,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
         ];
 
         const owners = await this.preflightUp(queryRunner, mappings, [...prioNewIndexes, ...newIndexes], newForeignKeys);
+
         // A current bootstrap or admitted retry can already have the final key.
         // Retain only an exact physical match: dropping it can orphan the index
         // support of a still-current FK even while FOREIGN_KEY_CHECKS is disabled.
@@ -1021,8 +1033,10 @@ export class AddProfiles1785610467095 implements MigrationInterface {
                 retainedTargetIndexes.add(`${table}.${name}`);
             }
         }
+
         // MariaDB constraint names compare without case; retain the actual spelling for DDL.
         const protectedOwnerKeys = new Set(owners.flatMap(owner => owner.protectedForeignKeys.map(name => `${owner.table}.${name}`.toLowerCase())));
+
         // Temporarily release old references, create profiles and migrate their
         // consumers before installing the replacement indexes and foreign keys.
         await queryRunner.query('SET FOREIGN_KEY_CHECKS = 0');
@@ -1156,6 +1170,7 @@ export class AddProfiles1785610467095 implements MigrationInterface {
     /** Reconstruct legacy references before dropping profiles, then reinstall the
      * old constraints; foreign-key checking is restored on success or failure. */
     public async down(queryRunner: QueryRunner): Promise<void> {
+
         // Rollback uses its own historical mappings and index definitions rather
         // than assuming every new reference has a symmetric legacy equivalent.
         const newForeignKeys = [

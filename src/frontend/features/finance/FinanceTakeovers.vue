@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import type {FinanceTakeoversProps, FinanceAdjustmentsEmits} from '../../../types/FrontendFinanceReviewTypes';
+import type {FrontendCloseEmits} from '../../../types/FrontendComponentTypes';
+
+import type {FinanceTakeoversProps} from '../../../types/FrontendFinanceReviewTypes';
 import type {components} from '../../../types/api/v1';
 import {computed, ref, useId, watch} from 'vue';
 import {useActionState, useFrontend} from '../../app/context';
@@ -14,7 +16,7 @@ import StatusNotice from '../../components/StatusNotice.vue';
 // Both audiences share one chooser interaction. The server owns the admitted
 // roster and actual authority; personal callers can submit only their own payer.
 const props = defineProps<FinanceTakeoversProps>();
-const emit = defineEmits<FinanceAdjustmentsEmits>();
+const emit = defineEmits<FrontendCloseEmits>();
 const context = useFrontend();
 const {messages} = context;
 const api = useFinanceApi(context);
@@ -23,6 +25,7 @@ const payerId = ref('');
 const selected = ref<string[]>([]);
 const baseline = ref<string[]>([]);
 const search = ref('');
+
 // Keep only the current payer's submitted form baseline. If its confirmed write
 // outlived a failed read, changing payer first needs authoritative current inputs;
 // this form never maintains a parallel map of coverage/reassignment rules.
@@ -40,14 +43,17 @@ const summary = computed(coverageSummary);
 /** Filter admitted beneficiary names/contact text without losing hidden
  * selections or offering the selected payer as their own beneficiary. */
 function filteredChoices() {
+
     // Search affects display only; the save captures the full selection.
     const needle = search.value.trim().toLocaleLowerCase();
     return choices.value.filter(person => person.id !== payerId.value && `${person.name} ${person.email ?? ''}`.toLocaleLowerCase().includes(needle));
 }
+
 /** Distinguish a selected payer with no beneficiaries from no selected payer. */
 function coverageSummary(): string {
     const payer = choices.value.find(person => person.id === payerId.value);
     if (!payer) return messages.value.t('finance.chooseAPayerToManageCoverage');
+
     // The responsibility summary remains meaningful even for self-only
     // coverage, including the participant view without an editable payer field.
     return selected.value.length ? messages.value.t('finance.payerCoversOthers', {payer: payer.name, count: selected.value.length})
@@ -59,6 +65,7 @@ watch(() => props.open, selectInitialPayer);
 /** Fresh admitted inputs replace the saved baseline without replacing an
  * unfinished beneficiary selection. A pending write/read owns its own adoption. */
 function receiveSaved(): void {
+
     // A refresh can update availability and the saved roster, while this
     // payer's unfinished selection remains independently owned until save/close.
     if (command.pending.value || command.recovering.value || command.uncertain.value) return;
@@ -73,6 +80,7 @@ async function selectInitialPayer(open: boolean): Promise<void> {
     if (!open || !props.admin || !props.initialPayerId || command.pending.value || command.recovering.value) return;
     const next = props.initialPayerId;
     if (next === payerId.value || !await ensureSavedInputs()) return;
+
     // Only a deliberate opening adopts the shortcut; polling cannot change it.
     if (props.open && props.initialPayerId === next) { payerId.value = next; accept(); }
 }
@@ -82,12 +90,15 @@ async function selectInitialPayer(open: boolean): Promise<void> {
 function accept(): void {
     if (!props.admin) payerId.value = props.registrationId ?? '';
     else if (!choices.value.some(person => person.id === payerId.value)) payerId.value = choices.value[0]?.id ?? '';
+
     // Clone the identity list; no query DTO becomes a mutable form model.
     selected.value = savedSelection();
     baseline.value = [...selected.value];
 }
+
 /** Read only the selected payer's current saved input, never applied coverage. */
 function savedSelection(): string[] {
+
     // Missing coverage means an empty beneficiary selection, not a missing payer.
     return groups.value.find(group => group.payerId === payerId.value)?.beneficiaries.map(person => person.id) ?? [];
 }
@@ -97,6 +108,7 @@ function savedSelection(): string[] {
 async function ensureSavedInputs(): Promise<boolean> {
     if (!savedReadRequired.value) return true;
     if (!props.active || !await command.recover(props.refresh)) return false;
+
     // The protected read blocks simultaneous switches, saves and dismissal.
     // Successful current-context delivery supersedes this submitted baseline.
     savedReadRequired.value = false;
@@ -109,15 +121,18 @@ async function ensureSavedInputs(): Promise<boolean> {
 async function changePayer(event: Event): Promise<void> {
     const control = event.target as HTMLSelectElement;
     const next = control.value;
+
     // Keep the visible select consistent with its current selection while a
     // required saved-input read waits or fails.
     control.value = payerId.value;
     if (!command.mayLeave() || !await ensureSavedInputs()) return;
+
     // Explicit departure acknowledges this form's old uncertainty and releases
     // only its former payer selection, without touching other pool editors.
     command.acknowledge(); payerId.value = next; search.value = ''; accept();
 }
 function covering(id: string): components['schemas']['FinanceCoverageGroup'] | undefined {
+
     // Query the admitted current inputs, never the applied closed snapshot.
     return groups.value.find(group => group.beneficiaries.some(person => person.id === id));
 }
@@ -125,10 +140,12 @@ function covering(id: string): components['schemas']['FinanceCoverageGroup'] | u
 /** Explain unavailable choices from admitted coverage facts, using the one-level
  * selection rules without replacing server validation or permission. */
 function blockedReason(personId: string): string | null {
+
     // Existing legacy coverage can still be cleared from a covered payer. Only
     // new beneficiaries are unavailable; the shared operation permits cleanup.
     if (payerCovered.value && !baseline.value.includes(personId)) return messages.value.t('finance.thisPayerIsAlreadyCoveredBySomeoneElse');
     if (groups.value.some(group => group.payerId === personId && group.beneficiaries.length)) return messages.value.t('finance.alreadyCoversAnotherParticipantClearThatCoverageFirst');
+
     // Organizers may reassign a covered beneficiary; participants may not.
     const owner = covering(personId);
     if (!props.admin && owner && owner.payerId !== payerId.value) return messages.value.t('finance.coveredByParticipant', {payer: owner.payerName});
@@ -145,10 +162,12 @@ function reassignNotice(personId: string): string | null {
 async function save(event: Event): Promise<void> {
     if (!action.isAvailable() || !(event.target as HTMLFormElement).reportValidity()) return;
     const input = {payerId: payerId.value, beneficiaries: [...selected.value]};
+
     // Only confirmed persistence adopts this input baseline. Unknown delivery
     // remains locked until an explicit fresh read; it is never automatically replayed.
     const saved = await command.run(scope => api.takeovers(props.eventId, props.pool.id, input, props.admin, scope), true, false,
         {success: props.pool.status === 'CLOSED' ? 'finance.takeoversSavedClosed' : 'finance.takeoversSaved'});
+
     // A confirmed write is final even when its follow-up read cannot deliver.
     // Do not replace it with the precommand pool still held in props.
     if (saved) {
@@ -161,9 +180,11 @@ async function refresh(): Promise<void> {
     const refreshed = savedReadRequired.value ? await ensureSavedInputs() : await command.reconcileSafely(props.refresh);
     if (refreshed) receiveSaved();
 }
+
 /** Acknowledged dismissal releases only this payer's unfinished selection. */
 function close(): void {
     if (!command.mayLeave()) return;
+
     // Restore the saved projection after the pending/unknown departure guard.
     command.acknowledge(); selected.value = [...baseline.value]; emit('close');
 }
@@ -224,6 +245,7 @@ function close(): void {
 </template>
 
 <style>
+
 /* Takeover editing reserves the desktop viewport for its coverage picker.
    The shared phone fullscreen rule and body-local scrolling remain its owners. */
 @media (min-width: 576px) {

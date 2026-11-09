@@ -1,4 +1,5 @@
 import type {RouteRecordRaw} from 'vue-router';
+
 // Common outcomes are already part of the application shell's entry bundle.
 import CommonPage from '../features/common/CommonPage.vue';
 import {usersRoutes} from './users';

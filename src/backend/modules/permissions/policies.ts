@@ -1,14 +1,34 @@
+/** Own canonical policy projection, sparse merging and writer compilation for personal, audience and group storage. */
+
 import type {EntityManager} from 'typeorm';
-import type {CanonicalPolicyDocument, PreparedPolicyRecord} from '../../../types/PermissionCompiledTypes';
-import type {PermissionCell} from '../../../types/PermissionDraftTypes';
-import type {PermissionPolicyTarget, PermissionResourceReference, PermissionResourceType} from '../../../types/PermissionPolicyTypes';
-import type {PermissionHeaderTarget} from '../../../types/PermissionStorageTypes';
+import type {
+    CanonicalPolicyDocument, PreparedPolicyRecord, PermissionCell, PermissionPolicyTarget,
+    PermissionResourceReference, PermissionResourceType, PermissionHeaderTarget, PermissionHistoricalDecision,
+    PermissionStoredDecision,
+} from '../../../types/PermissionTypes';
+
 import * as admin from '../database/services/EntityAdminService';
 import * as storage from '../database/services/PermissionStorageService';
 import {PERMISSION_LOCAL_VALUES} from './values';
 import {assertPermissionPairs} from './resolution';
-import {compilePermissionPolicy, PERMISSION_MAX_COMPILED_BYTES, PermissionCompiledFrameError, readCanonicalPolicy, validateCompiledPermissionFrame} from './compilation';
+import {
+    compilePermissionPolicy, PERMISSION_MAX_COMPILED_BYTES, readCanonicalPolicy, validateCompiledPermissionFrame,
+} from './compilation';
+import {PermissionCompiledFrameError} from './PermissionCompiledFrameError';
 import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
+import {readStoredPermissionPairs} from './catalogue';
+
+/** Validate retained policy evidence and project its currently active cells for administration and inspection.
+ * Retired cells remain in storage; every caller receives the same supported decisions and canonical validation. */
+export function readCurrentPermissionDecisions(type: PermissionResourceType,
+    decisions: readonly PermissionHistoricalDecision[]): readonly PermissionStoredDecision[] {
+    const canonical = readCanonicalPolicy(type, {version: 1, cells: decisions});
+
+    // Key the validated values once, then let the catalogue select current host-applicable pairs.
+    const values = new Map(canonical.cells.map(cell => [permissionPairKey(cell.capability, cell.responsibility), cell.value]));
+    return readStoredPermissionPairs(type, canonical.cells).map(pair => ({...pair,
+        value: values.get(permissionPairKey(pair.capability, pair.responsibility))!}));
+}
 
 /** Merge a sparse submission into the current canonical value, without retaining individual-cell history.
  * Authorization/comparison belongs to the admitted command; this helper never grants it from submitted data. */
@@ -19,6 +39,7 @@ export function mergePermissionPolicy(type: PermissionResourceType, current: Can
     if (changes.some(cell => !PERMISSION_LOCAL_VALUES.includes(cell.value))) throw new TypeError('Invalid permission value');
     const cells = new Map(canonical.cells.map(cell => [permissionPairKey(cell.capability, cell.responsibility), cell]));
     let changed = false;
+
     // Only submitted pairs change. Omitted settings, other responsibilities and empty policy identity survive.
     for (const cell of changes) {
         const key = permissionPairKey(cell.capability, cell.responsibility);
@@ -45,7 +66,7 @@ function projectionNeedsRebuild(type: PermissionResourceType, record: PreparedPo
 }
 
 /** Create a genuinely missing personal/audience row with a writer-produced empty frame.
- * The caller already owns the existing R7/root transaction and actual mutation authority. */
+ * The caller already owns the shared identity/root transaction and actual mutation authority. */
 export async function ensurePermissionPolicy(manager: EntityManager, reference: PermissionResourceReference,
     target: PermissionHeaderTarget, createdBy?: number) {
     const ref = storage.normalizePermissionResource(reference);
@@ -56,7 +77,7 @@ export async function ensurePermissionPolicy(manager: EntityManager, reference: 
 }
 
 /** Persist one final changed policy under current locks; compilation stays outside the data-only DBAL.
- * This foundation primitive does not replace P4's current authorization or responsibility-level comparisons. */
+ * Guarded commands still own current authorization and responsibility-level comparisons. */
 export async function writePermissionDecisions(manager: EntityManager, reference: PermissionResourceReference,
     target: PermissionHeaderTarget, changes: readonly PermissionCell[]): Promise<void> {
     const ref = storage.normalizePermissionResource(reference);
@@ -64,6 +85,7 @@ export async function writePermissionDecisions(manager: EntityManager, reference
     const current: CanonicalPolicyDocument = existing?.canonical ?? {version: 1, cells: []};
     const merged = mergePermissionPolicy(ref.resourceType, current, changes);
     if (existing && merged === current && !projectionNeedsRebuild(ref.resourceType, existing)) return;
+
     // Compile the final value once, including creation: do not compile an empty row and immediately replace it.
     const prepared = compilePermissionPolicy(ref.resourceType, merged.cells);
     if (!existing) await admin.ensurePermissionPolicy(manager, ref, target, prepared);

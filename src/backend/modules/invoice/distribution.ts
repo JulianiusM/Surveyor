@@ -7,8 +7,10 @@
  */
 
 import {invoiceText, invoiceRejectionCause} from './wording';
-import type {InvoiceDistributionResult} from '../../../types/InvoicePoolTypes';
-import type {InvoiceDecimalValue, InvoiceWeightedParticipant, InvoiceDecimalParticipant, InvoiceIntegerWeightedParticipant} from '../../../types/InvoicePoolTypes';
+import type {
+    InvoiceDistributionResult, InvoiceDecimalValue, InvoiceWeightedParticipant, InvoiceDecimalParticipant,
+    InvoiceIntegerWeightedParticipant,
+} from '../../../types/InvoicePoolTypes';
 
 /** Validate the existing bounded, four-decimal share factor without rounding it. */
 export function validateInvoiceFactor(factor: number): number {
@@ -21,6 +23,7 @@ export function validateInvoiceFactor(factor: number): number {
 
 /** Retain decimal weights exactly instead of introducing errors at whole-cent boundaries. */
 function decimalWeight(value: number): InvoiceDecimalValue {
+
     // Expand decimal or exponent notation into an integer coefficient and its decimal scale.
     const [significand, exponent = "0"] = value.toString().split("e");
     const [whole, fractional = ""] = significand.split(".");
@@ -46,6 +49,7 @@ export function explainInvoiceDistribution(
     participants: InvoiceWeightedParticipant[],
     roundUpShares = true,
 ): InvoiceDistributionResult {
+
     // Validate cents and every attendance/factor input before any allocation is produced.
     if (!Number.isFinite(amount)) throw new Error(invoiceText('theSharedAmountMustBeFinite'), {cause: invoiceRejectionCause('theSharedAmountMustBeFinite')});
     const cents = Math.round(amount * 100);
@@ -65,6 +69,7 @@ export function explainInvoiceDistribution(
         });
         scale = Math.max(scale, weight.scale);
     }
+
     // Put all effective weights on one integer scale; the common factor scale cancels in each ratio.
     const integerWeights: InvoiceIntegerWeightedParticipant[] = [];
     let totalWeight = 0n;
@@ -73,10 +78,12 @@ export function explainInvoiceDistribution(
         integerWeights.push({registrationId: participant.registrationId, weight});
         totalWeight += weight;
     }
+
     // Zero money may be distributed across zero weights, but a nonzero amount needs a real divisor.
     if (totalWeight === 0n && cents !== 0) {
         throw new Error(invoiceText('noPositiveDistributionWeight'), {cause: invoiceRejectionCause('noPositiveDistributionWeight')});
     }
+
     // Round each participant independently before takeovers are combined, preserving equal exact ratios.
     const amounts = new Map<number, number>();
     for (const participant of integerWeights) {
@@ -87,11 +94,13 @@ export function explainInvoiceDistribution(
         const numerator = BigInt(cents) * participant.weight;
         let roundedCents = numerator / totalWeight;
         const hasRemainder = numerator % totalWeight !== 0n;
+
         // BigInt division truncates toward zero, so only one sign needs adjustment per direction.
         if (hasRemainder && roundUpShares && numerator > 0n) roundedCents++;
         if (hasRemainder && !roundUpShares && numerator < 0n) roundedCents--;
         amounts.set(participant.registrationId, Number(roundedCents) / 100);
     }
+
     // Serialize the exact ratio evidence alongside the amounts; explanations never run a second calculator.
     return {
         amounts,

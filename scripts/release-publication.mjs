@@ -75,6 +75,7 @@ function preparedRelease() {
     const {revision, reference} = releaseSource();
     const version = process.env.RELEASE_VERSION;
     if (!version || !/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) throw new Error('A valid release version is required');
+
     // Local commit/tag creation before building is harmless; only this operation
     // may expose them. Refuse unexpected commits or uncommitted authored changes.
     if (git(['rev-parse', 'HEAD^']) !== revision) throw new Error('Release commit is not the tested commit plus one version bump');
@@ -103,6 +104,7 @@ function publishRelease() {
     if (!fs.statSync(archive, {throwIfNoEntry: false})?.isFile() || fs.statSync(archive).size === 0) {
         throw new Error('A complete nonempty release archive is required before publication');
     }
+
     // Inspect the actual archive, not an unarchived staging copy. A stale/wrong
     // package must not consume a public version even when local refs look valid.
     let source;

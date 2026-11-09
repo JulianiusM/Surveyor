@@ -11,17 +11,21 @@ const props = withDefaults(
 );
 const emit = defineEmits<AppDialogEmits>();
 const {messages} = useFrontend();
+
 // A modal owns a presentation host above its body, using the same notice renderer
 // and receipts as the page. Visible receipts reserve space above the scroll body.
 const inheritedNoticeTarget = inject(noticeTargetKey, null);
 const noticeTarget = ref<HTMLElement | null>(null);
+
 // Persistent feedback can outlive a confirmed dialog close. Move its same node
 // back to the enclosing host without remounting its receipt or restarting expiry.
 const activeNoticeTarget = computed(() => props.open ? noticeTarget.value : inheritedNoticeTarget?.value ?? null);
 provide(noticeTargetKey, activeNoticeTarget);
+
 // Features may open a modal from several buttons instead of one Reka DialogTrigger.
 // Remember the actual invoker so Escape/cancel returns keyboard focus to the right control.
 let opener: HTMLElement | null = null;
+
 // A picker can stay mounted while closed. Capture each actual opening, rather than the
 // element focused when its parent page was first created.
 watch(
@@ -89,6 +93,7 @@ function restoreFocus(event: Event): void {
                 </div>
                 <div class="modal-body">
                     <slot />
+
                     <!-- Editors may finish within their scroll body.
                          The caller keeps the same actions and operation owners;
                          true confirmation/create footers retain their own slot. -->
@@ -99,6 +104,7 @@ function restoreFocus(event: Event): void {
                 <footer v-if="$slots.footer" class="modal-footer" :class="footerClass"><slot name="footer" /></footer>
             </DialogContent>
         </DialogPortal>
+
         <!-- Commands that finish by closing their dialog keep one feedback
              instance here. Ordinary form bodies retain their existing lifetime. -->
         <slot name="feedback" />

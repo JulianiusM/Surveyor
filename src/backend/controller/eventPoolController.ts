@@ -14,8 +14,13 @@
  * limitations under the License.
  */
 
-import type {InvoiceReviewAction} from '../../types/InvoicePoolTypes';
-import type {SavedPoolNoticeReason} from '../../types/InvoicePoolTypes';
+/** Coordinate Event finance reads and commands through invoice-owned admission,
+ * calculation, settlement, proof and notification operations. */
+
+import type {
+    InvoiceReviewAction, SavedPoolNoticeReason, InvoiceSharesPdfData, InvoiceManagementContext,
+} from '../../types/InvoicePoolTypes';
+
 import type {DeferredDatabaseAction} from '../../types/UtilTypes';
 import {Request} from 'express';
 import {isProofMimeType} from '../../common/lib/fileMedia';
@@ -24,234 +29,58 @@ import {Event} from '../modules/database/entities/event/Event';
 import * as invoiceService from '../modules/database/services/EventInvoiceService';
 import * as eventService from '../modules/database/services/EventService';
 
-import {APIError} from '../modules/lib/errors';
+import {APIError} from '../modules/lib/apiError';
 import {resolveActorLabel, projectEventParticipants} from '../modules/lib/util';
 import * as poolOperations from '../modules/invoice/poolOperations';
 import * as invoiceOperations from '../modules/invoice/invoiceOperations';
 import {savePoolTakeovers} from '../modules/invoice/takeovers';
-import {isParticipantSubmissionPool, withInvoiceManagementEvent, getInvoiceActorRegistrationId, requireEventPool,
-    assertPoolRegistrationAllowed} from '../modules/invoice/state';
+import {
+    withInvoiceManagementEvent, getInvoiceActorRegistrationId, requireEventPool, assertPoolRegistrationAllowed,
+} from '../modules/invoice/state';
 import type {EntityManager} from 'typeorm';
 import {
     preparePoolCreation, preparePoolAssignments, prepareTakeoverRequest, preparePoolSettings,
     prepareSurchargeRequest, prepareSubmittedInvoice, prepareOrganizerInvoice, prepareInvoiceAcceptance,
-    prepareInvoiceRejection, prepareConfirmedInvoiceChange, prepareCalculationOptions,
-    prepareInvoiceRevision, prepareAcceptedInvoiceRejection, prepareSharesPdfOptions, preparePoolSubmissionState,
+    prepareInvoiceRejection, prepareConfirmedInvoiceChange, prepareCalculationOptions, prepareInvoiceRevision,
+    prepareAcceptedInvoiceRejection, prepareSharesPdfOptions, preparePoolSubmissionState,
 } from '../modules/invoice/requests';
-import {preparePoolCalculation as calculatePoolInputs, buildPoolCalculationPreview} from '../modules/invoice/calculation';
+import {
+    preparePoolCalculation as calculatePoolInputs, buildPoolCalculationPreview,
+} from '../modules/invoice/calculation';
 import {
     notifyTakeoverChanges, notifySavedInvoiceChange, notifyAcceptedInvoice, notifyClosedInvoice,
-    notifyRejectedInvoice, notifyShareSettlement, notifySubmittedInvoice, notifyCommittedPoolCalculation, sendSavedPoolShareNotices,
+    notifyRejectedInvoice, notifyShareSettlement, notifySubmittedInvoice, notifyCommittedPoolCalculation,
+    sendSavedPoolShareNotices,
 } from '../modules/invoice/notifications';
 import {getInvoiceProofPath, withInvoiceProofUpload} from '../modules/invoice/proofs';
 import {assertInvoiceSharesExportable} from '../modules/invoice/validation';
 import {invoiceText, invoiceRejectionCause} from '../modules/invoice/wording';
 import {
-    invoiceSettledShareNotice, invoiceBalanceCaption, invoicePoolSummary, invoiceShareComponents,
-    invoicePayerCalculation, invoicePoolCalculationBreakdown, invoicePoolCalculation, isOrganizerInvoice, presentInvoiceShare,
-    formatInvoiceMoney, invoiceShareColumns,
+    invoiceSettledShareNotice, invoiceShareComponents, invoicePayerCalculation, invoicePoolCalculationBreakdown,
+    invoicePoolCalculation, presentInvoiceShare, formatInvoiceMoney, invoiceShareColumns,
 } from '../modules/invoice/presentation';
-import {invoiceAppliedTakeovers, invoiceHasAppliedTakeoverEvidence, invoiceHasPendingTakeovers} from '../modules/invoice/coverage';
-import {evaluateSubject} from '../modules/permissionEngine';
+
 import {ApiProblem, declaredApiProblem} from '../modules/api/problem';
 import {requireApiProfileId} from '../modules/api/session';
-import {createTranslator} from '../../common/localization/translator';
-import type {EventInvoicePool} from '../modules/database/entities/event/EventInvoicePool';
-import type {EventInvoice} from '../modules/database/entities/event/EventInvoice';
-import type {EventInvoiceShare} from '../modules/database/entities/event/EventInvoiceShare';
+
 import type {components} from '../../types/api/v1';
-import type {ParticipantRow} from '../../types/EventTypes';
-import type {InvoiceSharesPdfData, InvoiceTextFormatter, InvoiceAppliedTakeover, InvoiceMoneyMetric, InvoiceManagementContext} from '../../types/InvoicePoolTypes';
-import type {MessageKey, MessageParameters} from '../../types/LocalizationTypes';
+
 import type {PermBundle, SessionLike} from '../../types/PermissionTypes';
 
-/** Bind the shared financial presentation to this request without changing the English default. */
-function financeFormatter(locale?: string): InvoiceTextFormatter {
-    if (!locale) return invoiceText;
-    const translator = createTranslator(locale);
-    // The presenter selects catalog keys dynamically; the translator checks their exact runtime parameters.
-    return (key, parameters = {}) => translator.t(`finance.${key}` as MessageKey, parameters as MessageParameters[MessageKey]);
-}
+import {
+    admitFinance, loadFinanceSubject, financeFormatter, financeShareValues, financeMetric, readAdmittedFinanceView,
+} from '../modules/invoice/financeReading';
 
-/** Load the event and current method grants without admitting a private finance audience. */
-async function loadFinanceSubject(eventId: string, session: SessionLike) {
-    const event = await eventService.getEventById(eventId);
-    if (!event) throw new ApiProblem('NOT_FOUND');
-
-    // Management grants may include public audiences independently of profile or page admission.
-    const permissions = await evaluateSubject({kind: 'entity', entity: {
-            entityType: 'event', entityId: event.id, ownerId: event.ownerId, eventId: event.id,
-        }}, session);
-    return {event, permissions};
-}
-
-/** Admit one finance audience before loading any invoice or settlement collections. */
-async function admitFinance(eventId: string, session: SessionLike, audience?: components['schemas']['FinanceView']['audience']) {
-    requireApiProfileId(session);
-    const {event, permissions} = await loadFinanceSubject(eventId, session);
-
-    // Page admission does not grant access to organizer finance or someone else's proof.
-    const registration = await eventService.getRegistrationFor(session.profile!.id, eventId);
-    if (audience === 'organizer' && (!permissions.has('ACCESS_ADMIN') || !permissions.has('MANAGE_ASSIGNMENTS'))) {
-        throw new ApiProblem('FORBIDDEN');
-    }
-    if (audience === 'participant' && !registration) throw new ApiProblem('FORBIDDEN');
-    return {event, permissions, registration};
-}
-
-/** Keep recorder and participant attribution distinct, with contact details restricted to the organizer audience. */
-function projectFinanceInvoice(eventId: string, pool: EventInvoicePool, invoice: EventInvoice,
-    participants: readonly ParticipantRow[], audience: components['schemas']['FinanceView']['audience'],
-    registrationId?: number): components['schemas']['FinanceInvoice'] {
-    const participant = participants.find(row => row.id === invoice.registrationId);
-    const ownsInvoice = registrationId !== undefined && invoice.registrationId === registrationId;
-    // A proof link retains exactly the invoice's existing ownership, independently of its review state.
-    return {id: String(invoice.id), poolId: pool.id, poolName: pool.name, revision: pool.calculationRevision,
-        status: invoice.status, amount: formatInvoiceMoney(invoice.amount), description: invoice.description ?? null,
-        correctedAmount: invoice.correctedAmount == null ? null : formatInvoiceMoney(invoice.correctedAmount),
-        correctedDescription: invoice.correctedDescription ?? null, rejectionReason: invoice.rejectionReason ?? null,
-        createdAt: invoice.track?.createdAt?.toISOString() ?? null, organizerRecorded: isOrganizerInvoice(invoice),
-        recordedByName: invoice.recordedByName || invoice.recordedByProfile?.name || null,
-        participantName: participant?.name ?? null, participantEmail: audience === 'organizer' ? participant?.email ?? null : null,
-        proofOriginalName: invoice.proofOriginalName ?? null,
-        proofUrl: invoice.proofPath ? `/event/${encodeURIComponent(eventId)}/invoice-pools/${encodeURIComponent(pool.id)}/invoices/${invoice.id}/proof` : null,
-        canRetract: ownsInvoice && invoice.status === 'NEW', canClose: ownsInvoice && invoice.status === 'APPROVED'};
-}
-
-/** Project saved payer rows using the shared settlement and applied-coverage presentation owners. */
-function projectFinanceShare(pool: EventInvoicePool, share: EventInvoiceShare,
-    participants: readonly ParticipantRow[], audience: components['schemas']['FinanceView']['audience'],
-    text: InvoiceTextFormatter): components['schemas']['FinanceShare'] {
-    const payerName = participants.find(row => row.id === share.registrationId)?.name
-        || text('participant', {id: share.registrationId});
-    // Decimal persistence values are normalized before the shared pure presenter receives this saved row.
-    const values = financeShareValues(share);
-    const presentation = presentInvoiceShare(values, text);
-    const coveredNames = invoiceAppliedTakeovers(pool).filter(row => row.payerRegistrationId === share.registrationId)
-        .map(row => participants.find(person => person.id === row.beneficiaryRegistrationId)?.name
-            || text('participant', {id: row.beneficiaryRegistrationId}));
-    return {id: String(share.id), poolId: pool.id, poolName: pool.name, payerName,
-        notes: (share.note ?? '').split(' • ').filter(Boolean), needsRecalculation: Boolean(pool.needsRecalculation),
-        amount: formatInvoiceMoney(share.shareAmount), status: presentation.status, statusLabel: presentation.statusLabel, isPaid: Boolean(share.isPaid),
-        caption: invoiceBalanceCaption(values, audience, text),
-        settledShareNotice: invoiceSettledShareNotice(pool, share, participants, 'organizer', text),
-        coveredNames, coverageKnown: invoiceHasAppliedTakeoverEvidence(pool)};
-}
-
-/** Normalize persisted decimal columns once for every read-only financial presenter. */
-function financeShareValues(share: EventInvoiceShare) {
-    return {registrationId: share.registrationId, baseShareAmount: Number(share.baseShareAmount),
-        extraAmount: Number(share.extraAmount), invoiceCreditAmount: Number(share.invoiceCreditAmount),
-        paymentCreditAmount: Number(share.paymentCreditAmount), shareAmount: Number(share.shareAmount), isPaid: Boolean(share.isPaid)};
-}
-
-/** Group an already selected applied or pending roster, retaining only admitted display names and registration identities. */
-function projectFinanceCoverage(takeovers: readonly InvoiceAppliedTakeover[], participants: readonly ParticipantRow[],
-    text: InvoiceTextFormatter): components['schemas']['FinanceCoverageGroup'][] {
-    const names = new Map(participants.map(participant => [participant.id, participant.name]));
-    const groups = new Map<number, components['schemas']['FinanceCoverageGroup']>();
-    // Selection of applied versus pending responsibility stays with the existing coverage owner and its caller.
-    for (const takeover of takeovers) {
-        const payerId = takeover.payerRegistrationId;
-        let group = groups.get(payerId);
-        if (!group) {
-            group = {payerId: String(payerId), payerName: names.get(payerId) || text('participant', {id: payerId}), beneficiaries: []};
-            groups.set(payerId, group);
-        }
-        const id = takeover.beneficiaryRegistrationId;
-        group.beneficiaries.push({id: String(id), name: names.get(id) || text('participant', {id})});
-    }
-    // Coverage projections complete payer groups sorted by their visible names; presentation does not alter responsibility.
-    const result = [...groups.values()].sort((left, right) => left.payerName.localeCompare(right.payerName));
-    for (const group of result) group.beneficiaries.sort((left, right) => left.name.localeCompare(right.name));
-    return result;
-}
-
-/** Project only the participant contact fields already shown by the organizer and eligible coverage choosers. */
-function projectFinanceParticipant(participant: ParticipantRow): components['schemas']['FinanceParticipant'] {
-    return {id: String(participant.id), name: participant.name, email: participant.email ?? null};
-}
-
-/** Project accounting totals and distinct saved/future coverage only for the admitted pool audience. */
-function projectFinancePool(pool: EventInvoicePool, participants: readonly ParticipantRow[],
-    audience: components['schemas']['FinanceView']['audience'], canSubmit: boolean,
-    text: InvoiceTextFormatter): components['schemas']['FinancePool'] {
-    const organizer = audience === 'organizer';
-    const showCoverage = organizer || canSubmit;
-    const coverageKnown = showCoverage && invoiceHasAppliedTakeoverEvidence(pool);
-    const hasPendingTakeovers = organizer && invoiceHasPendingTakeovers(pool);
-    const hasSavedShares = organizer && pool.status === 'CLOSED' && pool.shares.length > 0;
-    const assignedCount = pool.assignAll ? participants.length : pool.assignments.length;
-    const assignedIds = new Set(pool.assignAll ? participants.map(row => Number(row.id)) : pool.assignments.map(row => row.registrationId));
-    const snapshot = pool.calculationSnapshot;
-    // Personal coverage receives only eligible OPEN pools. History/share-only pool metadata cannot widen its roster.
-    const coverageGroups = showCoverage ? projectFinanceCoverage(invoiceAppliedTakeovers(pool), participants, text) : [];
-    const pendingCoverageGroups = organizer && pool.status === 'CLOSED' && (!coverageKnown || hasPendingTakeovers)
-        ? projectFinanceCoverage(pool.takeovers, participants, text) : [];
-    return {id: pool.id, name: pool.name, description: pool.description ?? null, status: pool.status,
-        isDefault: Boolean(pool.isDefault), needsRecalculation: Boolean(pool.needsRecalculation),
-        hasPendingTakeovers, coverageKnown, coverageGroups, pendingCoverageGroups,
-        assignedCount: showCoverage ? assignedCount : 0,
-        assignAll: showCoverage && Boolean(pool.assignAll), revision: pool.calculationRevision, canSubmit,
-        settings: organizer ? {distribution: pool.distributionMethod as components['schemas']['FinancePoolSettings']['distribution'],
-            subtractPersonalInvoices: Boolean(pool.subtractPersonalInvoices),
-            sendCalculationEmails: Boolean(pool.sendCalculationEmails), roundUpShares: Boolean(pool.roundUpShares)} : null,
-        ...(organizer ? {canRollback: Boolean(pool.calculationSnapshot)} : {}),
-        registrationIds: organizer ? [...assignedIds].map(String) : [],
-        assignments: organizer ? pool.assignments.map(row => ({registrationId: String(row.registrationId),
-            factor: Number(row.factor).toFixed(4), isExempt: Boolean(row.isExempt)})) : [],
-        surcharges: organizer ? pool.surcharges.map(row => ({id: String(row.id), registrationId: String(row.registrationId),
-            amount: formatInvoiceMoney(row.amount), note: row.note, subtractFromPool: Boolean(row.subtractFromPool)})) : [],
-        // Participant contacts belong only to assigned choices in an eligible OPEN pool, never history-only pool metadata.
-        coverageChoices: showCoverage ? participants.filter(row => assignedIds.has(Number(row.id))).map(projectFinanceParticipant) : [],
-        currentCoverageGroups: showCoverage ? projectFinanceCoverage(pool.takeovers, participants, text) : [],
-        // Personal rows never expose pool-wide accounting or another payer's calculation example.
-        summary: organizer ? financeSummary(pool, text) : null,
-        calculation: hasSavedShares ? invoicePoolCalculationBreakdown(snapshot?.explanation, snapshot?.surcharges, text) : null,
-        exampleCalculation: hasSavedShares ? invoicePoolCalculation(snapshot?.explanation, pool.shares, snapshot?.surcharges, text) : null};
-}
-
-/** Adapt the existing saved summary once; its shared presenter remains the sole accounting owner. */
-function financeSummary(pool: EventInvoicePool, text: InvoiceTextFormatter): components['schemas']['FinanceSummary'] {
-    const summary = invoicePoolSummary(pool, text);
-    // Only the wire scalar changes. Labels, ordering and all accounting decisions
-    // remain those of the presenter also used by documents, email and exports.
-    return {primary: summary.primary.map(financeMetric), details: summary.details.map(financeMetric), saved: summary.saved.map(financeMetric)};
-}
-
-/** Serialize a presenter metric without introducing another calculation or rounding rule. */
-function financeMetric(metric: InvoiceMoneyMetric): components['schemas']['FinanceMetric'] {
-    return {...metric, amount: formatInvoiceMoney(metric.amount)};
-}
-
-/** Read saved finance only, with separate organizer and personal disclosure boundaries and no maintenance writes. */
+/** Read saved finance on one held snapshot; the shared invoice owner retains audience and complete calculation inputs. */
 export async function readEventFinance(eventId: string, session: SessionLike,
     audience: components['schemas']['FinanceView']['audience'] = 'participant', locale?: string): Promise<components['schemas']['FinanceView']> {
-    const {registration} = await admitFinance(eventId, session, audience);
-    const text = financeFormatter(locale);
-    const [pools, participants] = await Promise.all([
-        invoiceService.listPools(eventId), eventService.getEventParticipantRows(eventId).then(projectEventParticipants),
-    ]);
-    // Eligibility and displayed pool values use this request's same hydrated
-    // snapshot. Keep only eligible IDs, without copying or loading another graph.
-    const eligiblePoolIds = new Set<string>();
-    if (registration) {
-        for (const pool of pools) {
-            if (isParticipantSubmissionPool(pool, registration.id)) eligiblePoolIds.add(pool.id);
-        }
-    }
-    // Organizers receive the existing accounting view; participants receive own invoices and own payer rows only.
-    const invoices = pools.flatMap(pool => pool.invoices.filter(invoice => audience === 'organizer'
-        || invoice.registrationId === registration!.id).map(invoice => projectFinanceInvoice(eventId, pool, invoice, participants, audience, registration?.id)));
-    const shares = pools.flatMap(pool => pool.shares.filter(share => audience === 'organizer'
-        || share.registrationId === registration!.id).map(share => projectFinanceShare(pool, share, participants, audience, text)));
-    invoices.sort((left, right) => (right.createdAt ?? '').localeCompare(left.createdAt ?? '') || Number(right.id) - Number(left.id));
-    // The participant projection uses other pool metadata only to name an own invoice/share; unrelated pools stay private.
-    const visiblePools = audience === 'organizer' ? pools : pools.filter(pool => eligiblePoolIds.has(pool.id)
-        || invoices.some(invoice => invoice.poolId === pool.id) || shares.some(share => share.poolId === pool.id));
-    return {audience, registrationId: registration ? String(registration.id) : null, invoices, shares,
-        participants: audience === 'organizer' ? participants.map(projectFinanceParticipant) : [],
-        pools: visiblePools.map(pool => projectFinancePool(pool, participants, audience, eligiblePoolIds.has(pool.id), text))};
+    requireApiProfileId(session);
+    return eventService.withEventReadSnapshot(eventId, async (manager, event) => {
+
+        // Preserve the DBAL's resolved stored identity on case-sensitive historical schemas.
+        if (!event) throw new ApiProblem('NOT_FOUND');
+        return readAdmittedFinanceView(manager, event.id, session, audience, locale);
+    });
 }
 
 /** Load only the selected saved payer explanation after rechecking its audience and event/pool ownership. */
@@ -284,6 +113,7 @@ export async function admitEventInvoiceSubmission(eventId: string, session: Sess
 async function admitOwnFinanceInvoice(eventId: string, poolId: string, invoiceId: string, session: SessionLike): Promise<Event> {
     const {event, registration} = await admitFinance(eventId, session, 'participant');
     const pool = await requireEventPool(event, poolId);
+
     // In particular, a terminal CLOSED row must not bypass this adapter's own-invoice boundary.
     const invoice = pool.invoices.find(row => String(row.id) === invoiceId);
     if (!invoice) throw new ApiProblem('NOT_FOUND');
@@ -294,6 +124,7 @@ async function admitOwnFinanceInvoice(eventId: string, poolId: string, invoiceId
 /** Adapt revision-checked retraction to the existing invoice owner without introducing another mutation. */
 export async function retractEventInvoice(eventId: string, poolId: string, invoiceId: string, body: unknown, session: SessionLike): Promise<void> {
     const event = await admitOwnFinanceInvoice(eventId, poolId, invoiceId, session);
+
     // The shared operation's explicit precommit conflict remains a definite rejection in the generated transport.
     try {
         await retractInvoice(event, poolId, invoiceId, body, session as Request['session']);
@@ -312,6 +143,7 @@ export async function closeEventInvoice(eventId: string, poolId: string, invoice
 /** Reuse proof ownership independently from page audience, invoice status and proof retention. */
 export async function readEventInvoiceProof(eventId: string, poolId: string, invoiceId: string, session: SessionLike): Promise<string> {
     const {event, permissions} = await admitFinance(eventId, session);
+
     // The proof policy admits an attributed participant or the independent manage-assignment method grant.
     return serveInvoiceProof(event, poolId, invoiceId, session as Request['session'], {entity: permissions} as PermBundle);
 }
@@ -320,6 +152,7 @@ export async function readEventInvoiceProof(eventId: string, poolId: string, inv
 async function admitFinanceManagement(eventId: string, session: SessionLike, requireProfile: boolean) {
     if (requireProfile) requireApiProfileId(session);
     const {event, permissions} = await loadFinanceSubject(eventId, session);
+
     // Commands follow MANAGE_ASSIGNMENTS alone; this does not admit any private organizer projection.
     if (!permissions.has('MANAGE_ASSIGNMENTS')) throw new ApiProblem('FORBIDDEN');
     return {event, permissions};
@@ -336,6 +169,7 @@ async function runFinanceOperation<T>(operation: DeferredDatabaseAction<T>): Pro
     try {
         return await operation();
     } catch (error) {
+
         // Controller prose stays private; no mutable admission or response preparation runs after a successful write.
         if (error instanceof APIError && error.status === 409) throw declaredApiProblem(error) ?? new ApiProblem('RESOURCE_CONFLICT');
         throw error;
@@ -363,6 +197,7 @@ export async function changeEventFinanceSubmissionState(eventId: string, poolId:
 /** Record optional proof only after the route has admitted the organizer before receiving upload bytes. */
 export async function recordEventOrganizerInvoice(event: Event, poolId: string, body: unknown, session: SessionLike,
     file?: Express.Multer.File): Promise<void> {
+
     // The existing owner validates attribution, locked pool membership, proof types and rejected-upload cleanup.
     await runFinanceOperation(() => addOrganizerInvoice(event, poolId, body, session as Request['session'], file,
         {eventId: event.id, actor: session}));
@@ -371,10 +206,12 @@ export async function recordEventOrganizerInvoice(event: Event, poolId: string, 
 /** Dispatch one admitted invoice review to its existing owner, preserving evidence and revision requirements. */
 export async function reviewEventFinanceInvoice(eventId: string, poolId: string, invoiceId: string,
     action: InvoiceReviewAction, body: unknown, session: SessionLike): Promise<void> {
+
     // Retroactive changes retain the actor requirement; initial review follows the independent method grant.
     const {event, permissions} = await admitFinanceManagement(eventId, session, action === 'revise' || action === 'reject');
     const actor = session as Request['session'];
     const management: InvoiceManagementContext = {eventId: event.id, actor: session};
+
     // Every operation still validates event/pool ownership and lifecycle itself; this adapter supplies only method admission.
     await runFinanceOperation(async function reviewSavedInvoice() {
         switch (action) {
@@ -383,6 +220,7 @@ export async function reviewEventFinanceInvoice(eventId: string, poolId: string,
             case 'revise': return reviseInvoice(event, poolId, invoiceId, body, actor, management);
             case 'reject': return rejectAcceptedInvoice(event, poolId, invoiceId, body, actor, management);
             case 'close': {
+
                 // Capture the already admitted method grant before the write instead of performing postcommit permission reads.
                 return closeInvoice(event, poolId, invoiceId, actor, {entity: permissions} as PermBundle, true, management);
             }
@@ -413,6 +251,7 @@ export async function updateEventFinanceTakeovers(eventId: string, poolId: strin
     organizer: boolean): Promise<void> {
     const event = organizer ? await admitEventFinanceOrganizer(eventId, session)
         : (await admitFinance(eventId, session, 'participant')).event;
+
     // The shared operation repeats OPEN, assigned-payer, one-level and reassignment checks under its existing lock.
     await runFinanceOperation(() => updateTakeovers(event, poolId, body, session as Request['session'], organizer,
         organizer ? {eventId: event.id, actor: session} : undefined));
@@ -423,8 +262,10 @@ export async function previewEventFinancePool(eventId: string, poolId: string, s
     locale?: string): Promise<components['schemas']['FinancePreview']> {
     const event = await admitEventFinanceOrganizer(eventId, session);
     const text = financeFormatter(locale);
+
     // The same preview engine projects carried settlements and arithmetic for interactive review and committed calculations.
     const {pool, preview} = await runFinanceOperation(() => loadPoolPreview(event, poolId));
+
     // Re-present numeric provenance in the chosen interface language; saved notes retain their original authored content.
     const shares = preview.shares.map(share => {
         const presentation = presentInvoiceShare(share, text);
@@ -447,6 +288,7 @@ export async function previewEventFinancePool(eventId: string, poolId: string, s
 export async function calculateEventFinancePool(eventId: string, poolId: string, body: unknown,
     session: SessionLike, recalculate: boolean): Promise<void> {
     const event = await admitEventFinanceOrganizer(eventId, session);
+
     // The adapter chooses the existing operation once; notifications and carried credits remain owned by that operation.
     const management: InvoiceManagementContext = {eventId: event.id, actor: session};
     await runFinanceOperation(() => recalculate ? recalculatePool(event, poolId, body, session as Request['session'], management)
@@ -472,18 +314,23 @@ export async function notifyEventFinancePool(eventId: string, poolId: string, bo
 export async function settleEventFinanceShare(eventId: string, poolId: string, shareId: string,
     isPaid: boolean, session: SessionLike): Promise<void> {
     const event = await admitEventFinanceOrganizer(eventId, session);
+
     // Confirmation belongs to the frontend; this transport deliberately adds no new revision or comparison protocol.
     await runFinanceOperation(() => markSharePaid(event, poolId, shareId, isPaid, session as Request['session'],
         {eventId: event.id, actor: session}));
 }
 
 // Create a new invoice pool with optional default/assign-all behavior and explicit participant list.
+
 /** Orchestrate validated pool creation using current event registrations and the existing DBAL. */
 export async function createInvoicePool(event: Event, body: unknown, management?: InvoiceManagementContext) {
+
     // Load event membership once; the request module normalizes only registrations from that event.
     const registrations = await eventService.getRegistrationsForEvent(event.id);
     const value = preparePoolCreation(body, registrations);
+
     // Persist the validated creation plan through the existing DBAL entry point.
+
     /** Reuse the creation DBAL on the supplied Event-fenced connection when an
      * admitted management command requires fresh write-time authority. */
     function persistCreation(manager?: EntityManager) {
@@ -507,26 +354,32 @@ export async function updatePoolSettings(event: Event, poolId: string, body: any
 
 /** Orchestrate an explicit change between the two uncalculated pool states within the requested event. */
 export async function changePoolSubmissionState(event: Event, poolId: string, body: unknown, management?: InvoiceManagementContext): Promise<void> {
+
     // Resolve event ownership before delegating any lifecycle write; UI confirmation is not an authorization boundary.
     await requireEventPool(event, poolId);
     const value = preparePoolSubmissionState(body);
+
     // The operation repeats lifecycle and revision checks under the same pool lock used by submissions and calculation.
     await poolOperations.savePoolSubmissionState(poolId, value.status, value.expectedRevision, management);
 }
 
 // Save calculation inputs independently; closed pools keep their shares until recalculation.
+
 /** Normalize current event membership and delegate assignment, factor, and exemption changes. */
 export async function updatePoolAssignments(event: Event, poolId: string, body: any, management?: InvoiceManagementContext) {
+
     // Confirm event ownership before using current registration data to interpret assignment fields.
     const pool = await requireEventPool(event, poolId);
     const registrations = await eventService.getRegistrationsForEvent(event.id);
     const value = preparePoolAssignments(pool, body, registrations);
+
     // Membership-dependent checks repeat under the root lock inside the domain operation.
     await poolOperations.saveInvoicePoolAssignments(poolId, value.isDefault, value.assignAll,
         value.subtractPersonalInvoices, value.registrationIds, value.exemptIds, value.participantFactors, management);
 }
 
 // Signed adjustments are applied after the weighted base split.
+
 /** Validate a signed adjustment and delegate its locked persistence. */
 export async function addPoolSurcharge(event: Event, poolId: string, body: any, management?: InvoiceManagementContext) {
     const pool = await requireEventPool(event, poolId);
@@ -541,6 +394,7 @@ export async function addPoolSurcharge(event: Event, poolId: string, body: any, 
 }
 
 // Remove an adjustment, invalidating previously calculated shares when necessary.
+
 /** Check event ownership before delegating an idempotent adjustment deletion. */
 async function removePoolSurcharge(event: Event, poolId: string, surchargeId: string, management?: InvoiceManagementContext) {
     await requireEventPool(event, poolId);
@@ -548,17 +402,21 @@ async function removePoolSurcharge(event: Event, poolId: string, surchargeId: st
 }
 
 // Update takeover mappings from either participants or administrators, respecting the "covered participants cannot cover others" rule.
+
 /** Save authorized coverage inputs, notifying immediately only while no calculation has been saved. */
 export async function updateTakeovers(event: Event, poolId: string, body: any, session: Request['session'], allowReassign: boolean, management?: InvoiceManagementContext) {
+
     // Request authorization and membership are explicit inputs to the takeover business module.
     const pool = await requireEventPool(event, poolId);
     const registrations = await eventService.getRegistrationsForEvent(event.id);
     const actorId = await getInvoiceActorRegistrationId(event, session);
     const value = prepareTakeoverRequest(pool, body, registrations, actorId, allowReassign);
+
     // Commit the input diff first. The locked result distinguishes applied planning changes from
     // closed-pool edits, which leave the saved shares and applied coverage pending recalculation.
     const changes = await savePoolTakeovers(poolId, value.payerId, value.beneficiaryIds, allowReassign, management);
     if (!changes.applied || (!changes.added.length && !changes.removed.length)) return;
+
     // Notify only applied changes after commit; mail failures cannot undo their persisted inputs.
     try {
         const participants = await eventService.getEventParticipantRows(event.id).then(projectEventParticipants);
@@ -569,10 +427,13 @@ export async function updateTakeovers(event: Event, poolId: string, body: any, s
 }
 
 // Validate and submit a new invoice with its proof file attached.
+
 /** Coordinate participant eligibility, proof attribution, locked submission, and a post-commit receipt. */
 export async function submitInvoice(event: Event, poolId: string, body: any, session: SessionLike, file?: Express.Multer.File | undefined) {
+
     /** Retain upload ownership through all admission, persistence and receipt work. */
     return withInvoiceProofUpload(file, async function persistOwnedProof() {
+
         // Resolve authenticated membership before normalizing invoice fields and checking this pool's eligibility.
         const regId = await getInvoiceActorRegistrationId(event, session);
         if (!regId) throw new APIError(invoiceText('mustBeRegisteredToSubmit'), body, 401);
@@ -580,6 +441,7 @@ export async function submitInvoice(event: Event, poolId: string, body: any, ses
 
         const pool = await requireEventPool(event, poolId);
         invoiceOperations.assertParticipantInvoiceSubmission(pool, regId, body, file);
+
         // Give the locked operation a portable proof descriptor; only a successful save can produce a receipt.
         const proofPath = path.relative(process.cwd(), file.path);
         const invoiceId = await invoiceOperations.persistSubmittedInvoice(poolId, regId, value.amount, value.description || null, {
@@ -587,6 +449,7 @@ export async function submitInvoice(event: Event, poolId: string, body: any, ses
             originalName: file.originalname,
             mimeType: file.mimetype,
         });
+
         // Load persisted attribution after commit and prepare the receipt independently of SMTP delivery.
         try {
             const invoice = await invoiceService.getInvoiceWithRegistration(poolId, invoiceId);
@@ -598,10 +461,13 @@ export async function submitInvoice(event: Event, poolId: string, body: any, ses
 }
 
 // Organizers can enter a shared pool cost without becoming an event participant.
+
 /** Coordinate an accepted organizer expense and clean a rejected request’s optional upload. */
 export async function addOrganizerInvoice(event: Event, poolId: string, body: any, session: Request['session'], file?: Express.Multer.File, management?: InvoiceManagementContext) {
+
     /** Retain upload ownership through all admission, persistence and receipt work. */
     return withInvoiceProofUpload(file, async function persistOwnedProof() {
+
         // Organizers may record an accepted pool cost without registering, using optional bounded proof input.
         if (!session.profile?.id) throw new APIError(invoiceText('logInToRecordAPoolCost'), {}, 401);
         await requireEventPool(event, poolId);
@@ -609,6 +475,7 @@ export async function addOrganizerInvoice(event: Event, poolId: string, body: an
         if (file && !isProofMimeType(file.mimetype)) {
             throw new APIError(invoiceText('unsupportedProofType'), {}, 400, {cause: invoiceRejectionCause('unsupportedProofType')});
         }
+
         // Preserve the organizer recorder separately from optional paid-by attribution. The existing domain operation
         // repeats participant eligibility under the pool lock; absent attribution retains the shared-cost behavior.
         return await invoiceOperations.persistOrganizerInvoice(poolId, session.profile.id, value.amount, value.description, file ? {
@@ -618,6 +485,7 @@ export async function addOrganizerInvoice(event: Event, poolId: string, body: an
 }
 
 // Accept an invoice, preserve optional organizer corrections, and notify the submitter.
+
 /** Normalize organizer corrections and notify only a successfully committed acceptance. */
 export async function approveInvoice(
     event: Event,
@@ -628,10 +496,12 @@ export async function approveInvoice(
     management?: InvoiceManagementContext,
 ) {
     const pool = await requireEventPool(event, poolId);
+
     // Load the pool-scoped record for ownership checks and the post-commit notification context.
     const invoice = invoiceOperations.requireInvoiceForReview(
         await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId)), 'accept', body);
     const {correctedAmount, correctedDescription} = prepareInvoiceAcceptance(body);
+
     // Repeat the review decision under the root lock; notify only the request that wins the transition.
     const accepted = await invoiceOperations.acceptSavedInvoice(poolId, Number(invoiceId), {correctedAmount, correctedDescription}, management);
     if (!accepted) throw new APIError(invoiceText('invoiceWasAlreadyReviewedReloadToSeeTheSaved'), {}, 409, {cause: invoiceRejectionCause('invoiceWasAlreadyReviewedReloadToSeeTheSaved', 409)});
@@ -639,6 +509,7 @@ export async function approveInvoice(
 }
 
 // Close an approved invoice and inform the creator who performed the action.
+
 /** Authorize invoice closure by its submitter or an organizer and notify after the locked transition. */
 export async function closeInvoice(
     event: Event,
@@ -650,14 +521,17 @@ export async function closeInvoice(
     management?: InvoiceManagementContext,
 ) {
     const pool = await requireEventPool(event, poolId);
+
     // Load the pool-scoped record for ownership checks and the post-commit notification context.
     const invoice = invoiceOperations.requireInvoiceForClosure(
         await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId)));
     if (!invoice) return;
+
     // Closing may be performed by the submitter or an authorized organizer; self-close forbids the override.
     const actorRegId = await getInvoiceActorRegistrationId(event, session);
     const canManage = allowManageOverride && (permData?.entity?.has('MANAGE_ASSIGNMENTS') ?? false);
     invoiceOperations.assertInvoiceClosureActor(invoice, actorRegId, canManage);
+
     // The domain retains the accepted cost and treats an already closed row idempotently.
     const closed = await invoiceOperations.closeSavedInvoice(poolId, Number(invoiceId), management);
     if (!closed) return;
@@ -665,6 +539,7 @@ export async function closeInvoice(
 }
 
 // Reject an invoice without deleting its audit history or proof.
+
 /** Normalize a rejection reason and notify only a successfully committed review decision. */
 export async function declineInvoice(
     event: Event,
@@ -675,6 +550,7 @@ export async function declineInvoice(
     management?: InvoiceManagementContext,
 ) {
     const pool = await requireEventPool(event, poolId);
+
     // Load the pool-scoped record for ownership checks and the post-commit notification context.
     const invoice = invoiceOperations.requireInvoiceForReview(
         await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId)), 'reject', body);
@@ -690,9 +566,11 @@ export async function declineInvoice(
 export async function reviseInvoice(event: Event, poolId: string, invoiceId: string, body: any, session: Request['session'], management?: InvoiceManagementContext) {
     const value = prepareInvoiceRevision(body);
     const pool = await requireEventPool(event, poolId);
+
     // Load the pool-scoped record for ownership checks and the post-commit notification context.
     const invoice = await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId));
     if (!invoice) throw new APIError(invoiceText('invoiceNotFound'), {}, 404);
+
     // Delegate the revision-checked mutation, then describe its committed result to the saved contact.
     const saved = await invoiceOperations.reviseSavedInvoice(poolId, Number(invoiceId), {
         correctedAmount: value.correctedAmount, correctedDescription: value.correctedDescription || null,
@@ -704,9 +582,11 @@ export async function reviseInvoice(event: Event, poolId: string, invoiceId: str
 export async function rejectAcceptedInvoice(event: Event, poolId: string, invoiceId: string, body: any, session: Request['session'], management?: InvoiceManagementContext) {
     const value = prepareAcceptedInvoiceRejection(body);
     const pool = await requireEventPool(event, poolId);
+
     // Load the pool-scoped record for ownership checks and the post-commit notification context.
     const invoice = await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId));
     if (!invoice) throw new APIError(invoiceText('invoiceNotFound'), {}, 404);
+
     // Delegate the revision-checked mutation, then describe its committed result to the saved contact.
     const saved = await invoiceOperations.rejectAcceptedSavedInvoice(poolId, Number(invoiceId), value.rejectionReason, value, management);
     notifySavedInvoiceChange(event, pool, invoice, saved, 'rejected', session);
@@ -717,9 +597,11 @@ export async function retractInvoice(event: Event, poolId: string, invoiceId: st
     if (!session.profile?.id) throw new APIError(invoiceText('logInToRetractYourInvoice'), {}, 401);
     const value = prepareConfirmedInvoiceChange(body);
     const pool = await requireEventPool(event, poolId);
+
     // Load the pool-scoped record for ownership checks and the post-commit notification context.
     const invoice = await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId));
     if (!invoice) throw new APIError(invoiceText('invoiceNotFound'), {}, 404);
+
     // Delegate the revision-checked mutation, then describe its committed result to the saved contact.
     const saved = await invoiceOperations.retractSavedInvoice(poolId, Number(invoiceId), session.profile.id, value);
     notifySavedInvoiceChange(event, pool, invoice, saved, 'retracted', session);
@@ -727,6 +609,7 @@ export async function retractInvoice(event: Event, poolId: string, invoiceId: st
 
 /** Hydrate common preview inputs and retain their pool context for both transports' presentation. */
 async function loadPoolPreview(event: Event, poolId: string) {
+
     // Hydrate one authorized pool and its event participants, then return the domain's read-only DTO.
     const pool = await requireEventPool(event, poolId);
     const participants = await eventService.getEventParticipantRows(event.id).then(projectEventParticipants);
@@ -742,13 +625,16 @@ export async function previewPool(event: Event, poolId: string) {
 /** Apply allocation inputs atomically, then notify applied coverage and optional settlement results. */
 export async function closePool(event: Event, poolId: string, body: any = {}, session?: Request['session'], recalculate = false, management?: InvoiceManagementContext) {
     const options = prepareCalculationOptions(body);
+
     // Fetch authorized source data once, then let the calculation module build allocations and provenance.
     const pool = await requireEventPool(event, poolId);
     const participants = await eventService.getEventParticipantRows(event.id).then(projectEventParticipants);
     const registrations = await eventService.getRegistrationsForEvent(event.id);
     const {sharePayloads, approvedInvoiceIds, explanation} = calculatePoolInputs(pool, participants, registrations);
+
     // A preview must still match its input revision; the commit repeats the comparison under its lock.
     poolOperations.assertPoolPreviewRevision(pool, options.expectedRevision);
+
     // Persist shares, cumulative settlement credits, and saved calculation inputs in one locked transaction.
     const committed = await poolOperations.commitPoolCalculation(poolId, approvedInvoiceIds, sharePayloads, recalculate, pool.calculationRevision, explanation, management);
     await notifyCommittedPoolCalculation(event, poolId, pool, participants, committed, options.sendEmails, session, recalculate);
@@ -769,23 +655,28 @@ export async function notifyPoolShares(event: Event, poolId: string, body: any =
 }
 
 // Toggle payment state of a share and inform the participant with actor attribution.
+
 /** Delegate a settlement-status change and describe the signed saved balance to its payer. */
 export async function markSharePaid(event: Event, poolId: string, shareId: string, isPaid: boolean, session: Request['session'], management?: InvoiceManagementContext) {
     const pool = await requireEventPool(event, poolId);
     const share = await invoiceService.getShareWithRegistration(poolId, Number(shareId));
     if (!share) throw new APIError(invoiceText('shareNotFound'), {}, 404);
+
     // The domain updates status and date only, retaining the original signed calculated balance.
     await poolOperations.recordShareSettlement(poolId, Number(shareId), isPaid, management);
     notifyShareSettlement(event, pool, share, isPaid, session);
 }
 
 // Serve invoice proof files securely with authentication and permission checks
+
 /** Resolve authenticated request context before delegating proof ownership and filesystem checks. */
 export async function serveInvoiceProof(event: Event, poolId: string, invoiceId: string, session: Request['session'], permData?: PermBundle) {
     if (!session.profile) throw new APIError(invoiceText('logInToViewInvoiceProofs'), {}, 401);
     await requireEventPool(event, poolId);
+
     // Load the pool-scoped record for ownership checks and the post-commit notification context.
     const invoice = await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId));
+
     // Delegate ownership and file-boundary policy after collecting the authenticated request context.
     const actorRegId = await getInvoiceActorRegistrationId(event, session);
     return getInvoiceProofPath(invoice, actorRegId, permData?.entity?.has('MANAGE_ASSIGNMENTS') ?? false);
@@ -793,19 +684,24 @@ export async function serveInvoiceProof(event: Event, poolId: string, invoiceId:
 
 /** Load a saved share export through DBAL and the invoice feature's export policy. */
 export async function getInvoiceSharesPdfData(event: Event, poolId: string, query: unknown = {}): Promise<InvoiceSharesPdfData> {
+
     // Normalize layout preferences in the existing request module before loading the authorized saved data.
     const pdfOptions = prepareSharesPdfOptions(query);
+
     // Validate the event boundary and frozen calculation before loading any participant names.
     const pool = await invoiceService.getPoolWithInvoices(poolId);
     assertInvoiceSharesExportable(pool, event.id);
+
     // Current names decorate saved rows only; every amount and calculation input stays frozen.
     const participants = await eventService.getEventParticipantRows(event.id).then(projectEventParticipants);
     const names = new Map(participants.map(participant => [participant.id, participant.name]));
     const shares = pool.shares.map(share => ({
         ...share, name: names.get(share.registrationId) ?? invoiceText('participant', {id: share.registrationId}),
+
         // Preserve the same frozen responsibility/history notice shown in both in-app share ledgers.
         settledShareNotice: invoiceSettledShareNotice(pool, share, participants),
     })).sort((left, right) => left.name.localeCompare(right.name) || left.registrationId - right.registrationId);
+
     // Pass the saved explanation explicitly, retaining the missing-input fallback for historical snapshots.
     // The exporter receives frozen adjustment modes alongside the saved explanation, including older snapshots.
     return {event, pool, shares, explanation: pool.calculationSnapshot?.explanation,
@@ -813,6 +709,7 @@ export async function getInvoiceSharesPdfData(event: Event, poolId: string, quer
 }
 
 // Replace the saved calculation atomically while the pool remains closed to new uploads.
+
 /** Coordinate replacement of a closed pool’s saved calculation through the shared commit flow. */
 export async function recalculatePool(event: Event, poolId: string, body: any = {}, session?: Request['session'], management?: InvoiceManagementContext) {
     const pool = await requireEventPool(event, poolId);

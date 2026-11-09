@@ -2,8 +2,9 @@ import {expect, test, type APIRequestContext, type Locator} from '@playwright/te
 import {randomUUID} from 'node:crypto';
 import type {components} from '../../src/types/api/v1';
 import {createE2ELogin} from '../factories/e2eCoreFactory';
-import {addEntityAdministratorForE2E, expectUsableFrontendLayout, loginForE2E,
-    updateEntityAdministratorForE2E} from '../keywords/e2eCoreKeywords';
+import {
+    addEntityAdministratorForE2E, expectUsableFrontendLayout, loginForE2E, updateEntityAdministratorForE2E,
+} from '../keywords/e2eCoreKeywords';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {PERM} from '../../src/backend/modules/lib/permissions';
@@ -34,6 +35,7 @@ async function expectReadableDietaryChoices(surface: Locator): Promise<void> {
     const choices = await surface.locator('.form-check-label').evaluateAll(function inspectChoiceWords(labels) {
         return labels.map(label => {
             const fragmentedWords: string[] = [];
+
             // A label may wrap between words. Splitting a short authored word
             // across lines instead indicates that its choice column is squeezed.
             const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
@@ -158,6 +160,7 @@ test('carries a late-registration token through guest entry and spends it only o
         await page.goto(`/event/${event.id}?regToken=${encodeURIComponent(link.token)}&locale=en`, {waitUntil: 'domcontentloaded'});
         await waitForFrontendHydration(page);
         await page.locator('#guest-name').fill(`P2 guest ${randomUUID().slice(0, 8)}`);
+
         // Event entry retains its configured native confirmation before identity
         // creation; accepting it must still leave this registration token unused.
         const confirmation = page.waitForEvent('dialog').then(async function acceptEventGuest(dialog) {
@@ -196,6 +199,7 @@ test('carries a late-registration token through guest entry and spends it only o
         await page.locator('#diet-fish').check();
         await page.locator('#diet-allergies').check();
         await page.locator('#allergyNotes').fill('Peanuts');
+
         // A later update reuses the saved registration and does not spend the
         // consumed token again. The existing post-deadline date exception applies.
         await page.locator('#departureDate').fill('2030-06-03');
@@ -225,6 +229,7 @@ test('preserves own-profile cancellation no-ops and deadline rejection', async (
         await enterIndependentEventGuest(actor, request, event.id);
         const proof = await frontendEventHeaders(actor);
         const registration = `/api/v1/events/${event.id}/registration`;
+
         // The nonowner has no attendance or cancellation-specific grant. Both
         // transports retain the native scoped no-op, including a repeated write.
         expect((await actor.delete(registration, {headers: proof})).status()).toBe(200);
@@ -270,6 +275,7 @@ test('keeps Event method grants independent and requires both participant-export
             {mask: PERM.DATA_EXPORT | PERM.ACCESS_PARTICIPANTS, admin: false, roster: true, manage: false, exports: true},
         ]) {
             await updateEntityAdministratorForE2E(request, 'events', event.id, profileId, variant.mask);
+
             // Read independent capabilities and exercise both real route families;
             // entering the admin page cannot stand in for roster/manager authority.
             const view = await (await actor.get(`/api/v1/events/${event.id}`, {headers: proof})).json() as components['schemas']['EventView'];
@@ -280,6 +286,7 @@ test('keeps Event method grants independent and requires both participant-export
             expect(entry.entry.kind).toBe(variant.admin ? 'render' : 'denied');
             if (entry.entry.kind === 'denied' && !presentedDenial) {
                 presentedDenial = true;
+
                 // The admitted denial names a real localized message rather than
                 // degrading to a generic failure in either document or Vue entry.
                 expect(entry.entry).toEqual({kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'});

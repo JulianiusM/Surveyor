@@ -3,8 +3,7 @@ import type {Request, Router} from 'express';
 import type {Event} from '../../src/backend/modules/database/entities/event/Event';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import type {SessionLike} from '../../src/types/PermissionTypes';
-import {afterAll, beforeAll, describe, expect, it, vi, afterEach} from 'vitest';
-afterEach(drainIntegrationDatabaseFixtures);
+import {afterAll, beforeAll, beforeEach, describe, expect, it, vi, afterEach} from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import http from 'node:http';
@@ -26,7 +25,10 @@ import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import mailer from '../../src/backend/modules/email';
 import {createInvoiceSubmissionCase} from '../factories/invoiceFactory';
 import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let participant: Profile;
@@ -35,6 +37,12 @@ let editor: Profile;
 let eventRouter: Router;
 const proofPaths = new Set<string>();
 const sendEmail = vi.spyOn(mailer, 'sendEmail').mockResolvedValue(undefined);
+const originalEvidenceCase = 'reviews original evidence through shared operations and rejects a stale retroactive correction without replacing saved shares';
+const retainedReviewStatesCase = 'retains all review states, original evidence and proof after retraction or participant close';
+const frozenCalculationCase = 'reads frozen signed balances and lazy personal calculations without disclosing other payer contributions or recalculating';
+let originalEvidenceInput: Awaited<ReturnType<typeof prepareOriginalEvidence>> | undefined;
+let retainedReviewStatesInput: Awaited<ReturnType<typeof prepareReviewStates>> | undefined;
+let frozenCalculationInput: Awaited<ReturnType<typeof prepareFrozenCalculation>> | undefined;
 
 function actor(profile: Profile): SessionLike { return {profile, auth: {user: profile.user!}}; }
 function nativeActor(profile: Profile): Request['session'] { return actor(profile) as Request['session']; }
@@ -61,14 +69,46 @@ async function submit(event: Event, poolId: string, profile: Profile, descriptio
     proofPaths.add(proof.proofPath);
     await invoices.submitInvoice(event, poolId, {amount, description}, actor(profile),
         {path: proof.proofPath, originalname: proof.proofOriginalName, mimetype: proof.proofMimeType} as Express.Multer.File);
+
     // The saved audit row, rather than an invented adapter receipt, supplies the fixture identifier.
     return (await invoiceService.getPoolWithInvoices(poolId))!.invoices.find(row => row.description === description)!;
+}
+
+/** Persist the two untouched submitted receipts before timing their review and correction chain. */
+async function prepareOriginalEvidence() {
+    const base = await fixture();
+    const invoice = await submit(base.event, base.poolId, participant, 'Immutable submitted receipt', 40);
+    const rejected = await submit(base.event, base.poolId, other, 'Rejected original receipt', 9);
+    const initial = (await invoiceService.getPoolWithInvoices(base.poolId))!;
+    return {...base, invoice, rejected, initial};
+}
+
+/** Create saved evidence only; the case itself performs every review, retraction and close. */
+async function prepareReviewStates() {
+    const base = await fixture();
+    const retracted = await submit(base.event, base.poolId, participant, 'Withdrawn evidence');
+    const accepted = await submit(base.event, base.poolId, participant, 'Corrected original', 40);
+    const rejected = await submit(base.event, base.poolId, participant, 'Rejected evidence');
+    const pending = await submit(base.event, base.poolId, participant, 'Pending evidence');
+    return {...base, retracted, accepted, rejected, pending};
+}
+
+/** Establish the actual closed calculation before timing pending coverage and private frozen reads. */
+async function prepareFrozenCalculation() {
+    const base = await fixture();
+    const own = await submit(base.event, base.poolId, participant, 'Saved calculation evidence', 40);
+    await invoices.approveInvoice(base.event, base.poolId, String(own.id), {}, nativeActor(owner));
+    await invoices.closePool(base.event, base.poolId, {sendEmails: false}, nativeActor(owner));
+    const otherRegistration = (await eventService.getRegistrationFor(other.id, base.id))!;
+    const ownRegistration = (await eventService.getRegistrationFor(participant.id, base.id))!;
+    return {...base, otherRegistration, ownRegistration};
 }
 
 beforeAll(async function prepareFinanceDatabase() {
     await drainIntegrationDatabaseFixtures();
     await withIntegrationDatabaseFixture(async function prepareOwnedFixture() {
         await initializeIntegrationDatabase();
+
         // Production selects settings before constructing routers and their upload
         // storage. Preserve that ordering so this HTTP fixture uses its isolated root.
         const routes = await vi.importActual<typeof import('../../src/backend/routes/api/v1/events.js')>(
@@ -81,6 +121,20 @@ beforeAll(async function prepareFinanceDatabase() {
 
     })();
 }, 120_000);
+
+beforeEach(async ({task}) => {
+    await drainIntegrationDatabaseFixtures();
+    originalEvidenceInput = undefined;
+    retainedReviewStatesInput = undefined;
+    frozenCalculationInput = undefined;
+
+    // Prepare only the selected case's unchanged predecessor. The tracked hook
+    // must settle before another case or teardown can touch its rows and proofs.
+    if (task.name === originalEvidenceCase) originalEvidenceInput = await withIntegrationDatabaseFixture(prepareOriginalEvidence)();
+    if (task.name === retainedReviewStatesCase) retainedReviewStatesInput = await withIntegrationDatabaseFixture(prepareReviewStates)();
+    if (task.name === frozenCalculationCase) frozenCalculationInput = await withIntegrationDatabaseFixture(prepareFrozenCalculation)();
+});
+afterEach(drainIntegrationDatabaseFixtures);
 
 afterAll(async function closeFinanceDatabase() {
     await drainIntegrationDatabaseFixtures();
@@ -157,6 +211,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         expect(preview.calculation.title).toBe('Berechnungsübersicht');
         expect(JSON.stringify(preview)).not.toContain(participant.user!.email);
         expect(sendEmail).not.toHaveBeenCalled();
+
         // Method admission grants preview without silently admitting the private organizer page.
         await expect(invoices.readEventFinance(id, actor(editor), 'organizer')).rejects.toMatchObject({status: 403});
         expect((await invoiceService.getPoolWithInvoices(poolId))!.shares).toEqual(before.shares);
@@ -187,6 +242,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         await invoices.settleEventFinanceShare(id, poolId, String(payment.id), true, actor(owner));
         await invoices.updateEventFinanceSettings(id, poolId, {distribution: 'EQUAL', description: 'Pending local edit', sendCalculationEmails: false, roundUpShares: false}, actor(owner));
         const pending = (await invoiceService.getPoolWithInvoices(poolId))!;
+
         // A stale source calculation remains payable; recording/reversing uses its saved signed balance.
         await invoices.settleEventFinanceShare(id, poolId, String(payment.id), false, actor(owner));
         await invoices.settleEventFinanceShare(id, poolId, String(payment.id), true, actor(owner));
@@ -219,6 +275,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         expect(await invoices.notifyEventFinancePool(id, poolId, {}, actor(owner))).toEqual({count: 2});
         expect(sendEmail).toHaveBeenCalledTimes(2);
         expect((await invoiceService.getPoolWithInvoices(poolId))!.shares).toEqual(saved.shares);
+
         // Both PDF variants use the existing complete saved rows, independent of any browser filtering.
         const full = await invoices.getInvoiceSharesPdfData(event, poolId, {example: 'true'});
         const compact = await invoices.getInvoiceSharesPdfData(event, poolId, {example: 'false'});
@@ -247,6 +304,7 @@ describe('versioned finance shared ownership and private saved projections', () 
             res.sendStatus(204);
         });
         app.use(function retainOrganizerProof(req, res, next) {
+
             // This fixture tracks only files received by its own HTTP request.
             res.once('finish', function captureOrganizerProof() { if (req.file) proofPaths.add(req.file.path); });
             next();
@@ -267,6 +325,7 @@ describe('versioned finance shared ownership and private saved projections', () 
             const input = {name: 'HTTP organizer input', distribution: 'EQUAL', status: 'OPEN', isDefault: false,
                 assignAll: true, subtractPersonalInvoices: true, sendCalculationEmails: false, roundUpShares: false, registrations: []};
             const endpoint = `${origin}/api/v1/events/${id}/finance/pools`;
+
             // Transport rejection precedes persistence, including unknown fields and absent CSRF proof.
             const noCsrf = await fetch(endpoint, {method: 'POST', headers: {...headers, 'X-CSRF-Token': '', 'Content-Type': 'application/json'},
                 body: JSON.stringify(input)});
@@ -289,6 +348,7 @@ describe('versioned finance shared ownership and private saved projections', () 
                 body: JSON.stringify({...input, name: emptyName, assignAll: false})});
             expect(emptyCreated.status).toBe(200);
             const empty = (await invoiceService.listPools(id)).find(pool => pool.name === emptyName)!;
+
             // The actual Finance diagnostics owner retains the exact English
             // and German Problem formatter basis. Both registered HTTP methods
             // still exercise their genuine no-assignment rejection here.
@@ -351,6 +411,7 @@ describe('versioned finance shared ownership and private saved projections', () 
                 body: JSON.stringify({isPaid: true})});
             expect(settled.status).toBe(200);
             expect(await settled.json()).toEqual({changed: true});
+
             // These existing actions have no mandatory revision or request body.
             const rolledBack = await fetch(`${calculationPath}/rollback`, {method: 'POST', headers});
             expect(rolledBack.status).toBe(200);
@@ -445,6 +506,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         const input = {name: 'Versioned organizer pool', distribution: 'NIGHTS', description: 'Separate saved settings',
             status: 'ORGANIZER_ONLY', assignAll: true, isDefault: false, subtractPersonalInvoices: true,
             roundUpShares: false, sendCalculationEmails: false};
+
         // A method grant cannot be inferred from registration, page access or a visible control.
         await expect(invoices.createEventFinancePool(id, input, actor(participant))).rejects.toMatchObject({status: 403});
         await adminService.addAdmin('event', id, editor.id, PERM.ACCESS_ADMIN);
@@ -455,6 +517,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         expect(created).toMatchObject({name: input.name, description: input.description, status: 'ORGANIZER_ONLY', distributionMethod: 'NIGHTS'});
         expect([created.assignAll, created.isDefault, created.subtractPersonalInvoices, created.roundUpShares, created.sendCalculationEmails]
             .map(Boolean)).toEqual([true, false, true, false, false]);
+
         // Assign-all membership is derived from current Event registrations;
         // creation need not persist redundant explicit assignment rows.
         expect((await invoices.readEventFinance(id, actor(owner), 'organizer')).pools.find(pool => pool.id === createdId)?.assignedCount).toBe(2);
@@ -481,11 +544,10 @@ describe('versioned finance shared ownership and private saved projections', () 
         expect((await invoiceService.getPoolWithInvoices(poolId))!.status).toBe('OPEN');
     }));
 
-    it('reviews original evidence through shared operations and rejects a stale retroactive correction without replacing saved shares', withIntegrationDatabaseFixture(async () => {
-        const {id, event, poolId} = await fixture();
-        const invoice = await submit(event, poolId, participant, 'Immutable submitted receipt', 40);
-        const rejected = await submit(event, poolId, other, 'Rejected original receipt', 9);
-        const initial = (await invoiceService.getPoolWithInvoices(poolId))!;
+    it(originalEvidenceCase, withIntegrationDatabaseFixture(async () => {
+        if (!originalEvidenceInput) throw new Error('Original evidence preparation did not complete.');
+        const {id, event, poolId, invoice, rejected, initial} = originalEvidenceInput;
+
         // Acceptance writes effective overrides while preserving proof and original submitted fields.
         await invoices.reviewEventFinanceInvoice(id, poolId, String(invoice.id), 'approve',
             {correctedAmount: 35, correctedDescription: 'Accepted effective receipt'}, actor(owner));
@@ -501,7 +563,7 @@ describe('versioned finance shared ownership and private saved projections', () 
             .toMatchObject({status: 'REJECTED', amount: '9.00', description: 'Rejected original receipt', rejectionReason: 'Paid outside this pool'});
         expect((await invoiceService.getPoolWithInvoices(poolId))!.calculationRevision).toBeGreaterThan(initial.calculationRevision);
 
-        // Calculation is fixture setup for P8's closed-pool input boundary, not a new P9 adapter.
+        // Calculation prepares the closed-pool input boundary; saved-output presentation is exercised separately.
         await invoices.closePool(event, poolId, {sendEmails: false}, nativeActor(owner));
         const calculated = (await invoiceService.getPoolWithInvoices(poolId))!;
         await invoices.markSharePaid(event, poolId, String(calculated.shares[0].id), true, nativeActor(owner));
@@ -569,6 +631,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         const saved = (await invoiceService.getPoolWithInvoices(poolId))!;
         await invoices.recordEventOrganizerInvoice(await invoices.admitEventFinanceOrganizer(id, actor(owner)), poolId,
             {amount: 4, description: 'Additional cost after financial closure'}, actor(owner));
+
         // Per-form updates affect current allocation inputs only; a zero factor and exemption are separate choices.
         await invoices.updateEventFinanceAssignments(id, poolId, {assignAll: false, isDefault: true, subtractPersonalInvoices: false,
             registrations: [registration.id, otherRegistration.id], exemptions: [otherRegistration.id],
@@ -611,6 +674,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         const {id, event, poolId} = await fixture();
         const registration = (await eventService.getRegistrationFor(participant.id, id))!;
         const otherRegistration = (await eventService.getRegistrationFor(other.id, id))!;
+
         // The participant adapter never gains the organizer's payer selection through its body.
         await expect(invoices.updateEventFinanceTakeovers(id, poolId, {payerId: otherRegistration.id, beneficiaries: [registration.id]},
             actor(participant), false)).rejects.toMatchObject({status: 403});
@@ -619,6 +683,7 @@ describe('versioned finance shared ownership and private saved projections', () 
             .rejects.toMatchObject({status: 400});
         await expect(invoices.updateEventFinanceTakeovers(id, poolId, {payerId: registration.id, beneficiaries: []}, actor(other), true))
             .rejects.toMatchObject({status: 403});
+
         // Managers may clear another payer's inputs and then establish the opposite valid relationship.
         await invoices.updateEventFinanceTakeovers(id, poolId, {payerId: registration.id, beneficiaries: []}, actor(owner), true);
         await invoices.updateEventFinanceTakeovers(id, poolId, {payerId: otherRegistration.id, beneficiaries: [registration.id]}, actor(owner), true);
@@ -640,6 +705,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         app.use(express.json());
         app.use(session({secret: 'finance-http-race-fixture', resave: false, saveUninitialized: false}));
         app.post('/seed', function seedFinanceSession(req, res) {
+
             // Only the server fixture supplies identity. Production admission
             // reloads this persisted account/profile through the real DBAL.
             req.session.profile = participant;
@@ -649,8 +715,9 @@ describe('versioned finance shared ownership and private saved projections', () 
             res.sendStatus(204);
         });
         app.use(function retainOwnUpload(req, res, next) {
+
             // Track only bytes attached to this fixture's real request. The
-            // inherited rejected-upload lifecycle remains unchanged (IMP-013).
+            // inherited rejected-upload lifecycle remains unchanged.
             res.once('finish', function captureOwnProof() { if (req.file) proofPaths.add(req.file.path); });
             next();
         });
@@ -671,6 +738,7 @@ describe('versioned finance shared ownership and private saved projections', () 
             const seed = await fetch(`${origin}/seed`, {method: 'POST'});
             const cookie = seed.headers.get('set-cookie')?.split(';', 1)[0];
             expect(cookie).toBeTruthy();
+
             // A real concurrent transaction stages closure under the same pool
             // lock. The upload's initial snapshot still sees its committed OPEN
             // state, then waits for this transaction before its final decision.
@@ -688,6 +756,7 @@ describe('versioned finance shared ownership and private saved projections', () 
                 method: 'POST', headers: {Cookie: cookie!, 'X-Surveyor-Context': context, 'X-CSRF-Token': csrf,
                     'X-Surveyor-Api-Compatibility': apiCompatibility, 'X-Surveyor-Locale': 'en'}, body: form,
             });
+
             // Observe this account's actual waiting SQL before committing the
             // closure. No mocked repository, timing sleep or test-only backend
             // hook can substitute for reaching the production root lock.
@@ -745,16 +814,14 @@ describe('versioned finance shared ownership and private saved projections', () 
         await expect(invoices.readEventFinance(id, actor(editor), 'organizer')).rejects.toMatchObject({status: 403});
         await adminService.updateAdminPerms('event', id, editor.id, PERM.MANAGE_ASSIGNMENTS);
         await expect(invoices.readEventFinance(id, actor(editor), 'organizer')).rejects.toMatchObject({status: 403});
+
         // The independently granted proof method remains usable without organizer-page admission.
         expect(await invoices.readEventInvoiceProof(id, poolId, String(own.id), actor(editor))).toBeTruthy();
     }));
 
-    it('retains all review states, original evidence and proof after retraction or participant close', withIntegrationDatabaseFixture(async () => {
-        const {id, event, poolId} = await fixture();
-        const retracted = await submit(event, poolId, participant, 'Withdrawn evidence');
-        const accepted = await submit(event, poolId, participant, 'Corrected original', 40);
-        const rejected = await submit(event, poolId, participant, 'Rejected evidence');
-        const pending = await submit(event, poolId, participant, 'Pending evidence');
+    it(retainedReviewStatesCase, withIntegrationDatabaseFixture(async () => {
+        if (!retainedReviewStatesInput) throw new Error('Review state evidence preparation did not complete.');
+        const {id, event, poolId, retracted, accepted, rejected, pending} = retainedReviewStatesInput;
         await invoices.approveInvoice(event, poolId, String(accepted.id), {correctedAmount: 35, correctedDescription: 'Corrected saved'}, nativeActor(owner));
         await invoices.declineInvoice(event, poolId, String(rejected.id), {rejectionReason: 'Saved rejection reason'}, nativeActor(owner));
         const revision = (await invoices.readEventFinance(id, actor(participant))).pools[0].revision;
@@ -778,13 +845,10 @@ describe('versioned finance shared ownership and private saved projections', () 
             .rejects.toMatchObject({status: 403});
     }));
 
-    it('reads frozen signed balances and lazy personal calculations without disclosing other payer contributions or recalculating', withIntegrationDatabaseFixture(async () => {
-        const {id, event, poolId} = await fixture();
-        const own = await submit(event, poolId, participant, 'Saved calculation evidence', 40);
-        await invoices.approveInvoice(event, poolId, String(own.id), {}, nativeActor(owner));
-        await invoices.closePool(event, poolId, {sendEmails: false}, nativeActor(owner));
-        const otherRegistration = (await eventService.getRegistrationFor(other.id, id))!;
-        const ownRegistration = (await eventService.getRegistrationFor(participant.id, id))!;
+    it(frozenCalculationCase, withIntegrationDatabaseFixture(async () => {
+        if (!frozenCalculationInput) throw new Error('Frozen calculation preparation did not complete.');
+        const {id, event, poolId, otherRegistration, ownRegistration} = frozenCalculationInput;
+
         // Pending future coverage must not rewrite the frozen payer rows or widen a personal history-only pool's roster.
         await invoices.updateTakeovers(event, poolId, {payerId: otherRegistration.id, beneficiaries: [ownRegistration.id]}, nativeActor(owner), true);
         const stored = (await invoiceService.getPoolWithInvoices(poolId))!;

@@ -1,19 +1,30 @@
+/** Admit actual actors and ordinary resource reads on coherent snapshots before any content or binary delivery callback. */
+
 import type {EntityManager} from 'typeorm';
-import type {CapturedPermissionReader, CapturedPermissionResourceRead, PermissionActorReadAction, PermissionReadContext, PermissionResourceReadAction,
-    PermissionResourceReadRequest} from '../../../types/PermissionReadTypes';
-import type {SessionLike} from '../../../types/PermissionTypes';
-import type {PermissionPair, PermissionRecipient, PermissionResourceReference} from '../../../types/PermissionPolicyTypes';
-import {APIError} from '../lib/errors';
+import type {
+    CapturedPermissionReader, CapturedPermissionResourceRead, PermissionActorReadAction, PermissionReadContext,
+    PermissionResourceReadAction, PermissionResourceReadRequest, SessionLike, PermissionPair, PermissionRecipient,
+    PermissionResourceReference,
+} from '../../../types/PermissionTypes';
+
+import {APIError} from '../lib/apiError';
 import {archiveKey} from '../archive/policy';
-import {getArchiveSnapshot, getPreparedRootHeader, RootIdentityScopeError} from '../database/services/EntityLifecycleService';
+import {
+    getArchiveSnapshot, getPreparedRootHeader, RootIdentityScopeError,
+} from '../database/services/EntityLifecycleService';
 import {getProfileReferences} from '../database/services/UserService';
-import {normalizePermissionResource, PermissionStorageScopeError} from '../database/services/PermissionStorageService';
-import {PermissionReadAdmissionError, withPermissionReadSnapshot} from '../database/services/PermissionSourceService';
-import {assertPermissionAdministrationControl, capturePermissionAdministrationSession,
-    permissionAdministrationRecipient} from './administration';
+import {normalizePermissionResource} from '../database/services/PermissionStorageService';
+import {PermissionStorageScopeError} from '../database/services/PermissionStorageScopeError';
+import {PermissionReadAdmissionError} from '../database/services/PermissionReadAdmissionError';
+import {withPermissionReadSnapshot} from '../database/services/PermissionReadSnapshotService';
+import {
+    assertPermissionAdministrationControl, capturePermissionAdministrationSession,
+    permissionAdministrationRecipient,
+} from './administration';
 import {getPermissionPairs} from './catalogue';
 import {evaluatePermissionsOnManager} from './evaluator';
 import {sameUuid} from '../lib/util';
+import {samePermissionPair} from './resolution';
 
 const ordinaryRead: PermissionPair = Object.freeze({capability: 'resource.read', responsibility: 'use'});
 
@@ -36,8 +47,7 @@ function captureReader(actor: SessionLike): CapturedPermissionReader {
 
 /** Compare one exact independently resolved capability/responsibility, without inventing prerequisite grants. */
 export function permissionReadAllows(context: PermissionReadContext, pair: PermissionPair): boolean {
-    return context.allowedPairs.some(allowed => allowed.capability === pair.capability
-        && allowed.responsibility === pair.responsibility);
+    return context.allowedPairs.some(allowed => samePermissionPair(allowed, pair));
 }
 
 /** Revalidate real Profile control and complete current resource sources before any source-content callback. */
@@ -63,6 +73,7 @@ async function assertReaderControl(manager: EntityManager, captured: CapturedPer
 /** Admit discovery identity before its authorized SQL, sharing point reads' snapshot/control owner. */
 export function withPermissionActorRead<Result>(session: SessionLike, action: PermissionActorReadAction<Result>): Promise<Result> {
     return withPermissionReadSnapshot(async (manager, captured) => {
+
         // Discovery has no single containing resource; current Profile control still precedes every query callback.
         try { await assertReaderControl(manager, captured); }
         catch (error) {
@@ -81,6 +92,7 @@ async function readSourceContext(manager: EntityManager, resource: PermissionRes
         const roots = await getArchiveSnapshot([reference], manager);
         const actual = roots.get(archiveKey(reference));
         if (!actual) throw new APIError('Resource not found', {}, 404);
+
         // Logical UUID equivalence identifies the resource; downstream source DBALs need its actual stored key
         // spelling on retained text schemas. Do not discard that already-proved physical identity.
         const current = Object.freeze({...resource, resourceId: actual.root.id});
@@ -107,6 +119,7 @@ export function withPermissionResourceRead<Result>(request: PermissionResourceRe
     action: PermissionResourceReadAction<Result>): Promise<Result> {
     return withPermissionReadSnapshot(async (manager, captured) => {
         const context = await readContext(manager, captured);
+
         // Information projection remains the source owner's job, using independent allowed pairs on this same manager.
         // The callback's own validation errors remain its errors; no business rejection becomes a source absence.
         return action(manager, context);
@@ -147,7 +160,7 @@ async function requireEventAttachment(manager: EntityManager, event: PermissionR
     }
 }
 
-/** Read one explicitly known ordinary Event attachment under all three PN03 gates on one snapshot.
+/** Read one known Event attachment after Event Read, attachment-card Read and independent child Read on one snapshot.
  * This point adapter is not a collection filter: paginated discovery must authorize before counting or LIMIT. */
 export function withPermissionEventAttachmentRead<Result>(eventRequest: PermissionResourceReadRequest,
     child: PermissionResourceReference, action: PermissionResourceReadAction<Result>): Promise<Result> {
@@ -158,6 +171,7 @@ export function withPermissionEventAttachmentRead<Result>(eventRequest: Permissi
             throw new APIError('Event attachment cards not allowed', {}, 403);
         }
         await requireEventAttachment(manager, eventContext.resource, resource);
+
         // Registration is source evidence, never another card prerequisite. The child's own Read is still mandatory.
         const childContext = await readSourceContext(manager, resource, eventContext.recipient);
         return action(manager, childContext);

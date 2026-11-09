@@ -1,15 +1,25 @@
+import type {
+    PermissionEffectiveValue, PermissionResourceType, PermissionEvaluationRequest, PermissionPolicyTarget,
+    PermissionPairResult, PermissionOperationAvailability, PermissionSourceLoad, PermissionEvaluationResult,
+    PermissionRecipient, PermissionReadCapabilityId, PermissionCapabilityDefinition,
+} from '../../src/types/PermissionTypes';
+
 // Included by tsconfig.test.json; these public declaration assertions never start a Vitest worker.
 import {expectTypeOf} from 'vitest';
 import {PERMISSION_CAPABILITIES} from '../../src/backend/modules/permissions/catalogue';
 import type {EntityType} from '../../src/types/UtilTypes';
-import type {PermissionResourceType, PermissionEvaluationRequest, PermissionPolicyTarget, PermissionPairResult, PermissionEffectiveValue, PermissionOperationAvailability, PermissionSourceLoad, PermissionEvaluationResult, PermissionRecipient, PermissionReadCapabilityId, PermissionCapabilityDefinition} from '../../src/types/PermissionPolicyTypes';
-import type {PermissionPolicyContractsPolicyValue, PermissionPolicyContractsStatus, PermissionPolicyContractsAccountKind, TestExpectedPermissionEffectiveValue, TestExpectedPermissionWinningValue, TestHistoricalPermissionReadCapabilityId, TestRejectedPermissionReadCapabilityId} from '../../src/types/TestPermissionTypes';
+
+import type {
+    PermissionPolicyContractsPolicyValue, PermissionPolicyContractsStatus, PermissionPolicyContractsAccountKind,
+    TestExpectedPermissionWinningValue, TestHistoricalPermissionReadCapabilityId,
+    TestRejectedPermissionReadCapabilityId,
+} from '../../src/types/TestPermissionTypes';
 
 expectTypeOf<PermissionResourceType>().toEqualTypeOf<EntityType>();
 expectTypeOf<PermissionEvaluationRequest['localPolicy']>().toEqualTypeOf<PermissionPolicyTarget | undefined>();
 expectTypeOf<PermissionPairResult['localSetting']>().toEqualTypeOf<PermissionPolicyContractsPolicyValue | null>();
 expectTypeOf<PermissionPairResult>().not.toHaveProperty('localValue');
-expectTypeOf<PermissionEffectiveValue>().toEqualTypeOf<TestExpectedPermissionEffectiveValue>();
+expectTypeOf<PermissionEffectiveValue>().toEqualTypeOf<PermissionEffectiveValue>();
 expectTypeOf<PermissionPairResult['winningValue']>().toEqualTypeOf<TestExpectedPermissionWinningValue>();
 expectTypeOf<PermissionOperationAvailability>().not.toHaveProperty('effectiveValue');
 expectTypeOf<PermissionPairResult>().not.toHaveProperty('available');
@@ -17,7 +27,6 @@ expectTypeOf<Extract<PermissionSourceLoad, PermissionPolicyContractsStatus>>().n
 expectTypeOf<Extract<PermissionEvaluationResult, PermissionPolicyContractsStatus>>().not.toHaveProperty('results');
 expectTypeOf<Extract<PermissionRecipient, PermissionPolicyContractsAccountKind>['profileId']>().toEqualTypeOf<null>();
 expectTypeOf<Exclude<PermissionRecipient, PermissionPolicyContractsAccountKind>['profileId']>().toEqualTypeOf<string>();
-
 
 expectTypeOf<Extract<PermissionReadCapabilityId, TestHistoricalPermissionReadCapabilityId>>()
     .toEqualTypeOf<TestHistoricalPermissionReadCapabilityId>();

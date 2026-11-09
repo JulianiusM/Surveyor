@@ -14,10 +14,15 @@
  * limitations under the License.
  */
 
+/** Persist an Event cost-sharing pool, its calculation inputs, revision/snapshot and saved totals.
+ * Invoice, assignment, takeover, surcharge and share relations stay separate; finance operations own transitions and notifications. */
+
 import {Column, Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from 'typeorm';
-import type {InvoicePoolCalculationSnapshot, InvoicePoolDistribution, InvoicePoolStatus} from '../../../../../types/InvoicePoolTypes';
+import type {
+    InvoicePoolCalculationSnapshot, InvoicePoolDistribution, InvoicePoolStatus,
+} from '../../../../../types/InvoicePoolTypes';
 import {currencyTransformer} from '../../transformers';
-import {UuidBase} from '../abstract/TrackedBase';
+import {UuidBase} from '../abstract/UuidBase';
 import {Event} from './Event';
 import {EventInvoice} from './EventInvoice';
 import {EventInvoiceShare} from './EventInvoiceShare';

@@ -6,7 +6,9 @@ import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {createE2EEvent, createE2ELogin, createE2EPackingList} from '../../factories/e2eCoreFactory';
-import {createProfileForE2E, createResourceViaForm, loginForE2E, selectProfileForE2E} from '../../keywords/e2eCoreKeywords';
+import {
+    createProfileForE2E, createResourceViaForm, loginForE2E, selectProfileForE2E,
+} from '../../keywords/e2eCoreKeywords';
 import {createBrowserReadGate, waitForFrontendHydration} from '../../keywords/frontendDynamicKeywords';
 
 // Development has a different module loader and HTML transform from installed builds.
@@ -29,6 +31,7 @@ test.describe('actual frontend development runtime', () => {
         expect(scripts.map(url => new URL(url, page.url()).pathname)).toContain('/app/src/frontend/app/entry-client.ts');
         expect(scripts.some(url => url.includes('/app/app/'))).toBe(false);
         await expect(page.locator('header .navbar-brand img')).toHaveAttribute('src', '/img/logo.png');
+
         // Native isolation gives this frontend one owned cascade. Its actual
         // source composition must style SSR before hydration and remain the
         // same composition loaded by the client, without native stylesheets.
@@ -143,6 +146,7 @@ test.describe('actual frontend development runtime', () => {
         }
 
         try {
+
             // The source renderer uses the approved initial skeleton, just like an
             // installed build. Holding its entry must expose no inactive editors.
             await page.goto(`/users/dashboard?owner_main_q=${encodeURIComponent(marker)}`, {waitUntil: 'commit'});
@@ -160,6 +164,7 @@ test.describe('actual frontend development runtime', () => {
             const input = owner.getByRole('searchbox');
             const originalInput = await input.elementHandle();
             try {
+
                 // This newly submitted initialized draft starts its own read. The
                 // successful projection must keep its original focused control,
                 // selection and source document rather than recreate the editor.

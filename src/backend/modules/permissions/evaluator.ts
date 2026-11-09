@@ -1,37 +1,37 @@
-import type {PermissionQueryAction} from '../../../types/PermissionQueryTypes';
+/** Own the single permission read dispatcher, selecting ordinary mask reuse or fresh detailed and relational evaluation. */
+
 import type {
-    PermissionBatchEvaluationRequest, PermissionBatchEvaluationResult, PermissionEvaluationRequest,
-    PermissionEvaluationResult, PermissionPair, PermissionQuerySelection, PermissionResourceType,
-} from '../../../types/PermissionPolicyTypes';
+    PermissionQueryAction, PermissionBatchEvaluationRequest, PermissionBatchEvaluationResult,
+    PermissionEvaluationRequest, PermissionEvaluationResult, PermissionPair, PermissionQuerySelection,
+    PermissionResourceType, PermissionQueryResult, PermissionQueryScope, PermissionFreshRead,
+    PermissionPreparedRead, PermissionPreparedBatch, PermissionCheckResult, PermissionPreparedCheck,
+    PermissionPreparedRequest, PermissionPreparedResult, PermissionSelectionMask, PermissionCompiledSourceStorage,
+    PermissionPolicyCache, PermissionPolicyCacheStats,
+} from '../../../types/PermissionTypes';
+
 import type {EntityManager, ObjectLiteral, SelectQueryBuilder} from 'typeorm';
-import type {PermissionQueryResult, PermissionQueryScope} from '../../../types/PermissionQueryTypes';
-import type {PermissionFreshRead, PermissionPreparedRead, PermissionPreparedBatch} from '../../../types/PermissionCacheTypes';
-import {PermissionReadAdmissionError, reservePermissionReadBatch, withPermissionReadSnapshot} from '../database/services/PermissionSourceService';
+
+import {PermissionReadAdmissionError} from '../database/services/PermissionReadAdmissionError';
+import {reservePermissionReadBatch} from '../database/services/PermissionReadSnapshotService';
+import {withPermissionReadSnapshot} from '../database/services/PermissionReadSnapshotService';
 import {evaluatePermissionFacts, evaluatePermissionFactsBatch} from './evaluation';
 import {assertPermissionPairs, assertPermissionRecipient, capturePermissionRecipient} from './resolution';
-import {loadCompiledPermissionSources} from './sources';
-import type {PermissionCheckResult, PermissionPreparedCheck, PermissionPreparedRequest, PermissionPreparedResult,
-    PermissionSelectionMask, PermissionCompiledSourceStorage} from '../../../types/PermissionCompiledTypes';
-import type {PermissionPolicyCache, PermissionPolicyCacheStats} from '../../../types/PermissionCacheTypes';
+import {isIncompletePermissionSource, loadCompiledPermissionSources} from './sources';
+
 import settings from '../settings';
-import {normalizePermissionResource, PermissionStorageScopeError} from '../database/services/PermissionStorageService';
+import {normalizePermissionResource} from '../database/services/PermissionStorageService';
 import {readCompiledPermissionSources} from '../database/services/PermissionSourceService';
-import {RootIdentityScopeError} from '../database/services/EntityLifecycleService';
-import {ProfileReferenceScopeError} from '../database/services/UserService';
 import {sameUuid, createHourlyJob} from '../lib/util';
 import {createPermissionPolicyCache, readPermissionCache} from './cache';
 import {authorizePermissionQuery} from './query';
 import {createPermissionQuery} from '../database/services/PermissionQueryService';
-import {PERMISSION_MAX_COMPILED_BYTES, PERMISSION_RUNTIME_CATALOGUE_KEY, PermissionCompiledFrameError, prepareCompiledPermissionMask,
-    preparePermissionSelection, preparedSelectionAllows} from './compilation';
+import {
+    PERMISSION_MAX_COMPILED_BYTES, PERMISSION_RUNTIME_CATALOGUE_KEY, prepareCompiledPermissionMask,
+    preparePermissionSelection, preparedSelectionAllows,
+} from './compilation';
+import {PermissionCompiledFrameError} from './PermissionCompiledFrameError';
 
 let ordinaryPolicyCache: PermissionPolicyCache<PermissionPreparedRequest, PermissionPreparedResult> | undefined;
-
-/** These are source-evidence defects; SQL, connection and transaction failures are never retried as isolation. */
-function isIncompletePermissionSource(error: unknown): boolean {
-    return error instanceof PermissionStorageScopeError || error instanceof RootIdentityScopeError
-        || error instanceof ProfileReferenceScopeError;
-}
 
 /** One mask preparation owner is shared by point, batch, fresh and zero-queue reads. */
 function prepareLoadedPolicy(request: PermissionPreparedRequest, source?: PermissionCompiledSourceStorage): PermissionPreparedResult {
@@ -51,6 +51,7 @@ function prepareLoadedPolicy(request: PermissionPreparedRequest, source?: Permis
 async function loadPreparedPolicy(request: PermissionPreparedRequest): Promise<PermissionPreparedResult> {
     try {
         return await withPermissionReadSnapshot(async manager => {
+
             // Classify source failures on this held snapshot before preparing any complete mask.
             let sources;
             try {
@@ -68,6 +69,8 @@ async function loadPreparedPolicy(request: PermissionPreparedRequest): Promise<P
 /** Isolate only classified invalid evidence using point reads on the same snapshot, never an infrastructure retry. */
 async function loadPreparedBatchOnManager(manager: EntityManager,
     requests: readonly PermissionPreparedRequest[]): Promise<PermissionPreparedResult[]> {
+
+    // Read the complete selected package once on this held snapshot before resolving individual requested masks.
     try {
         const sources = await readCompiledPermissionSources(manager, requests.map(request => request.resource),
             requests[0]!.recipient.profileId, PERMISSION_MAX_COMPILED_BYTES);
@@ -76,6 +79,8 @@ async function loadPreparedBatchOnManager(manager: EntityManager,
     } catch (error) {
         if (!isIncompletePermissionSource(error)) throw error;
     }
+
+    // Only classified malformed evidence permits per-key isolation, on this same snapshot; infrastructure failures already escaped.
     const results: PermissionPreparedResult[] = [];
     for (const request of requests) {
         try {
@@ -93,17 +98,22 @@ async function loadPreparedBatchOnManager(manager: EntityManager,
 /** Resolve cache loads only after commit; a failed transaction publishes no partial complete masks. */
 async function finishPreparedBatch(batch: PermissionPreparedBatch): Promise<void> {
     let results: PermissionPreparedResult[];
+
+    // Hold shared admission through the entire snapshot; a transaction failure replaces every provisional result.
     try {
         results = await batch.admission.run(manager => loadPreparedBatchOnManager(manager,
             batch.entries.map(entry => entry.request)));
     } catch {
         results = batch.entries.map(() => ({status: 'failed', reason: 'unavailable'}));
     }
+
+    // Publish only after the admission owner confirms transaction completion, so RAM never retains uncommitted masks.
     for (const [index, entry] of batch.entries.entries()) entry.resolve(results[index]!);
 }
 
 /** Group only captured ordinary misses; the source service owns all capacity, deadlines and snapshots. */
 function createPreparedPolicyLoader() {
+
     // Zero means no formation buffer: retain the existing immediate point loader,
     // including its free-slot/saturation behavior and the same RAM coalescing.
     if (settings.value.permissionReadQueueLimit === 0) return loadPreparedPolicy;
@@ -119,6 +129,7 @@ function createPreparedPolicyLoader() {
     }
 
     return function enqueue(request: PermissionPreparedRequest): Promise<PermissionPreparedResult> {
+
         // Group only one captured actor/context and charge each member before retaining its callback.
         const key = JSON.stringify([request.recipient.profileId, request.recipient.accountKind, request.context]);
         let batch = forming.get(key);
@@ -133,6 +144,7 @@ function createPreparedPolicyLoader() {
         }
         const selected = batch;
         return new Promise<PermissionPreparedResult>(resolve => {
+
             // Only the batch owner settles this reserved miss; successful masks become visible after commit.
             selected.entries.push({request, resolve});
             if (selected.entries.length >= maxMembers) close(key, selected);
@@ -148,6 +160,7 @@ function policyCache(): PermissionPolicyCache<PermissionPreparedRequest, Permiss
         const preparedOverheadBytes = limits.permissionPolicyCachePreparedOverheadBytes;
         ordinaryPolicyCache = createPermissionPolicyCache({load: createPreparedPolicyLoader(), settings: limits,
             isCacheable: result => result.status === 'complete',
+
             // Both independently trimmed vectors and all retained scalar strings contribute to RAM retention.
             // The generic cache separately counts its key and entry bookkeeping; this remains an estimate.
             sizeOf: result => result.status === 'complete' ? preparedOverheadBytes
@@ -191,12 +204,15 @@ function dispatchPermissionRead<Value>(read: PermissionFreshRead<Value>): Promis
  * Fresh loaders retain their distinct result/provenance contracts and execute capture synchronously.
  * Neither the cache nor persistence readers re-enter this dispatcher. */
 async function dispatchPermissionRead<Value>(read: PermissionPreparedRead | PermissionFreshRead<Value>): Promise<PermissionPreparedResult | Value> {
+
     // Detailed and relational consumers never borrow a prepared boolean or another read's snapshot.
     if (read.kind !== 'prepared') return readPermissionCache({mode: 'fresh', load: read.load});
     const captured = read.request;
     const load = () => loadPreparedPolicy(captured);
+
     // A read context cannot turn an ordinary cached boolean into current command/secret/disclosure authority.
     if (captured.context !== 'ordinary' || read.inspection) return readPermissionCache({mode: 'fresh', load});
+
     // Capture normalizes resource and actor UUID values, so equivalent spellings share one complete mask.
     const key = JSON.stringify([PERMISSION_RUNTIME_CATALOGUE_KEY, captured.resource.resourceType, captured.resource.resourceId,
         captured.recipient.accountKind, captured.recipient.profileId, captured.context]);
@@ -218,6 +234,7 @@ export async function checkPermissions(request: Omit<PermissionEvaluationRequest
     const inspection = Object.hasOwn(request, 'localPolicy');
     const captured = capturePreparedRequest(request);
     const selection = preparePermissionSelection(captured.resource.resourceType, request.pairs);
+
     // Structural callers can carry an inspection field despite Omit; retain the declared fresh boundary.
     return checkCapturedSelection(captured, selection, inspection);
 }
@@ -236,6 +253,7 @@ async function checkCapturedSelection(captured: PermissionPreparedRequest, selec
 export function createPermissionCheck(resourceType: PermissionResourceType, pairs: readonly PermissionPair[]): PermissionPreparedCheck {
     const selection = preparePermissionSelection(resourceType, pairs);
     return async function checkPreparedRequest(request): Promise<PermissionCheckResult> {
+
         // Static requirements never borrow later mutations to the caller's original pair array.
         return checkCapturedSelection(capturePreparedRequest(request), selection, Object.hasOwn(request, 'localPolicy'));
     };
@@ -243,7 +261,7 @@ export function createPermissionCheck(resourceType: PermissionResourceType, pair
 
 /** Evaluate one admitted recipient's batch in one fresh consistent read snapshot.
  * No authority cache crosses writes; the source owner reads discovered Event inputs on this manager too.
- * This dormant P3 consumer does not replace live mask-based routes before the later cutover. */
+ * This dormant normalized consumer does not replace live mask-based routes before the later cutover. */
 export async function evaluatePermissionBatch(request: PermissionBatchEvaluationRequest): Promise<PermissionBatchEvaluationResult> {
     assertPermissionRecipient(request.recipient);
     for (const item of request.requests) assertPermissionPairs(item.resource.resourceType, item.pairs);
@@ -253,11 +271,13 @@ export async function evaluatePermissionBatch(request: PermissionBatchEvaluation
 /** Execute one detailed batch's normal admitted getter; only the evaluator dispatcher calls this loader. */
 async function loadDetailedPermissions(request: PermissionBatchEvaluationRequest): Promise<PermissionBatchEvaluationResult> {
     if (!request.requests.length) return {status: 'complete', entries: []};
+
     // Preserve the failure scope even when capacity refuses the larger selection
     // before it can be cloned. No asynchronous reread of caller objects follows.
     const failureResource = {...request.requests[0]!.resource};
     try {
         return await withPermissionReadSnapshot(async (manager, {recipient, requests}) => {
+
             // Load all local and discovered Event facts together, rather than
             // reopening a source read for each resource or using stale request state.
             const loads = await loadCompiledPermissionSources(requests, recipient, manager,
@@ -275,6 +295,7 @@ async function loadDetailedPermissions(request: PermissionBatchEvaluationRequest
             resource: {...item.resource}, pairs: item.pairs.map(pair => ({...pair})),
             ...(item.localPolicy ? {localPolicy: {...item.localPolicy}} : {})}))}));
     } catch {
+
         // Connection/read failure is neither an empty selection nor evidence that
         // an upstream Deny is absent. No partial authority result escapes the batch.
         return {status: 'failed', resource: failureResource, reason: 'unavailable'};
@@ -300,6 +321,7 @@ export async function evaluatePermissionsOnManager(manager: EntityManager, reque
         if (!load) return {status: 'failed' as const, reason: 'incomplete' as const};
         const complete = evaluatePermissionFacts(captured, load);
         if (!independent || complete.status !== 'complete' || load.status !== 'complete') return complete;
+
         // This intentionally excludes upstream authority, never an upstream lookup error or malformed source.
         return evaluatePermissionFacts(captured, {status: 'complete', facts: {...load.facts, eventSource: null}});
     }});
@@ -328,6 +350,7 @@ function capturePermissionQuery(input: PermissionQuerySelection | readonly Permi
     const requested: readonly PermissionQuerySelection[] = Array.isArray(input) ? input : [input as PermissionQuerySelection];
     if (!requested.length) throw new TypeError('Permission query requires at least one selection');
     const type = requested[0]!.resourceType;
+
     // Every composed recipient and pair set shares one explicit root candidate scope.
     for (const selection of requested) {
         assertPermissionRecipient(selection.recipient);
@@ -345,9 +368,11 @@ async function loadPermissionQuery<T>(input: PermissionQuerySelection | readonly
     action: PermissionQueryAction<T>): Promise<PermissionQueryResult<T>> {
     return withPermissionReadSnapshot((manager, {selections, candidates}) =>
         authorizePermissionQuery(manager, selections, candidates, action), () => {
+
         // Admission reserves capacity before copying large selections or invoking the scope callback.
         return capturePermissionQuery(input, scope);
     }).catch(error => {
+
         // Infrastructure/admission failure is not an empty authorized relation; programming failures stay visible.
         if (error instanceof PermissionReadAdmissionError || error && typeof error === 'object'
             && ('driverError' in error || error.name === 'CannotExecuteNotConnectedError')) {

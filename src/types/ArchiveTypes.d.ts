@@ -1,3 +1,5 @@
+import type {UtilityIdentityRow, EntityType} from './UtilTypes';
+
 /*
  * Copyright 2026 Julian Malovanij
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -5,7 +7,6 @@
  * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import type {EntityType} from './UtilTypes';
 import type {EntityManager, EntityTarget} from 'typeorm';
 import type {BaseEntity} from '../backend/modules/database/entities/abstract/BaseEntity';
 
@@ -37,6 +38,7 @@ export interface ArchiveTarget {
 export interface LockedArchiveContext {
     initialEventId: string | null | undefined;
     root: ArchiveTarget | null;
+
     /** Shared uuidKey identities; values retain the loaded row's stored ID. */
     parents: Map<string, ArchiveTarget>;
 }
@@ -74,18 +76,25 @@ export type PersonalVisibility = 'default' | 'hidden' | 'shown';
  * archival distinct so rendering can explain which entity must be restored.
  */
 export interface ArchiveState {
+
     /** Effective state, combining the root's own timestamp and its event's timestamp. */
     archived: boolean;
+
     /** A separately archived child stays archived when its event is restored. */
     directArchived: boolean;
+
     /** Present only while the linked event is archived. */
     inheritedFromEventId: string | null;
+
     /** The governing event regardless of whether it is archived; null for standalone roots. */
     eventId: string | null;
+
     /** Used by the controller's existing owner/organizer authorization rules. */
     ownerId: string;
+
     /** A durable organizer choice; restoring an independent dated root sets this pause. */
     autoArchivePaused: boolean;
+
     /** Events and standalone activity plans have independent schedules; linked plans follow their event. */
     hasAutomaticSchedule: boolean;
 }
@@ -96,14 +105,19 @@ export interface ArchiveState {
  * checks and never accept these booleans back from the browser as proof of permission.
  */
 export interface ArchivePresentation extends ArchiveState {
+
     /** This session has authority over this root's archival, subject to the state-specific actions below. */
     canManage: boolean;
+
     /** The session may set direct archival, including on a child already archived through its event. */
     canArchive: boolean;
+
     /** The session may clear existing direct archival and no archived governing event prevents it. */
     canRestore: boolean;
+
     /** The session may change the independent dated root's automatic-archival pause. */
     canManageAutomation: boolean;
+
     /** Only provided when the active session may view the governing event. */
     eventUrl?: string;
 }
@@ -116,10 +130,6 @@ export type RootLifecycleDescriptor = {
     entity: EntityTarget<BaseEntity>;
     linked: boolean;
     dated: boolean;
-};
-
-export type RootIdentityRow = {
-    id: string;
 };
 
 export type RootEventReference = {

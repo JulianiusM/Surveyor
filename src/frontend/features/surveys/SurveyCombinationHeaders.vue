@@ -9,6 +9,7 @@ import {weekdayMessages} from './presentation';
 defineProps<SurveyCombinationHeadersProps>();
 const {messages} = useFrontend();
 
+/** Describe the recurring weekday/month position without converting it into a specific calendar date. */
 function heading(combination: components['schemas']['SurveyCombination']): string {
     const weekday = messages.value.t(weekdayMessages[combination.weekday]);
     return combination.nthWeek === 'LAST' ? messages.value.t('survey.lastCombination', {weekday})

@@ -3,7 +3,7 @@ import type {ActivityPlan} from '../../src/backend/modules/database/entities/act
 import {quickAddSlot, addActivityRole} from '../../src/backend/modules/activity/slots';
 import {describe, expect, it} from 'vitest';
 import {classifyArchiveCommandError} from '../../src/backend/modules/entityArchival';
-import {APIError} from '../../src/backend/modules/lib/errors';
+import {APIError} from '../../src/backend/modules/lib/apiError';
 import {ApiProblem, classifyApiError, validatedProblemBody} from '../../src/backend/modules/api/problem';
 
 /** These actual feature/controller checks reject before persistence. No datasource,
@@ -46,9 +46,7 @@ describe('Actionable controller rejection diagnostics', () => {
         expect(response.detail).not.toContain(body.description);
     });
 
-
-
-    it('retains a schedule-specific archive diagnostic before the existing parent-change fallback', () => {
+it('retains a schedule-specific archive diagnostic before the existing parent-change fallback', () => {
         const declared = new ApiProblem('RESOURCE_CONFLICT');
         expect(classifyArchiveCommandError(declared, true)).toBe(declared);
         const unavailable = new APIError('Private native schedule details', {}, 409, {cause: 'ARCHIVE_SCHEDULE_UNAVAILABLE'});

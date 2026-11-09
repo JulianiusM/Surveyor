@@ -109,8 +109,10 @@ export interface ListCounterAssignee {
 }
 
 export type RelationEntry<E, K extends keyof E & string> = {
+
     /** Name of the relation property on E (e.g., 'slot', 'plan', 'user', 'guest'). */
     key: K;
+
     /**
      * For WHERE:
      *   - undefined -> omit condition
@@ -125,8 +127,10 @@ export type RelationEntry<E, K extends keyof E & string> = {
 };
 
 export type ColumnEntry<E, K extends keyof E & string, V = any> = {
+
     /** Name of the scalar (non-relation) column on E. */
     key: K;
+
     /**
      * For WHERE:
      *   - undefined -> omit condition
@@ -167,6 +171,7 @@ export type HourlyJobInterval = () => number;
 
 export interface HourlyJobRun {
     (): Promise<void>;
+
     /** Stop this job's timer permanently; an already running task finishes normally. */
     close(): void;
 }
@@ -174,3 +179,8 @@ export interface HourlyJobRun {
 export type UuidIdentitySelector<Value> = (value: Value) => string;
 
 export type IgnoredOperation = () => any;
+
+/** A persisted item count shared by activity and packing projections. */
+export interface ItemAssignmentCount {
+    assignedCount: number;
+}

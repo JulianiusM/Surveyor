@@ -27,7 +27,9 @@ import EntityDetailReadState from '../../src/frontend/components/EntityDetailRea
 import TimezonePicker from '../../src/frontend/components/TimezonePicker.vue';
 import AppNavigationDropdown from '../../src/frontend/components/AppNavigationDropdown.vue';
 import AppHeader from '../../src/frontend/components/AppHeader.vue';
-import {createFrontendContext, observeInitialDocument, frontendContextKey, useActionState} from '../../src/frontend/app/context';
+import {
+    createFrontendContext, observeInitialDocument, frontendContextKey, useActionState,
+} from '../../src/frontend/app/context';
 import {frontendRoutes} from '../../src/frontend/routes';
 import {render} from '../../src/frontend/app/entry-server';
 import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
@@ -157,6 +159,7 @@ describe('common frontend presentation', () => {
             const overview = await render('/users/dashboard', {session: selected, pageEntry: {kind: 'render'}});
             expect(overview.html).toContain('data-loading-skeleton="overview"');
         }
+
         // Anonymous Dashboard HTTP admission redirects before SSR; the real
         // Express integration covers its Login/notice/cookie journey separately.
     });
@@ -167,6 +170,7 @@ describe('common frontend presentation', () => {
             const {wrapper, context, router, request} = await dashboardJourney();
             expect(router.resolve('/users/dashboard').matched).toEqual(router.resolve('/USERS/DASHBOARD/').matched);
             await router.push(target);
+
             // The real Login route lazily imports its component; wait for that
             // delivery rather than assuming one microtask finishes compilation.
             await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/users/login'));
@@ -463,6 +467,7 @@ describe('common frontend presentation', () => {
                 await flushPromises();
                 expect(document.activeElement).toBe(other);
                 expect(focus).not.toHaveBeenCalled();
+
                 // Re-enter pending while the other control owns focus, then
                 // release it to body without granting restoration ownership.
                 await wrapper.setProps({pending: true});
@@ -536,6 +541,7 @@ describe('common frontend presentation', () => {
         const control = wrapper.get<HTMLInputElement>('input').element;
         const fieldset = wrapper.get<HTMLFieldSetElement>('fieldset').element;
         const nativeMatches = control.matches.bind(control);
+
         // Happy DOM omits inherited fieldset disabling from :disabled. Model
         // that browser selector boundary only; the real ancestor and pending
         // render/settlement still belong to the mounted production components.
@@ -967,6 +973,7 @@ describe('common frontend presentation', () => {
 
     it('does not revive an expired confirmed message when its language changes', async () => {
         vi.useFakeTimers();
+
         // Happy DOM has no layout; make the actual mounted notice visible to its
         // existing expiry owner rather than bypassing that owner's timer policy.
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
@@ -1039,6 +1046,7 @@ describe('shared navigation disclosure lifetimes', () => {
         expect((menus[1]!.element as HTMLDetailsElement).open).toBe(true);
         await outside.trigger('pointerdown');
         expect((menus[1]!.element as HTMLDetailsElement).open).toBe(false);
+
         // Closed disclosures do not consume Escape belonging to another interaction.
         const escape = new KeyboardEvent('keydown', {bubbles: true, cancelable: true, key: 'Escape'});
         outside.element.dispatchEvent(escape);

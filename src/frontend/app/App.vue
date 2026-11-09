@@ -19,6 +19,7 @@ const context = useFrontend();
 const noticeTarget = ref<HTMLElement | null>(null);
 provide(noticeTargetKey, noticeTarget);
 const {messages, session, epoch, ready, notice} = context;
+
 // The bootstrap owner supplies both failure and receipt. The shared cooldown
 // wakeup presents availability without another session request or timer policy.
 const sessionRetryAvailable = useReadRetry(() => context.sessionRead.value.error);
@@ -28,22 +29,27 @@ const sessionRetryAction = useActionState({eligible: () => sessionRetryAvailable
 const localeError = ref(false);
 const router = useRouter();
 const route = useRoute();
+
 // SSR and the first browser render contain the identical skeleton. Feature owners
 // mount only after initialization; later lazy navigation preserves mounted drafts.
 const interactiveContent = computed(() => context.requiresClientInitialization(route));
 const initialLoading = computed(() => !context.hydrated.value && !context.initialContentReady.value && interactiveContent.value);
+
 // A document error can belong to an otherwise valid interactive route. Render its
 // admitted outcome without mounting private editors; retirement follows the same
 // initial-document/actor boundary as every other bootstrap projection.
 const commonPage = computed(() => context.initialDocumentFor(route.fullPath)?.commonPage);
+
 // Header commands and routed editors share one whole-page departure decision.
 // Their fields stay with their own component; this shell contributes no draft.
 useDraftProtection({dirty: noShellDraft, unknownMessage: 'draft.leaveUnknown'});
+
 // The shared observer owns subscriptions and overlapping delivery. The shell
 // contributes only its path-progress boundary and feedback commitment policy.
 const navigation = observePageNavigation(router, {scope: 'path', finished: finishNavigation});
 const pendingNavigation = navigation.destination;
 const pageNoticeText = computed(() => {
+
     // Retain the receipt while translating its key reactively. Locale changes
     // update wording without renewing expiry or changing workflow authority.
     const key = context.pageNotice.value?.messageKey;
@@ -63,6 +69,7 @@ onBeforeUnmount(() => {
     document.removeEventListener('submit', keepInitialNativeSubmission, true);
 });
 onMounted(() => {
+
     // A partially initialized tree can already have Vue handlers attached. Capture
     // first so readable Help/anchors keep their real browser behavior until success.
     document.addEventListener('click', keepInitialNativeNavigation, true);
@@ -81,6 +88,7 @@ function keepInitialNativeNavigation(event: MouseEvent): void {
  * never turn partially mounted credentials into a browser-default GET request. */
 function keepInitialNativeSubmission(event: Event): void {
     if (context.hydrated.value || !(event.target instanceof HTMLFormElement)) return;
+
     // Stop Vue's prevent/submit handler while retaining real Help GET behavior.
     // Every other submission waits for the same successful readiness boundary.
     event.stopImmediatePropagation();
@@ -92,6 +100,7 @@ function keepInitialNativeSubmission(event: Event): void {
  * cannot consume a command's destination-specific success message. */
 function finishNavigation(to: RouteLocationNormalized, from?: RouteLocationNormalized,
     failure?: NavigationFailure | void): void {
+
     // Redirect feedback is applied after its destination commits. Clear it on the next
     // accepted visit, never while a cancelled guard keeps the user on the same form.
     const changedDocument = from && frontendDocumentUrl(to.fullPath) !== frontendDocumentUrl(from.fullPath);
@@ -112,6 +121,7 @@ function finishNavigation(to: RouteLocationNormalized, from?: RouteLocationNorma
 async function retrySession(): Promise<void> {
     if (!sessionRetryAction.isAvailable()) return;
     try { await context.refreshSession(); }
+
     // Session recovery shares the authoritative read owner's failure lifetime.
     // Its successful Retry clears this warning without clearing locale failures.
     catch { /* The current bootstrap owner retains its single read failure. */ }
@@ -128,6 +138,7 @@ function dismissPersonalLink(): void {
 <template>
     <div class="frontend-app d-flex flex-column min-vh-100 bg-secondary">
         <AppHeader @locale-error="localeError = true" @locale-recovered="localeError = false" />
+
         <!-- SSR and hydration own this same notice directly below navigation.
              The independent monitor selects its visibility through root startup
              attributes; neither it nor the entry replaces Vue-owned markup. -->
@@ -137,6 +148,7 @@ function dismissPersonalLink(): void {
                 <p data-frontend-startup-failure>{{ messages.t('state.startupFailed') }}</p>
                 <div class="frontend-action-row">
                     <a class="btn btn-outline-light" :href="`/help?locale=${context.locale.value}`">{{ messages.t('app.help') }}</a>
+
                     <!-- Entry exposes this existing node only after attaching its
                          deliberately guarded reload callback. Without that module
                          the notice keeps functional Help navigation alone. -->
@@ -148,14 +160,17 @@ function dismissPersonalLink(): void {
         </section>
         <main id="frontend-main" class="container-fluid flex-grow-1 py-3" tabindex="-1"
             :data-frontend-interactive="interactiveContent ? '' : undefined">
+
             <!-- The shared sticky host reserves space for visible results at its
                  origin. Receipt changes never focus a control or request a scroll. -->
             <div class="frontend-notice-region">
                 <div ref="noticeTarget" class="frontend-notice-stack" data-frontend-notices>
+
                     <!-- Guest registration delivers the one-visit transient flash.
                          The matching identity receipt can restore it after failed bootstrap. -->
                     <StatusNotice v-if="context.personalLink.value && personalLinkText" kind="success"
                         transient placement="hosted" :renewal="context.personalLink.value" @dismiss="dismissPersonalLink">
+
                         <!-- Guest feedback is an escaped plain-text sentence.
                              Its private URL shares the flash's expiry and visit lifetime. -->
                         {{ personalLinkText }}
@@ -179,6 +194,7 @@ function dismissPersonalLink(): void {
                         ? {state: sessionRetryAction, label: messages.t('common.retry')} : undefined"
                     @action="retrySession"
                     @dismiss="dismissNotice">{{ messages.t(notice) }}
+
                     <!-- Ordinary session failure keeps the mounted route and its drafts.
                          Offer the same explicit recovery as the closed identity view. -->
                 </StatusNotice>
@@ -188,6 +204,7 @@ function dismissPersonalLink(): void {
                     {{ messages.t('state.updateAvailable') }}
                 </StatusNotice>
             </div>
+
             <!-- Route delivery retains the mounted page and its drafts. Keep
                  progress visible in the viewport without inserting a page row,
                  stealing focus or creating another navigation lifetime. -->
@@ -195,6 +212,7 @@ function dismissPersonalLink(): void {
                 <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
                 {{ messages.t('common.loading') }}
             </span>
+
             <!-- Route presentation selects the same public layout for SSR and hydration.
                  The renderer owns shared geometry; no private read or command is implied. -->
             <LoadingSkeleton v-if="ready && initialLoading" data-frontend-initial-loading v-bind="route.meta.loadingSkeleton" page />

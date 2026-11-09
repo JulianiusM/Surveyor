@@ -22,19 +22,23 @@ function isRouteModuleLoadFailure(error: unknown): boolean {
 export function createFrontendApp(bootstrap: FrontendBootstrap, browser: boolean,
     initialReloadGuard?: FrontendValueGetter<boolean>) {
     const context = createFrontendContext(bootstrap, browser, undefined, mayReloadAutomatically);
+
     // Register initial DOM protection before Router can start a failing import.
     // The browser entry releases it only after mounted draft restoration finishes.
     const releaseInitialReloadGuard = initialReloadGuard
         ? context.updates.registerGuard(initialReloadGuard) : () => {};
     const app = createSSRApp(App);
+
     // Identity, Overview, Help and every entity family share this router.
     // Domain declarations share this application-owned navigation lifecycle.
     const router = createRouter({
         history: browser ? createWebHistory() : createMemoryHistory(),
         routes: frontendRoutes,
+
         /** Browser history owns saved positions. Local query/preview changes
          * preserve the viewport; deliberate anchors and new pages retain navigation. */
         async scrollBehavior(to, from, saved) {
+
             // Only the admitted renderer can say when a delayed article exists.
             // Restore history after that render; a feature must not re-anchor
             // after Router has restored the reader's actual saved offset.
@@ -48,6 +52,7 @@ export function createFrontendApp(bootstrap: FrontendBootstrap, browser: boolean
                 await nextTick();
                 if (router.currentRoute.value !== to) return false;
                 if (saved) return saved;
+
                 // Invalid or missing authored headings are harmless. Select by
                 // actual ID rather than allowing a fragment to become CSS syntax.
                 try {
@@ -56,6 +61,7 @@ export function createFrontendApp(bootstrap: FrontendBootstrap, browser: boolean
                 } catch { return false; }
             }
             if (saved) return saved;
+
             // Help's query identifies a real article/search visit as well as its
             // selected locale. Only a different normalized document starts at top;
             // a locale-only URL synchronization must retain the reader's position.
@@ -64,9 +70,11 @@ export function createFrontendApp(bootstrap: FrontendBootstrap, browser: boolean
                 !== JSON.stringify(resolveFrontendHelpQuery(from.params.doc, from.query))) {
                 return to.hash ? false : {top: 0};
             }
+
             // Locale synchronization, filters and read results are SPA state,
             // not new documents that require a submit/reload jump.
             if (to.path === from.path && to.hash === from.hash) return false;
+
             // This fragment records a local preview visit, not a DOM anchor.
             // Loading or retiring a receipt must preserve the current scroll position.
             const previewHash = to.meta.profilePreviewHash;
@@ -82,6 +90,7 @@ export function createFrontendApp(bootstrap: FrontendBootstrap, browser: boolean
      * This callback is installed before app.use(router) can load a failing chunk;
      * no mounted feature or duplicate endpoint inventory grants reload authority. */
     function mayReloadAutomatically(): boolean {
+
         // A first lazy-route failure precedes currentRoute commitment. Resolve
         // that document's URL without importing its component; later visits must
         // instead consult the actual committed route, including warm static pages.
@@ -107,6 +116,7 @@ export function createFrontendApp(bootstrap: FrontendBootstrap, browser: boolean
     app.use(VueQueryPlugin, {queryClient: context.queryClient});
     app.use(router);
     router.onError(error => {
+
         // An open document may request a route chunk retired by a release replacement.
         // Preserve its mounted edits; the update owner decides when a reload is safe.
         if (isRouteModuleLoadFailure(error)) {
@@ -136,6 +146,7 @@ export async function initializeFrontendApp(application: ReturnType<typeof creat
 
     app.config.errorHandler = captureInitializationError;
     try {
+
         // Static Help edits restore on their original controls. Interactive content
         // still matches SSR's skeleton, with no early feature fields to capture.
         await mountPreservingDrafts(app, container);
@@ -150,6 +161,7 @@ export async function initializeFrontendApp(application: ReturnType<typeof creat
         if (failed) throw initializationError;
         return stop;
     } catch (error) {
+
         // Keep partial owners and their command/draft guards alive. The document
         // entry surfaces recovery and hides incomplete interactive content.
         context.hydrated.value = false;

@@ -31,6 +31,7 @@ vi.mock('node:fs', async importOriginal => {
 // Runtime discovery is exercised with an additional catalog language without
 // committing a fake supported language or modifying generated production output.
 vi.mock('../../src/common/localization/generated/manifest.json', async importOriginal => {
+
     // Vitest exposes the JSON import as an ESM default; its shape still comes
     // directly from generated output rather than a handwritten catalog contract.
     const original = await importOriginal<HelpLocalizationOriginalDefault>();
@@ -40,13 +41,8 @@ vi.mock('../../src/common/localization/generated/manifest.json', async importOri
 });
 
 import {
-    fetchHelpDoc,
-    fetchHelpIndex,
-    fetchHelpSearch,
-    renderTrustedHelpMarkdown,
-    resolveHelpAssetPath,
-    resolveHelpAssetSource,
-    validateTrustedHelpMarkdown,
+    fetchHelpDoc, fetchHelpIndex, fetchHelpSearch, renderTrustedHelpMarkdown, resolveHelpAssetPath,
+    resolveHelpAssetSource, validateTrustedHelpMarkdown,
 } from '../../src/backend/controller/helpController';
 
 // Specify the approved release layout independently of the production selector.
@@ -167,6 +163,7 @@ describe('localized fixed-source help documents', () => {
         try {
             const de = fetchHelpIndex('de-DE');
             const en = fetchHelpIndex('en');
+
             // An omitted locale uses the same reviewed English corpus, including
             // catalog groups, stable links and exact visible-control searches.
             const original = fetchHelpIndex();
@@ -195,6 +192,7 @@ describe('localized fixed-source help documents', () => {
             expect(search.searchResults?.every(result => result.url.includes('?locale=de'))).toBe(true);
             expect(search.searchResults?.some(result => result.url.endsWith('#bring-bottles'))).toBe(true);
             expect(fetchHelpSearch('Flaschen', 'en').searchResults).toEqual([]);
+
             // A visible hyphenated control remains an exact query and also matches
             // its unpunctuated component words, within the selected corpus only.
             const controlSearch = fetchHelpSearch('  Auto-generate  ', 'en');
@@ -348,6 +346,7 @@ describe('localized fixed-source help documents', () => {
         files.set(path.join(helpSources.de, 'README.md'), `# Deutsche Übersicht\n\n![Fehlende Abbildung](assets/figure.png)\n\n${unsafe}`);
         expect(() => fetchHelpDoc('readme', 'de')).toThrow('Die Anleitung konnte nicht geladen werden');
         expect(() => fetchHelpIndex('de')).toThrow('Die Anleitung konnte nicht geladen werden');
+
         // General search retains its existing invalid-matching-article skip,
         // instead of selecting or indexing a replacement English body.
         expect(fetchHelpSearch('Übersicht', 'de').searchResults).toEqual([]);

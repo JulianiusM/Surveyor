@@ -16,6 +16,7 @@ export function activityParticipantName(name: string | null | undefined, t: Tran
 /** Creation uses the same civil-week owner as the versioned saved schedule;
  * retain the creation table's existing array shape and lexical date drafts. */
 export function activityCreationWeeks(start: string, end: string, maxDurationDays = 366): string[][] {
+
     // Reject oversized drafts before week/day allocation. The server supplies
     // the effective maximum; this display guard never authorizes persistence.
     if (start && end && countInclusiveDays(start, end) > maxDurationDays) return [];

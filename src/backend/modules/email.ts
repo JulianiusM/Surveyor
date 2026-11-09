@@ -17,8 +17,10 @@
 import nodemailer, {Transporter} from 'nodemailer';
 import {MailOptions} from 'nodemailer/lib/smtp-pool';
 import type {GuestLinkData} from '../../types/UserTypes';
-import type {EmailAction, EmailContent, EmailDetail, EmailFormula, EmailRecipient, EmailSection,
-    EmailSectionGroup, PreparedIdentityEmail, RenderedEmail, StructuredEmailContent} from '../../types/EmailTypes';
+import type {
+    EmailAction, EmailContent, EmailDetail, EmailFormula, EmailRecipient, EmailSection, EmailSectionGroup,
+    PreparedIdentityEmail, RenderedEmail, StructuredEmailContent,
+} from '../../types/EmailTypes';
 import {Guest} from './database/entities/user/Guest';
 import {Profile} from './database/entities/user/Profile';
 import {User} from './database/entities/user/User';
@@ -51,6 +53,7 @@ function renderMultiline(value: string): string {
 
 /** Admit only absolute HTTP(S) mail actions; malformed/other schemes omit the link. */
 function safeHttpUrl(value: string): string | null {
+
     // URL parsing canonicalizes the same admitted destination used by HTML/text.
     try {
         const parsed = new URL(value);
@@ -76,6 +79,7 @@ function contrastingTextColor(hexColor: string): string {
 
 /** Choose the first supplied nonblank personal name with normalized whitespace. */
 export function resolveEmailRecipientName(...names: (string | null | undefined)[]): string {
+
     // Ordered fallbacks belong to the caller; no address or invented name is substituted.
     for (const candidate of names) {
         const normalized = candidate?.replace(/\s+/g, ' ').trim();
@@ -86,6 +90,7 @@ export function resolveEmailRecipientName(...names: (string | null | undefined)[
 
 /** Require a named recipient and reject header line breaks before rendering/sending. */
 function normalizeRecipient(recipient: EmailRecipient): EmailRecipient {
+
     // Keep normalized display data separate from the original header safety check.
     const name = resolveEmailRecipientName(recipient.name);
     const address = recipient.address?.trim();
@@ -102,6 +107,7 @@ function normalizeContent(subject: string, rawContent: EmailContent, recipient: 
         ? {heading: subject, paragraphs: rawContent.split(/\r?\n\s*\r?\n/).filter(Boolean)}
         : rawContent;
     const paragraphs = [...(content.paragraphs ?? [])];
+
     // Older string notifications may already contain a standalone salutation.
     if (paragraphs[0]) {
         paragraphs[0] = paragraphs[0].replace(/^(?:Hello|Hi|Dear)(?:[ \t]+[^\r\n,!]+)?[,!]\s*(?:\r?\n|$)/i, '').trimStart();
@@ -128,6 +134,7 @@ function renderAction(action: EmailAction, accentColor: string, accentTextColor:
 
 /** Render feature-supplied detail labels/values through the common escaped table. */
 function renderDetails(details: EmailDetail[]): string {
+
     // No table is emitted for absent metrics; every present value stays escaped text.
     if (!details.length) return '';
     const rows = details.map((detail) => `
@@ -141,12 +148,14 @@ function renderDetails(details: EmailDetail[]): string {
 /** Present named operands and a distinct result without fixing the number of columns on narrow email screens. */
 function renderFormula(formula: EmailFormula): string {
     const parts: string[] = [];
+
     // Terms wrap as small blocks; escaping applies equally to saved names, labels, and numerical values.
     for (const term of formula.terms) {
         if (term.operator || parts.length) parts.push(`<span style="display: inline-block; padding: 6px; vertical-align: middle; font-size: 18px;">${escapeHtml(term.operator || '+')}</span>`);
         const value = term.value.startsWith('-') ? `(${term.value})` : term.value;
         parts.push(`<span style="display: inline-block; max-width: 100%; padding: 8px 10px; vertical-align: middle; overflow-wrap: anywhere;"><strong style="display: block; color: #0f172a; font-size: 15px;">${escapeHtml(value)}</strong><span style="display: block; color: #64748b; font-size: 12px; line-height: 18px;">${escapeHtml(term.label)}</span></span>`);
     }
+
     // A separated result remains recognizable when the preceding operands wrap onto several lines.
     if (parts.length) parts.push('<span style="display: inline-block; padding: 6px; vertical-align: middle; font-size: 18px;">=</span>');
     parts.push(`<span style="display: inline-block; max-width: 100%; padding: 8px 10px; vertical-align: middle; border: 1px solid #cbd5e1; border-radius: 6px; overflow-wrap: anywhere;"><strong style="display: block; color: #0f172a; font-size: 16px;">${escapeHtml(formula.result.value)}</strong><span style="display: block; color: #475569; font-size: 12px; line-height: 18px;">${escapeHtml(formula.result.label)}</span></span>`);
@@ -157,12 +166,14 @@ function renderFormula(formula: EmailFormula): string {
 /** Keep the text alternative equivalent to the labeled HTML formula, including subtraction of signed credits. */
 function formulaText(formula: EmailFormula): string {
     const parts: string[] = [];
+
     // Parentheses keep a negative amount distinguishable from the operator that precedes it.
     for (const term of formula.terms) {
         if (term.operator || parts.length) parts.push(term.operator || '+');
         const value = term.value.startsWith('-') ? `(${term.value})` : term.value;
         parts.push(`${term.label}: ${value}`);
     }
+
     // A zero-term formula still describes the saved result rather than inventing unavailable inputs.
     if (parts.length) parts.push('=');
     parts.push(`${formula.result.label}: ${formula.result.value}`);
@@ -173,6 +184,7 @@ function formulaText(formula: EmailFormula): string {
 function renderSections(sections: EmailSection[], accentColor: string, accentTextColor: string): string {
     const rendered: string[] = [];
     for (const section of sections) {
+
         // Keep prose, saved facts, and arithmetic distinct while sharing the same escaped section boundary.
         const title = section.title
             ? `<h2 style="margin: 0 0 10px; color: #0f172a; font-size: 16px; line-height: 23px;">${escapeHtml(section.title)}</h2>`
@@ -184,6 +196,7 @@ function renderSections(sections: EmailSection[], accentColor: string, accentTex
         const items = listItems.length
             ? `<ul style="margin: 8px 0 0; padding-left: 20px; color: #475569; font-size: 14px; line-height: 22px;">${listItems.join('')}</ul>`
             : '';
+
         // Feature arithmetic is optional; the original paragraph/list/action sections retain their existing markup.
         const details = renderDetails(section.details || []);
         const formula = section.formula ? renderFormula(section.formula) : '';
@@ -197,16 +210,19 @@ function renderSections(sections: EmailSection[], accentColor: string, accentTex
 /** Group optional detail sections with native disclosure semantics and an always-present readable fallback. */
 function renderSectionGroups(groups: EmailSectionGroup[], accentColor: string, accentTextColor: string): string {
     const rendered: string[] = [];
+
     // Reuse ordinary section rendering so grouped formulas, names, notes, and links share the same escaping boundary.
     for (const group of groups) {
         const title = escapeHtml(group.title);
         const sections = renderSections(group.sections, accentColor, accentTextColor);
         if (group.disclosure) {
+
             // Supporting clients provide click/keyboard expansion. No author CSS or hidden attribute conceals
             // the children, so clients that ignore or unwrap these elements can still display the full contents.
             // Email sanitizers vary; the plain-text alternative always preserves the same complete calculation.
             rendered.push(`<details style="margin: 18px 0 0; padding: 16px; border: 1px solid #e2e8f0; border-radius: 10px;"><summary style="color: #0f172a; font-size: 16px; font-weight: 700; line-height: 23px; cursor: pointer;">${title}</summary>${sections}</details>`);
         } else {
+
             // A non-disclosure group is an ordinary visible heading followed by the same section cards.
             rendered.push(`<div style="margin: 18px 0 0;"><h2 style="margin: 0; color: #0f172a; font-size: 16px; line-height: 23px;">${title}</h2>${sections}</div>`);
         }
@@ -222,6 +238,7 @@ function renderFooterLink(label: string, value: string, accentColor: string): st
 
 /** Append readable sections independently of whether HTML wraps them in a disclosure. */
 function appendTextSections(lines: string[], sections: EmailSection[]): void {
+
     // Preserve the existing prose, metric, equation, note, and action order in every ordinary or grouped section.
     for (const section of sections) {
         if (section.title) lines.push(section.title);
@@ -232,6 +249,7 @@ function appendTextSections(lines: string[], sections: EmailSection[]): void {
             if (section.formula.note) lines.push(section.formula.note);
         }
         for (const item of section.items ?? []) lines.push(`- ${item}`);
+
         // Grouping must not relax the established action-link protocol check in the text alternative.
         for (const action of section.actions ?? []) {
             if (safeHttpUrl(action.url)) lines.push(`${action.label}: ${action.url}`);
@@ -248,21 +266,25 @@ function appendTextAction(lines: string[], action?: EmailAction): void {
 /** Render the same escaped HTML email content as readable text for clients without HTML support. */
 function renderText(content: StructuredEmailContent): string {
     const lines: string[] = [];
+
     // Lead with the recipient, heading, and shared message facts in the same order as the HTML body.
     if (content.greeting) lines.push(content.greeting, '');
     lines.push(content.heading, '');
     for (const paragraph of content.paragraphs ?? []) lines.push(paragraph, '');
     for (const detail of content.details ?? []) lines.push(`${detail.label}: ${detail.value}`);
     if (content.details?.length) lines.push('');
+
     // A message can put its main action before secondary material; callers without the option retain their order.
     if (content.actionPosition === 'beforeSections') appendTextAction(lines, content.action);
     appendTextSections(lines, content.sections ?? []);
+
     // Plain text never collapses a disclosure. Include its group heading and every nested saved fact and equation.
     for (const group of content.sectionGroups ?? []) {
         lines.push(group.title, '');
         appendTextSections(lines, group.sections);
     }
     if (content.actionPosition !== 'beforeSections') appendTextAction(lines, content.action);
+
     // Notice and footer behavior remain shared infrastructure, after the complete message body.
     if (content.notice) lines.push(`Note: ${content.notice}`, '');
     lines.push(content.closing ?? `Kind regards,\nThe ${settings.value.appName} team`);
@@ -278,6 +300,7 @@ function renderText(content: StructuredEmailContent): string {
 
 /** Render both representations from one normalized message while preserving optional feature-specific ordering. */
 export function renderEmail(subject: string, rawContent: EmailContent, recipient: EmailRecipient): RenderedEmail {
+
     // Normalize the recipient and legacy greeting before any visible text or metadata is constructed.
     const content = normalizeContent(subject, rawContent, normalizeRecipient(recipient));
     const appName = escapeHtml(settings.value.appName);
@@ -299,6 +322,7 @@ export function renderEmail(subject: string, rawContent: EmailContent, recipient
         .map((paragraph) => `<p style="margin: 0 0 16px; color: #475569; font-size: 15px; line-height: 24px;">${renderMultiline(paragraph)}</p>`)
         .join('');
     const action = content.action ? renderAction(content.action, accentColor, accentTextColor) : '';
+
     // An early action is opt-in. Existing messages still place their primary button after all ordinary sections.
     const earlyAction = content.actionPosition === 'beforeSections' ? action : '';
     const finalAction = content.actionPosition === 'beforeSections' ? '' : action;
@@ -367,6 +391,7 @@ export function renderEmail(subject: string, rawContent: EmailContent, recipient
 
 /** Preserve an explicit configured mailbox, otherwise attach the application name. */
 function createSender(): MailOptions['from'] {
+
     // Existing operator-supplied mailbox syntax takes precedence over the default label.
     const configuredSender = settings.value.smtpEmail.trim();
     if (configuredSender.includes('<') && configuredSender.endsWith('>')) {
@@ -396,17 +421,20 @@ export function createMailOptions(to: EmailRecipient, subject: string, content: 
  * neither receipt value promises that the recipient's inbox received the mail.
  */
 async function sendMailOptions(mailOptions: MailOptions, reportDelivery = false, preparedTransport?: Transporter): Promise<boolean> {
+
     // SMTP initialization errors retain their rejection behavior.
     // A committed registration cannot fail creation because SMTP init failed.
     if (!reportDelivery && !preparedTransport) init();
     try {
         if (reportDelivery && !preparedTransport) init();
+
         // Reset-mail preparation captures this process's existing sender before
         // commit. Its delivery must never reinitialize or rerender afterward.
         await (preparedTransport ?? transporter!).sendMail(mailOptions);
         return true;
     } catch (error) {
         if (reportDelivery) {
+
             // Transport errors can contain private recipients, credentials and
             // links. The opted-in receipt logs only a bounded exception category.
             const category = errorCategory(error);
@@ -493,6 +521,7 @@ async function sendLinkEmail(userEmail: EmailRecipient, surveyLink: string): Pro
  * second rendering/configuration projection that could reject completed creation.
  */
 export function prepareGuestLinkEmail(userEmail: EmailRecipient, personalLink: string): PreparedIdentityEmail {
+
     // Preparation validates the recipient and renders both message forms now;
     // no SMTP connection or external delivery occurs during the DB transaction.
     return prepareIdentityDelivery(createMailOptions(userEmail, LINK_EMAIL_SUBJECT, personalLinkContent(personalLink)));
@@ -523,6 +552,7 @@ function formatGuestCreatedAt(value: Date): string {
 
 /** Deliver the admitted guest recovery links through the single named email renderer. */
 async function sendGuestRecoveryEmail(email: EmailRecipient, guestLinkData: GuestLinkData[]): Promise<void> {
+
     // Each saved guest keeps its own creation context/action; links remain private data.
     await sendEmail(email, 'Your guest accounts', {
         eyebrow: 'Account recovery',

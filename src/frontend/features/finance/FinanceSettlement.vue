@@ -36,11 +36,10 @@ const busy = computed(() => command.pending.value || command.recovering.value);
 watch(busy, pending => emit('pending', pending));
 watch([() => props.eventId, () => props.share.id], resetSelection);
 
-
-
 /** A different admitted row starts another review. Same-row reads retain the
  * exact original amount and operation until this review is explicitly retired. */
 function resetSelection(): void {
+
     // The parent releases this component on actor or audience retirement.
     reviewed.value = {...props.share}; inspected.value = false; completed.value = false;
 }
@@ -58,6 +57,7 @@ async function confirm(): Promise<void> {
     const input = {isPaid: !share.isPaid};
     const notice = wording.value.notice;
     inspected.value = false;
+
     // This desired-state update has no revision or financial calculation input.
     // Unknown delivery stays locked until explicit inspection and acknowledgement.
     const result = await command.run(scope => api.settlement(props.eventId, share.poolId, share.id, input, scope),
@@ -77,12 +77,14 @@ async function confirm(): Promise<void> {
 <template>
     <AppDialog content-class="text-white finance-dialog" :open="open" :title="messages.t('finance.confirmInvoiceAction')"
         :pending="busy" @close="close">
+
         <!-- Feedback uses the shared dialog host, outside the keyed ledger rows.
              Inspecting an unknown result never upgrades its original capture. -->
         <CommandFeedback :feedback="command.feedback" :part="command.uncertain.value ? 'error' : 'all'" />
         <CommandFeedback :feedback="command.feedback" part="uncertain"
             :action="{state: recovery, label: messages.t('common.refresh')}" @action="inspectSaved">
             <template #uncertainActions>
+
                 <!-- Acknowledgement is local review; a further saved-data read
                      blocks it without giving it a pending focus claim. -->
                 <ActionButton v-if="inspected" variant="outline-warning" :disabled="recovery.disabled.value" @click="acknowledge">

@@ -38,6 +38,7 @@ beforeAll(async function prepareServerRoutes(): Promise<void> {
     const history = createMemoryHistory();
     const router = createRouter({history, routes: frontendRoutes});
     try {
+
         // Loading the existing activation binding also leaves its real rendering
         // and identity-mode assertions in the independent document case below.
         const activation = router.resolve('/users/activate/fixture-token');
@@ -126,6 +127,7 @@ describe('shared skeleton accessibility', () => {
                 expect(router.resolve(path).meta.loadingSkeleton).toMatchObject({balancedHeader: true});
                 expect(!!router.resolve(path).meta.loadingSkeleton?.headerActions, path).toBe(actions);
             }
+
             // These routes supply the same direct component input. Render each
             // creation shape once instead of repeating every decorative assertion.
             for (const family of ['survey', 'activity']) {
@@ -166,6 +168,7 @@ describe('shared skeleton accessibility', () => {
         await flushPromises();
         await wrapper.trigger('click');
         expect(wrapper.emitted('click')).toHaveLength(1);
+
         // Activation emits intent; only the feature's new input changes disclosure.
         expect(wrapper.attributes('aria-expanded')).toBe('false');
         await wrapper.setProps({expanded: true, disabled: true});
@@ -284,10 +287,12 @@ describe('shared skeleton accessibility', () => {
             cleanups.push(() => { context.start()(); });
             const host = document.createElement('div');
             host.innerHTML = await renderToString(app);
+
             // Invalid block wrappers cause the browser to close the paragraph before
             // hydration; verify the parsed DOM, rather than only the source template.
             expect(host.children).toHaveLength(1);
             const paragraph = host.querySelector('#inline-loading')!;
+
             // Parsed output protects each static shape's semantics as well as the
             // hydration-sensitive wrapper. Custom labels and real mounted
             // loading consumers are covered separately, without a second shape matrix.
@@ -312,6 +317,7 @@ describe('lazy route delivery', () => {
         cleanups.push(() => { router.options.history.destroy(); context.queryClient.clear(); });
         await router.push('/help/unmatched/descendant#missing');
         const from = router.resolve('/');
+
         // The catch-all renders CommonPage and cannot register Help readiness.
         // Its ordinary fragment result must complete without waiting forever.
         expect(await router.options.scrollBehavior!(router.currentRoute.value,
@@ -332,6 +338,7 @@ describe('lazy route delivery', () => {
         const pending = Promise.resolve(router.options.scrollBehavior!(current,
             {...from, name: from.name ?? undefined}, saved)).then(value => { completed(value); return value; });
         try {
+
             // The real route has matched Help, but its requested article has not
             // rendered. History and anchors must use that same readiness owner.
             await flushPromises();
@@ -393,6 +400,7 @@ describe('lazy route delivery', () => {
                 return () => h('input', {name: 'retained-partial-draft', value: 'Partial owner value'});
             },
         });
+
         // Substitute only the delivered component, then use the production startup
         // orchestration and real Vue lifecycle/error boundary. No readiness marker
         // or application/core owner is mocked to manufacture this rejection.
@@ -457,6 +465,7 @@ describe('lazy route delivery', () => {
         stopCancellation();
         const pending = deferred<Component>();
         router.addRoute({path: '/retired', component: () => pending.promise});
+
         // An existing error owner receives the failure; delivery presentation does not
         // manufacture a second error or replace the still usable mounted resource.
         const errorOwner = vi.fn();

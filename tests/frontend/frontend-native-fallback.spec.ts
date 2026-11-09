@@ -6,7 +6,7 @@ import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {render} from '../../src/frontend/app/entry-server';
 import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
-import {projectEntityCard} from '../../src/backend/modules/lib/util';
+import {projectEntityCard} from '../../src/backend/modules/lib/entityCards';
 
 const profileId = '11111111-1111-4111-8111-111111111111';
 const entityId = '22222222-2222-4222-8222-222222222222';
@@ -29,6 +29,7 @@ function region(collection: OverviewCollection, visibility: OverviewRegion): com
 afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = ''; });
 
 describe('admitted initial document delivery', () => {
+
     // Cold Vitest compilation belongs to preparation, not the timed observable
     // SSR contract. Resolve each lazy route graph with one bounded startup budget;
     // the actual render/assertion bodies retain the ordinary five-second budget.
@@ -51,9 +52,10 @@ describe('admitted initial document delivery', () => {
         const privateDescription = 'PrivateSSRDescriptionToken';
         const privateContact = 'PrivateSSRContactToken';
         const privateText = 'PrivateSSRTextToken';
+
         // This fixture starts after source admission and description projection. The actual card
         // owner must preserve omission and whitelist fields even when its source has private facts.
-        // It is composition evidence, not a normalized overview producer or P6 action policy.
+        // It is composition evidence, not a normalized overview producer or domain-action policy.
         const source = {id: entityId, type: 'activity' as const, title: 'Independently readable child',
             ownerId: privateOwner, url: `/activity/${entityId}`, eventId: privateParent,
             description: undefined, privateDescription, email: privateContact, sharedText: privateText};

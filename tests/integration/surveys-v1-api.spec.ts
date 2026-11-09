@@ -16,7 +16,10 @@ import {readOverview} from '../../src/backend/controller/userController';
 import type {SessionLike} from '../../src/types/PermissionTypes';
 import type {components} from '../../src/types/api/v1';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let participant: Profile;
@@ -131,6 +134,7 @@ describe('versioned Survey production operations', () => {
         expect((await surveys.readSurvey(id, actor(participant))).data).toMatchObject({ownAnswers: {}, responses: [
                 {profileId: guest.id, name: guest.name, answers: {[first!.id]: 'no'}},
             ]});
+
         // The native scoped deletion owner remains adopted after retiring its
         // weaker standalone ballot fixture. Removing this Profile cannot erase
         // another participant's saved answers.
@@ -159,6 +163,7 @@ describe('versioned Survey production operations', () => {
 
     it('admits an owning guest duplicate draft while keeping its eventual creation account-only', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
+
         // Ownership can outlive account membership. Exercise this real stored
         // relationship rather than equating every owner with a full account.
         await AppDataSource.getRepository(Survey).update(id, {owner: {id: guest.id}});

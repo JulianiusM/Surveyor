@@ -1,8 +1,9 @@
-import type {coerceLimit} from '../backend/modules/lib/util';
+import type {ActivityAssignmentMode} from './ActivityRequirementTypes';
+import type {coerceLimit, buildDateTotals} from '../backend/modules/lib/util';
 import type {createAdvancedActivityForE2E} from '../../tests/keywords/frontendActivityAdvancedE2EKeywords';
 import type {components} from './api/v1';
 import type {EntityBase, Entity} from './UserTypes';
-import type {buildDateTotals} from '../backend/modules/lib/util';
+
 import type {Event} from '../backend/modules/database/entities/event/Event';
 import type {Survey} from '../backend/modules/database/entities/surveys/Survey';
 import type {SurveyCombination} from '../backend/modules/database/entities/surveys/SurveyCombination';
@@ -11,7 +12,7 @@ import type {DriversList} from '../backend/modules/database/entities/drivers/Dri
 import type {PackingList} from '../backend/modules/database/entities/packing/PackingList';
 import type {ActivitySlot} from '../backend/modules/database/entities/activity/ActivitySlot';
 import type {EntityTarget, ObjectLiteral} from 'typeorm';
-import type {ApiActor} from './ApiTypes';
+import type {ApiActor} from './ApiServerTypes';
 import type {DriversItem} from '../backend/modules/database/entities/drivers/DriversItem';
 import type {PackingItem} from '../backend/modules/database/entities/packing/PackingItem';
 
@@ -278,9 +279,6 @@ export type TestSurveyCombinationsResult = [
     combinations: SurveyCombination[]
 ];
 
-export type TestActivityLinkedRecommendationsMode = 'FREE' | 'REQUIRED';
-
-
 export interface PublicPageCase {
     description: string;
     path: string;
@@ -288,7 +286,6 @@ export interface PublicPageCase {
     expectedText: string;
     textMatch: 'contains' | 'exact';
 }
-
 
 export interface QueryLimitCase {
     description: string;
@@ -298,8 +295,6 @@ export interface QueryLimitCase {
     expectedLimit: ReturnType<typeof coerceLimit>;
 }
 
-
 export type EntityArchivalCountPrimaryLockWaitersInfo = {Info: string | null};
-
 
 export type E2eCoreKeywordsEntitySettingsHeadersForE2ESettingsToken = {settingsToken: string};

@@ -7,6 +7,7 @@ export function createInvoiceSubmissionCase(overrides: Partial<InvoiceSubmission
     return {
         amount: 48.75,
         description: 'Shared groceries',
+
         // Retention validates this same configured boundary before removing a proof.
         proofPath: path.resolve(process.cwd(), settings.value.invoiceDir, `integration-${randomUUID()}.pdf`),
         proofOriginalName: 'groceries.pdf',

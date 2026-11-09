@@ -2,7 +2,9 @@ import type {TestHttpResponseDefinition} from '../../src/types/TestFrontendTypes
 import type {NextFunction, Request, Response} from 'express';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {handleGenericError} from '../../src/backend/middleware/genericErrorHandler';
-import {APIError, ExpectedError, ValidationError} from '../../src/backend/modules/lib/errors';
+import {APIError} from '../../src/backend/modules/lib/apiError';
+import {ExpectedError} from '../../src/backend/modules/lib/expectedError';
+import {ValidationError} from '../../src/backend/modules/lib/validationError';
 import {ApiProblem, validatedProblemBody} from '../../src/backend/modules/api/problem';
 import * as localization from '../../src/common/localization/translator';
 
@@ -45,6 +47,7 @@ describe('independent last-resort HTTP errors', () => {
         const fixture = genericErrorFixture();
         const error = new ApiProblem('INTERNAL_ERROR');
         Object.assign(error, {message: privateInput, data: {password: privateInput}, params: {unexpected: privateInput}});
+
         // This is a genuinely broken generated projection. Last-resort delivery
         // must remain independent of its parameters, schema and serialization.
         expect(() => validatedProblemBody(error, 'de')).toThrow();

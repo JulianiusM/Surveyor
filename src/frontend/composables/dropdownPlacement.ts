@@ -44,6 +44,7 @@ export function useDropdownPlacement(element: Ref<HTMLDetailsElement | null>) {
     onMounted(() => {
         element.value?.addEventListener('toggle', updatePlacement);
         window.addEventListener('resize', updatePlacement);
+
         // A card can move relative to the viewport while any ancestor scrolls.
         document.addEventListener('scroll', updatePlacement, true);
     });

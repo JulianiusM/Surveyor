@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist one Profile's Event attendance and its saved dietary choices.
+ * Finance references the numeric registration identity; service transactions own registration capacity, dates and admission. */
+
 import {Column, Entity, JoinColumn, ManyToOne, OneToMany, RelationId} from 'typeorm';
-import {NumericProfileBase} from '../abstract/Base';
+import {NumericProfileBase} from '../abstract/NumericProfileBase';
 import {Event} from './Event';
 import {EventRegistrationDietary} from './EventRegistrationDietary';
 

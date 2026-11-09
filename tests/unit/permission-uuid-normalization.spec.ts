@@ -6,10 +6,14 @@ import {capturePermissionRecipient} from '../../src/backend/modules/permissions/
 import {isUuidIdentity, uuidKey} from '../../src/backend/modules/lib/util';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/compilation';
 import {sqlTextEqual, sqlUuidEqual, sqlUuidKey} from '../../src/backend/modules/database/utils/textComparison';
-import {lockRootIdentity, lockTarget, preparedRootReference, resolveRootIdentityIds,
-    rootIdentityExists, rootIdentityWhere} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {assertPermissionGroupIdentityScope, readCompiledPermissionInputsOnManager} from '../../src/backend/modules/database/services/EntityAdminService';
-import {PermissionStorageScopeError} from '../../src/backend/modules/database/services/PermissionStorageService';
+import {
+    lockRootIdentity, lockTarget, preparedRootReference, resolveRootIdentityIds, rootIdentityExists,
+    rootIdentityWhere,
+} from '../../src/backend/modules/database/services/EntityLifecycleService';
+import {
+    assertPermissionGroupIdentityScope, readCompiledPermissionInputsOnManager,
+} from '../../src/backend/modules/database/services/EntityAdminService';
+import {PermissionStorageScopeError} from '../../src/backend/modules/database/services/PermissionStorageScopeError';
 
 const profile = 'a1234567-b89c-4def-a123-456789abcdef';
 const resourceId = 'b1234567-b89c-4def-a123-456789abcdef';

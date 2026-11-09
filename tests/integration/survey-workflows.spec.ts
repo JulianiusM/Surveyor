@@ -2,28 +2,25 @@ import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from '
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as surveyController from '../../src/backend/controller/surveyController';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
-import {createSurveyWithCombinations, persistIntegrationProfile, submitSurveyResponses} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    createSurveyWithCombinations, persistIntegrationProfile, prepareIntegrationProfileFixture, submitSurveyResponses,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let participant: Profile;
 let secondParticipant: Profile;
 
-async function prepareSurveyFixture(): Promise<void> {
-    await initializeIntegrationDatabase();
-    owner = await persistIntegrationProfile();
-    participant = await persistIntegrationProfile();
-    secondParticipant = await persistIntegrationProfile();
-}
-async function prepareNativeIntegrationFixture(): Promise<void> { await withIntegrationDatabaseFixture(prepareSurveyFixture)(); }
-beforeAll(async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); });
+beforeAll(async function prepareWorkflowActors() {
+    ({owner, participant, secondParticipant} = await prepareIntegrationProfileFixture());
+});
 beforeEach(drainIntegrationDatabaseFixtures);
-afterEach(drainIntegrationDatabaseFixtures);
-beforeEach(drainIntegrationDatabaseFixtures);
+
 afterEach(drainIntegrationDatabaseFixtures);
 afterAll(async () => {
-    await drainIntegrationDatabaseFixtures();
     await drainIntegrationDatabaseFixtures();
     await closeIntegrationDatabase();
 });

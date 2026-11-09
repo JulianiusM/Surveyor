@@ -225,8 +225,6 @@ test('selected profile changes and disappearance invalidate held context distinc
     assert.ok(changedScope.reviewRequired.some(item => item.type === 'context-scope-changed'));
 });
 
-
-
 test('context retains unresolved freshness review and reports malformed caller evidence', t => {
     const root = contextFixture(t);
     const first = context(root);
@@ -284,6 +282,7 @@ test('unreadable profile metadata remains a finding with its temporary declarati
     writeTaskProfile(root, 'docs/operations-review');
     const config = JSON.parse(fs.readFileSync(path.join(root, 'docs/policies/documentation-check.json'), 'utf8'));
     const readFile = fs.readFileSync;
+
     // Replace only the external filesystem read failure. Production discovery,
     // metadata ownership and declaration inventory remain the actual code path;
     // this does not claim a platform ACL or release rehearsal was performed.
@@ -384,6 +383,7 @@ test('delta payload links use final destinations while outer links stay profile-
     assert.equal(report.summary.classificationErrors, 0, JSON.stringify(report.errors));
     assert.equal(report.summary.stagedDeltas, 2);
     fs.appendFileSync(path.join(root, source), '\n[Outer missing](DEVELOPMENT.md)\n');
+
     // This physical sibling exists. Removing it invalidates the map separately;
     // an unrelated outer link cannot borrow a final-location replacement.
     fs.appendFileSync(path.join(root, source), '\n[Outer final guide](../../ARCHITECTURE.md)\n');
@@ -404,8 +404,6 @@ test('delta maps preserve governance/runtime roles and reject malformed payload 
     write(root, source, `# Delta\n${metadata}\n<!-- delta:body -->\nUnclosed.\n`);
     expectError(root, 'invalid-profile-delta');
 });
-
-
 
 test('structural reporting accepts a clean checkout without generated/local files', t => {
     const root = fixture(t);
@@ -434,6 +432,7 @@ test('projected path counts account for omitted and repeated references without 
     const configPath = 'docs/policies/documentation-check.json';
     const sourceConfig = fs.readFileSync(path.join(source, configPath));
     const projectedConfig = fs.readFileSync(path.join(projected, configPath));
+
     // Assemble a different guide corpus: retain two paths, repeat one and omit
     // another. The source's fixed expectations still match its own authored text.
     write(projected, 'README.md', `# Projection\n${metadata}\n\n`
@@ -450,6 +449,7 @@ test('projected path counts account for omitted and repeated references without 
     assert.deepEqual(fs.readFileSync(path.join(source, configPath)), sourceConfig);
     assert.deepEqual(fs.readFileSync(path.join(projected, configPath)), projectedConfig);
     assert.equal(inspect(source).report.summary.totalErrors, 0);
+
     // The ordinary target report retains fixed counts rather than inheriting a
     // preview-only expectation after this explicitly selected projection mode.
     assert.equal(inspect(projected).report.errors.filter(function countDrift(error) {
@@ -521,10 +521,6 @@ test('local settings and IDE files are not implementation inputs', t => {
     assert.equal(report.sourceFingerprint, before);
 });
 
-
-
-
-
 test('source modification, addition and removal each remain visible advisory identity changes', t => {
     const root = fixture(t);
     const original = fs.readFileSync(path.join(root, 'src/feature.ts'));
@@ -540,10 +536,6 @@ test('source modification, addition and removal each remain visible advisory ide
     expectError(root, 'source-baseline-mismatch');
 });
 
-
-
-
-
 test('reports every independent missing-reference, metadata and stale-term finding in one corpus', t => {
     const root = fixture(t);
     const readme = path.join(root, 'README.md');
@@ -557,16 +549,6 @@ test('reports every independent missing-reference, metadata and stale-term findi
         assert.ok(report.errors.some(error => error.type === type), type);
     }
 });
-
-
-
-
-
-
-
-
-
-
 
 test('classification accepts the policy root allowlist and reports unclassified files without deleting them', t => {
     const root = fixture(t);
@@ -615,9 +597,11 @@ test('mixed plans report historical payloads and excessive detail without rewrit
     const root = fixture(t);
     writeTaskProfile(root, 'docs/review-task');
     const file = 'docs/review-task/IMPLEMENTATION_PLAN.md';
+
     // Declaring historical status alone must not hide a mixed active-plan owner.
     const mixed = `# Mixed plan\n${metadata.replace('status: current', 'status: historical')}\n\n## Current status\n\n12 passed; receipt artifacts/run/receipt.json at 2026-11-07T12:00:00Z.\n\n## Completed review history\n\n| Check | Result |\n|---|---|\n| Old suite | 12 passed |\n\n## Planned phases\n\n### Phase 1 — Remaining work\n\n${'detail '.repeat(productionConfig.implementationPlans.maxSectionWords + 1)}\n\n\x60\x60\x60text\nold transcript\n\x60\x60\x60\n`;
     write(root, file, mixed);
+
     // Location alone also cannot silently exempt an actively declared plan.
     write(root, 'docs/review-task/history/IMPLEMENTATION_PLAN.md', `# Still current\n${metadata}\n\n## Results\n\n8 failed.\n`);
     const {result, report} = inspect(root, true);
@@ -630,6 +614,7 @@ test('mixed plans report historical payloads and excessive detail without rewrit
         && error.type === 'implementation-plan-history'));
     assert.equal(report.summary.implementationPlans, 2);
     assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), mixed);
+
     // A receipt-only historical payload remains recognizable without a table,
     // timestamp or result count; future output paths in the positive case remain valid.
     write(root, file, `# Mixed plan\n${metadata}\n\n## Current status\n\nOriginal receipt: artifacts/run/receipt.json\n\n## Planned phases\n\n### Step 1 — Continue\n\nStatus: pending. Review the actual owner.\n`);
@@ -687,8 +672,6 @@ test('an alternate profile resolves candidate links at final locations using sta
     const live = inspect(root).report;
     assert.ok(live.errors.some(error => error.type === 'broken-link' && error.path === 'README.md'));
 });
-
-
 
 test('mapped candidates cannot hide an unapproved root document or stage canonical governance and Help', t => {
     const root = fixture(t);
@@ -813,6 +796,7 @@ test('decision/source conflicts are reported without rewriting the policy config
 function helpFixture(t, extra = '', existingRoot) {
     const root = existingRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), 'surveyor-help-check-'));
     if (!existingRoot) t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+
     // The structural baseline's legacy synthetic index is not this corpus.
     if (existingRoot) fs.rmSync(path.join(root, 'docs/user-guide/README.md'), {force: true});
     write(root, 'scripts/check-help-documentation.mjs', fs.readFileSync(helpScript));
@@ -839,8 +823,6 @@ test('help checker is parseable and accepts metadata, safe links and packaged im
     assert.equal(report.ok, true);
     assert.equal(report.imagesChecked, 1);
 });
-
-
 
 for (const [name, markdown] of [
     ['raw HTML', '<script>alert(1)</script>'],
@@ -947,8 +929,6 @@ test('malformed localized entries remain findings rather than silently borrowing
     assert.ok(report.errors.some(error => error.file === 'docs/user-guide/de/assets' && error.message.includes('regular directory')));
     assert.ok(!report.warnings.some(warning => warning.message.includes('TASK.md')));
 });
-
-
 
 test('Help publication accepts the real publisher declaration and still requires canonical byte comparison', t => {
     const root = helpFixture(t, '', fixture(t));

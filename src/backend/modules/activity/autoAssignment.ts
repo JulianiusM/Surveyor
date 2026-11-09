@@ -8,21 +8,14 @@
  *     http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import type {RecommendationIdentityMode} from '../../../types/ActivityTypes';
 import type {
-    AssignmentCandidate,
-    SlotAssignmentMap,
-    ActivityRequirementPreparationInputs,
-    RequirementConfiguration,
-    ActivityRecommendationPersistenceContext,
-    ActivityLinkedPlanContext,
-    AutoAssignmentContext,
-    AutoAssignmentSlot,
-    RecommendationInput,
-    ActivityRecommendationContext,
-    ActivityRecommendationOperationInput,
-    ActivityRequirementUpdate,
+    RecommendationIdentityMode, AssignmentCandidate, SlotAssignmentMap, ActivityRequirementPreparationInputs,
+    RequirementConfiguration, ActivityRecommendationPersistenceContext, ActivityLinkedPlanContext,
+    AutoAssignmentContext, AutoAssignmentSlot, RecommendationInput, ActivityRecommendationContext,
+    ActivityRecommendationOperationInput, ActivityRequirementUpdate, AutoAssignmentSlotRow, AutoAssignmentMember,
+    ActivityRoleAssignmentReference,
 } from '../../../types/ActivityTypes';
+
 import type {EntityManager} from 'typeorm';
 import {ActivityPlan} from '../database/entities/activity/ActivityPlan';
 import type {ActivitySlot} from '../database/entities/activity/ActivitySlot';
@@ -34,21 +27,19 @@ import * as requirementService from '../database/services/ActivityRequirementSer
 import * as eventService from '../database/services/EventService';
 import * as userService from '../database/services/UserService';
 import * as recommendationService from '../database/services/ActivityRecommendationService';
-import {APIError} from '../lib/errors';
+import {APIError} from '../lib/apiError';
 import {toAssignmentCandidate, normalizeRecommendationInput, recommendationInputKey} from './availability';
 import type {ActivityAssignment} from '../database/entities/activity/ActivityAssignment';
-import {fingerprintRecommendationContext, RecommendationJobCoordinator, RecommendationQueueFullError} from './recommendationJobs';
+import {RecommendationJobCoordinator} from './recommendationJobs';
+import {fingerprintRecommendationContext} from './recommendationFingerprint';
+import {RecommendationQueueFullError} from './recommendationQueueFullError';
 import {projectEventParticipants, uuidKey, sameUuid, indexByUuid} from '../lib/util';
 import {generateFairRecommendations} from './fairAssignment';
 import {
-    countInclusiveDays,
-    hasCompleteStayRequirements,
-    toParticipantKey,
-    calculateRequirementAnalysis,
+    countInclusiveDays, hasCompleteStayRequirements, toParticipantKey, calculateRequirementAnalysis,
     calculateBaselineRequirementForPlan,
 } from '../../../common/activity/requirements';
 import settings from '../settings';
-import type {AutoAssignmentSlotRow, AutoAssignmentMember, ActivityRoleAssignmentReference} from '../../../types/ActivityTypes';
 
 /** Apply the configured duration policy using constant-time civil-day counting. */
 export function isActivityOversized(plan: Pick<ActivityPlan, 'startDate' | 'endDate'>): boolean {
@@ -58,6 +49,7 @@ export function isActivityOversized(plan: Pick<ActivityPlan, 'startDate' | 'endD
 /** Admit new/expanded ranges before allocation or persistence; older long plans may keep or reduce their day count. */
 export function requireActivityDuration(startDate: string, endDate: string,
     previous?: Pick<ActivityPlan, 'startDate' | 'endDate'>): void {
+
     // Only increases are constrained for existing data. Shifting an unchanged
     // duration retains its saved-slot checks in the owning property operation.
     const days = countInclusiveDays(startDate, endDate);
@@ -69,6 +61,7 @@ export function requireActivityDuration(startDate: string, endDate: string,
 
 /** Stop whole-plan requirements work before loading duration-sized collections or allocating the engine input. */
 export function requireActivityRequirementWork(plan: Pick<ActivityPlan, 'startDate' | 'endDate'>): void {
+
     // Existing saved rows remain untouched; managers can shorten the plan through
     // the ordinary date operation without discarding any out-of-range slot.
     if (isActivityOversized(plan)) {
@@ -81,6 +74,7 @@ export function requireActivityRequirementWork(plan: Pick<ActivityPlan, 'startDa
  * Later nonnull attendance/name/role fields replace earlier values; missing
  * fields retain them, and the final result keeps stable participant-key order. */
 export function mergeParticipants(...groups: ParticipantAttendance[][]): ParticipantAttendance[] {
+
     // Unknown identities cannot acquire an entry; each known key has one merge
     // target regardless of which captured source group supplied its fields.
     const participants = new Map<string, ParticipantAttendance>();
@@ -99,12 +93,14 @@ export function mergeParticipants(...groups: ParticipantAttendance[][]): Partici
             } : participant);
         }
     }
+
     // Sort only the merged projection, preserving the input collections.
     return [...participants.values()].sort((a, b) => toParticipantKey(a).localeCompare(toParticipantKey(b)));
 }
 
 /** Project already loaded assignments into the existing slot display map without querying or changing saved rows. */
 export function projectActivityAssignees(assignments: readonly ActivityAssignment[]): SlotAssignmentMap {
+
     // Each saved assignment contributes once in returned row order. Name
     // absence uses the existing marker; empty names and role-title order remain intact.
     const map: SlotAssignmentMap = {};
@@ -136,6 +132,7 @@ export function projectActivityAssignees(assignments: readonly ActivityAssignmen
  * Non-profile keys contribute nothing; this projection invents no attendance,
  * role or display data from the associated slot collections. */
 export function participantsFromAssignments(assignments: Record<string, AssignmentCandidate[]>): ParticipantAttendance[] {
+
     // Preserve the established key split and profile-only selection semantics.
     return Object.keys(assignments).flatMap((key) => {
         const [type, id] = key.split(":");
@@ -161,6 +158,7 @@ export async function getActivityRequirementAnalysis(planId: string) {
     const current = await activityService.getActivityPlanById(planId);
     if (!current) throw new APIError('Activity plan not found', {planId}, 404);
     requireActivityRequirementWork(current);
+
     // Reuse the admitted plan's existing configuration, participants and slots.
     const [plan, requirementConfig, assignments, slots, allRoles, slotRoles] = await Promise.all([
         activityService.getActivityPlanById(current.id),
@@ -177,6 +175,7 @@ export async function getActivityRequirementAnalysis(planId: string) {
 
     const {eventParticipants, calculation} = await prepareActivityRequirementContext({plan,
         configuration: requirementConfig, assignments, slots, slotRoles});
+
     // The pure engine remains the sole owner of requirement arithmetic; callers
     // add their presentation without changing its inputs or saved results.
     const analysis = calculateRequirementAnalysis(calculation);
@@ -188,6 +187,7 @@ export async function calculateBaselineRequirement(planId: string) {
     const current = await activityService.getActivityPlanById(planId);
     if (!current) throw new APIError('Activity plan not found', {planId}, 404);
     requireActivityRequirementWork(current);
+
     // Preserve the existing independent reads; this analysis does not start a write transaction.
     const [plan, requirementConfig, slots, assignments, slotRoles] = await Promise.all([
         activityService.getActivityPlanById(current.id),
@@ -205,6 +205,7 @@ export async function calculateBaselineRequirement(planId: string) {
     // as analysis, without changing this operation's preceding independent reads.
     const {calculation} = await prepareActivityRequirementContext({plan,
         configuration: requirementConfig, assignments, slots, slotRoles});
+
     // Share structural slot inputs while retaining the baseline algorithm's distinct arithmetic.
     const baseline = calculateBaselineRequirementForPlan(calculation);
 
@@ -223,12 +224,14 @@ async function mergeRequirementOverrides(
     submitted: RequirementOverrideInput[],
     removedOverrideIds: readonly string[],
 ): Promise<RequirementOverrideInput[]> {
+
     // Calculation inputs deliberately canonicalize Profile IDs. Retention must
     // instead reuse the raw saved FK, or a companion could receive this row.
     const configuration = await requirementService.getRequirementConfiguration(plan.id, manager);
     if (!configuration) throw new APIError('Activity plan not found', {planId: plan.id}, 404);
     const saved = configuration.overrides;
     const savedById = new Map(saved.map((override) => [override.id, override]));
+
     // Removal is deliberate and plan-scoped. Omission still means retention for
     // former participants; it must never delete a concurrent unseen override.
     const removedIds = new Set<number>();
@@ -263,6 +266,7 @@ async function mergeRequirementOverrides(
         if (override.id != null) submittedIds.add(override.id);
         result.push(override);
     }
+
     // Omission still removes a current participant's override, as in the existing editor.
     // A former participant is absent from that editor's choices, so omission must retain
     // the original row instead of turning an unrelated settings save into data deletion.
@@ -290,6 +294,7 @@ export async function saveActivityRequirementConfiguration(planId: string, input
      * plan, retaining unchanged former-participant overrides before replacing
      * the approved configuration through the same transaction manager. */
     async function saveRequirements(manager: EntityManager): Promise<void> {
+
         // An unlocked editor baseline cannot authorize saving after a relink.
         const plan = await requireRecommendationContext(manager, planId);
         requireActivityRequirementWork(plan);
@@ -380,10 +385,12 @@ export async function saveActivityRequirementConfiguration(planId: string, input
 export async function requireRecommendationContext(
     manager: EntityManager, planId: string, expected?: ActivityRecommendationPersistenceContext,
 ): Promise<ActivityPlan> {
+
     // Acquire the established parent/root context locks before interpreting the
     // saved relationship; the unlocked discovery result is not current authority.
     const {initialEventId, plan} = await activityService.lockActivityContext(manager, planId);
     if (!plan) throw new APIError('Activity plan not found', {planId}, 404);
+
     // Check both a relink observed while locking and any caller-captured job/date
     // evidence before downstream operations can persist stale calculations.
     if (((plan.eventId ?? null) !== initialEventId && !sameUuid(plan.eventId, initialEventId)) || (expected && (expected.isCurrent?.() === false
@@ -402,6 +409,7 @@ export async function requireRecommendationContext(
 export async function buildLinkedPlanContext(plan: ActivityPlan, manager?: EntityManager): Promise<ActivityLinkedPlanContext> {
     const context: ActivityLinkedPlanContext = {plans: [], commitments: {}};
     if (!plan.eventId) return context;
+
     // Resolve siblings from the saved event relationship before reading their assignment/proposal evidence.
     const siblings = await activityService.getLinkedActivityPlans(plan.eventId, plan.id, manager);
     const byId = indexByUuid(siblings, sibling => sibling.id);
@@ -410,10 +418,12 @@ export async function buildLinkedPlanContext(plan: ActivityPlan, manager?: Entit
         activityService.getAssignmentsForPlans(ids, manager),
         recommendationService.getRecommendationsForPlans(ids, manager),
     ]);
+
     /** Preserve the existing local civil-day window before selecting identity evidence. */
     function withinLocalDates(slot: ActivitySlot): boolean {
         return slot.day >= plan.startDate && slot.day <= plan.endDate;
     }
+
     // Only in-range commitments and active target reservations enter this
     // participant index. Out-of-range identities and unused history stay inert.
     const committed = assignments.filter(row => withinLocalDates(row.item));
@@ -422,6 +432,7 @@ export async function buildLinkedPlanContext(plan: ActivityPlan, manager?: Entit
     for (const sibling of siblings) {
         context.plans.push({id: sibling.id, assignmentMode: sibling.assignmentMode, startDate: sibling.startDate, endDate: sibling.endDate});
     }
+
     /** Reserve only commitments falling within this plan's date range, retaining their foreign provenance. */
     function addCommitment(profileId: string, slot: ActivitySlot, sibling: ActivityPlan, recommendation?: ActivityAssignmentRecommendation): void {
         const key = toParticipantKey({profileId: uuidKey(profileId)});
@@ -433,6 +444,7 @@ export async function buildLinkedPlanContext(plan: ActivityPlan, manager?: Entit
             operation: recommendation?.operation, sourceItemId: recommendation?.sourceItem?.id ?? null,
         });
     }
+
     // Saved assignments always reserve time; active non-removal proposals additionally reserve their targets.
     for (const assignment of committed) {
         const sibling = byId.get(uuidKey(assignment.entityId));
@@ -458,6 +470,7 @@ export async function buildParticipantAttendanceMap(
 
     /** Enrich one identity without replacing known attendance, roles or names with absent values. */
     const upsert = (source: ParticipantAttendance) => {
+
         // Preserve earlier evidence when the later source omits a field.
         const participant = source.profileId ? {...source, profileId: uuidKey(source.profileId)} : source;
         const key = toParticipantKey(participant);
@@ -490,6 +503,7 @@ export async function buildParticipantAttendanceMap(
     // external-assignee policy change. Their names and recorded work must stay visible;
     // recommendation selection and persistence enforce eligibility independently.
     Object.keys(existingAssignments).forEach((key) => {
+
         // Only persisted profile-backed assignment identities enter this attendance map.
         const [type, id] = key.split(":");
         if (type === "profile") {
@@ -535,6 +549,7 @@ export async function prepareActivityRequirementContext(
     {plan, configuration, assignments, slots, slotRoles}: ActivityRequirementPreparationInputs,
     manager?: EntityManager,
 ) {
+
     // Read only the already selected parent, then retain registered and historical
     // assignee attendance through the existing shared enrichment operation.
     const eventParticipants = plan.event
@@ -554,6 +569,7 @@ export async function prepareActivityRequirementContext(
 /** Project stored role identity and quantities once for both requirement engines. */
 function projectRequirementSlots(slots: ActivityRequirementPreparationInputs['slots'],
     slotRoles: ActivityRequirementPreparationInputs['slotRoles']) {
+
     // Normalize UUID/role identities without changing capacity, timeboxes or assigned quantities.
     return slots.map(slot => ({id: uuidKey(slot.id), day: slot.day, startTime: slot.startTime,
         endTime: slot.endTime, maxAssignees: slot.maxAssignees,
@@ -564,6 +580,7 @@ function projectRequirementSlots(slots: ActivityRequirementPreparationInputs['sl
 /** Preserve saved row identity for review; context memory deliberately excludes it from allocation fingerprints. */
 export function toRecommendationInput(recommendation: ActivityAssignmentRecommendation,
     identity: RecommendationIdentityMode = 'saved'): RecommendationInput {
+
     // Populate one fresh result in original property order. Memory never reads or inserts a saved row ID.
     const input = (identity === 'memory' ? {} : {id: recommendation.id}) as RecommendationInput;
     input.itemId = recommendation.item.id;
@@ -594,10 +611,13 @@ export async function saveReviewedRecommendations(
     planId: string, recommendations: RecommendationInput[], expected: ActivityRecommendationPersistenceContext,
 ): Promise<void> {
     const normalized = recommendations.map(normalizeRecommendationForPersistence);
+
     /** Revalidate relationship/date evidence under the owning transaction before replacing reviewed rows. */
     async function saveReviewed(manager: EntityManager): Promise<void> {
+
         // A concurrent relationship or date change must fail before any existing review history is replaced.
         const plan = await requireRecommendationContext(manager, planId, expected);
+
         // Persist through the held physical Root key; review evidence keeps its logical scope.
         await recommendationService.replaceRecommendations(plan.id, normalized, manager);
     }
@@ -614,10 +634,13 @@ export async function saveGeneratedRecommendations(
     recommendations: RecommendationInput[],
     expected?: ActivityRecommendationPersistenceContext,
 ): Promise<void> {
+
     /** Reconcile generated candidates only after the locked context and optional input fingerprint still match. */
     async function saveGenerated(manager: EntityManager): Promise<void> {
+
         // Lock and validate first; no generated row is invalidated until its original input is confirmed current.
         const plan = await requireRecommendationContext(manager, planId, expected);
+
         // Every FK query/write below uses that current physical plan, while the
         // submitted job identity and fingerprint comparison remain unchanged.
         if (expected?.inputFingerprint) {
@@ -631,6 +654,7 @@ export async function saveGeneratedRecommendations(
 
         if (!normalized.length) return;
         const preserved = await recommendationService.getRecommendations(plan.id, manager);
+
         // Accepted/manual work is deduplicated by the complete operation. Rejection memory
         // deliberately uses only participant plus target slot: regenerating another kind of
         // suggestion for that same target must not silently undo the organizer's rejection.
@@ -704,6 +728,7 @@ export async function buildPlanRecommendationContext(
             departureDate: participant.departureDate ?? undefined,
             name: participant.name ?? undefined,
         })),
+
         // Existing external assignees remain eligible only under the plan's established
         // external policy (or for a standalone plan). Retained overrides are requirements,
         // never an independent source of participants after a relationship changes.
@@ -739,6 +764,7 @@ export async function buildPlanRecommendationContext(
         existingRecommendations: recommendationMemory,
         linkedPlans: await buildLinkedPlanContext(plan, manager),
     };
+
     // Warning consumers retain loaded references. Only this fresh worker snapshot
     // keys linked UUID values for deterministic calculation and fingerprinting.
     const linked = context.linkedPlans!;
@@ -795,6 +821,7 @@ export async function applyActivityRecommendationOperations(
         const assignmentByPair = new Map(
             assignments.map((assignment) => [pairKey(assignment.item.id, assignment.profile.id), assignment]),
         );
+
         // Retained drafts can name profiles from a former event. Recheck eligibility using
         // the now-locked relationship; saved overrides alone never authorize an assignment.
         if (plan.eventId) {
@@ -856,6 +883,7 @@ export async function applyActivityRecommendationOperations(
         }
 
         const projectedCounts = new Map<string, number>();
+
         // Calculate final occupancy before any write. Removing every source first permits
         // reciprocal moves between full slots; validating additions against the original
         // occupancy would wrongly reject those swaps or make the result depend on row order.
@@ -897,6 +925,7 @@ const recommendationJobCoordinator = new RecommendationJobCoordinator({
 
 /** Recheck generation eligibility when a queued job actually begins. */
 async function loadRecommendationJobContext(planId: string): Promise<AutoAssignmentContext> {
+
     // Queue waiting does not preserve an earlier assignment mode or input set.
     const context = await buildPlanRecommendationContext(planId);
     if (context.plan.assignmentMode === 'FREE') {
@@ -915,15 +944,18 @@ export function invalidateEventContext(planId: string): void {
 
 /** Refresh recommendations after application; jobs use the same persistence guard. */
 export async function generateAndSaveRecommendations(planId: string, existing: ActivityAssignmentRecommendation[]): Promise<RecommendationInput[]> {
+
     // Capture the saved input identity before computing recommendations outside the write transaction.
     const context = await buildPlanRecommendationContext(planId, existing);
     const fingerprint = fingerprintRecommendationContext(context);
     const recommendations = generateFairRecommendations(context);
+
     // Reject stale computation before entering persistence, which repeats this guard under its own locks.
     const freshContext = await buildPlanRecommendationContext(planId);
     if (fingerprintRecommendationContext(freshContext) !== fingerprint) {
         throw new APIError('Plan inputs changed while recommendations were being calculated', {}, 409, {cause: 'ACTIVITY_CONTEXT_CHANGED'});
     }
+
     // Persist against the exact event/date context and input fingerprint used by this calculation.
     await saveGeneratedRecommendations(planId, recommendations, {
         eventId: context.plan.eventId ?? null,
@@ -936,6 +968,7 @@ export async function generateAndSaveRecommendations(planId: string, existing: A
 
 /** Admit explicit generation against saved requirements before enqueueing any work. */
 export async function queueAutoGenerateRecommendations(planId: string) {
+
     // Free assignment and incomplete stay requirements cannot start a useful job.
     const plan = await activityService.getActivityPlanById(planId);
     if (!plan) throw new APIError('Activity plan not found', {planId}, 404);
@@ -973,6 +1006,7 @@ export async function queueAutoGenerateRecommendations(planId: string) {
 
 /** Disclose a process-local job only within its originating Activity plan. */
 export async function getAutoRecommendationJob(planId: string, jobId: string) {
+
     // A cached job identifier never authorizes access to another plan's result.
     const job = recommendationJobCoordinator.get(uuidKey(jobId));
     if (!job || !sameUuid(job.planId, planId)) {

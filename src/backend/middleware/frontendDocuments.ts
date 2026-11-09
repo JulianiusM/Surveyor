@@ -1,6 +1,8 @@
 // Shared document admission and response preparation belong to middleware;
 // domain routers and composed entity middleware consume this same implementation.
-import type {NativeFlashReader, NativeFeedbackConsumer} from '../../types/FrontendServerTypes';
+import type {
+    NativeFlashReader, NativeFeedbackConsumer, UnknownFlashMessage, RequestFlashState,
+} from '../../types/FrontendServerTypes';
 import type {NextFunction, Request, Response} from 'express';
 import {response as expressResponse} from 'express';
 import {asyncHandler} from '../modules/lib/asyncHandler';
@@ -13,9 +15,11 @@ import type {FrontendBootstrap} from '../../types/FrontendTypes';
 import * as userController from '../controller/userController';
 import {frontendIdentityFeedback, safeFrontendReturn} from '../../common/lib/frontendIdentity';
 import {readGuestLinkHandoff} from '../modules/lib/frontendSession';
-import {APIError, ExpectedError, ValidationError, errorCategory} from '../modules/lib/errors';
+import {errorCategory} from '../modules/lib/errors';
+import {APIError} from '../modules/lib/apiError';
+import {ExpectedError} from '../modules/lib/expectedError';
+import {ValidationError} from '../modules/lib/validationError';
 import type {components} from '../../types/api/v1';
-import type {UnknownFlashMessage, RequestFlashState} from '../../types/FrontendServerTypes';
 
 /**
  * Validate the ordinary Express request session without replacing or saving it.
@@ -26,15 +30,18 @@ export const admitFrontendDocument = asyncHandler(/** Select locale before actor
  * admission. Only confirmed identity expiry enters logout/notice persistence;
  * operational failures keep their existing outer error boundary. */
     async function admitFrontendDocument(req, res, next) {
+
         // Select presentation language before identity admission so any ensuing
         // document outcome uses this request's existing locale precedence.
         applyPresentationLocale(req);
         try {
+
             // Retain provider-token evidence until the ordinary logout owner can
             // finish its existing handoff; only a successfully captured actor continues.
             await captureApiActor(req);
             next();
         } catch (error) {
+
             // A store outage or other error remains an operational failure. Only
             // confirmed expired/invalid identity enters the established logout journey.
             if (!(error instanceof ApiProblem) || error.code !== 'AUTH_REQUIRED') throw error;
@@ -50,6 +57,7 @@ export const admitFrontendDocument = asyncHandler(/** Select locale before actor
     });
 
 export function applyPresentationLocale(req: Request): void {
+
     // Document language hints select presentation before configuration denial;
     // they never change business state or identity authority.
     const locale = req.query.locale;
@@ -66,6 +74,7 @@ export function applyPresentationLocale(req: Request): void {
 export async function bootstrap(req: Request): Promise<FrontendBootstrap> {
     applyPresentationLocale(req);
     const session = await sessionView(req);
+
     // Ordinary visits never lock, stage or persist an empty feedback object.
     if (!hasStoredFeedback(req.session, ['frontend', 'frontend-notice', 'frontend-link'])) return {session};
     const completed = await userController.completeDocumentFeedback(req, function prepareFeedback(staged) {
@@ -77,11 +86,13 @@ export async function bootstrap(req: Request): Promise<FrontendBootstrap> {
 /** Consume the existing Vue channels together on the completion owner's isolated Session. */
 function prepareFrontendFeedback(req: Request, staged: Request['session'],
     session: components['schemas']['SessionView']): FrontendBootstrap {
+
     // The public projection remains the captured document's actor. A newer actor
     // can omit feedback but is never substituted into this prepared page.
     const flashes = readFrontendFlash(req, 'frontend', staged);
     const feedback = frontendIdentityFeedback.find(key => Array.isArray(flashes) && flashes.includes(key));
     const state: FrontendBootstrap = {session, ...(feedback ? {identityFeedback: feedback} : {})};
+
     // Flash storage remains an untyped boundary. Accept only a known plain catalog
     // message, never submitted text or interpolation/options through this channel.
     const notices = readFrontendFlash(req, 'frontend-notice', staged);
@@ -98,6 +109,7 @@ function prepareFrontendFeedback(req: Request, staged: Request['session'],
     }
     const links = readFrontendFlash(req, 'frontend-link', staged);
     if (session.context && Array.isArray(links)) {
+
         // A different tab can change identity between the committed redirect and
         // this GET. Only its admitted matching context receives that private link.
         for (const link of links) {
@@ -129,6 +141,7 @@ function readFrontendFlash(req: Request, channel: string, session = req.session)
 function hasStoredFeedback(session: Request['session'], channels?: readonly string[]): boolean {
     const flash = (session as Request['session'] & RequestFlashState).flash;
     if (!flash) return false;
+
     // Native rendering consumes every channel, including legacy ones. Vue only
     // consumes its three established channels and leaves unrelated feedback alone.
     return (channels ?? Object.keys(flash)).some(function nonempty(channel) {
@@ -142,6 +155,7 @@ export async function renderNativeDocument(req: Request, res: Response, view: st
     let messages: Record<string, string[]> = {};
     if (hasStoredFeedback(req.session)) {
         const completed = await userController.completeDocumentFeedback(req, function consumeNativeFeedback(staged) {
+
             // Reuse connect-flash's complete getter on staged state, exactly as
             // express-flash did, so legacy channels retain their native rendering.
             const consume: NativeFeedbackConsumer = req.flash;
@@ -149,6 +163,7 @@ export async function renderNativeDocument(req: Request, res: Response, view: st
         });
         messages = completed ?? {};
     }
+
     // Common render infrastructure retains the established locals contract. Call
     // Express's renderer directly: express-flash's wrapper would consume again,
     // including manufacturing dirty empty state when there was no feedback.
@@ -163,10 +178,12 @@ export async function applyPageEntry(req: Request, res: Response, state: Fronten
     state.pageEntry = entry;
     if (entry.kind === 'denied') res.status(entry.status);
     if (entry.kind !== 'redirect') return false;
+
     // Bootstrap consumed document feedback before admission chose another canonical URL.
     // Carry it to the first rendered destination instead of losing a successful transition.
     const notice = entry.notice ?? state.pageNotice;
     if (notice) {
+
         // Match existing flash delivery even for a previously sessionless visitor:
         // this notice deliberately creates an anonymous Session before redirect.
         await userController.completeDocumentFeedback(req, function carryNotice(staged) {
@@ -189,6 +206,7 @@ export function flashPageNotice(req: Request, notice: components['schemas']['Ent
  * storage failure is logged without exposing identity or replaying the command.
  */
 export async function persistCompletedWorkflowFeedback(req: Request, notice: components['schemas']['EntryNotice']): Promise<void> {
+
     // Logout has already saved its own rotated generation. Only its bounded
     // notice belongs here; never revive it over another completed transition.
     try {
@@ -196,6 +214,7 @@ export async function persistCompletedWorkflowFeedback(req: Request, notice: com
             flashPageNotice(req, notice, staged);
         });
     } catch {
+
         // The bounded category is operational evidence, never submitted data,
         // private session contents or an exception that may include SQL values.
         console.error('[frontend]', {code: 'WORKFLOW_FEEDBACK_UNAVAILABLE'});
@@ -228,15 +247,18 @@ export function documentErrorStatus(error: unknown, problem: ApiProblem): number
 export async function renderFrontendError(error: unknown, req: Request, res: Response, next: NextFunction) {
     if (res.headersSent) return next(error);
     try {
+
         // Fresh admission prevents an error document from embedding obsolete
         // private authority. A store/renderer outage still reaches the outer owner.
         const state = await bootstrap(req);
+
         // Express reports malformed path escapes as its own URIError/400. Keep
         // that transport outcome without trusting arbitrary status-shaped data.
         const problem = error instanceof URIError && 'status' in error && error.status === 400
             ? new ApiProblem('VALIDATION_FAILED') : classifyApiError(error);
         const status = documentErrorStatus(error, problem);
         const body = validatedProblemBody(problem, state.session.locale);
+
         // ExpectedError already owns safe contextual document wording. Preserve
         // it, with its optional source-owned key; API classification owns only
         // other errors and must not replace a Help-specific message with prose
@@ -250,6 +272,7 @@ export async function renderFrontendError(error: unknown, req: Request, res: Res
                 ...(req.app.get('env') === 'development' && error instanceof Error ? {stack: error.stack} : {})};
         res.status(status);
         await renderFrontend(res, req.originalUrl, state);
+
         // A handled document no longer reaches the outer error logger. Preserve
         // operational reporting without putting tokens, URLs or error data in it.
         if (status >= 500) {
@@ -257,6 +280,7 @@ export async function renderFrontendError(error: unknown, req: Request, res: Res
             console.error('[frontend]', {method: req.method, status, category});
         }
     } catch (renderError) {
+
         // Error delivery cannot turn a failed rendering/admission into success.
         next(renderError);
     }

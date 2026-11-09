@@ -1,18 +1,25 @@
 import {describe, expect, it} from 'vitest';
 import {generateFairRecommendations} from '../../src/backend/modules/activity/fairAssignment';
-import {mergeParticipants, normalizeRecommendationForPersistence, participantsFromAssignments, projectActivityAssignees, toRecommendationInput} from '../../src/backend/modules/activity/autoAssignment';
-import {buildRecommendationWarnings, collectAssignmentWarnings, toAssignmentCandidate} from '../../src/backend/modules/activity/availability';
-import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationJobs';
+import {
+    mergeParticipants, normalizeRecommendationForPersistence, participantsFromAssignments,
+    projectActivityAssignees, toRecommendationInput,
+} from '../../src/backend/modules/activity/autoAssignment';
+import {
+    buildRecommendationWarnings, collectAssignmentWarnings, toAssignmentCandidate,
+} from '../../src/backend/modules/activity/availability';
+import {fingerprintRecommendationContext} from '../../src/backend/modules/activity/recommendationFingerprint';
 import type {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
-import type {ActivityAssignmentRecommendation} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
+import type {
+    ActivityAssignmentRecommendation,
+} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
 import type {ActivityAssignmentRole} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRole';
 import type {ActivityRole} from '../../src/backend/modules/database/entities/activity/ActivityRole';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import {createActivitySlotFixture, createProfileFixture, createUserFixture, createStayRequirement} from '../factories/unitEntityFactory';
 import {
-    createAutoAssignmentContext,
-    createAutoAssignmentParticipant,
-    createAutoAssignmentSlot,
+    createActivitySlotFixture, createProfileFixture, createUserFixture, createStayRequirement,
+} from '../factories/unitEntityFactory';
+import {
+    createAutoAssignmentContext, createAutoAssignmentParticipant, createAutoAssignmentSlot,
 } from '../factories/activityAutoAssignmentFactory';
 
 describe('activity recommendation allocation', () => {
@@ -41,6 +48,7 @@ describe('activity recommendation allocation', () => {
         const proposal = Object.assign({} as ActivityAssignmentRecommendation, {id: 'BC121234-ABCD-4ABC-8ABC-ABCDEF123456',
             entityId: siblingId, item: foreignSlot, sourceItem: sourceSlot, profile, status: 'APPROVED' as const,
             operation: 'REASSIGN' as const});
+
         // These are actual pure contracts. Database-backed context assembly is
         // covered separately by the historical ORM fixture, without Service mocks.
         const saved = toRecommendationInput(proposal);
@@ -115,6 +123,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('bypasses all requirement validation and allocation in free mode', () => {
+
         // Protects FREE mode from spending CPU or inventing recommendations without targets.
         const context = createAutoAssignmentContext({
             plan: {...createAutoAssignmentContext().plan, assignmentMode: 'FREE'},
@@ -127,6 +136,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('fills normal capacity fairly and never emits named role choices', () => {
+
         // Protects participant fairness while keeping skill-based named roles a manual decision.
         const context = createAutoAssignmentContext();
         const first = generateFairRecommendations(context);
@@ -140,6 +150,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('moves a pending recommendation to repair a constrained empty slot', () => {
+
         // Protects total fill when retaining an old pending choice would strand a constrained slot.
         const flexible = createAutoAssignmentParticipant('1');
         const dayTwoOnly = createAutoAssignmentParticipant('2', {
@@ -167,6 +178,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('treats approved recommendations as locked while recalculating pending work', () => {
+
         // Protects organizer decisions from being displaced by a later automatic run.
         const context = createAutoAssignmentContext();
         const approvedParticipant = context.participants[0];
@@ -185,6 +197,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('does not recreate a recommendation that an organizer rejected', () => {
+
         // Protects rejection history from being counted as fill and then discarded during persistence.
         const context = createAutoAssignmentContext({
             slots: [createAutoAssignmentSlot('rejected-slot', '2027-06-01')],
@@ -200,6 +213,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('uses overfill only after all normally fillable capacity is occupied', () => {
+
         // Protects the explicit overfill flag as a last-resort way to satisfy every participant requirement.
         const fullStay = createAutoAssignmentParticipant('1');
         const dayOneA = createAutoAssignmentParticipant('2', {departureDate: '2027-06-01'});
@@ -224,6 +238,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('balances fulfillment ratios before giving a participant their second shift', () => {
+
         // Protects fairness as the primary tie-breaker even when one participant has a larger target.
         const first = createAutoAssignmentParticipant('1');
         const second = createAutoAssignmentParticipant('2', {departureDate: '2027-06-01'});
@@ -240,6 +255,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('spreads each participant shifts across their full attendance window', () => {
+
         // Protects recommendations from clustering every participant into the earliest chronological slots.
         const slots = Array.from({length: 4}, (_, index) =>
             createAutoAssignmentSlot(`day-${index + 1}`, `2027-06-0${index + 1}`));
@@ -263,6 +279,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('uses locked assignments when choosing the next temporal anchor', () => {
+
         // Protects recalculation from placing a participant's remaining work beside an existing early shift.
         const participant = createAutoAssignmentParticipant('1', {departureDate: '2027-06-04'});
         const slots = Array.from({length: 4}, (_, index) =>
@@ -288,6 +305,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('never recommends a participant for a slot they already hold', () => {
+
         // Protects regeneration after manual assignment changes from duplicating an existing commitment.
         const participant = createAutoAssignmentParticipant('1');
         const recommendations = generateFairRecommendations(createAutoAssignmentContext({
@@ -309,6 +327,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('uses only allowed arrival and departure boundary slots', () => {
+
         // Protects hard arrival-morning/departure-evening exclusions and both opt-in boundary settings.
         const participant = createAutoAssignmentParticipant('1', {
             arrivalDate: '2027-06-01',
@@ -347,6 +366,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('reassigns a roleless committed participant to unlock a constrained slot', () => {
+
         // Protects augmenting repair that clearly moves an existing default-role assignment before filling its source.
         const flexible = createAutoAssignmentParticipant('1');
         const lateArrival = createAutoAssignmentParticipant('2', {arrivalDate: '2027-06-02'});
@@ -379,6 +399,7 @@ describe('activity recommendation allocation', () => {
     });
 
     it('does not reassign a committed participant who holds a named role', () => {
+
         // Protects named-role commitments from being silently destroyed by automatic repair.
         const flexible = createAutoAssignmentParticipant('1');
         const lateArrival = createAutoAssignmentParticipant('2', {arrivalDate: '2027-06-02'});

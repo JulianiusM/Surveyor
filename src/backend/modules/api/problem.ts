@@ -1,14 +1,18 @@
-import type {ProblemMessageTranslator} from '../../../types/ApiTypes';
+import type {
+    ProblemMessageTranslator, ApiProblemCode, ApiProblemParameters, ApiProblemArguments, ApiObjectSchemaFragment,
+} from '../../../types/ApiTypes';
 import {randomUUID} from 'node:crypto';
 import type {ErrorRequestHandler} from 'express';
 import type {components} from '../../../types/api/v1';
-import type {ApiProblemCode, ApiProblemParameters, ApiProblemArguments} from '../../../types/ApiTypes';
-import {APIError, ExpectedError, ValidationError, errorCategory} from '../lib/errors';
+
+import {errorCategory} from '../lib/errors';
+import {APIError} from '../lib/apiError';
+import {ExpectedError} from '../lib/expectedError';
+import {ValidationError} from '../lib/validationError';
 import {createTranslator} from '../../../common/localization/translator';
 import {requestLocale} from '../lib/http';
 import {apiContract, contractValidator, problemContract} from './contracts';
 import {formatFieldDiagnostic} from '../../../common/localization/inputValidation';
-import type {ApiObjectSchemaFragment} from '../../../types/ApiTypes';
 
 /** Stable machine errors classify shared controller errors at the API boundary. */
 export class ApiProblem extends APIError {
@@ -100,6 +104,7 @@ export function classifyApiError(error: unknown): ApiProblem {
 
 /** The same projection/validator protects both ordinary errors and the safe internal-error fallback. */
 export function validatedProblemBody(problem: ApiProblem, locale: string, requestId: string = randomUUID()): components['schemas']['Problem'] {
+
     // Prefer the existing safe field diagnostic for structural failures; every
     // other detail comes from the declared localized Problem contract.
     const contract = problemContract(problem.code);
@@ -107,6 +112,7 @@ export function validatedProblemBody(problem: ApiProblem, locale: string, reques
         ? problem.fieldErrors?.find(error => error.diagnostic)?.diagnostic : undefined;
     const detail = diagnostic ? formatFieldDiagnostic(createTranslator(locale), diagnostic)
         : translateProblem(contract.messageKey, problem.params, locale);
+
     // Form only the closed public envelope, then verify it before delivery can
     // expose malformed parameters or an undeclared error projection.
     const body: components['schemas']['Problem'] = {
@@ -139,12 +145,14 @@ export const handleApiProblem: ErrorRequestHandler = function handleApiProblem(e
     try {
         body = validatedProblemBody(classifyApiError(error), locale, requestId);
     } catch {
+
         // Invalid parameters can fail during translation or schema validation. Replace that broken
         // projection entirely: neither its parameters nor field errors belong in the generic reply.
         body = validatedProblemBody(new ApiProblem('INTERNAL_ERROR'), locale, requestId);
     }
 
     if (body.status >= 500) {
+
         // Arbitrary exception messages/stacks can contain SQL parameters, email addresses or tokens.
         // Keep correlation and a bounded exception category, never the request body/cookies/URL.
         const category = errorCategory(error);

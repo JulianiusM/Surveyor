@@ -15,7 +15,7 @@
  */
 
 import {MigrationInterface, QueryRunner} from 'typeorm';
-import {addColumnIfNotExists, dropColumnIfExists} from '../modules/database/utils/migration-helper';
+import {addColumnIfNotExists, assertMigrationRollbackPreservesData, dropColumnIfExists} from '../modules/database/utils/migration-helper';
 import type {TrackingColumnDefinition, TrackingColumnReference} from '../../types/MigrationTypes';
 
 export class UpdateTracking1785614240136 implements MigrationInterface {
@@ -23,6 +23,7 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
 
     /** Add missing tracking columns and align existing timestamps to microseconds. */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
         // Install previously absent columns first, then apply the explicit historic
         // precision/default changes in their recorded DDL order.
         const columnsToAdd: Array<TrackingColumnDefinition> = [
@@ -198,108 +199,60 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
 
     /** Restore the previous timestamp definitions and remove newly added columns. */
     public async down(queryRunner: QueryRunner): Promise<void> {
-        // Restore each table's original nullability and defaults before removing
-        // the tracking columns that did not exist before this migration.
-        await queryRunner.query(`ALTER TABLE \`surveys\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`surveys\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`survey_combinations\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`survey_combinations\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`survey_responses\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`survey_responses\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`entity_admin_assignments\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`entity_admin_assignments\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`event_invoices\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`event_invoices\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`event_invoice_pools\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`event_invoice_pools\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`event_pool_takeovers\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`event_invoice_assignments\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`event_invoice_surcharges\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`event_invoice_shares\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_assignments\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_assignment_roles\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_assignment_roles\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_plans\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_plans\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_plan_text_fields\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_plan_text_fields\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_plan_requirement_overrides\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_plan_requirement_overrides\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_assignment_recommendations\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_assignment_recommendations\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_slots\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`activity_slots\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`events\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`events\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`event_registrations\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`event_reg_links\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`event_reg_links\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`packing_lists\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`packing_lists\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`packing_assignments\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`packing_assignments\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`packing_items\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`packing_items\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`drivers_lists\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`drivers_lists\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`drivers_assignments\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`drivers_assignments\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`drivers_items\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`drivers_items\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`users\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`users\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`guests\`
-            CHANGE \`updated_at\` \`updated_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
-        await queryRunner.query(`ALTER TABLE \`guests\`
-            CHANGE \`created_at\` \`created_at\` timestamp(0) NOT NULL DEFAULT CURRENT_TIMESTAMP()`);
+
+        // One frozen definition list owns both precision admission and the original ordered DDL transition.
+        const columnsToRestore: Array<TrackingColumnDefinition> = [
+            {table: 'surveys', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'surveys', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'survey_combinations', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'survey_combinations', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'survey_responses', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'survey_responses', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'entity_admin_assignments', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'entity_admin_assignments', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'event_invoices', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'event_invoices', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'event_invoice_pools', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'event_invoice_pools', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'event_pool_takeovers', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'event_invoice_assignments', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'event_invoice_surcharges', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'event_invoice_shares', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_assignments', column: 'created_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_assignment_roles', column: 'updated_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_assignment_roles', column: 'created_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_plans', column: 'updated_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_plans', column: 'created_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_plan_text_fields', column: 'updated_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_plan_text_fields', column: 'created_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_plan_requirement_overrides', column: 'updated_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_plan_requirement_overrides', column: 'created_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_assignment_recommendations', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_assignment_recommendations', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_slots', column: 'updated_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'activity_slots', column: 'created_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'events', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'events', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'event_registrations', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'event_reg_links', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'event_reg_links', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'packing_lists', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'packing_lists', column: 'created_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'packing_assignments', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'packing_assignments', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'packing_items', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'packing_items', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'drivers_lists', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'drivers_lists', column: 'created_at', params: 'NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'drivers_assignments', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'drivers_assignments', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'drivers_items', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'drivers_items', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'users', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'users', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'guests', column: 'updated_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+            {table: 'guests', column: 'created_at', params: 'NOT NULL DEFAULT CURRENT_TIMESTAMP()'},
+        ];
         const columnsToDrop: Array<TrackingColumnReference> = [
             {table: 'entity_permissions', column: 'updated_at'},
             {table: 'entity_permissions', column: 'created_at'},
@@ -318,6 +271,22 @@ export class UpdateTracking1785614240136 implements MigrationInterface {
             {table: 'event_registration_dietary', column: 'created_at'},
         ];
 
+        // Fractional times and nonnullable predecessor columns must stay exactly representable; retiring tracking evidence stays untouched.
+        await assertMigrationRollbackPreservesData(queryRunner, [
+            ...columnsToRestore.map(({table, column, params}) => ({
+                table, column, predicate: `MICROSECOND(\`${column}\`) <> 0${params.startsWith('NOT NULL') ? ` OR \`${column}\` IS NULL` : ''}`,
+                reason: 'saved timestamp precision or nullability cannot be represented by the predecessor',
+            })),
+            ...columnsToDrop.map(({table, column}) => ({
+                table, column, predicate: `\`${column}\` IS NOT NULL`,
+                reason: 'saved tracking evidence requires its added column',
+            })),
+        ]);
+
+        // Preserve the original restore-before-drop order only after all owners have passed the read-only checks.
+        for (const {table, column, params} of columnsToRestore) {
+            await queryRunner.query(`ALTER TABLE \`${table}\` CHANGE \`${column}\` \`${column}\` timestamp(0) ${params}`);
+        }
         for (const {table, column} of columnsToDrop) {
             await dropColumnIfExists(queryRunner, table, column);
         }

@@ -14,6 +14,7 @@ const {dropdownStyle, updatePlacement} = useDropdownPlacement(element);
 // public menu adds registered/roving/hover-focused items; its Popover adds dialog semantics.
 // Neither replaces this mixed content unchanged, and DismissableLayer is internal-only.
 // Keep native DOM/Tab semantics here, without competing Bootstrap plugin ownership.
+
 /** Dismissal retains the outside destination's focus; Escape alone restores the trigger. */
 function close(restoreFocus = false): void {
     if (!element.value) return;
@@ -47,6 +48,7 @@ function navigate(event: KeyboardEvent): void {
         return;
     }
     if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+
     // An embedded profile selector retains its own browser keyboard behavior.
     if ((event.target as Element).closest('input, select, textarea')) return;
     event.preventDefault();
@@ -65,6 +67,7 @@ function navigate(event: KeyboardEvent): void {
 
 /** Apply local keyboard scrolling after Vue has installed the measured bounds. */
 function revealFocusedItem(): void {
+
     // A viewport-constrained menu scrolls its own focused item into view. Keep
     // that recovery local rather than moving the surrounding document/dialog.
     const menu = element.value?.querySelector<HTMLElement>(':scope > .dropdown-menu');
@@ -78,6 +81,7 @@ function revealFocusedItem(): void {
 }
 
 onMounted(() => {
+
     // A native disclosure may already be open before hydration attaches its
     // toggle listener. Read that same node before enabling enhanced ARIA/keys.
     synchronizeOpen();
@@ -94,12 +98,14 @@ onBeforeUnmount(() => {
     <component :is="navigation ? 'li' : 'div'" :class="navigation ? 'nav-item dropdown' : 'd-inline-block'">
         <details ref="element" class="frontend-dropdown" :class="navigation ? 'frontend-nav-dropdown' : 'position-relative'"
                  @toggle="synchronizeOpen" @keydown="navigate">
+
             <!-- Header links and card/filter buttons expose the button role.
                  Preserve that role while details retains disclosure keyboard/open-state ownership. -->
             <summary role="button" :class="[navigation ? 'nav-link dropdown-toggle' : triggerClass, {show: navigation && open}]"
                      :aria-expanded="initialized ? open : undefined" :aria-label="triggerLabel">
                 <slot name="trigger"><i v-if="icon" class="bi me-1" :class="icon" aria-hidden="true"></i>{{ label }}</slot>
             </summary>
+
             <!-- The ul/li navigation and card div/button structures remain separate
                  presentation choices; dismissal and keyboard policy have one owner. -->
             <component :is="menuTag ?? (navigation ? 'ul' : 'div')" class="dropdown-menu"

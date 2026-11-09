@@ -1,14 +1,13 @@
 <script setup lang="ts">
+import type {FrontendEditorEmits} from '../../types/FrontendComponentTypes';
+
 import type {
-    EntitySettingsDialogEmits,
-    EntitySettingsDialogEventOriginalValue,
-    EntityHeaderLabels,
-    EntityLifecycleLabels
-} from '../../types/FrontendEntitySettingsTypes';
+    EntitySettingsDialogEventOriginalValue, EntityHeaderLabels, EntityLifecycleLabels, EntitySettingsDialogProps,
+    EntitySettingsProjection, EntitySettingsPendingAction, EntityAccessOperations,
+} from '../../types/FrontendEntityTypes';
 import type {components} from '../../types/api/v1';
 import type {FrontendRequestScope} from '../../types/FrontendUiTypes';
-import type {EntitySettingsDialogProps, EntitySettingsProjection, EntitySettingsPendingAction} from '../../types/FrontendEntityDialogTypes';
-import type {EntityAccessOperations} from '../../types/FrontendEntityAccessTypes';
+
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {useQuery} from '@tanstack/vue-query';
 import {createEntityLifecycle, useEntityRemoval} from '../composables/entityLifecycle';
@@ -33,10 +32,11 @@ import EntityAccessEditor from './EntityAccessEditor.vue';
 // The detail's metadata capability schedules its independent read early. It never
 // grants fields or commands; each metadata response supplies its own authority/token.
 const props = defineProps<EntitySettingsDialogProps>();
-const emit = defineEmits<EntitySettingsDialogEmits>();
+const emit = defineEmits<FrontendEditorEmits>();
 const context = useFrontend();
 const api = props.operations;
 const {messages} = context;
+
 // Shared panels receive catalog wording and admitted presentation. This dialog and
 // its section editors own drafts, tokens and commands for root features;
 // each feature injects its operations and retains its deliberate field exceptions.
@@ -61,6 +61,7 @@ function retireEditor(): void {
 }
 const panel = ref(props.metadataAvailable === true ? 'general' : '');
 const accessEditor = ref<InstanceType<typeof EntityAccessEditor> | null>(null);
+
 // Surveys deliberately have no general permission model. Require a complete
 // feature adapter and profile-query inputs before composing the shared ACL panel;
 // absent controls never require dummy operations or create discovery requests.
@@ -72,6 +73,7 @@ const accessSetup = computed(() => {
 /** Narrow the optional access contract only when its actual caller implements
  * every operation. Server-projected capabilities still decide admission. */
 function hasAccessOperations(operations: EntitySettingsDialogProps['operations']): operations is EntitySettingsDialogProps['operations'] & EntityAccessOperations {
+
     // Keep these methods on their owning API object so method receivers survive.
     return !!operations.profiles && !!operations.setDefaults && !!operations.addAdmin
         && !!operations.updateAdmin && !!operations.removeAdmin;
@@ -81,6 +83,7 @@ const image = ref<File | null>(null);
 const event = ref<EntitySettingsDialogEventOriginalValue | null>(null);
 const imageToken = ref<string | null>(null);
 const imageOriginal = ref<string | null>(null);
+
 // The shared command blocks every settings control, but only its initiating
 // action may recover focus. This presentation tag grants no command admission.
 const pendingAction = ref<EntitySettingsPendingAction | null>(null);
@@ -95,6 +98,7 @@ const settings = useQuery({
     refetchInterval: (query) =>
         context.mayRead() && context.visible.value ? refreshInterval(query.state.error, query.state.fetchFailureCount, jitter) : false,
 });
+
 // Retain draft owners through same-key language refreshes, but remove authority immediately on a confirmed
 // denial. Each independently saved form keeps the token of the snapshot it actually edited.
 const last = ref<EntitySettingsProjection | null>(null);
@@ -105,6 +109,7 @@ let relinkingMetadata = false;
 function receiveSettings(value: EntitySettingsProjection | undefined, fresh = false): void {
     if (!value) return;
     last.value = value;
+
     // A canceled warm refetch can expose retained data as a successful observer
     // result. Keep confirmed values/tokens separate until an actual fresh read;
     // in-flight commands likewise own their causal post-confirmation adoption.
@@ -117,6 +122,7 @@ function receiveSettings(value: EntitySettingsProjection | undefined, fresh = fa
     if (!event.value || event.value.value === originalEvent) {
         event.value = {original: eventId, value: eventId, token: value.settingsToken};
     } else if (event.value.confirmed !== undefined) {
+
         // Further local edits keep the confirmed value as their baseline. The new
         // read can then expose a genuine overlap instead of comparing against stale data.
         event.value.original = event.value.confirmed;
@@ -136,14 +142,17 @@ watch(settings.error, (failure) => {
 const data = computed(() => settings.data.value ?? last.value);
 const initialLoading = computed(() => !data.value && settings.isPending.value);
 const showMetadata = computed(() => data.value ? !!data.value.editableFields.length : props.metadataAvailable === true);
+
 // A write-grant change must not destroy the child that owns an unsaved draft or
 // admitted command/recovery. Its current projection still controls visibility,
 // writes and automatic reads; full read denial retires the dialog as before.
 const retainedMetadata = computed(() => !!fields.value && (fields.value.dirty || fields.value.unknown
     || fields.value.pending || fields.value.refreshing || fields.value.awaitingAuthority));
+
 /** Present only settings panels admitted by this projection; their controls still
  * use the feature's field/method capabilities and independent draft owners. */
 const panels = computed(() => {
+
     // Missing settings are unknown admission, so do not invent an available tab.
     const state = data.value;
     if (!state) return [];
@@ -183,6 +192,7 @@ const showGeneral = computed(() => panels.value.some(tab => tab.key === 'general
 watch(
     panels,
     (values) => {
+
         // Keep the known metadata panel usable while unrelated settings are still
         // loading. Actual settings authority controls all panels once it arrives.
         if (!data.value) return;
@@ -190,8 +200,10 @@ watch(
     },
     {immediate: true},
 );
+
 /** Record a successful settings read independently of the optional related metadata read. */
 async function refreshAfterCommand(): Promise<void> {
+
     // An explicit observer refetch bypasses query enabled state. The shared command
     // still settles normally, while a retired private editor cannot recreate its cache.
     if (!active || isReadDenial(settings.error.value)) return;
@@ -201,6 +213,7 @@ async function refreshAfterCommand(): Promise<void> {
     if (!active || resource !== props.resourceId || !context.isCurrent(scope)) return;
     receiveSettings(result, true);
     completedSettingsReads++;
+
     // Refresh related snapshots after a confirmed settings write. Each dirty form compares
     // only its own edited fields; unrelated setup changes do not manufacture conflicts.
     // A retained hidden draft supplies no read grant. Only currently admitted
@@ -222,6 +235,7 @@ const command = useCommand(refreshAfterCommand, false, {
 });
 const lifecycle = createEntityLifecycle(api, command, messages);
 const removal = useEntityRemoval(command, destination);
+
 // Observe ordinary DTO changes for initial/clean drafts. Equal background network
 // successes restore confirmed editors too; idle/cancel and manual aliases do not.
 watch(settings.data, value => receiveSettings(value), {immediate: true});
@@ -239,14 +253,17 @@ function refetchSettings(): Promise<unknown> {
 
 const settingsRetryAvailable = useReadRetry(() => settings.error.value);
 const retryAt = useReadRetryAt(() => settings.error.value, settingsRetryAvailable);
+
 // Refresh spans settings and the related metadata authority. Its visible control
 // must honor either owner's server deadline, just as their transports do.
 const retryAvailable = computed(() => settingsRetryAvailable.value && fields.value?.retryAvailable !== false);
 const refreshingSettings = ref(false);
+
 // Only an in-flight operation prevents dismissal outright. An unknown metadata command
 // blocks mutations but keeps recovery and deliberate departure acknowledgement reachable.
 const busy = computed(() => refreshingSettings.value || command.pending.value || command.recovering.value
     || fields.value?.pending || fields.value?.refreshing);
+
 // Commands lock the entire modal, including its navigation and nested tabs.
 // Uncertainty alone keeps those tabs reachable so another panel cannot hide recovery.
 const controlsPending = computed(() => !!busy.value || !!destination.target.value);
@@ -258,8 +275,10 @@ const refreshAction = useActionState({eligible: mayRefreshSettings, pending: () 
     blocked: () => !!busy.value});
 
 function mayRefreshSettings(): boolean { return active && context.mayRead() && retryAvailable.value; }
+
 /** A confirmed metadata save stays confirmed even if its related settings read fails. */
 async function metadataSaved(): Promise<void> {
+
     // Complete the current-value read before another panel sends a command.
     refreshingSettings.value = true;
     try {
@@ -292,6 +311,7 @@ async function refreshSettings(): Promise<void> {
             command.clearRecoveredError('state.loadFailed');
         }
     } catch (failure) {
+
         // A dependent metadata read can fail while settings itself remains readable.
         // Preserve that recovery warning until a matching read succeeds, not flash expiry.
         if (context.isCurrent(scope)) {
@@ -318,6 +338,7 @@ function close(): void {
     if (destination.target.value) return;
     if (command.mayLeave()) emit('close');
 }
+
 /** Capture the shared panel's selected file against this feature's current header baseline. */
 function chooseImage(file: File | null): void {
     image.value = file;
@@ -329,6 +350,7 @@ function chooseImage(file: File | null): void {
  * chosen. Retain that file after rejection or uncertain delivery; only a confirmed
  * command clears it, while the shared refresh owner admits subsequent authority. */
 async function upload(): Promise<void> {
+
     // Retaining a local File/chooser through a narrowed projection is not a
     // write grant. Stale component callbacks need this current authority too.
     if (blocked.value || !data.value?.capabilities.editHeader || headerConflict.value) return;
@@ -353,6 +375,7 @@ async function upload(): Promise<void> {
     } finally {
         pendingAction.value = null;
     }
+
     // The shared chooser observes this explicit draft release. Clear its visible
     // FileList after confirmation as well, including a saved-but-stale read result.
     if (result) image.value = null;
@@ -375,11 +398,13 @@ async function removeImage(): Promise<void> {
         }
     }
 }
+
 /** Relink one explicitly reviewed event choice through the existing command owner.
  * The accepted value is presentation only; a completed settings read supplies any new
  * comparison token. Relinking can revoke access and must preserve other editor drafts. */
 async function saveEvent(): Promise<void> {
     if (!event.value || blocked.value || eventConflict.value) return;
+
     // The unchanged-link branch precedes confirmation and cross-form
     // discard decisions. A no-op explains itself without sending an empty write.
     if (event.value.value === event.value.original) {
@@ -387,6 +412,7 @@ async function saveEvent(): Promise<void> {
         return;
     }
     if (!window.confirm(messages.value.t('packing.confirmEvent'))) return;
+
     // Relinking changes inherited access/archive state. Never abandon a properties draft to
     // perform it; the existing dialog requires the same explicit discard decision first.
     if (!(fields.value?.mayLeave() ?? true)) return;
@@ -424,6 +450,7 @@ async function saveEvent(): Promise<void> {
         event.value.confirmed = submitted.value;
         if (completedSettingsReads > previousRead && last.value) receiveSettings(last.value, true);
     }
+
     // The command owner's refresh already updates related metadata. A failed read
     // keeps its existing recovery controls instead of throwing from this click handler.
 }
@@ -438,6 +465,7 @@ function reviewEvent(): void {
  * deletion remain separate operations with their own confirmation and authority. */
 async function archive(restore: boolean): Promise<void> {
     if (blocked.value) return;
+
     // The admitted schedule flag selects the common restoration warning.
     // Explicit feature wording retains Event's distinct attached-entity details.
     pendingAction.value = 'archive';
@@ -453,6 +481,7 @@ async function archive(restore: boolean): Promise<void> {
  * expired schedule requires the warning before its next run can archive. */
 async function automate(paused: boolean): Promise<void> {
     if (blocked.value || !api.automate || !data.value?.capabilities.manageAutomation || !props.automationLabels) return;
+
     // Settings and child cards share confirmation/dispatch/feedback, while this
     // dialog retains current schedule admission and its related read dependencies.
     pendingAction.value = 'automation';
@@ -474,6 +503,7 @@ async function remove(): Promise<void> {
     try {
         const removed = await removal.remove({operation: deleteResource, confirmation: 'packing.confirmDelete',
             success: props.deletedKey});
+
         // A confirmed DELETE has released this entity's editable state, even
         // when loading Overview failed. Close its obsolete modal so the common
         // read/navigation recovery remains reachable; sibling drafts keep their
@@ -511,6 +541,7 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                 >{{ messages.t(panels[0]!.label) }}</span
             ></template
         >
+
         <!-- One receipt owner supplies shared notifications and contextual recovery. -->
         <div aria-live="polite">
             <CommandFeedback :feedback="command.feedback" :disabled="controlsPending" />
@@ -520,6 +551,7 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
             :retry-at="retryAt" :read-error="settings.error.value">{{
             messages.t(settings.data.value ? 'state.stale' : 'state.loadFailed')
         }}</StatusNotice>
+
         <!-- Metadata can finish before settings (or vice versa). Neither read waits
              for the other's response, and each region keeps its own draft owner.
              This remains plain content until the authoritative tab list exists;
@@ -542,6 +574,7 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                     @access-lost="emit('accessLost')"
                 />
             </section>
+
             <!-- A user's chosen File retains its actual chooser through
                  narrow grant loss. Hidden/disabled controls carry no old server
                  authority; regrant restores this same visible FileList. -->

@@ -1,5 +1,5 @@
 import {Column, Entity, Index} from 'typeorm';
-import {PermissionResourceRecord} from '../abstract/PermissionRecord';
+import {PermissionResourceRecord} from '../abstract/PermissionResourceRecord';
 
 /** A fixed offer definition and current budget; it contains no claimant history. */
 @Entity('permission_links')

@@ -7,6 +7,7 @@ import {evictQueryFamilies, refetchFreshQueries} from '../../app/queryCache';
 import {isReadDenial} from '../../app/transport';
 import {useSettingsAccessRetirement} from '../../composables/listDetail';
 import {usePageTitle} from '../../composables/pageTitle';
+import {useMountedSource} from '../../composables/mountedSource';
 import {resourceRouteIntent} from '../../composables/pageEntry';
 import {useEventApi} from './api';
 import {eventDeniedQueries, useEventSection} from './useEventSection';
@@ -32,15 +33,35 @@ const admin = computed(() => resourceRouteIntent(route) === 'admin');
 const key = computed(() => eventKeys.detail(context.session.value?.context, eventId.value, admin.value));
 const section = useEventSection(key, readEvent, computed(() => true));
 const event = section.data;
+
 // The page GET can finish before its selected subsection reads. Retain only
 // this initiating presentation lifetime; each query keeps its own authority.
 const refreshingPage = ref(false);
 const pageReadAction = useActionState({eligible: () => section.readAction.isAvailable(),
     pending: () => refreshingPage.value || section.query.isFetching.value});
-const financeEnabled = computed(() => !!event.value && (admin.value
-    ? event.value.capabilities.manageAssignments : !!event.value.registration && event.value.hasInvoicePools));
+const mountedFinance = useMountedSource(() => `${eventId.value}:${admin.value}`);
+const mountedParticipants = useMountedSource(() => `${eventId.value}:${admin.value}`);
+const mountedThings = useMountedSource(() => `${eventId.value}:${admin.value}`);
+const participantsEnabled = computed(() => event.value?.information?.participants
+    ?? (event.value?.capabilities
+        ? event.value.capabilities.participants && (admin.value || !!event.value.registration)
+        : mountedParticipants.current()));
+const thingsEnabled = computed(() => event.value?.information?.attachments
+    ?? (event.value?.capabilities
+        ? admin.value || !!event.value.registration && event.value.capabilities.items
+        : mountedThings.current()));
+const financeEnabled = computed(() => {
+    if (!event.value) return false;
+
+    // A missing parent hint preserves only an existing same-source child. Its
+    // independent finance receipt still owns every read, action and local draft.
+    if (admin.value) return event.value.capabilities?.manageAssignments ?? mountedFinance.current();
+    if (!event.value.registration) return false;
+    return event.value.hasInvoicePools ?? mountedFinance.current();
+});
 const editorOpen = ref(false);
 const retireSettingsAccess = useSettingsAccessRetirement({active: () => section.readAction.isAvailable(), refresh: refreshPresentation});
+
 // Event supplies its admitted image/query operation to the same displayed
 // header as Packing. Dashboard headings deliberately retain their shape.
 const readHeader = api.header.bind(api);
@@ -48,6 +69,19 @@ usePageTitle(pageTitle, true);
 watch(section.denied, closeDeniedSettings);
 watch(section.query.error, retireDeniedProjections, {flush: 'sync'});
 watch(financeEnabled, retireUnavailableFinance, {flush: 'sync'});
+watch(() => event.value?.information, retireUnavailableInformation, {flush: 'sync'});
+
+/** Explicit Read-source withdrawal releases only the corresponding private
+ * subsection family. Missing entry hints preserve an already mounted owner. */
+function retireUnavailableInformation(): void {
+    const information = event.value?.information;
+    const actor = context.session.value?.context;
+    const families: (readonly unknown[])[] = [];
+    if (information?.participants === false) families.push(eventKeys.participants(actor, eventId.value));
+    if (information?.attachments === false) families.push(eventKeys.things(actor, eventId.value, admin.value));
+    if (families.length) void evictQueryFamilies(context.queryClient, families, 'all');
+}
+
 
 /** A fresh Event projection can release financial admission without denying the
  * whole page. Retire that intent's private finance snapshots and lazy details;
@@ -66,6 +100,7 @@ function retireDeniedProjections(failure: Error | null): void {
     const resource = eventId.value;
     const intent = admin.value ? 'admin' : 'detail';
     const selection = eventDeniedQueries(actor, resource, intent, failure.status);
+
     // The read owner already cleared its producing query's private body. Removing
     // that observed Query would detach the visible explicit recovery control.
     void evictQueryFamilies(context.queryClient, selection.families, 'all', key.value);
@@ -74,6 +109,7 @@ function retireDeniedProjections(failure: Error | null): void {
 }
 
 function pageTitle(): string {
+
     // Document branding differs from the visible dashboard heading. Keep both
     // page intents explicit while the shared owner follows locale changes.
     if (!event.value) return messages.value.t('event.createDocumentTitle');
@@ -85,9 +121,11 @@ function readEvent(scope: Parameters<typeof api.event>[1], signal: AbortSignal) 
 function closeDeniedSettings(denied: boolean): void {
     if (denied) editorOpen.value = false;
 }
+
 /** Release Settings separately from independently granted Event projections.
  * The shared retirement owner cancels private editor reads before safe detail recovery. */
 function settingsAccessLost(): void {
+
     // Close this dialog immediately; its loss does not revoke roster/child grants.
     editorOpen.value = false;
     const actor = context.session.value?.context;
@@ -105,8 +143,10 @@ async function refreshPresentation(mode: EventPageRefreshMode = 'dependencies'):
     try {
         await refresh(mode);
     } catch {
+
         // The affected query retains its durable failure and recovery action.
     } finally {
+
         // Ordinary command callbacks retain their narrow dependency read. Only
         // the explicit page gesture owns this whole-page pending/focus claim.
         if (mode === 'page') refreshingPage.value = false;
@@ -125,6 +165,7 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
         eventKeys.finance(scope.context, resource, intent));
 
     await section.refresh();
+
     // Each subsection keeps its own read, admission and draft owner. Captured
     // keys cannot turn a late completion into reads for another Event or intent.
     await refetchFreshQueries(context.queryClient, {
@@ -144,7 +185,7 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
             :image-query-key="key"
             :read-image="readHeader"
             :image-enabled="!admin && !!event && !section.denied.value"
-            :settings-available="!!event?.capabilities.settings"
+            :settings-available="!!event?.capabilities?.settings"
             @settings="editorOpen = true"
         >
             <template #actions>
@@ -166,6 +207,7 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
             <LoadingSkeleton v-if="section.loading.value" v-bind="route.meta.loadingSkeleton" />
 
             <template v-if="event">
+
                 <!-- One bounded projection drives both page intents. Registration,
                      roster, management and export remain independent capabilities. -->
                 <StatusNotice v-if="event.archive.direct || event.archive.inherited" kind="info">
@@ -174,20 +216,26 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
                 <EventSummary :event="event" :admin="admin" />
 
                 <EventRegistration v-if="!admin" :event="event" :refresh="refresh" />
-                <EventBypassLinks v-if="admin && event.capabilities.manageRegistrations" :event-id="event.id" />
+                <EventBypassLinks v-if="admin && event.capabilities?.manageRegistrations" :event-id="event.id" />
+
                 <!-- Participant Finance precedes the roster and related
                      content. Both page intents reuse its role-scoped owner. -->
-                <FinanceSection v-if="!admin && financeEnabled" :key="`${event.id}:${admin}`"
+                <FinanceSection v-if="!admin && financeEnabled" :key="`${event.id}:${admin}:${context.epoch.value}`"
+                    :ref="mountedFinance.bind"
                     :event-id="event.id" :admin="admin" :enabled="financeEnabled" />
                 <EventParticipants
-                    v-if="event.capabilities.participants && (admin || !!event.registration)"
+                    v-if="participantsEnabled"
+                    :key="`${event.id}:${admin}:${context.epoch.value}:participants`"
+                    :ref="mountedParticipants.bind"
                     :event-id="event.id"
                     :start-date="event.startDate"
                     :end-date="event.endDate"
-                    :manage-registrations="admin && event.capabilities.manageRegistrations"
+                    :manage-registrations="admin && !!event.capabilities?.manageRegistrations"
                 />
                 <EventThingsToDo
-                    v-if="admin || (event.registration && event.capabilities.items)"
+                    v-if="thingsEnabled"
+                    :key="`${event.id}:${admin}:${context.epoch.value}:things`"
+                    :ref="mountedThings.bind"
                     :event-id="event.id"
                     :admin="admin"
                 />
@@ -195,9 +243,10 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
                 <!-- Finance has its own role-scoped read. Participant submission
                      and saved accounting share presentation without broadening
                      this page's Event projection or organizer command authority. -->
-                <FinanceSection v-if="admin && financeEnabled" :key="`${event.id}:${admin}`"
+                <FinanceSection v-if="admin && financeEnabled" :key="`${event.id}:${admin}:${context.epoch.value}`"
+                    :ref="mountedFinance.bind"
                     :event-id="event.id" :admin="admin" :enabled="financeEnabled" />
-                <template v-if="admin && event.capabilities.exportParticipants">
+                <template v-if="admin && event.capabilities?.exportParticipants">
                     <hr />
                     <h2 class="fs-3 mb-3">{{ messages.t('event.exports') }}</h2>
                     <a
@@ -211,7 +260,7 @@ async function refresh(mode: EventPageRefreshMode = 'dependencies'): Promise<voi
                 </template>
 
                 <EventSettings
-                    v-if="editorOpen && event.capabilities.settings"
+                    v-if="editorOpen && event.capabilities?.settings !== false"
                     :key="event.id"
                     :event-id="event.id"
                     :event-title="event.title"

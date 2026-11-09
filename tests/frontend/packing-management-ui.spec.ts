@@ -1,5 +1,11 @@
+import {deferredResponse} from '../support/frontendAsync';
+
 // @vitest-environment happy-dom
-import type {TestPackingManagementUiCode, TestPackingManagementUiOutcome, PackingManagementUiRefresh, PackingManagementUiWritesTokenBody, PackingManagementUiWritesPatchToken, PackingManagementUiWritesBodyToken, PackingManagementUiUploadsNameToken, PackingManagementUiSubmittedDataImage} from '../../src/types/TestDomainTypes';
+import type {
+    TestPackingManagementUiCode, TestPackingManagementUiOutcome, PackingManagementUiRefresh,
+    PackingManagementUiWritesTokenBody, PackingManagementUiWritesPatchToken, PackingManagementUiWritesBodyToken,
+    PackingManagementUiUploadsNameToken, PackingManagementUiSubmittedDataImage,
+} from '../../src/types/TestDomainTypes';
 import type {TestValueFactory, TestValueCallback, TestValueConsumer} from '../../src/types/TestTypes';
 import type {TestLocaleProjection} from '../../src/types/TestFrontendTypes';
 import type {TestProfileDiscoveryOutcome, TestSessionProof} from '../../src/types/TestIdentityTypes';
@@ -31,7 +37,7 @@ import OverviewCard from '../../src/frontend/components/EntityCard.vue';
 import OverviewRegion from '../../src/frontend/features/overview/OverviewRegion.vue';
 import {usePackingApi} from '../../src/frontend/features/packing/api';
 import {overviewKeys, packingKeys} from '../../src/frontend/app/queryKeys';
-import {ApiFailure} from '../../src/frontend/app/transport';
+import {ApiFailure} from '../../src/frontend/app/apiFailure';
 
 beforeAll(() => prepareFrontendInputContracts([
     'getPackingResourceEntry',
@@ -93,6 +99,7 @@ async function mounted(component: Component, props: Record<string, unknown> | (T
     context.hydrated.value = true;
     const componentProps = reactive(typeof props === 'function' ? props(context) : {...props});
     const api = usePackingApi(context);
+
     // Standalone editor cases now exercise the actual common field owner. The
     // Settings journey below supplies these same feature API/key bindings itself.
     function currentProps() {
@@ -111,6 +118,7 @@ async function mounted(component: Component, props: Record<string, unknown> | (T
             {path: '/help', component: defineComponent({template: '<p>Help destination</p>'})},
             {path: '/away', component: defineComponent({template: '<p>Away</p>'})},
         ]});
+
     // Keep the real presentation declarations while substituting the component
     // under test. Loading counts/columns must not acquire a second test inventory.
     for (const route of router.getRoutes()) {
@@ -123,6 +131,7 @@ async function mounted(component: Component, props: Record<string, unknown> | (T
             provide: {[frontendContextKey as symbol]: context},
             stubs: {AppDialog: defineComponent({
                     setup() {
+
                         // The isolated dialog retains its production presentation scope.
                         const noticeTarget = ref<HTMLElement | null>(null);
                         provide(noticeTargetKey, noticeTarget);
@@ -138,18 +147,12 @@ async function mounted(component: Component, props: Record<string, unknown> | (T
     async function update(values: Record<string, unknown>) { Object.assign(componentProps, values); await nextTick(); }
     return {root, wrapper, context, router, request, update};
 }
+
 /** Match controls through public DOM search, on either a component root or a scoped form. */
 function button(wrapper: Pick<ReturnType<typeof mount>, 'findAll'>, label: string) {
     const result = wrapper.findAll('button, a.btn').find(candidate => candidate.text() === label);
     expect(result, label).toBeDefined();
     return result!;
-}
-
-/** Hold only the network response; production query, draft and component owners remain real. */
-function deferredResponse() {
-    let resolveResponse!: TestValueConsumer<Response>;
-    const response = new Promise<Response>(function captureResponse(resolve) { resolveResponse = resolve; });
-    return {response, resolve: resolveResponse};
 }
 
 /** Hold only the injected inline save result. The mounted editor still owns its
@@ -287,6 +290,7 @@ describe('packing route admission and title ownership', () => {
         });
         expect(wrapper.get('h1').text()).toBe(list.title);
         const actor = session.context;
+
         // Populate both locales through the real admission owner before denial.
         // Returning to either cache must not revive an earlier render decision.
         context.locale.value = 'de';
@@ -312,6 +316,7 @@ describe('packing route admission and title ownership', () => {
         expect(context.queryClient.getQueryData(packingKeys.detail(actor, id))).toBeUndefined();
         expect(context.queryClient.getQueryData(otherDetail)).toBeDefined();
         expect(context.queryClient.getQueryData(publicGuest) !== undefined).toBe(status === 403);
+
         // A thrown Problem has no replacement DTO. The producing query must lose
         // its old render/private body as well as every inactive locale variant.
         const retired = context.queryClient.getQueryCache().findAll({queryKey: packingKeys.entry(actor, id, 'detail')});
@@ -324,6 +329,7 @@ describe('packing route admission and title ownership', () => {
         expect(wrapper.findComponent(PackingPage).exists()).toBe(false);
         expect(wrapper.text()).toContain('This resource is unavailable.');
         expect(wrapper.find('[data-last-successful-refresh]').exists()).toBe(false);
+
         // Authority stays denied while a newer failed recovery owns its current
         // safe issue and Retry-After. It cannot hide that deadline behind the
         // earlier403/404 descriptor or restore a cached private admission body.
@@ -452,6 +458,7 @@ describe('progressive packing loading', () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-10-09T12:00:00Z'));
         const props = kind === 'list' ? (context: FrontendContext) => {
+
             // Retain an admitted page: its native refresh icon lives beside the table.
             context.queryClient.setQueryData(packingKeys.detail(session.context, id), {data: list, etag: '"original"'});
             return {};
@@ -502,6 +509,7 @@ describe('progressive packing loading', () => {
         await flushPromises();
         expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(false);
         expect(wrapper.get('[data-item-id]').text()).toContain('Tent');
+
         // Blank and trailing lines retain their line breaks; authored text stays escaped.
         expect(wrapper.get('#planDesc').element.innerHTML.replace(/<!--[\s\S]*?-->/gu, ''))
             .toBe('  First  paragraph\t <br><br>&lt;Second line&gt;<br>');
@@ -548,6 +556,7 @@ describe('progressive packing loading', () => {
         await wrapper.get('#quick-title').setValue('Retained stove');
         context.locale.value = 'de';
         void context.queryClient.invalidateQueries({queryKey: packingKeys.detail(session.context, id)});
+
         // Exercise both real query retries without waiting for their wall-clock
         // delays. The shared policy caps these two attempts at 1000 ms and 2000 ms.
         await vi.advanceTimersByTimeAsync(3000);
@@ -744,6 +753,7 @@ describe('progressive packing loading', () => {
             if (!recovered) throw new TypeError('Initial metadata response unavailable');
             return json(metadata);
         });
+
         // The real query retry scheduler remains active; only its clock advances.
         await vi.advanceTimersByTimeAsync(3000);
         await flushPromises();
@@ -778,6 +788,7 @@ describe('inline packing drafts', () => {
 
         try {
             await control.setValue(true);
+
             // The existing checked-value policy displays admitted state until
             // the real follow-up projection confirms the sparse token PATCH.
             expect(control.element.checked).toBe(false);
@@ -840,6 +851,7 @@ describe('inline packing drafts', () => {
             expect(request.mock.calls.map(([value]) => (value as Request).method)).toEqual(['GET', 'PATCH', 'GET']);
 
             refreshed.resolve(json({...list, items: [{...item, title: 'Remote tent', editToken: '"edit-remote-item"'}]}));
+
             // Await the actual query/command/editor handoff, including the shared
             // next-render focus completion, within the normal assertion deadline.
             await vi.waitFor(function finishesRejectedEdit() {
@@ -887,6 +899,7 @@ describe('inline packing drafts', () => {
         await input.trigger('compositionend');
         await input.trigger('input');
         if (multiline) {
+
             // Plain Enter remains the textarea's own newline action; Ctrl+Enter
             // alone owns explicit submission after composition has finished.
             const newline = new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true});
@@ -947,6 +960,7 @@ describe('inline packing drafts', () => {
         document.body.append(other);
 
         try {
+
             // Moving to another live control fires the actual blur-save event.
             // Even returning to body later must not turn that save into a claim.
             other.focus();
@@ -978,6 +992,7 @@ describe('inline packing drafts', () => {
                 try {
                     await input.trigger('keydown', {key: 'Enter'});
                     releasePendingEditorFocus(input.element);
+
                     // InlineCell owns these admission/removal bindings. Generic
                     // pointer, keyboard, identity and unmount cancellation remain
                     // in the actual shared pending-focus consumer tests.
@@ -1012,6 +1027,7 @@ describe('inline packing drafts', () => {
         await wrapper.get('tbody input[type="number"]').setValue(value);
         await wrapper.get('tbody input[type="number"]').trigger('keydown', {key: 'Enter'});
         await flushPromises();
+
         // The native editor and feature operation must retain the same string.
         // SQL persistence and rounding are covered by the paired real HTTP case,
         // rather than reproduced in this transport-boundary replacement.
@@ -1158,6 +1174,7 @@ describe('inline packing drafts', () => {
                 ordering = await request.json();
                 return json({changed: true});
             }
+
             // Another actor deletes the edited item before the confirmed write's
             // follow-up read. The inline owner retires while save is still awaited.
             return json({...list, items: written ? remaining : [item, ...remaining]});
@@ -1537,6 +1554,7 @@ describe('metadata conflict acknowledgement', () => {
         });
         vi.useFakeTimers();
         readFails = true;
+
         // Settings invokes this exposed read operation; an admitted clean editor
         // does not display a separate recovery button until a read needs one.
         await (wrapper.vm as unknown as PackingManagementUiRefresh).refresh();
@@ -1653,6 +1671,7 @@ describe('metadata conflict acknowledgement', () => {
         expect(button(wrapper, 'Refresh').attributes('disabled')).toBeUndefined();
 
         if (!saved) {
+
         // Reverting a field cannot settle an unknown write. One dialog owner protects
         // identity, route and browser departures without repeated discard prompts.
         await wrapper.get('[name="title"]').setValue('Original');
@@ -1866,6 +1885,7 @@ describe('packing overview presentation and navigation', () => {
         expect(wrapper.find(`a[href="/event/${otherId}"]`).exists()).toBe(true);
         await button(wrapper, 'Previous').trigger('click');
         await flushPromises();
+
         // Native canonical navigation omits the first page rather than persisting "1".
         expect(router.currentRoute.value.query.owner_main_childPage).toBeUndefined();
         expect(router.currentRoute.value.query.participant_main_q).toBe('other');
@@ -1915,6 +1935,7 @@ describe('packing overview presentation and navigation', () => {
         expect(new URL((request.mock.calls.at(-1)![0] as Request).url).searchParams.get('q')).toBe('equipment');
         expect(wrapper.findAll('article[data-type]').map(item => item.attributes('data-type'))).toEqual(['survey']);
         expect(wrapper.text()).toContain('1 matching entities');
+
         // Native overview reset is the existing search field plus All types choice;
         // migration must not add a separate general Clear filters control.
         await wrapper.get('input[type="search"]').setValue('');
@@ -2195,6 +2216,7 @@ describe('packing command forms', () => {
             await wrapper.get('#admin-' + otherId + '-EDIT_TITLE').setValue(false);
             await button(wrapper, 'Save').trigger('click');
         } else {
+
             // The accepted event is now pristine. Native Save explains that no-op;
             // only a newly selected value is another conditional write.
             wrapper.findComponent(EventPicker).vm.$emit('update:modelValue', null);
@@ -2283,6 +2305,7 @@ describe('packing command forms', () => {
         context.updates.observe({...session.deployment, buildId: 'next-release'});
         await flushPromises();
         expect(context.updates.requestReload()).toBe(false);
+
         // Deliberate recovery also preserves this unresolved settings draft.
         expect(context.updates.requestRecoveryReload()).toBe(false);
         confirm.mockReturnValue(true);
@@ -2343,12 +2366,14 @@ describe('packing command forms', () => {
             return json(new URL(request.url).pathname.endsWith('/settings') ? projection
                 : {...list, capabilities: {...list.capabilities, manageSettings: true}});
         });
+
         // The committed destination is a different feature, as in the real route table.
         router.addRoute({name: 'packing-test-overview', path: '/users/dashboard',
             component: defineComponent({template: '<p>Overview destination</p>'})});
         await wrapper.get('#quick-title').setValue('Parent draft');
         await button(wrapper, 'Entity settings').trigger('click');
         await flushPromises();
+
         // A genuinely confirmed preceding command must not confirm a later canceled DELETE.
         // Reuse this dialog and its actual generated transport instead of fabricating an outcome.
         await wrapper.get('#settings-defaults-audience').setValue('guest');
@@ -2435,6 +2460,7 @@ describe('packing command forms', () => {
             return json(new URL(request.url).pathname.endsWith('/settings') ? projection
                 : {...list, capabilities: {...list.capabilities, manageSettings: true}});
         }, '/packing/' + id, session, {}, true);
+
         // Detail/Settings deletion must retire every warm Overview variant too,
         // without fetching that inactive destination or the just-deleted detail.
         const warmDefault = overviewKeys.region(session.context, 'en', {collection: 'owner', region: 'main'});
@@ -2461,6 +2487,7 @@ describe('packing command forms', () => {
         expect(deletes).toBe(1);
         expect(confirm).toHaveBeenCalledTimes(2);
         expect(router.currentRoute.value.path).toBe('/packing/' + id);
+
         // Confirmed deletion releases only its obsolete Settings editor. The
         // unrelated parent draft remains mounted, and common recovery is usable
         // without a modal covering the one failure message at the top.
@@ -2475,6 +2502,7 @@ describe('packing command forms', () => {
         const retry = button(root.get('[data-frontend-notices] .alert-warning'), 'Try again');
         await retry.trigger('click');
         await flushPromises();
+
         // The first delivery attempt released its discard approval. Canceling
         // the later departure preserves the same draft and confirmed receipt.
         expect(router.currentRoute.value.path).toBe('/packing/' + id);
@@ -2553,6 +2581,7 @@ describe('packing command forms', () => {
         expect(deletes).toBe(1);
         expect(confirm).toHaveBeenCalledTimes(2);
         expect(context.updates.requestReload()).toBe(false);
+
         // A confirmed deletion awaiting delivery cannot be bypassed by recovery.
         expect(context.updates.requestRecoveryReload()).toBe(false);
         const departure = new Event('beforeunload', {cancelable: true});
@@ -2567,6 +2596,7 @@ describe('packing command forms', () => {
         expect(wrapper.findComponent(PackingSettings).exists()).toBe(false);
         expect(wrapper.find('#quick-title').exists()).toBe(false);
         expect(wrapper.find('[data-item-id]').exists()).toBe(false);
+
         // Shell recovery is hidden while its existing delivery owner is pending,
         // then reappears with the same confirmed receipt after cancellation.
         const renewedRetry = button(root, context.messages.value.t('common.retry'));
@@ -2639,14 +2669,17 @@ describe('packing command forms', () => {
                 window.dispatchEvent(departure);
                 expect(departure.defaultPrevented).toBe(true);
                 expect(context.updates.requestReload()).toBe(false);
+
                 // Retired editor controls do not release the retained unknown write.
                 expect(context.updates.requestRecoveryReload()).toBe(false);
+
                 // Lost response remains uncertain after retirement; only a deliberate
                 // accepted departure acknowledges its status, never a replacement PATCH.
                 await router.push('/away');
                 expect(router.currentRoute.value.fullPath).toBe('/away');
                 expect(confirmation).toHaveBeenCalledExactlyOnceWith(context.messages.value.t('draft.leaveUnknown'));
             } else expect(context.mayChangeIdentity()).toBe(true);
+
             // The completed write settles its retained guard, but must not republish
             // editor authority after the denied read has evicted that whole subtree.
             expect(context.queryClient.getQueriesData({queryKey: packingKeys.editors(session.context, id)})).toEqual([]);
@@ -2740,6 +2773,7 @@ describe('packing command forms', () => {
         let failSettings = false;
         const projection = {...settings, editableFields: ['title'] as const};
         const {wrapper, router, context} = await mounted(PackingSettings, context => {
+
             // A failed read is the case under test; retry timing is covered by the shared read-policy tests.
             context.queryClient.setDefaultOptions({queries: {retry: false}});
             return {listId: id};
@@ -2765,6 +2799,7 @@ describe('packing command forms', () => {
         expect(button(wrapper, 'Refresh').attributes('disabled')).toBeUndefined();
         expect(wrapper.get<HTMLInputElement>('[name="title"]').element.value).toBe('Saved title');
         failSettings = false;
+
         // The footer Refresh coordinates both owners. A failed metadata follow-up
         // additionally exposes its own recovery, so deliberately select the footer.
         const refresh = wrapper.findAll('button').filter(control => control.text() === 'Refresh').at(-1)!;
@@ -2781,6 +2816,7 @@ describe('packing command forms', () => {
     });
 
     it('withholds title/capacity editors when only display grants remain', async () => {
+
         // Stale display flags cannot make a field editable without its current
         // actual write admission; readable row values remain in place.
         const projection = {...list, items: [{...item, capabilities: {...item.capabilities,
@@ -2889,9 +2925,11 @@ describe('packing command forms', () => {
         await wrapper.get('#packing-metadata-form').trigger('submit');
         await flushPromises();
         try {
+
             // The native modal locks every tab, including the hidden Access group's controls.
             expect(wrapper.findAll('[role="tab"]').every(tab => tab.attributes('disabled') !== undefined)).toBe(true);
             expect(wrapper.get('#settings-defaults-audience').attributes('disabled')).toBeDefined();
+
             // Happy DOM matches :disabled only for a direct attribute. These forms
             // also use native fieldset inheritance; Chromium verifies effective state.
             expect(wrapper.findAll('button, input, select, textarea')
@@ -2957,6 +2995,7 @@ describe('packing command forms', () => {
         expect(wrapper.get('#frontend-access-admins-tab').attributes('aria-selected')).toBe('true');
 
         recovering = true;
+
         // General's retained editor has its own hidden Refresh. Exercise the
         // dialog footer's user-reachable recovery while Access is selected.
         const refresh = wrapper.findAll('button').find(control => control.text() === 'Refresh' && control.isVisible());
@@ -3053,15 +3092,29 @@ describe('packing command forms', () => {
         expect(savedToken).toBe('"after-settings"');
     });
     it('keeps a rejected quick-add draft, protects navigation and clears only after confirmation', async () => {
+        let current: components['schemas']['PackingListView'] = structuredClone(list);
         let reject = true;
         const sent: unknown[] = [];
-        const {wrapper, router} = await mounted(PackingPage, {}, async request => {
+        const {wrapper, router, context} = await mounted(PackingPage, {}, async request => {
             if (request.method === 'POST') { sent.push(await request.json()); return reject ? problem('VALIDATION_FAILED', 400) : json({id: otherId}, 201); }
-            return json(list);
+            return json(current);
         });
         await wrapper.get('#quick-title').setValue('  Ground sheet  ');
         await wrapper.get('#quick-description').setValue('Dry');
         await wrapper.get('#quick-max').setValue(3);
+        const title = wrapper.get<HTMLInputElement>('#quick-title').element;
+        delete current.capabilities;
+        await context.queryClient.invalidateQueries({queryKey: packingKeys.detail(session.context, id)});
+        await flushPromises();
+        expect(wrapper.get('#quick-title').element).toBe(title);
+        expect(title.value).toBe('  Ground sheet  ');
+        expect(title.disabled).toBe(true);
+        await wrapper.get('form').trigger('submit');
+        await flushPromises();
+        expect(sent).toEqual([]);
+        current = structuredClone(list);
+        await context.queryClient.invalidateQueries({queryKey: packingKeys.detail(session.context, id)});
+        await flushPromises();
         const confirm = vi.fn(() => false);
         vi.stubGlobal('confirm', confirm);
         await router.push('/away');
@@ -3099,6 +3152,7 @@ describe('packing command forms', () => {
             expect(document.activeElement).toBe(original);
 
             try {
+
                 // Happy DOM does not perform implicit Enter submission. Dispatch
                 // its native form consequence after the actual focused key event;
                 // the complete feature command and HTTP client remain mounted.
@@ -3334,6 +3388,7 @@ describe('packing command forms', () => {
         expect(original.element.files?.[0]).toBe(file);
         expect(header.isVisible()).toBe(false);
         expect(original.element.disabled).toBe(true);
+
         // Retained callbacks need the same fresh capability fence as native
         // controls; a hidden draft is never permission to upload or remove.
         header.vm.$emit('upload', new Event('click'));
@@ -3401,6 +3456,7 @@ describe('packing command forms', () => {
         await button(wrapper, 'Add').trigger('click');
         const form = wrapper.findAll('form').find(candidate => candidate.find('#profile-search').exists())!;
         await form.get('#profile-search').setValue('Guest');
+
         // Begin the actual existing debounce before draining its lazy input
         // admission. The original option and payload assertions keep their limits.
         await vi.advanceTimersByTimeAsync(200);
@@ -3484,6 +3540,7 @@ describe('packing command forms', () => {
         expect(search.element.value).toBe(delegate.username);
         expect(context.queryClient.getQueriesData({queryKey: packingKeys.profilesFamily(session.context, id)})
             .every(([, value]) => value === undefined)).toBe(true);
+
         // Settings has independent authority; discovery does not close its editor.
         expect(wrapper.find('#frontend-access-admins-tab').exists()).toBe(true);
         await form.trigger('submit');
@@ -3595,6 +3652,7 @@ describe('packing command forms', () => {
             return json({entry: {kind: 'render'}, context: {defaults, permissions: [], presets: []}, selectedEvent: null});
         }, '/packing/create');
         await wrapper.get('#create-title').setValue('Weekend equipment');
+
         // An omitted blank first row must not change the reported visible index.
         await button(wrapper, 'Add row').trigger('click');
         await wrapper.get('#packing-row-1-title').setValue('Lantern');
@@ -3649,6 +3707,7 @@ describe('packing command forms', () => {
         await itemRows[0]!.get('input[type="number"]').setValue('2e3');
         await button(wrapper, 'Add row').trigger('click');
         await wrapper.findAll('tbody tr')[2]!.get('input').setValue('   ');
+
         // Creation preserves its accepted integer parsing of a lexical exponent.
         const expectedItems = [{title: 'Tent', description: '', maxAssignees: 2, requiredByAll: false},
         {title: 'Bottle', description: 'Personal', maxAssignees: 1, requiredByAll: true}];
@@ -3785,6 +3844,7 @@ describe('packing command forms', () => {
         expect(retired.length).toBeGreaterThan(0);
         expect(retired.every(query => query.state.data === undefined)).toBe(true);
         const reads = request.mock.calls.length;
+
         // A queued event cannot submit the retained draft without fresh definitions.
         await oldForm.trigger('submit');
         await flushPromises();
@@ -3976,6 +4036,7 @@ describe('packing command forms', () => {
         expect(wrapper.get<HTMLInputElement>('tbody input[aria-label="Item 1"]').element.value).toBe('Tent');
         admission.resolve(json(entry));
         await flushPromises();
+
         // Multipart Request construction settles beyond Vue's render queue. Wait
         // for the observable POST, rather than assuming one tick drains its body.
         await vi.waitFor(() => expect(writes).toBe(1));
@@ -4044,6 +4105,7 @@ describe('packing command forms', () => {
         expect(root.get('[data-frontend-notices] .alert-warning').text()).toContain(context.messages.value.t('state.deliveryFailed'));
         expect(root.find('.alert-success').exists()).toBe(false);
         expect(context.updates.requestReload()).toBe(false);
+
         // Recovery must deliver the confirmed creation instead of reloading its form.
         expect(context.updates.requestRecoveryReload()).toBe(false);
 
@@ -4069,6 +4131,7 @@ describe('packing command forms', () => {
         await router.push('/away');
         await router.push(path);
         await flushPromises();
+
         // The old component wrapper was unmounted. Inspect the newly mounted destination
         // through the real DOM rather than retaining another request's native denial.
         expect(document.querySelector('#create-title')).not.toBeNull();
@@ -4518,6 +4581,7 @@ describe('event picker parity', () => {
             });
         expect(wrapper.text()).toContain('Autumn camp');
         denied = true;
+
         // Fail the same observed key: gcTime cannot remove its previous response
         // while this mounted picker still owns that query and its recovery button.
         await context.queryClient.refetchQueries({queryKey: packingKeys.events(session.context)});

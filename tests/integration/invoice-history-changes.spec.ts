@@ -14,8 +14,13 @@ import * as invoiceService from '../../src/backend/modules/database/services/Eve
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import mailer from '../../src/backend/modules/email';
 import settings from '../../src/backend/modules/settings';
-import {createIntegrationEvent, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let organizer: Profile;
 let participant: Profile;
@@ -73,6 +78,7 @@ async function confirmation(poolId: string) {
 }
 
 describe('confirmed invoice revisions, rejection, and retraction', () => {
+
     // Complete this real down/up/repeated-up DDL and its recovery before later
     // workflow cases use the enum. Schema rehearsal has its own bounded budget.
     it('upgrades the status enum and safely downgrades before any invoices have been retracted', withIntegrationDatabaseFixture(async () => {

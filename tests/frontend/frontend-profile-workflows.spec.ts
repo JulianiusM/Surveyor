@@ -59,10 +59,12 @@ async function mounted(workflow: FrontendProfileWorkflow | undefined,
     const request = vi.fn(function deliverWorkflowRequest(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
         const received = input as Request;
         const pathname = new URL(received.url).pathname;
+
         // These shared reads contain no capability or private preview. Keep their
         // actor header tied to the captured request after an explicit retirement.
         if (pathname === '/api/v1/session' && read === rejectUnexpectedRequest) return Promise.resolve(json(session));
         if (pathname === '/api/v1/profiles/workflow-entry') {
+
             // A focused lifecycle case may hold this genuine production-client
             // read separately from session verification; other cases stay immediate.
             return readAdmission ? readAdmission(received) : Promise.resolve(json({entry: {kind: 'render'}}, 200,
@@ -276,6 +278,7 @@ describe('SPA profile workflows', () => {
                 return json(session);
             }, async function deliverWorkflowAdmission() {
                 if (unavailable) throw new TypeError('The workflow entry GET was unavailable.');
+
                 // Separate response instances preserve real fetch-body ownership
                 // if recovery replaces an automatically resumed admission read.
                 await recovered;
@@ -287,6 +290,7 @@ describe('SPA profile workflows', () => {
         const refresh = host.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!;
         refresh.click();
         await flushPromises();
+
         // Advance the production two-retry schedule without changing its policy
         // or this test's budget, then use the actual shared notification action.
         await vi.advanceTimersByTimeAsync(4000);
@@ -299,6 +303,7 @@ describe('SPA profile workflows', () => {
         retry.click();
         await flushPromises();
         try {
+
             // Reopened session admission may automatically start the entry GET.
             // Retry still owns a pending fresh read until actual delivery settles.
             expect(retry.disabled).toBe(true);
@@ -331,6 +336,7 @@ describe('SPA profile workflows', () => {
         refresh.click();
         await flushPromises();
         try {
+
             // Session verification has restored ordinary read eligibility, but
             // the existing recovery lease still awaits its own fresh entry read.
             expect(context.mayRead()).toBe(true);
@@ -368,6 +374,7 @@ describe('SPA profile workflows', () => {
         issueToken.click();
         await flushPromises();
         try {
+
             // Both controls share admission, but only this explicit token command
             // owns progress. Refresh cannot dispatch or borrow its busy/focus state.
             expect(issueToken.disabled).toBe(true);
@@ -432,6 +439,7 @@ describe('SPA profile workflows', () => {
     });
 
     it('retains the admitted workflow input and focus through failed authority Refresh and explicit read recovery', async function retainsFailedAuthorityDraft() {
+
         // Happy DOM has no layout. Let the shared presentation owner observe a
         // visible common receipt so it hides only this same causal query notice.
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
@@ -474,6 +482,7 @@ describe('SPA profile workflows', () => {
         const retry = warning.querySelector<HTMLButtonElement>('button')!;
         expect(retry.disabled).toBe(true);
         expect(refresh.disabled).toBe(true);
+
         // The toolbar shares command recovery admission with its handler. Even
         // a dispatched click cannot start a session read while entry waits.
         refresh.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
@@ -503,6 +512,7 @@ describe('SPA profile workflows', () => {
         expect(document.activeElement).toBe(input);
         expect([input.selectionStart, input.selectionEnd]).toEqual([2, 8]);
         expect(host.querySelector('[data-read-retry-at]')).toBeNull();
+
         // Session recovery resumes an automatic read, then the fresh admission
         // owner replaces it. Lazy preflight retires that first attempt before
         // HTTP; both real API attempts still carry the same current scope.
@@ -634,6 +644,7 @@ describe('SPA profile workflows', () => {
         expect(host.textContent).toContain('Transferred <profile>');
         expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(2);
         expectPrivateCache(context);
+
         // Confirmation submits the validated preview bearer, not the entry draft.
         const confirm = vi.fn(() => false);
         vi.stubGlobal('confirm', confirm);
@@ -652,6 +663,7 @@ describe('SPA profile workflows', () => {
         expect(host.querySelector<HTMLInputElement>('#token')!.value).toBe('');
         expect(host.textContent).not.toContain('Transferred <profile>');
         expect(request).not.toHaveBeenCalled();
+
         // Only deliberate submission may read again. Canonicalizing the public
         // reload marker must preserve the admitted document's complete query.
         await enterPreview(host);

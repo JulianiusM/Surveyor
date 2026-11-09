@@ -1,10 +1,8 @@
-import type {IdentityPageRequestMethod} from '../../types/IdentityPresentationTypes';
 import type {
-    FrontendIdentityPasswordCriteriaLengthBytes,
-    IdentityProblemCode,
-    FrontendIdentityOperation,
-    IdentityLoginSettings
+    IdentityPageRequestMethod, FrontendIdentityPasswordCriteriaLengthBytes, IdentityProblemCode,
+    FrontendIdentityOperation, IdentityLoginSettings,
 } from '../../types/IdentityPresentationTypes';
+
 import type {MessageKey} from '../../types/LocalizationTypes';
 import type {components} from '../../types/api/v1';
 import {newPasswordPolicy} from '../generated/passwordPolicy';
@@ -20,6 +18,7 @@ export const frontendOverviewPath = '/users/dashboard';
 export function frontendOverviewPageEntry(session: Pick<components['schemas']['SessionView'], 'kind' | 'activeProfile'>,
     returnTo?: unknown): components['schemas']['PageEntryOutcome'] {
     if (session.kind !== 'anonymous' && session.activeProfile) return {kind: 'render'};
+
     // Preserve the full bounded destination, including filters and deliberate
     // anchors, through the existing Login/notice delivery owners.
     return {kind: 'redirect', url: `/users/login?next=${encodeURIComponent(safeFrontendReturn(returnTo))}`,
@@ -28,6 +27,7 @@ export function frontendOverviewPageEntry(session: Pick<components['schemas']['S
 
 /** Evaluate the authored new-password limits without altering the exact entered secret. */
 export function passwordCriteria(password: string): FrontendIdentityPasswordCriteriaLengthBytes {
+
     // String iteration counts Unicode code points; the same neutral UTF-8 byte
     // measurement is compiled into server/browser contract validators.
     return {length: Array.from(password).length >= newPasswordPolicy.minLength,
@@ -78,6 +78,7 @@ export function frontendIdentityProblemKey(operation: FrontendIdentityOperation,
 export function frontendIdentityPageEntry(operation: FrontendIdentityOperation, login: IdentityLoginSettings,
     next?: unknown, method: IdentityPageRequestMethod = 'GET'): components['schemas']['PageEntryOutcome'] {
     if (operation === 'oidc') {
+
         // Mounted navigation must enter the existing document handler. That handler
         // starts the provider directly; it never applies this application redirect again.
         return login.oidcEnabled ? {kind: 'redirect', url: oidcEntryUrl(next), notice: null}
@@ -122,6 +123,7 @@ export function safeFrontendReturn(input: unknown): string {
         const base = new URL('https://surveyor.invalid');
         const target = new URL(input, base);
         if (target.origin !== base.origin || !input.startsWith('/') || input.startsWith('//')) return fallback;
+
         // Allow only application route families, retaining bounded query values
         // and deliberate anchors for the admitted destination.
         if (!/^\/(?:$|message\/?$|(?:users|guest|packing|drivers|survey|activity|event|help)(?:\/|$))/iu.test(target.pathname)

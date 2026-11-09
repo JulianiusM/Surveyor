@@ -15,6 +15,7 @@ const distribution = fs.existsSync(path.join(__dirname, '../../frontend-server/e
 /** Load the installed renderer's code through Node's ordinary module cache.
  * Every render still creates its own application and private request state. */
 async function loadInstalledFrontendRenderer(): Promise<FrontendRenderer> {
+
     // Startup and requests share this exact release path, without an additional
     // renderer instance, private cache or synthetic request to warm the module.
     return await import(pathToFileURL(path.join(distribution, 'frontend-server/entry-server.mjs')).href) as FrontendRenderer;
@@ -23,6 +24,7 @@ async function loadInstalledFrontendRenderer(): Promise<FrontendRenderer> {
 /** Load renderer definitions before HTTP readiness in either runtime. Vite owns
  * source invalidation; installed releases retain Node's ordinary module cache. */
 export async function initializeFrontendRenderer(): Promise<void> {
+
     // Import definitions only: no router resolution, session, query or render.
     // Missing/broken renderer code fails the existing startup error path.
     const development = frontendDevelopmentServer();
@@ -34,6 +36,7 @@ export async function initializeFrontendRenderer(): Promise<void> {
  * the same escaped notice markup in SSR and hydration; only root startup markers
  * select visibility, so the monitor never races Vue's attribute reconciliation. */
 function javascriptInitializationStyles(): string {
+
     // The default remains safe without either script. Observed startup may show
     // skeletons while waiting, but definite failure hides dead interactive content.
     // Static Help, GET search and real links retain their existing fallback.
@@ -51,6 +54,7 @@ function javascriptInitializationStyles(): string {
  * reads, storage or reload behavior. It observes the entry owner's success/failure
  * marker and bounded module delivery; recovery consent remains with that owner. */
 function javascriptInitializationMonitor(): string {
+
     // Mark the root only after the independent monitor begins observing startup.
     // The shell's same-tree notice remains default-safe without this script.
     return `<script>(function monitorFrontendStartup() {
@@ -103,9 +107,11 @@ function clientAssets(routeComponentNames: readonly string[] = []): FrontendDocu
     /** Traverse each build-authored dependency once and retain stylesheet order.
      * Shared imports and cycles must neither duplicate links nor recurse forever. */
     function collectAssets(chunk: FrontendManifestEntry, includeStyles = true): void {
+
         // Head preloads let the browser fetch the shared runtime alongside the
         // entry rather than discovering it only after downloading/parsing entry JS.
         modules.add(`/app/${chunk.file}`);
+
         // Set insertion order preserves the manifest's first encountered styles.
         if (includeStyles) for (const css of chunk.css ?? []) styles.add(`/app/${css}`);
 
@@ -118,6 +124,7 @@ function clientAssets(routeComponentNames: readonly string[] = []): FrontendDocu
         }
     }
     collectAssets(entry);
+
     // Match only a unique compiler/build name. Missing or ambiguous hints retain
     // ordinary lazy loading; they never select a different route or load siblings.
     // Route CSS keeps Vite's established dynamic-import cascade and load ownership.
@@ -133,6 +140,7 @@ function clientAssets(routeComponentNames: readonly string[] = []): FrontendDocu
 function landingMetadata(bootstrap: FrontendBootstrap, escapedTitle: string): string {
     if (!bootstrap.landing) return '';
     const messages = createTranslator(bootstrap.session.locale);
+
     // Attribute values stay escaped independently of the title already prepared
     // for this document's ordinary head. No private profile data enters metadata.
     return `<meta name="description" content="${escapeHtml(messages.t('landing.metaDescription'))}">
@@ -149,6 +157,7 @@ function landingMetadata(bootstrap: FrontendBootstrap, escapedTitle: string): st
  */
 export async function prepareFrontend(res: Response, url: string, bootstrap: FrontendBootstrap): Promise<FrontendPreparedDocument> {
     const development = frontendDevelopmentServer();
+
     // Vite's HTML transform applies its configured base to source URLs exactly once.
     // Installed-release manifest paths already include that base and skip the transform.
     // The same composition imported by the client styles readable Help/startup
@@ -165,14 +174,17 @@ export async function prepareFrontend(res: Response, url: string, bootstrap: Fro
     const direction = localeManifest.find(entry => entry.locale === locale)?.direction ?? 'ltr';
     res.set('Cache-Control', 'private, no-store').set('Content-Language', locale);
     const title = escapeHtml(rendered.title);
+
     // Landing keeps the discovery/social metadata. Other documents retain
     // their existing head, and private profile values never enter these fields.
     const head = `<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>${landingMetadata(bootstrap, title)}<link rel="icon" href="/img/favicon-32x32.png">`;
+
     // The shell owns notice markup directly beneath its header. Independent
     // fallback styles/monitor observe the outer root without inserting Vue children.
     const body = `${javascriptInitializationStyles()}<div id="surveyor-frontend">${rendered.html}</div>
 <script id="surveyor-frontend-state" type="application/json">${rendered.state}</script>${javascriptInitializationMonitor()}`;
+
     // Express owns static assets, help content, and all rendered navigation. Vite must
     // see only its source assets: transforming the SSR tree would prefix /app onto
     // those independent URLs and make the server DOM disagree with client hydration.
@@ -185,6 +197,7 @@ ${assets.modules.map(module => `<link rel="modulepreload" crossorigin href="${mo
 </head><body class="d-flex flex-column min-vh-100 bg-secondary">${bodyMarker}
 <script type="module" data-frontend-entry src="${assets.script}"></script></body></html>`;
     const transformed = development ? await development.transformIndexHtml(url, shell) : shell;
+
     // Replacement callbacks insert strings literally; user content containing $& or
     // other replacement tokens must not be interpreted as String.replace syntax.
     const html = transformed.replace(headMarker, () => head).replace(bodyMarker, () => body);

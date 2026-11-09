@@ -1,15 +1,16 @@
+/** Provide the explicitly selected creation and new-association starters without inferring authority from catalogue validity. */
+
 import type {
     PermissionCapabilityId, PermissionPair, PermissionResourceType, PermissionResponsibility,
-} from '../../../types/PermissionPolicyTypes';
-import type {
     PermissionAudienceInitializer, PermissionCell, PermissionCreationDefaults, PermissionInheritanceDefaults,
     PermissionListPlanResourceType, PermissionPolicyDraft,
-} from '../../../types/PermissionDraftTypes';
+} from '../../../types/PermissionTypes';
+
 import {getPermissionPairs, isPermissionPairApplicable} from './catalogue';
 import {PERMISSION_AUDIENCES} from './values';
 import {isMandatoryPermissionPair} from './resolution';
 
-// This explicit snapshot implements the current D1 coordinator direction and MG01–MG03's
+// This explicit starter snapshot preserves the selected coordinator defaults and
 // finite common coverage. Reading future catalogue entries must not expand these choices.
 const currentSharedCapabilities: readonly PermissionCapabilityId[] = [
     'resource.read', 'description.read', 'participants.read', 'self.contribute', 'items.add',
@@ -52,6 +53,7 @@ const profileActivityActions: readonly PermissionCapabilityId[] = [
  * these inputs are not effective rights or optional accepted Event source selections.
  */
 function creationAllows(resourceType: PermissionResourceType): readonly PermissionAudienceInitializer[] {
+
     // No complete Event initializer has been selected. Its separately known Inherit inputs
     // are represented below without borrowing other modules' audience defaults.
     if (resourceType === 'event') return [];
@@ -78,7 +80,7 @@ function knownCreationStarter(resourceType: PermissionResourceType, pair: Permis
     const moduleCapabilities = moduleCreationCapabilities[resourceType];
     if (!moduleCapabilities) return false;
 
-    // MG01–MG03 select Inherit independently across the current finite list/plan policy keys,
+    // Creation selects Inherit independently across the current finite list/plan policy keys,
     // including semantic-only shared cells. They select no unaddressed Event management values.
     if (pair.responsibility !== 'use') {
         return currentSharedCapabilities.includes(pair.capability)
@@ -99,6 +101,7 @@ function knownCreationStarter(resourceType: PermissionResourceType, pair: Permis
  */
 export function createPermissionCreationDefaults(resourceType: PermissionResourceType): PermissionCreationDefaults {
     const pairs = getPermissionPairs(resourceType);
+
     // A universal policy identity does not select new module-owned creation behavior.
     // Only the explicitly chosen recipes may initialize saved authority at creation.
     if (resourceType !== 'event' && !moduleCreationCapabilities[resourceType]) {
@@ -128,10 +131,10 @@ export function createPermissionCreationDefaults(resourceType: PermissionResourc
 }
 
 /**
- * Produce D1's finite new-association starter for creation, contextual creation, Duplicate
+ * Produce the selected finite new-association starter for creation, contextual creation, Duplicate
  * and retry. This bounded engineering recipe implements the current coordinator direction;
  * it is not a claim that the earlier handover selected these defaults. It neither evaluates
- * a source nor initializes an existing association under D2.
+ * a source nor initializes an existing association.
  */
 export function createPermissionInheritanceDefaults(resourceType: PermissionListPlanResourceType): PermissionInheritanceDefaults {
     if (resourceType !== 'packing' && resourceType !== 'drivers' && resourceType !== 'activity') {
@@ -141,7 +144,7 @@ export function createPermissionInheritanceDefaults(resourceType: PermissionList
     const mandatoryPairs: PermissionPair[] = [];
 
     // Accept only exact same-identity pairs. Each responsibility is selected independently;
-    // an evaluator still needs its current winning Event result and IH05 qualification.
+    // an evaluator still needs the current winning Event result and its registration/group/named qualification.
     for (const pair of getPermissionPairs(resourceType)) {
         if (!currentSharedCapabilities.includes(pair.capability) || !selectedStarterResponsibilities.includes(pair.responsibility)) continue;
         if (!isPermissionPairApplicable('event', pair)) throw new RangeError('The inheritance starter contains an unsupported shared capability.');

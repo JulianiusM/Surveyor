@@ -22,15 +22,20 @@ import type {EventInvoicePool} from '../database/entities/event/EventInvoicePool
 import type {EventInvoice} from '../database/entities/event/EventInvoice';
 import type {EventRegistration} from '../database/entities/event/EventRegistration';
 import type {ParticipantRow} from '../../../types/EventTypes';
-import type {InvoiceCalculationExplanation} from '../../../types/InvoicePoolTypes';
-import {APIError} from '../lib/errors';
+import type {
+    InvoiceCalculationExplanation, CalculationDto, InvoiceCalculationSurcharge, InvoicePayerCalculation,
+    InvoiceIndividualCost,
+} from '../../../types/InvoicePoolTypes';
+import {APIError} from '../lib/apiError';
 import {formatAmount, resolveInvoiceAmount, toAmount, acceptedInvoiceCosts, invoiceCostTotals} from '../lib/util';
 import {collectSettledRegistrationIds, projectInvoiceShares} from './settlements';
-import {invoiceCalculationLines, invoicePoolCalculation, invoicePayerCalculation, sumInvoiceAdjustments} from './presentation';
+import {
+    invoiceCalculationLines, invoicePoolCalculation, invoicePayerCalculation, sumInvoiceAdjustments,
+} from './presentation';
 import {explainInvoiceDistribution} from './distribution';
-import type {CalculationDto, InvoiceCalculationSurcharge, InvoicePayerCalculation, InvoiceIndividualCost} from '../../../types/InvoicePoolTypes';
 
 // Build the same gross shares for the read-only preview and the committed calculation.
+
 /** Build gross allocations and numeric provenance once for both preview and committed calculation. */
 export function preparePoolCalculation(pool: EventInvoicePool, participants: ParticipantRow[], registrations: EventRegistration[]) {
 
@@ -75,9 +80,11 @@ export function preparePoolCalculation(pool: EventInvoicePool, participants: Par
         attendanceUnits: 0, eligibleAttendanceUnits: 0, effectiveWeight: baseCalculation.effectiveWeight,
         weightDenominator: baseCalculation.ratios.totalWeight,
         contributions: [],
+
         // Preserve gross signed categories, including offsetting adjustments, for adaptive explanations.
         adjustmentTotals: sumInvoiceAdjustments(pool.surcharges || []),
     };
+
     // Retain only numeric provenance and the already visible participant labels. Never infer the
     // denominator later from editable attendance or parse human-readable notes as calculation data.
     for (const registration of targetRegistrations) {
@@ -125,6 +132,7 @@ export function preparePoolCalculation(pool: EventInvoicePool, participants: Par
 /** Group current members’ signed adjustments without moving their beneficiary attribution. */
 function bucketSurcharges(pool: EventInvoicePool, targetIds: Set<number>) {
     const surchargeMap = new Map<number, InvoiceCalculationSurcharge[]>();
+
     // Group signed adjustments only for current targets; a takeover later attributes the complete personal result.
     for (const surcharge of pool.surcharges || []) {
         if (!targetIds.has(surcharge.registrationId)) continue;
@@ -138,10 +146,12 @@ function bucketSurcharges(pool: EventInvoicePool, targetIds: Set<number>) {
 /** Group effective participant invoice credits, excluding organizer-only costs. */
 function bucketInvoiceCredit(approvedInvoices: EventInvoice[], targetIds: Set<number>) {
     const invoiceCreditMap = new Map<number, number>();
+
     // Organizer costs have no registration and therefore never create a personal invoice credit.
     for (const invoice of approvedInvoices) {
         if (invoice.registrationId == null) continue;
         if (!targetIds.has(invoice.registrationId)) continue;
+
         // Accepted corrections replace the effective cost; each participant's original evidence remains untouched.
         const running = invoiceCreditMap.get(invoice.registrationId) || 0;
         invoiceCreditMap.set(
@@ -155,6 +165,7 @@ function bucketInvoiceCredit(approvedInvoices: EventInvoice[], targetIds: Set<nu
 /** Select saved one-level coverage links whose payer and beneficiary are current targets. */
 function calculateTakeovers(pool: EventInvoicePool, targetIds: Set<number>) {
     const takeoverMap = new Map<number, number>();
+
     // Ignore links outside the current assignment set; valid links preserve the beneficiary's own calculation inputs.
     for (const takeover of pool.takeovers || []) {
         if (!targetIds.has(takeover.beneficiaryRegistrationId) || !targetIds.has(takeover.payerRegistrationId)) continue;
@@ -172,14 +183,17 @@ function invoiceAttendanceWeight(pool: EventInvoicePool, registration: EventRegi
 
 /** Derive the shared base and allocate it through the exact weighted rounding implementation. */
 function calculateIndividualCosts(pool: EventInvoicePool, billableRegistrations: EventRegistration[]) {
+
     // Separate accepted invoice costs from redistributed adjustments to derive the base amount.
     const {invoiceTotal, subtractiveAmount: offset} = invoiceCostTotals(pool.invoices, pool.surcharges || []);
     const factors = new Map((pool.assignments || []).map((assignment) => [assignment.registrationId, assignment.factor ?? 1]));
+
     // Attendance units and each registration's factor form the exact distribution weight.
     const weights = billableRegistrations.map((registration) => {
         const days = pool.distributionMethod === 'EQUAL' ? undefined : invoiceAttendanceWeight(pool, registration);
         return {registrationId: registration.id, weight: days ?? 1, factor: factors.get(registration.id) ?? 1, days};
     });
+
     // One allocator returns both rounded amounts and exact ratios for the saved numerical explanation.
     try {
         const ratios = explainInvoiceDistribution(invoiceTotal - offset, weights, pool.roundUpShares == null || !!pool.roundUpShares);
@@ -191,10 +205,12 @@ function calculateIndividualCosts(pool: EventInvoicePool, billableRegistrations:
         return {costs, ratios, invoiceAmount: Math.round(invoiceTotal * 100) / 100,
             redistributedAmount: Math.round(offset * 100) / 100,
             distributableAmount: Math.round((invoiceTotal - offset) * 100) / 100,
+
             // Attendance units are integers and factors have at most four decimal places. Keep
             // the displayed divisor free of binary floating-point artifacts; ratios remain exact.
             effectiveWeight: Math.round(weights.reduce((sum, participant) => sum + participant.weight * participant.factor, 0) * 10000) / 10000};
     } catch (error) {
+
         // Expected allocator failures carry a finite catalog identity. Preserve
         // wording while transport validates that cause independently;
         // unrelated exceptions can never publish their message as API detail.
@@ -207,12 +223,14 @@ function calculateIndividualCosts(pool: EventInvoicePool, billableRegistrations:
 /** Combine each participant’s complete financial result into their assigned covering payer. */
 function calculatePayerShares(dto: CalculationDto) {
     const payerShares = new Map<number, InvoicePayerCalculation>();
+
     // Calculate each person's components before combining them into the payer chosen by coverage.
     for (const registration of dto.targetRegistrations) {
         const personalCost: InvoiceIndividualCost = dto.individualCosts.get(registration.id) || {};
         const baseShare = dto.exemptIds.has(registration.id) ? 0 : (personalCost.total || 0);
         const extras = dto.surchargeMap.get(registration.id) || [];
         const extraTotal = extras.reduce((sum, entry) => sum + entry.amount, 0);
+
         // If subtractPersonalInvoices is enabled, participants receive credit for their submitted invoices.
         // This reduces their share by the amount they've already contributed via invoices.
         const invoiceCredit = dto.pool.subtractPersonalInvoices ? (dto.invoiceCreditMap.get(registration.id) || 0) : 0;
@@ -227,11 +245,13 @@ function calculatePayerShares(dto: CalculationDto) {
             beneficiaries: [],
             detailNotes: []
         };
+
         // A takeover moves the complete personal result; factors never scale fixed adjustments or invoice credits.
         bucket.base += baseShare;
         bucket.surcharges += extraTotal;
         bucket.invoiceCredits += invoiceCredit;
         calculatePayerSharesInitialNotes(dto, registration, beneficiaryName, baseShare, personalCost, bucket);
+
         // Preserve signed adjustments and their attribution in saved, human-readable calculation notes.
         for (const entry of extras) {
             const adjustmentTarget = beneficiaryName || participantLabel;
@@ -250,6 +270,7 @@ function calculatePayerShares(dto: CalculationDto) {
 
 /** Record base, factor, attendance, exemption, and coverage facts alongside allocated amounts. */
 function calculatePayerSharesInitialNotes(dto: CalculationDto, registration: EventRegistration, beneficiaryName: string | null, baseShare: number, personalCost: InvoiceIndividualCost, bucket: InvoicePayerCalculation) {
+
     // Explain base allocation, non-default factors, exemption, and attendance as separate saved facts.
     const participantLabel = dto.participantMap.get(registration.id)?.name || invoiceText('participant', {id: registration.id});
     bucket.detailNotes.push(invoiceText('baseShareFor', {name: participantLabel, amount: formatAmount(baseShare)}));
@@ -257,6 +278,7 @@ function calculatePayerSharesInitialNotes(dto: CalculationDto, registration: Eve
         bucket.detailNotes.push(invoiceText('shareFactorFor', {name: participantLabel, factor: personalCost.factor}));
     }
     if (dto.exemptIds.has(registration.id)) bucket.detailNotes.push(invoiceText('exemptFromAutomaticShare'));
+
     // Exempt people are absent from billable costs, but still have their actual saved attendance.
     // Read the same registration evidence as the numeric explanation, rather than mislabel absent cost metadata as zero nights.
     const attendance = dto.pool.distributionMethod === 'EQUAL' ? undefined : invoiceAttendanceWeight(dto.pool, registration);
@@ -265,6 +287,7 @@ function calculatePayerSharesInitialNotes(dto: CalculationDto, registration: Eve
     } else if (dto.pool.distributionMethod === "NIGHTS") {
         bucket.detailNotes.push(invoiceText('noNightsStayed'));
     }
+
     // Mark covered contributions explicitly; settlement credits remain with the payer independently of these notes.
     if (beneficiaryName) {
         bucket.beneficiaries.push(registration.id);
@@ -274,15 +297,19 @@ function calculatePayerSharesInitialNotes(dto: CalculationDto, registration: Eve
 
 /** Build read-only reconciliation and explanatory data using exactly the committed calculation rules. */
 export function buildPoolCalculationPreview(pool: EventInvoicePool, participants: ParticipantRow[], registrations: EventRegistration[]) {
+
     // Use the same gross allocation builder that the controller passes to the commit operation.
     const {sharePayloads, explanation} = preparePoolCalculation(pool, participants, registrations);
     const participantMap = new Map(participants.map((participant) => [Number(participant.id), participant]));
+
     // Preview cumulative settlement credits with the same projection that the locked commit uses.
     const registrationIds = registrations.map(registration => registration.id);
     const settledRegistrationIds = collectSettledRegistrationIds(pool.shares || [], registrationIds);
     const projected = projectInvoiceShares(pool.shares || [], sharePayloads, registrationIds);
+
     /** Add the actual payer's display name before explaining their own and covered projected contributions. */
     function previewShare(share: typeof projected[number]) {
+
         // A former payer may only have a carried credit, so resolve identity independently of the new attendance inputs.
         const payerShare = {...share, payerName: participantMap.get(share.registrationId)?.name || invoiceText('participant', {id: share.registrationId})};
         return {
@@ -292,10 +319,12 @@ export function buildPoolCalculationPreview(pool: EventInvoicePool, participants
         };
     }
     const shares = projected.map(previewShare);
+
     /** Round an aggregate of calculated amount components to the established cent precision. */
     function sum(amounts: number[]): number {
         return Math.round(amounts.reduce((total, amount) => total + amount, 0) * 100) / 100;
     }
+
     // Use the base calculator's saved numeric inputs for reconciliation as well as explanations.
     const {invoiceAmount, redistributedAmount, distributableAmount} = explanation;
     const additionalAmount = sum((pool.surcharges || []).filter((adjustment) => !adjustment.subtractFromPool)
@@ -303,6 +332,7 @@ export function buildPoolCalculationPreview(pool: EventInvoicePool, participants
     const allocatedBaseAmount = sum(shares.map((share) => share.baseShareAmount));
     const adjustmentAmount = sum(shares.map((share) => share.extraAmount));
     const invoiceCreditAmount = sum(shares.map((share) => share.invoiceCreditAmount));
+
     // Reconcile gross costs, invoice credits, and carried settlements separately; no data is written by preview.
     return {
         revision: pool.calculationRevision,

@@ -15,6 +15,7 @@ defineProps<FrontendPageHeadingProps>();
 </template>
 
 <style scoped>
+
 /* Intrinsic control tracks center short titles and give longer titles the
    remaining room. Every desktop caller keeps its independent actions beside it. */
 .frontend-page-heading { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); align-items: center; }

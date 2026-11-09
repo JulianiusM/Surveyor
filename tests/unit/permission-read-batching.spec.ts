@@ -1,14 +1,16 @@
 import type {EntityManager} from 'typeorm';
 import type {DatabaseManagerAction} from '../../src/types/UtilTypes';
-import type {PermissionCompiledSourceStorage, PermissionPreparedRequest} from '../../src/types/PermissionCompiledTypes';
-import type {PermissionRecipient, PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
+import type {
+    PermissionCompiledSourceStorage, PermissionPreparedRequest, PermissionRecipient, PermissionResourceReference,
+} from '../../src/types/PermissionTypes';
+
 import type {TestPermissionBatchFixture, TestPermissionBatchGate} from '../../src/types/TestPermissionTypes';
 import type {TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
 import {DataSource} from 'typeorm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import settings from '../../src/backend/modules/settings';
 import * as compilation from '../../src/backend/modules/permissions/compilation';
-import {PermissionStorageScopeError} from '../../src/backend/modules/database/services/PermissionStorageService';
+import {PermissionStorageScopeError} from '../../src/backend/modules/database/services/PermissionStorageScopeError';
 import {RootIdentityScopeError} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {ProfileReferenceScopeError} from '../../src/backend/modules/database/services/UserService';
 
@@ -16,10 +18,15 @@ const source = vi.hoisted(() => ({read: vi.fn(), snapshot: vi.fn(), reserve: vi.
 vi.mock('../../src/backend/modules/database/services/PermissionSourceService', async importOriginal => ({
     ...await importOriginal<typeof import('../../src/backend/modules/database/services/PermissionSourceService')>(),
     readCompiledPermissionSources: source.read,
+}));
+vi.mock('../../src/backend/modules/database/services/PermissionReadSnapshotService', async importOriginal => ({
+    ...await importOriginal<typeof import('../../src/backend/modules/database/services/PermissionReadSnapshotService')>(),
     withPermissionReadSnapshot: source.snapshot,
     reservePermissionReadBatch: source.reserve,
 }));
-import {checkPermissions, closePermissionPolicyCache, getPermissionPolicyCacheStats, getPreparedPermissions}
+import {
+    checkPermissions, closePermissionPolicyCache, getPermissionPolicyCacheStats, getPreparedPermissions,
+}
     from '../../src/backend/modules/permissions/evaluator';
 
 const actor: PermissionRecipient = {accountKind: 'fullAccount', profileId: 'abcdef00-0000-4000-8000-000000000001'};
@@ -58,6 +65,7 @@ function snapshot(): TestPermissionBatchFixture {
             fixture.includeCalls++;
             if (includeFailure) throw includeFailure;
         }, run}};
+
     /** The source boundary, rather than the evaluator, determines successful transaction completion. */
     async function run<Value>(action: DatabaseManagerAction<Value>): Promise<Value> {
         fixture.runCalls++;

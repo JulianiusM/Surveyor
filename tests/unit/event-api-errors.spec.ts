@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {classifyApiError, declaredApiProblem, validatedProblemBody} from '../../src/backend/modules/api/problem';
-import {APIError, ExpectedError} from '../../src/backend/modules/lib/errors';
+import {APIError} from '../../src/backend/modules/lib/apiError';
+import {ExpectedError} from '../../src/backend/modules/lib/expectedError';
 
 describe('Event business rejection transport', () => {
     it('retains every known Event mapping and one privacy/mismatch basis per status class', () => {

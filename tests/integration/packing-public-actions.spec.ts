@@ -1,6 +1,8 @@
-import type {TestPackingPublicActionsKind, PackingPublicActionsNormalizedDescription} from '../../src/types/TestDomainTypes';
+import type {
+    TestPackingPublicActionsKind, PackingPublicActionsNormalizedDescription,
+} from '../../src/types/TestDomainTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import type {ApiActor} from '../../src/types/ApiTypes';
+import type {ApiActor} from '../../src/types/ApiServerTypes';
 import type {SessionLike} from '../../src/types/PermissionTypes';
 import {insertListAssignment} from '../../src/backend/modules/database/services/ListService';
 import {normalizeListMetadataPatch} from '../../src/backend/controller/entityAdminController';
@@ -17,7 +19,10 @@ import {PackingAssignment} from '../../src/backend/modules/database/entities/pac
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {DEFAULT_PERM, PERM} from '../../src/backend/modules/lib/permissions';
 import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let target: Profile;
@@ -94,6 +99,7 @@ describe('native-granted public Packing actions through versioned operations', (
         await adminService.updatePerms('packing', id, {public: DEFAULT_PERM.ADMIN});
 
         await expect(packing.readPackingList(id, actor)).rejects.toMatchObject({status: 401});
+
         // Null public context has its own positive comparison/write witnesses
         // below; one actual profile-required refusal keeps transport adoption.
         await expect(packing.readPackingList(id, publicActor('stateless'))).rejects.toMatchObject({status: 401});

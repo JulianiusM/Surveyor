@@ -1,15 +1,23 @@
-import type {FrontendApiSession as Session, FrontendApiIdentityEvidence as IdentityEvidence, FrontendTransportValidator} from '../../types/FrontendAppTypes';
-import type {FrontendContext, FrontendDecodedResponse, FrontendRequestScope, FrontendFeatureApiConstructor} from '../../types/FrontendUiTypes';
+import type {
+    FrontendApiSession as Session, FrontendApiIdentityEvidence as IdentityEvidence, FrontendTransportValidator,
+} from '../../types/FrontendAppTypes';
+import type {
+    FrontendContext, FrontendDecodedResponse, FrontendRequestScope, FrontendFeatureApiConstructor,
+} from '../../types/FrontendUiTypes';
 import type {components} from '../../types/api/v1';
-import type {ApiOperationId} from '../../types/ApiTransportTypes';
-import {FrontendTransport, ObsoleteRequestError, UnconfirmedResponseError} from './transport';
+import type {ApiOperationId} from '../../types/ApiTypes';
+import {FrontendTransport} from './transport';
+import {ObsoleteRequestError} from './obsoleteRequestError';
+import {UnconfirmedResponseError} from './unconfirmedResponseError';
 import {validateSessionView} from '../../../.generated/api/v1/browser/validateSessionView.mjs';
 import {validatePasswordResetCheck} from '../../../.generated/api/v1/browser/validatePasswordResetCheck.mjs';
 import {validateIdentityResult} from '../../../.generated/api/v1/browser/validateIdentityResult.mjs';
 import {validateRegistrationResult} from '../../../.generated/api/v1/browser/validateRegistrationResult.mjs';
 import {validateMutationResult} from '../../../.generated/api/v1/browser/validateMutationResult.mjs';
 import {validateGuestEmailExists} from '../../../.generated/api/v1/browser/validateGuestEmailExists.mjs';
-import {validateProfileWorkflowCompletion} from '../../../.generated/api/v1/browser/validateProfileWorkflowCompletion.mjs';
+import {
+    validateProfileWorkflowCompletion,
+} from '../../../.generated/api/v1/browser/validateProfileWorkflowCompletion.mjs';
 
 /** Reuse one lazily constructed feature adapter per application transport.
  * Each feature creates its own resolver/cache; no feature registry is loaded and
@@ -19,6 +27,7 @@ export function createFeatureApiResolver<Adapter>(AdapterType: FrontendFeatureAp
 
     /** Context wrappers may differ for localization while retaining this transport identity. */
     return function resolveFeatureApi(context: Pick<FrontendContext, 'api'>): Adapter {
+
         // Key only by the request-local transport; localized component wrappers
         // reuse its adapter, while another SSR request starts its own lazy owner.
         let owner = owners.get(context.api);
@@ -32,6 +41,7 @@ export function createFeatureApiResolver<Adapter>(AdapterType: FrontendFeatureAp
 
 /** Session and identity commands are needed by the shell; product feature operations stay with their routes. */
 export class FrontendApi extends FrontendTransport {
+
     /** Bootstrap reads the current server identity without establishing a session.
      * Its shared deadline is application-local; no conditional private snapshot or
      * previously captured actor is supplied to this identity admission request. */

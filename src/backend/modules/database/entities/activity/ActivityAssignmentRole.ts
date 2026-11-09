@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
+/** Persist a role held on one saved Activity assignment.
+ * Unique assignment/role pairs and cascading lifetimes prevent duplicate links; feature operations enforce offered roles and capacity. */
+
 import {Entity, JoinColumn, ManyToOne, RelationId, Unique} from 'typeorm';
-import {NumericBase} from '../abstract/TrackedBase';
+import {NumericBase} from '../abstract/NumericBase';
 import {ActivityAssignment} from './ActivityAssignment';
 import {ActivityRole} from './ActivityRole';
 
@@ -37,6 +40,7 @@ export class ActivityAssignmentRole extends NumericBase {
     roleId!: number;
 
     @ManyToOne(() => ActivityRole, {
+
         // Role links belong to the role's lifecycle, including root cascades.
         onDelete: "CASCADE",
         onUpdate: "CASCADE",

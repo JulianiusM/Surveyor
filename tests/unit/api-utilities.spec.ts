@@ -4,6 +4,7 @@ import {createQueryLimitCase} from '../factories/queryLimitFactory';
 
 describe('API contract behavior suite', () => {
     describe('list limit input shaping', () => {
+
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('uses the requested API limit when it is within bounds', () => {
             const limitCase = createQueryLimitCase();
@@ -35,6 +36,7 @@ describe('API contract behavior suite', () => {
     });
 
     describe('search query allow-list contract', () => {
+
         // Canary: protects a high-value production behavior while avoiding private implementation details.
         it('allows ordinary names used by user and entity search endpoints', () => {
             for (const input of ['summer camp', 'camper@example.com', 'alex+driver-1']) {

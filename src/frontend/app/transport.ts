@@ -1,14 +1,19 @@
-import type {FrontendDispatchRequestRecord, FrontendDispatchScopeRecord, FrontendDispatchRequestMetadata, FrontendTransportValidator as Validator, FrontendTransportProblem as Problem} from '../../types/FrontendAppTypes';
-import type {FrontendAsyncOperation, FrontendBinaryResourceKind, FrontendContext, FrontendDispatchValidators, FrontendScopeReadPredicate, FrontendUploadProgress, FrontendVoidCallback} from '../../types/FrontendUiTypes';
-import type {ApiOperationId} from '../../types/ApiTransportTypes';
-import type {paths} from '../../types/api/v1';
+import {ObsoleteRequestError} from './obsoleteRequestError';
+import {ApiFailure} from './apiFailure';
+import {UnconfirmedResponseError} from './unconfirmedResponseError';
+import {InvalidInputError} from './invalidInputError';
 import type {
-    FrontendDecodedResponse,
-    FrontendDispatchOptions,
-    FrontendPlainMessageKey,
-    FrontendRead,
-    FrontendRequestScope
+    FrontendDispatchRequestRecord, FrontendDispatchScopeRecord, FrontendDispatchRequestMetadata,
+    FrontendTransportValidator as Validator, FrontendTransportProblem as Problem,
+} from '../../types/FrontendAppTypes';
+import type {
+    FrontendAsyncOperation, FrontendBinaryResourceKind, FrontendContext, FrontendDispatchValidators,
+    FrontendScopeReadPredicate, FrontendUploadProgress, FrontendVoidCallback, FrontendDecodedResponse,
+    FrontendDispatchOptions, FrontendPlainMessageKey, FrontendRead, FrontendRequestScope,
 } from '../../types/FrontendUiTypes';
+import type {ApiOperationId} from '../../types/ApiTypes';
+import type {paths} from '../../types/api/v1';
+
 import type {ErrorObject} from 'ajv';
 import type {FrontendInputFieldProjector} from '../../types/FrontendFeedbackTypes';
 import type {InputDiagnostic} from '../../types/InputValidationTypes';
@@ -17,36 +22,13 @@ import createClient, {defaultBodySerializer} from 'openapi-fetch';
 import {validateProblem} from '../../../.generated/api/v1/browser/validateProblem.mjs';
 import {validateSafeProblemDetails} from '../../../.generated/api/v1/browser/validateSafeProblemDetails.mjs';
 import {validateComparisonToken} from '../../../.generated/api/v1/browser/validateComparisonToken.mjs';
-import {apiCompatibility, loadInputValidator, operationInputs, operationPolicies} from '../../../.generated/api/v1/policy.mjs';
+import {
+    apiCompatibility, loadInputValidator, operationInputs, operationPolicies,
+} from '../../../.generated/api/v1/policy.mjs';
 import {decodeScalarParameter, fieldDiagnostic, fieldDiagnosticInput} from '../../common/localization/inputValidation';
 
 const dispatchScope = Symbol('captured request scope');
 const dispatchRequest = Symbol('constructed request');
-
-/** Intentional disposal is distinct from a failed network read and must not produce an error toast. */
-export class ObsoleteRequestError extends Error {
-    constructor() { super('The request belongs to an obsolete view context.'); }
-}
-
-/** Only a validated error representation confirms a rejection. A newer Problem can use
- * the generated common-details contract, while unusable responses retain uncertainty. */
-export class ApiFailure extends Error {
-    readonly retryAt: number | null;
-    readonly confirmedRejection: boolean;
-    // Presentation can expose validated future text without granting it known-code
-    // behavior or claiming that a temporary server error definitively rejected a write.
-    readonly safeDetail: string | null;
-    constructor(readonly status: number, readonly problem: Problem | null, readonly retryAfter: number | null = null,
-        detail?: string, validatedDetails = false) {
-        super(problem?.detail ?? detail ?? problem?.title ?? `HTTP ${status}`);
-        this.retryAt = retryAfter === null ? null : Date.now() + retryAfter;
-        this.safeDetail = problem?.detail ?? (validatedDetails ? detail ?? null : null);
-        // HTTP status alone does not establish which operation produced a proxy/HTML
-        // response. Keep safe future errors compatible without trusting arbitrary text;
-        // an internal server error remains uncertain even when its envelope is valid.
-        this.confirmedRejection = status < 500 && (problem !== null || validatedDetails);
-    }
-}
 
 /** Only a validated rejection can retire a read's protected projection or editor.
  * A proxy/HTML response or mismatched Problem may carry the same HTTP status, but
@@ -64,23 +46,12 @@ export function isTerminalReadFailure(error: unknown): error is ApiFailure {
         && error.status < 500 && error.status !== 429;
 }
 
-export class UnconfirmedResponseError extends Error {
-    constructor() { super('The server response did not confirm the requested operation.'); }
-}
-
-/** Input admission failed before any network side effect was attempted.
- * Features may identify the invalid field with a typed catalog key; private
- * diagnostic text never becomes user feedback or implies a dispatched command. */
-export class InvalidInputError extends Error {
-    constructor(message?: string, readonly messageKey?: FrontendPlainMessageKey,
-        readonly diagnostic?: InputDiagnostic) { super(message); }
-}
-
 /** Project a generated rejection onto a feature's visible field without copying
  * constraints or exposing validator messages, payloads or schema locations.
  * Call immediately after validation: generated validators reuse their errors. */
 export function generatedInputError(errors: readonly ErrorObject[] | null | undefined,
     field: FrontendInputFieldProjector): InvalidInputError {
+
     // Prefer feature-specific fields and their actual row/day identities. Keep
     // a generated generic field only as a fallback, without publishing raw paths.
     let fallback: InputDiagnostic | undefined;
@@ -93,6 +64,7 @@ export function generatedInputError(errors: readonly ErrorObject[] | null | unde
             if (!fallback && generated) fallback = fieldDiagnosticInput(generated);
             continue;
         }
+
         // Some features already have clearer task-specific wording (for example
         // the Survey's required recurring choices). Keep that catalog identity.
         if (typeof identity === 'string') return new InvalidInputError(undefined, identity);
@@ -134,21 +106,25 @@ export class FrontendTransport {
         private mayRead?: FrontendScopeReadPredicate) {
         const client = createClient<paths>({baseUrl: `${globalThis.location?.origin ?? 'http://localhost'}/api/v1`, fetch: requestFetch});
         const transport = this;
+
         // Capture the original serialized Request before caller middleware runs.
         // Its per-dispatch marker never enters headers, URLs or retained state.
         client.use({onRequest({request, params}) {
                 const capture = (params as FrontendDispatchRequestRecord<typeof dispatchRequest>)[dispatchRequest];
                 if (capture) capture.request = request;
             }});
+
         // Binding happens when a method is read, without loading a feature or
         // replacing the generated client's request/serialization implementation.
         this.client = new Proxy(client, {
+
             /** Intercept only dispatch methods; middleware registration and all
              * other client members retain their original identity and behavior. */
             get(target, name, receiver) {
                 const method = Reflect.get(target, name, receiver);
                 if (typeof name !== 'string' || typeof method !== 'function'
                     || !['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD', 'TRACE', 'request'].includes(name)) return method;
+
                 // Generic request has a separate method argument; both surfaces
                 // delegate their untouched payload through one admission path.
                 return async function dispatch(...args: unknown[]) {
@@ -169,6 +145,7 @@ export class FrontendTransport {
     private async prepareDispatch(method: string, path: string, options: FrontendDispatchOptions): Promise<FrontendDispatchOptions> {
         const contract = operationInputs.find(input => input.method === method && input.path === path);
         if (!contract) throw new InvalidInputError();
+
         // A replacement constructor could change bytes after serialization.
         // All application requests use the transport's native Request owner.
         if (Object.hasOwn(options, 'Request')) throw new InvalidInputError();
@@ -195,6 +172,7 @@ export class FrontendTransport {
             },
             middleware: [...(options.middleware ?? []), {onRequest: ({request}) => {
                     check();
+
                     // Request bodies are streams. Require the original serializer's
                     // object rather than clone/read uploaded proof bytes to revalidate.
                     if (capture.request !== request) throw new InvalidInputError();
@@ -214,6 +192,7 @@ export class FrontendTransport {
             check();
             return validators;
         } catch {
+
             // A retired chunk has not dispatched a command. Keep its draft and
             // report a definite local failure, with obsolete scope taking priority.
             check();
@@ -229,6 +208,7 @@ export class FrontendTransport {
         let value: unknown;
         if (contract.mediaType === 'multipart/form-data') {
             if (!(serialized instanceof FormData)) throw new InvalidInputError();
+
             // Project only names and JSON metadata. Repeated parts and claimed
             // filenames cannot stand in for the original binary upload object.
             // Preserve special JavaScript names as submitted own properties so
@@ -244,6 +224,7 @@ export class FrontendTransport {
             }
             value = fields;
         } else {
+
             // Validate exactly what the existing JSON serializer will send,
             // including omitted undefined fields, without changing its output.
             if (typeof serialized !== 'string') throw new InvalidInputError();
@@ -261,11 +242,13 @@ export class FrontendTransport {
         const url = new URL(request.url);
         const origin = globalThis.location?.origin ?? 'http://localhost';
         if (url.origin !== origin || request.method !== contract.method || !url.pathname.startsWith('/api/v1/')) throw new InvalidInputError();
+
         // Submitted query names remain ordinary data keys, including names
         // which have inherited setters on a normal JavaScript object.
         const value: Record<string, Record<string, unknown>> = {
             path: Object.create(null), query: Object.create(null), header: Object.create(null),
         };
+
         // Select the exact route before decoding its path/query occurrences;
         // repeated query values retain their multiplicity for scalar rejection.
         const names: string[] = [];
@@ -281,6 +264,7 @@ export class FrontendTransport {
             value.query![name] = values.length === 1 ? values[0] : values;
         }
         for (const parameter of contract.parameters) {
+
             // Header lookup is case-insensitive. Ordinary parameters use the
             // same scalar syntax decoder as the backend before schema checks.
             if (parameter.in === 'header' && request.headers.has(parameter.name)) value.header![parameter.name] = request.headers.get(parameter.name);
@@ -292,6 +276,7 @@ export class FrontendTransport {
             value[parameter.in]![parameter.name] = decoded.value;
         }
         if (!validate(value)) throw generatedInputError(validate.errors, () => undefined);
+
         // Structural policy-header validation grants no authority. Conditional
         // Event headers retain their authored optional/unbounded string shape.
         const policy = Object.fromEntries(contract.policyHeaders.filter(name => request.headers.has(name))
@@ -303,10 +288,12 @@ export class FrontendTransport {
      * The server still selects the actor from its actual session and decides
      * which protections that operation requires; omitted headers grant nothing. */
     headers(scope: FrontendRequestScope, etag?: string | null) {
+
         // Bootstrap validates this pair together. Reject a malformed internal
         // caller too, rather than submit half a stored session's evidence.
         if ((scope.context === null) !== (scope.csrfToken === null)) throw new InvalidInputError(undefined, 'state.sessionChanged');
         return {
+
             // Enumerable symbols survive feature header spreads while the HTTP
             // serializer only emits string names. This capture is never authority.
             [dispatchScope]: scope,
@@ -326,6 +313,7 @@ export class FrontendTransport {
             this.identityLost();
             throw new ObsoleteRequestError();
         }
+
         // A sessionless response deliberately has no context header. An existing
         // stored scope still needs positive confirmation before a successful body
         // or conditional snapshot can enter its actor's cache.
@@ -340,6 +328,7 @@ export class FrontendTransport {
         const problem = validateProblem(error) && error.status === response.status ? error : null;
         const validatedDetails = validateSafeProblemDetails(error) && error.status === response.status;
         const detail = validatedDetails ? error.detail : undefined;
+
         // Known codes own identity transitions. A malformed or future error may
         // describe a rejection, but it cannot expire an otherwise current actor.
         if (problem?.code === 'AUTH_REQUIRED' || problem?.code === 'SESSION_CONTEXT_CHANGED') this.identityLost();
@@ -356,6 +345,7 @@ export class FrontendTransport {
     read<T>(operationId: ApiOperationId, result: FrontendDecodedResponse, validate: Validator<T>,
         scope?: FrontendRequestScope, previous?: FrontendRead<T>, checkLocale = false): FrontendRead<T> {
         const {response, data, error, signal} = result;
+
         // A transport adapter can finish headers/body decoding after cancellation.
         // Retire that read before any success, identity change or error policy is
         // published outside the query cache; actor scope alone does not retire a
@@ -388,6 +378,7 @@ export class FrontendTransport {
         operationId: ApiOperationId, validate: Validator<T>, signal?: AbortSignal,
         previous?: FrontendRead<T>, checkLocale = false): Promise<FrontendRead<T>> {
         const transport = this;
+
         // Admission runs before the supplied request. Delivery still passes through
         // the same cancellation, actor, conditional-read and generated-shape checks.
         return this.allowedRead(resource, scope, readResponse, signal);
@@ -403,6 +394,7 @@ export class FrontendTransport {
         request: FrontendAsyncOperation<FrontendDecodedResponse>,
         signal?: AbortSignal): Promise<Blob> {
         const transport = this;
+
         // The feature selects its authorized endpoint. Binary success and failure
         // keep the established headerImage boundary after that single dispatch.
         return this.allowedRead(resource, scope, readImage, signal);
@@ -441,6 +433,7 @@ export class FrontendTransport {
         for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value);
 
         await new Promise<void>(
+
             /** Send the same form once and settle only transport delivery. Byte
          * progress cannot confirm persistence; network/timeout/abort and a thrown
          * send remain unconfirmed until the separate HTTP response boundary. */
@@ -456,6 +449,7 @@ export class FrontendTransport {
                 function reportProgress(event: ProgressEvent): void {
                     progress(event.loaded, event.lengthComputable ? event.total : null);
                 }
+
                 /** Transfer end is known even when the browser could not measure its total bytes. */
                 function uploaded(event: ProgressEvent): void {
                     progress(event.loaded, event.lengthComputable ? event.total : null, true);
@@ -486,11 +480,13 @@ export class FrontendTransport {
      * binary decoding never introduces another actor or retry owner. */
     headerImage(result: FrontendDecodedResponse, scope: FrontendRequestScope,
         signal?: AbortSignal): Blob {
+
         // Cancel before classifying errors so an obsolete response cannot publish
         // identity loss or a Retry-After lease into a newer image visit.
         this.checkReadCancellation(signal);
         if (!result.response.ok) this.reject(result.response, result.error, scope);
         this.checkScope(result.response, scope);
+
         // Preserve the existing image boundary, including octet-stream delivery.
         // HTML redirects and malformed success remain unconfirmed responses.
         if (result.response.status !== 200 || !(result.data instanceof Blob)
@@ -503,6 +499,7 @@ export class FrontendTransport {
      * before any feature editor can write. The generated bound is shared with
      * command bodies; the browser never decodes the token into authority. */
     requireComparison(etag: string | null | undefined): asserts etag is string {
+
         // Missing, malformed and oversized evidence cannot make a form writable.
         if (!validateComparisonToken(etag) || typeof etag !== 'string' || !/^"[^"\r\n]+"$/u.test(etag))
             throw new UnconfirmedResponseError();
@@ -513,6 +510,7 @@ export class FrontendTransport {
     async allowedRead<T>(resource: string, scope: FrontendRequestScope | undefined, operation: FrontendAsyncOperation<T>,
         signal?: AbortSignal): Promise<T> {
         this.checkReadCancellation(signal);
+
         // Observer enabled state cannot protect explicit refetches or image reads.
         // Enforce the same session dispatch barrier here without expiring admitted commands.
         if (scope && (!this.isCurrent(scope) || this.mayRead?.(scope) === false)) throw new ObsoleteRequestError();
@@ -526,6 +524,7 @@ export class FrontendTransport {
             this.checkReadCancellation(signal);
             return result;
         } catch (failure) {
+
             // Cancellation can also occur between decoding and this promise's
             // rejection continuation. An obsolete failure owns no retry lease.
             this.checkReadCancellation(signal);

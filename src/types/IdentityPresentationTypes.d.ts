@@ -1,5 +1,5 @@
+import type {FrontendResponseStatus, FrontendProfileWorkflow} from './FrontendTypes';
 import type {components, operations} from './api/v1';
-import type {FrontendProfileWorkflow} from './FrontendTypes';
 
 /** Presentation follows the operation, independently of stable API problem codes.
  * Password mismatch intentionally differs between account registration and password reset. */
@@ -21,8 +21,6 @@ export type ProfileWorkflowWorkflowKind = operations['getProfileWorkflowEntry'][
 export type ProfileWorkflowPresentation = FrontendProfileWorkflow | components['schemas']['ProfileMigrationPreview'];
 
 export type IdentityProblemCode = components['schemas']['Problem']['code'];
-
-export type ProfileAdministrationPageRetireEntryProjection_entryStatus = {readonly status: number};
 
 export type FrontendIdentityPasswordCriteriaLengthBytes = {length: boolean; bytes: boolean};
 

@@ -14,9 +14,12 @@
  * limitations under the License.
  */
 
+/** Persist a calculated registration balance with component credits, original notes and settlement state.
+ * Saved signed amounts remain accounting output; loading this row neither recalculates the pool nor records a payment. */
+
 import {Column, Entity, JoinColumn, ManyToOne, RelationId} from 'typeorm';
 import {currencyTransformer} from '../../transformers';
-import {NumericBase} from '../abstract/TrackedBase';
+import {NumericBase} from '../abstract/NumericBase';
 import {EventInvoicePool} from './EventInvoicePool';
 import {EventRegistration} from './EventRegistration';
 

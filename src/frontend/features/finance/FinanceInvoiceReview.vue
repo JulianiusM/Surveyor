@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import type {
-    FinanceInvoiceReviewProps,
-    FinanceCalculationReviewEmits,
-    FinanceInvoiceReviewInput
+    FinanceInvoiceReviewProps, FinanceCalculationReviewEmits, FinanceInvoiceReviewInput,
 } from '../../../types/FrontendFinanceReviewTypes';
-import {fieldAttributes as acceptanceFields} from '../../../../.generated/api/v1/browser/validateFinanceAcceptanceInput.mjs';
+import {
+    fieldAttributes as acceptanceFields,
+} from '../../../../.generated/api/v1/browser/validateFinanceAcceptanceInput.mjs';
 import {fieldAttributes as declineFields} from '../../../../.generated/api/v1/browser/validateFinanceDeclineInput.mjs';
-import {fieldAttributes as revisionFields} from '../../../../.generated/api/v1/browser/validateFinanceRevisionInput.mjs';
-import {fieldAttributes as rejectionFields} from '../../../../.generated/api/v1/browser/validateFinanceAcceptedRejectionInput.mjs';
+import {
+    fieldAttributes as revisionFields,
+} from '../../../../.generated/api/v1/browser/validateFinanceRevisionInput.mjs';
+import {
+    fieldAttributes as rejectionFields,
+} from '../../../../.generated/api/v1/browser/validateFinanceAcceptedRejectionInput.mjs';
 import {useFrontend} from '../../app/context';
 import {financeMoney} from './presentation';
 import {protectFinanceNumberFromScroll} from './numbers';
@@ -33,6 +37,7 @@ const {id, form, invoice, closedPool, operation, reviewing, inspected, completed
 
 <template>
     <AppDialog content-class="text-white finance-dialog" :open="open" :title="messages.t(title)" :pending="command.pending.value || command.recovering.value" @close="close">
+
         <!-- Inline row owners persist through status/read updates. Their same
              receipt moves between this dialog and the page host on Close. -->
         <template v-if="inline" #feedback>
@@ -41,18 +46,21 @@ const {id, form, invoice, closedPool, operation, reviewing, inspected, completed
         <CommandFeedback v-if="!inline" :feedback="command.feedback" :part="command.uncertain.value ? 'error' : 'all'" />
         <CommandFeedback :feedback="command.feedback" part="uncertain" :action="{state: recovery, label: messages.t('common.refresh')}" @action="inspectSaved">
             <template #uncertainActions>
+
                 <!-- Local acknowledgement stays blocked during a saved-data read
                      without borrowing that read action's spinner or focus. -->
                 <ActionButton v-if="inspected" variant="outline-warning" :disabled="recovery.disabled.value" @click="acknowledge">{{ messages.t('draft.review') }}</ActionButton>
             </template>
         </CommandFeedback>
         <FinanceHistory v-if="inspected && command.uncertain.value" :invoices="currentInvoice ? [currentInvoice] : []" :admin="!participant" read-only disabled @refresh="inspectSaved" />
+
         <!-- Immediate presentation is shared with Close, independently of the
              inline flag which owns NEW row drafts and cancellation semantics. -->
         <p v-if="inline || operation === 'close'" class="fw-semibold">{{ messages.t('finance.invoiceNumber', {id: invoice.id}) }}</p>
         <p v-else class="fw-semibold">{{ messages.t('finance.countedInvoiceDetails', {invoiceId: invoice.id,
             amount: financeMoney(invoice.correctedAmount ?? invoice.amount, locale)}) }}</p>
         <p v-if="!inline && !retroactive && operation !== 'close'" class="small invoice-description">{{ invoice.description || messages.t('finance.noDescription') }}</p>
+
         <!-- Confirmation keeps an entered correction's lexical spelling;
              its untouched/rejected subject uses the displayed localized amount. -->
         <p v-if="inline">{{ messages.t(operation === 'approve' ? 'finance.confirmAcceptInvoice' : 'finance.confirmRejectInvoice', {
@@ -60,6 +68,7 @@ const {id, form, invoice, closedPool, operation, reviewing, inspected, completed
         }) }}</p>
         <form ref="form" :id="`${id}-form`" :novalidate="operation === 'approve'" @submit.prevent="submit"
               @wheel.capture.passive="protectFinanceNumberFromScroll" data-finance-invoice-review>
+
             <!-- The first stage remains mounted behind final review, preserving
                  its exact input and caret lifecycle when Back to edit is used. -->
             <fieldset v-if="!inline" v-show="!reviewing" class="border-0 p-0 m-0" :disabled="actionState.disabled.value || reviewing">
@@ -84,6 +93,7 @@ const {id, form, invoice, closedPool, operation, reviewing, inspected, completed
                         :label="messages.t('finance.rejectionReason')" :max-length="(operation === 'reject' ? rejectionFields : declineFields).rejectionReason.maxLength" required :required-marker="false"
                         :pending="command.pending.value" />
                 </template>
+
                 <!-- A participant confirms the effective amount already counted
                      in their selected invoice row. Organizer Close retains its
                      existing submitted-amount presentation. -->

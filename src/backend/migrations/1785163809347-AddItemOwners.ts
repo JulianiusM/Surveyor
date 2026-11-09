@@ -17,10 +17,7 @@
 import type {MigrationInterface, QueryRunner} from 'typeorm';
 import type {MigrationReference} from '../../types/MigrationTypes';
 import {
-    applyMigrationReferences,
-    assertMigrationColumnCanBeRetired,
-    dropColumnIfExists,
-    dropFkConstraint,
+    applyMigrationReferences, assertMigrationColumnCanBeRetired, dropColumnIfExists, dropFkConstraint,
     prepareMigrationReferences,
 } from '../modules/database/utils/migration-helper';
 
@@ -42,6 +39,7 @@ export class AddItemOwners1785163809347 implements MigrationInterface {
      * compatible values and matching actual native/text/binary identifier storage. */
     public async up(queryRunner: QueryRunner): Promise<void> {
         const references = await prepareMigrationReferences(queryRunner, ownerReferences);
+
         // Never use transactional rollback as evidence that earlier MariaDB DDL
         // disappeared. Only completely admitted, additive changes may begin.
         await applyMigrationReferences(queryRunner, references);
@@ -58,6 +56,7 @@ export class AddItemOwners1785163809347 implements MigrationInterface {
             const populated = await queryRunner.query(`SELECT 1 FROM \`${table}\` WHERE \`${column}\` IS NOT NULL LIMIT 1`);
             if (populated.length) throw new Error(`Cannot reverse item ownership while ${table}.${column} is populated; use the paired restore`);
         }
+
         // All columns are proven unassigned before the first constraint is dropped.
         // Retain retryability even when a compatible FK has a different name.
         for (const reference of [...ownerReferences].reverse()) {

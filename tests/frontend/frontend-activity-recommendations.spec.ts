@@ -1,3 +1,5 @@
+import {workspace, reciprocalWorkspace} from '../factories/frontendActivityFactory';
+
 // @vitest-environment happy-dom
 import type {TestValueFactory, TestValueCallback} from '../../src/types/TestTypes';
 import type {TestSessionProof} from '../../src/types/TestIdentityTypes';
@@ -35,35 +37,7 @@ const session: components['schemas']['SessionView'] & TestSessionProof = {
     profiles: [{id: profileId, name: 'Alex'}], loginUrl: '/users/login', logoutUrl: '/users/logout',
     shell: {version: 'test', imprintUrl: '/imprint', privacyPolicyUrl: '/privacy', localLoginEnabled: true, oidcEnabled: false, oidcName: 'SSO'},
 };
-function workspace(): components['schemas']['ActivityRecommendations'] {
-    const slot = {id: slotId, title: 'Breakfast', day: '2030-06-01', startTime: '09:00:00', endTime: '10:00:00'};
-    return {recommendations: [{id: recommendationId, item: slot, profile: {id: profileId, name: 'Alex'}, sourceItem: null,
-            operation: 'ASSIGN', status: 'PENDING', manual: false}], slots: [slot, {...slot, id: otherId, title: 'Lunch', startTime: '12:00:00', endTime: '13:00:00'}],
-        participantOptions: [{key: 'profile:' + profileId, profileId, label: 'Alex', arrivalDate: null, departureDate: null}],
-        existingAssignments: [], warnings: [], autoGenerationJob: null};
-}
 
-/** Four saved moves share endpoints but belong to two independently authored
- * swaps. Their wire representation deliberately contains no pairing metadata. */
-function reciprocalWorkspace(): components['schemas']['ActivityRecommendations'] {
-    const saved = workspace();
-    const people = [{id: profileId, name: 'Alex'}, {id: otherId, name: 'Blair'},
-    {id: nextId, name: 'Casey'}, {id: jobId, name: 'Dana'}];
-    const ids = [recommendationId, jobId, nextId, '88888888-8888-4888-8888-888888888888'];
-    saved.recommendations = [];
-    saved.existingAssignments = [];
-    saved.participantOptions = [];
-    for (const [index, person] of people.entries()) {
-        const source = saved.slots[index % 2]!;
-        const target = saved.slots[1 - index % 2]!;
-        saved.recommendations.push({id: ids[index]!, profile: person, item: target, sourceItem: source,
-            status: 'PENDING', operation: 'REASSIGN', manual: true});
-        saved.existingAssignments.push({profile: person, item: source, roles: ['default']});
-        saved.participantOptions.push({key: 'profile:' + person.id, profileId: person.id, label: person.name,
-            arrivalDate: null, departureDate: null});
-    }
-    return saved;
-}
 function view(): components['schemas']['ActivityView'] {
     return {entityType: 'activity', id: planId, title: 'Camp duties', description: '', startDate: '2030-06-01', endDate: '2030-06-01',
         headerUrl: null, headerVersion: null, currentEventId: nextId, currentEventUrl: '/event/' + nextId, archived: false, inheritedArchived: false,
@@ -179,6 +153,7 @@ describe('Activity recommendation review production frontend', () => {
             {item: saved.slots[0], profile: {id: storedProfile, name: 'Alex'}, roles: ['default']},
             {item: saved.slots[2], profile: {id: storedProfile, name: 'Alex'}, roles: ['Coordinator']},
         ];
+
         /** Supply the authored wire response, keeping UI identity/label binding
          * separate from backend warning calculation. The real producer's uppercase
          * ASSIGN/REASSIGN vectors live in activity-recommendation-input unit tests. */
@@ -187,6 +162,7 @@ describe('Activity recommendation review production frontend', () => {
                 const target = saved.slots.find(slot => slot.id.toLowerCase() === recommendation.itemId.toLowerCase());
                 if (!target) throw new Error('Unexpected warning fixture target: ' + recommendation.itemId);
                 return {recommendation, warnings: [{type: 'overlap', conflicts: [storedConflict],
+
                     // A titleless stored reference requires the actual UI to
                     // resolve Shared briefing from its admitted slot projection.
                     overlapDetails: [{id: storedConflict, day: '2030-06-01', startTime: '08:00', endTime: '14:00'}],
@@ -718,6 +694,7 @@ describe('Activity recommendation review production frontend', () => {
         let switched = false;
         const {root, context, requests} = await mounted(async request => {
             if (path(request).endsWith('/session')) switched = true;
+
             // Post-switch reads belong to the new actor too. An old response
             // header would correctly trigger another identity-recovery cycle.
             return new Response(JSON.stringify(path(request).endsWith('/session') ? otherSession : saved), {status: 200,

@@ -1,18 +1,11 @@
 <script setup lang="ts">
 import type {
-    ActivityRecommendationsProps,
-    ActivityRecommendationsEmits,
-    ActivityRecommendationsJobIntervalQueryState,
-    ActivityRecommendationWorkspace as Workspace,
-    ActivityRecommendationPreview as Preview,
-    ActivityRecommendationJob as Job,
-    ActivityRecommendationDraftRow,
-    ActivityRecommendationPairChoice,
-    ActivityRecommendationReviewAction,
-    ActivityRecommendationRow,
-    ActivityRecommendationPendingAction,
-    ActivityRecommendationStatus
-} from '../../../types/FrontendActivityRecommendationTypes';
+    ActivityRecommendationsProps, ActivityRecommendationsEmits, ActivityRecommendationsJobIntervalQueryState,
+    ActivityRecommendationWorkspace as Workspace, ActivityRecommendationPreview as Preview,
+    ActivityRecommendationJob as Job, ActivityRecommendationDraftRow, ActivityRecommendationPairChoice,
+    ActivityRecommendationReviewAction, ActivityRecommendationRow, ActivityRecommendationPendingAction,
+    ActivityRecommendationStatus,
+} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendQueryRefreshInterval, FrontendRequestScope} from '../../../types/FrontendUiTypes';
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
@@ -20,7 +13,9 @@ import {useQuery, type QueryFunctionContext} from '@tanstack/vue-query';
 import {useActionState, useFrontend} from '../../app/context';
 import {activityKeys} from '../../app/queryKeys';
 import {refetchFreshQuery, useQueryAdmission} from '../../app/queryCache';
-import {ApiFailure, isReadDenial, ObsoleteRequestError} from '../../app/transport';
+import {isReadDenial} from '../../app/transport';
+import {ApiFailure} from '../../app/apiFailure';
+import {ObsoleteRequestError} from '../../app/obsoleteRequestError';
 import {useCommand} from '../../composables/command';
 import {useReadRetry} from '../../composables/feedback';
 import ActionButton from '../../components/ActionButton.vue';
@@ -31,8 +26,10 @@ import StatusNotice from '../../components/StatusNotice.vue';
 import ActivityRecommendationSchedule from './ActivityRecommendationSchedule.vue';
 import ActivityRecommendationEditor from './ActivityRecommendationEditor.vue';
 import ActivityWarnings from './ActivityWarnings.vue';
-import {pairRecommendationRows, reconcileRecommendationRows, recommendationIdentity, recommendationPartners,
-    recommendationRelationship, recommendationReview, revalidateRecommendationGroups} from './recommendationDraft';
+import {
+    pairRecommendationRows, reconcileRecommendationRows, recommendationIdentity, recommendationPartners,
+    recommendationRelationship, recommendationReview, revalidateRecommendationGroups,
+} from './recommendationDraft';
 import {activityParticipantName} from './presentation';
 import {useActivityApi} from './api';
 
@@ -53,6 +50,7 @@ const baseline = ref('');
 const warnings = shallowRef<Preview['warnings']>([]);
 const previewFailed = ref(false);
 const previewing = ref(false);
+
 // Only the deliberate initiating action owns transient button focus. Its handler
 // spans preview/command handoffs; background entry/job maintenance has no claim.
 const pendingControl = ref<ActivityRecommendationPendingAction | null>(null);
@@ -85,6 +83,7 @@ const command = useCommand(refreshSnapshot, true, {dirty: () => dirty.value,
 const reviewBlocked = computed(() => !!props.disabled || revoked.value || command.action.disabled.value || previewing.value || confirmation.value);
 const blocked = computed(() => reviewBlocked.value || pairChoice.value !== null);
 const pairOptions = computed(currentPairOptions);
+
 // The admitted requirement form supplies its live mode, using the local
 // Auto control. The server still decides generation from persisted settings.
 const assignmentMode = computed(() => props.assignmentMode ?? props.view.assignmentMode);
@@ -116,9 +115,11 @@ async function readSnapshot({signal}: QueryFunctionContext): Promise<Workspace> 
     if (!active || signal.aborted || !context.isCurrent(scope) || planId !== props.planId) throw new ObsoleteRequestError();
     return value;
 }
+
 /** Recovery requires a newly dispatched authorized GET, including when Query
  * structurally shares an unchanged response with the previous snapshot. */
 async function refreshSnapshot(): Promise<void> {
+
     // The shared helper rejects canceled/cache-only delivery as fresh authority.
     await refetchFreshQuery<Workspace>(context.queryClient, key.value, () => snapshot.refetch({throwOnError: true}),
         () => active && !revoked.value && context.mayRead());
@@ -128,22 +129,27 @@ async function refreshSnapshot(): Promise<void> {
  * New data still supplies current modal choices; applying always rechecks them. */
 function receive(value: Workspace, replace = false): void {
     if (!active || revoked.value) return;
+
     // Saved legs may retire while intentional status edits remain local. Their
     // former partner must never attach itself to a different reverse operation.
     revalidateRecommendationGroups(rows.value, value.recommendations);
-    // Approved R1: entry may return an already queued deadline job. Observe its
+
+    // Entry may return an already queued deadline job. Observe its
     // identity without another dispatch or changing maintenance triggers.
     if (value.autoGenerationJob) observeJob(value.autoGenerationJob);
     if (dirty.value && !replace) {
+
         // Compare saved intent with the draft's original baseline. An unchanged
         // recovery read is not a remote conflict and never replaces local choices.
         const savedReview = recommendationReview(value.recommendations.map(value => ({key: '', value})));
         remoteChanged.value = JSON.stringify(savedReview) !== baseline.value;
+
         // Changed assignment/context inputs can change local warnings even when
         // saved review rows are equal. A frozen confirmation keeps its own digest.
         if (!confirmation.value && !previewing.value && !command.pending.value && context.mayRead()) void updateWarnings();
         return;
     }
+
     // Clone mutable review rows out of Query. Their status belongs to the draft;
     // the authorized server snapshot remains unchanged for other observers.
     rows.value = reconcileRecommendationRows(value.recommendations, rows.value, nextRecommendationKey);
@@ -157,6 +163,7 @@ function receive(value: Workspace, replace = false): void {
  * All feature-specific entry triggers publish through this same owner. */
 function publishWorkspace(value: Workspace, replace = false): void {
     if (!active || revoked.value) return;
+
     // A successful workspace load is quiet. Retain command uncertainty
     // and errors, while removing only this confirmed load's generic success.
     command.feedback.dismissNotice();
@@ -166,11 +173,13 @@ function publishWorkspace(value: Workspace, replace = false): void {
 }
 watch(snapshot.data, value => { if (value) receive(value); });
 watch(() => props.view, () => {
+
     // Slots, assignments and Event context are inputs to the advanced snapshot.
     // Refresh only its pure projection; dirty rows survive the new remote data.
     if (loaded.value && !revoked.value) void context.queryClient.invalidateQueries({queryKey: key.value, exact: true});
 });
 watch([snapshot.error, () => job.error.value], ([snapshotFailure, jobFailure]) => {
+
     // An unavailable observed job does not revoke the independently admitted
     // workspace. Authentication/permission loss still retires its private data.
     const jobDenied = isReadDenial(jobFailure) && !(jobFailure instanceof ApiFailure && jobFailure.status === 404);
@@ -182,6 +191,7 @@ watch([snapshot.error, () => job.error.value], ([snapshotFailure, jobFailure]) =
  * command receipts keep their shared lifetime without retaining private rows. */
 function retireAdvancedAccess(): void {
     if (revoked.value) return;
+
     // The independently admitted schedule/participant projection remains owned
     // by the parent. This subtree releases every advanced draft and modal.
     revoked.value = true;
@@ -197,6 +207,7 @@ function retireAdvancedAccess(): void {
     jobTerminal.value = null;
     result.value = null;
     previewAbort?.abort();
+
     // Job observations are children of the same recommendation query family;
     // cancellation and removal release their private cached projections too.
     void context.queryClient.cancelQueries({queryKey: key.value});
@@ -210,6 +221,7 @@ async function advancedCommand<T>(operation: Promise<T>, scope: FrontendRequestS
     try {
         return await operation;
     } catch (failure) {
+
         // A late former actor's rejection cannot retire another actor's view.
         // The operation's validated denial, rather than localized feedback text,
         // establishes loss of this workspace's current access.
@@ -223,6 +235,7 @@ async function advancedCommand<T>(operation: Promise<T>, scope: FrontendRequestS
 async function enterWorkspace(): Promise<void> {
     if (!active || entered || !context.mayRead() || !command.action.isAvailable()) return;
     entered = true;
+
     // Successful workspace loading is quiet. The shared notification host must
     // not announce a saved change when this entry only prepares the workspace.
     const value = await command.run(scope => advancedCommand(api.recommendationWorkspace(props.planId, scope), scope),
@@ -235,6 +248,7 @@ watch(() => context.hydrated.value && context.mayRead(), ready => { if (ready) v
  * A canceled confirmation keeps every row and its current warning state. */
 async function reload(): Promise<void> {
     if (blocked.value || dirty.value && !window.confirm(messages.value.t('draft.discard'))) return;
+
     // Feature-specific maintenance starts only after accepted discard. Its
     // initiating Reload stays distinct from automatic entry/job maintenance.
     pendingControl.value = 'reload';
@@ -249,6 +263,7 @@ async function reload(): Promise<void> {
  * POST is repeated by progress observation, visibility recovery or a failed GET. */
 function observeJob(value: Job, restart = false): void {
     if (jobId.value === value.id && !restart) return;
+
     // A dispatch receipt chooses one observer key. A deliberate coalesced
     // dispatch may restart observation after an earlier unavailable GET.
     jobId.value = value.id;
@@ -258,16 +273,20 @@ function observeJob(value: Job, restart = false): void {
     context.queryClient.setQueryData(activityKeys.recommendationJob(context.session.value?.context, props.planId, value.id), value);
 }
 function isRunning(value: Job): boolean { return value.status === 'QUEUED' || value.status === 'RUNNING'; }
+
 /** Observe a live job at the cadence within its finite observation window. */
 function jobInterval(query: ActivityRecommendationsJobIntervalQueryState): FrontendQueryRefreshInterval {
+
     // Use bounded ten-minute observation while honoring admission,
     // background visibility and any server read cooldown in shared transport.
     if (!jobId.value || !active || !context.mayRead() || !context.visible.value || query.state.error || jobTimedOut.value) return false;
     if (Date.now() - jobStartedAt.value >= 600_000) { jobTimedOut.value = true; return false; }
     return !query.state.data || isRunning(query.state.data) ? 500 : false;
 }
+
 /** A late or canceled status read cannot publish into a replacement job/actor. */
 async function readJob({signal}: QueryFunctionContext): Promise<Job> {
+
     // Capture the observation identity before HTTP; Query cancellation alone
     // cannot establish that a response belongs to the current mounted job.
     const id = jobId.value!;
@@ -276,6 +295,7 @@ async function readJob({signal}: QueryFunctionContext): Promise<Job> {
     if (!active || signal.aborted || !context.isCurrent(scope) || id !== jobId.value) throw new ObsoleteRequestError();
     return value;
 }
+
 /** Complete each known job once. Explicit generation retains maintenance;
  * approved deadline-job observation adopts saved results through a pure read. */
 async function finishObservedJob(): Promise<void> {
@@ -284,14 +304,17 @@ async function finishObservedJob(): Promise<void> {
     completed.add(value.id);
     jobTerminal.value = value;
     if (value.status !== 'COMPLETE' || !active || revoked.value) return;
+
     // Preserve edits made while generation ran; a late response is not consent
     // to discard them. An explicit Reload can adopt the new saved proposals.
     if (!explicitlyDispatched.has(value.id)) {
         try {
+
             // Observing automatic work must never enqueue another calculation.
             // Query owns a failed result read and its deliberate retry control.
             await refreshSnapshot();
         } catch {
+
             // Retain the terminal job and draft; the snapshot presents its error.
         }
         return;
@@ -301,6 +324,7 @@ async function finishObservedJob(): Promise<void> {
     if (refreshed) publishWorkspace(refreshed);
 }
 watch([job.data, command.pending, command.uncertain], finishObservedJob);
+
 /** Dispatch deliberately once and consume only an explicitly accepted discard.
  * New edits made while the accepted calculation runs remain independent. */
 async function generate(): Promise<void> {
@@ -310,6 +334,7 @@ async function generate(): Promise<void> {
     try {
         const value = await command.run(scope => advancedCommand(api.generateRecommendations(props.planId, scope), scope), false, true);
         if (value && active) {
+
             // Confirmed dispatch consumes the deliberate discard decision. Edits
             // made after this baseline still survive the eventual job completion.
             baseline.value = JSON.stringify(recommendationReview(rows.value));
@@ -326,6 +351,7 @@ async function previewRows(additional: ActivityRecommendationRow[] = []): Promis
     const all = [...rows.value, ...additional.map(value => ({key: '', value}))];
     return advancedCommand(api.previewRecommendations(props.planId, recommendationReview(all), scope), scope);
 }
+
 /** Refresh persistent row warnings for one exact draft generation without writing it. */
 async function updateWarnings(): Promise<void> {
     if (!active || revoked.value) return;
@@ -336,6 +362,7 @@ async function updateWarnings(): Promise<void> {
     const body = recommendationReview(rows.value);
     const serialized = JSON.stringify(body);
     try {
+
         // Cancellation and generation checks protect this read; the exact same
         // feature serializer is used by the final save preview below.
         const preview = await advancedCommand(api.previewRecommendations(props.planId, body, scope, previewAbort.signal), scope);
@@ -347,11 +374,13 @@ async function updateWarnings(): Promise<void> {
         if (active && !revoked.value && request === sequence && context.isCurrent(scope)) previewFailed.value = true;
     }
 }
+
 /** A swap's paired status changes together; ambiguous saved rows first need
  * explicit counterpart selection without changing either local review value. */
 function changeStatus(row: ActivityRecommendationDraftRow, status: ActivityRecommendationStatus): void {
     requestReviewAction(row, {kind: 'status', status});
 }
+
 /** Removing a manual intent cancels its reciprocal leg without a server write. */
 function remove(row: ActivityRecommendationDraftRow): void {
     if (row.value.manual) requestReviewAction(row, {kind: 'remove'});
@@ -370,6 +399,7 @@ function currentSavedOperation(row: ActivityRecommendationDraftRow): boolean {
  * Names and locale are presentation only; a changed/removed saved operation
  * cannot inherit a chooser confirmation intended for its former contents. */
 function pairVersion(row: ActivityRecommendationDraftRow): string {
+
     // Retain local review status and fresh saved status as separate evidence;
     // either can change while the operation's stable identity remains equal.
     const saved = row.value.id ? workspace.value?.recommendations.find(value => value.id === row.value.id) : undefined;
@@ -385,6 +415,7 @@ function currentPairOptions(): ActivityRecommendationDraftRow[] {
     if (!choice || !context.isCurrent(choice.scope)) return [];
     const row = rows.value.find(value => recommendationIdentity(value.value) === choice.rowIdentity);
     if (!row || !currentSavedOperation(row) || pairVersion(row) !== choice.rowVersion) return [];
+
     // Only the relationship owner selects eligible opposite moves. A known
     // local pair or explicit single move cannot be borrowed by this chooser.
     const relationship = recommendationRelationship(rows.value, row);
@@ -402,6 +433,7 @@ function currentPairOptions(): ActivityRecommendationDraftRow[] {
 function requestReviewAction(row: ActivityRecommendationDraftRow, action: ActivityRecommendationReviewAction): void {
     if (!active || blocked.value || !rows.value.includes(row)) return;
     const relationship = recommendationRelationship(rows.value, row);
+
     // Dirty snapshots retain values for review, but cannot revive retired saved
     // operations or apply a paired action to a replaced leg.
     if (!relationship.partners.every(currentSavedOperation)) {
@@ -416,6 +448,7 @@ function requestReviewAction(row: ActivityRecommendationDraftRow, action: Activi
                 ({identity: recommendationIdentity(candidate.value), version: pairVersion(candidate)}))};
         return;
     }
+
     // Preserve an already explicit pair through status changes and fresh reads.
     if (relationship.kind === 'paired') pairRecommendationRows(row, relationship.partners.find(partner => partner !== row)!);
     applyReviewAction(row, action);
@@ -428,6 +461,7 @@ function applyReviewAction(row: ActivityRecommendationDraftRow, action: Activity
     if (action.kind === 'status') {
         for (const partner of partners) partner.value.status = action.status;
     } else if (action.kind === 'remove') {
+
         // Object identity selects this current draft's exact legs; no first
         // reverse-slot match can delete a participant from another swap.
         rows.value = rows.value.filter(candidate => !partners.includes(candidate));
@@ -448,6 +482,7 @@ function cancelPairChoice(): void {
 function confirmPairChoice(): void {
     const choice = pairChoice.value;
     if (!active || !choice || reviewBlocked.value || !context.isCurrent(choice.scope)) return;
+
     // Resolve again against current draft and authority. A former option's
     // identity alone cannot confirm a changed saved status or endpoint.
     const row = rows.value.find(value => recommendationIdentity(value.value) === choice.rowIdentity);
@@ -469,6 +504,7 @@ function confirmPairChoice(): void {
         pairStale.value = true;
         return;
     }
+
     // Only this final admission records a group and releases the captured action.
     // Cancellation and every earlier failure leave the review untouched.
     const action = choice.action;
@@ -481,11 +517,13 @@ function confirmPairChoice(): void {
 function reconcilePairChoice(): void {
     const choice = pairChoice.value;
     if (!choice) return;
+
     // Authority/command retirement closes the whole chooser before any action.
     if (!active || revoked.value || reviewBlocked.value || !context.isCurrent(choice.scope)) {
         cancelPairChoice();
         return;
     }
+
     // Losing one candidate clears only that selection; losing the requested
     // operation or all evidence retires the intent instead of guessing a partner.
     const row = rows.value.find(value => recommendationIdentity(value.value) === choice.rowIdentity);
@@ -508,9 +546,11 @@ function pairOptionLabel(row: ActivityRecommendationDraftRow): string {
         source: row.value.sourceItem?.title ?? '', target: row.value.item.title,
     });
 }
+
 /** Publish the already constructed manual rows together into the local draft. */
 function stage(values: ActivityRecommendationRow[]): void {
     if (blocked.value) return;
+
     // Construction supplies both swap legs together. A single staged move is
     // explicitly independent, even if a later separate move has reverse endpoints.
     const staged: ActivityRecommendationDraftRow[] = values.map(value => ({key: nextRecommendationKey(), value,
@@ -520,9 +560,11 @@ function stage(values: ActivityRecommendationRow[]): void {
     manualSlot.value = null;
     void updateWarnings();
 }
+
 /** Stage the existing assignment's removal for later whole-batch review. */
 function unassign(slotId: string, profileId: string): void {
     if (blocked.value || !workspace.value) return;
+
     // Preserve the single-intent-per-placement guard and admitted identity.
     if (rows.value.some(row => row.value.item.id === slotId && row.value.profile?.id === profileId)) {
         command.setError('activity.recommendations.duplicate');
@@ -532,9 +574,11 @@ function unassign(slotId: string, profileId: string): void {
     if (assignment) stage([{item: assignment.item, profile: assignment.profile, sourceItem: null,
         status: 'APPROVED', operation: 'UNASSIGN', manual: true}]);
 }
+
 /** Preview new manual legs within the entire current review, then select their warnings. */
 async function manualPreview(values: ActivityRecommendationRow[]): Promise<components['schemas']['ActivityWarning'][]> {
     const preview = await previewRows(values);
+
     // Return only new operation warnings, including each reciprocal swap leg.
     return preview.warnings.filter(entry => values.some(value => value.item.id === entry.recommendation.itemId
         && value.profile?.id === entry.recommendation.profileId
@@ -546,12 +590,14 @@ async function manualPreview(values: ActivityRecommendationRow[]): Promise<compo
  * and its exact overlap digest; no mutable current draft is substituted later. */
 async function save(): Promise<void> {
     if (blocked.value || !workspace.value) return;
+
     // Resolve one legacy intent per deliberate action. Saving is never resumed
     // automatically after the chooser; the organizer reviews and selects Save again.
     const unresolved = rows.value.find(row => row.value.operation === 'REASSIGN'
         && row.value.status === 'APPROVED' && row.swapGroup === undefined && row.value.swapGroup === undefined);
     if (unresolved) { requestReviewAction(unresolved, {kind: 'resolve'}); return; }
     pendingControl.value = 'save';
+
     // Retire speculative warning reads before capturing this complete batch;
     // only its own current actor's preview may open the confirmation gate.
     previewing.value = true;
@@ -564,6 +610,7 @@ async function save(): Promise<void> {
         if (!active || !context.isCurrent(scope)) return;
         warnings.value = preview.warnings;
         previewFailed.value = false;
+
         // Freeze the server's digest with these values. Later edits cannot
         // replace the batch which the human acknowledges before application.
         frozen.value = {...body, ...(preview.overlapConfirmation ? {overlapConfirmation: preview.overlapConfirmation} : {})};
@@ -573,6 +620,7 @@ async function save(): Promise<void> {
             await applyFrozen();
         }
     } catch {
+
         // Preview failure uses the existing localized warning; raw transport
         // diagnostics never replace the review's safe, feature-owned feedback.
         // A retired response cannot clear another visit's frozen draft or
@@ -588,6 +636,7 @@ async function save(): Promise<void> {
     }
 }
 function cancelConfirmation(): void { confirmation.value = false; frozen.value = null; }
+
 /** Submit the frozen acknowledged batch once and retain its actual completion receipt. */
 async function applyFrozen(): Promise<void> {
     const body = frozen.value;
@@ -596,17 +645,20 @@ async function applyFrozen(): Promise<void> {
     frozen.value = null;
     const value = await command.run(scope => advancedCommand(api.applyRecommendations(props.planId, body, scope), scope), false, true);
     if (!active || !value) {
+
         // An admitted known failure refreshes warnings; uncertainty or retired
         // authority keeps its existing command/recovery owner without another read.
         if (!command.uncertain.value && active && !revoked.value) await updateWarnings();
         return;
     }
+
     // A confirmed application releases only this submitted review. A later read
     // failure cannot turn it into another apply attempt or clear sibling drafts.
     result.value = value;
     warnings.value = value.warnings;
     baseline.value = JSON.stringify(recommendationReview(rows.value));
     emit('changed');
+
     // A confirmed apply performs one workspace-entry maintenance call.
     // Keep that explicit lifecycle step separate from pure background reads.
     const refreshed = await command.run(scope => advancedCommand(api.recommendationWorkspace(props.planId, scope), scope),
@@ -617,6 +669,7 @@ async function applyFrozen(): Promise<void> {
 /** Unknown dispatch/application requires an actual pure read and deliberate
  * review. Neither an unchanged snapshot nor a missing job proves noncompletion. */
 async function reviewUnknown(): Promise<void> {
+
     // Fresh saved proposals allow deliberate review, but do not identify a lost
     // dispatch response or prove that its calculation has stopped.
     const current = await command.reconcileSafely(refreshSnapshot);
@@ -743,6 +796,7 @@ function statusLabel(status: typeof statuses[number]): string {
         @close="manualSlot = null"
         @stage="stage"
     />
+
     <!-- Legacy wire rows have unknown swap identity. This shared dialog asks for
          the missing relationship before changing status or removing either leg. -->
     <AppDialog id="recommendationPairDialog" :open="pairChoice !== null"

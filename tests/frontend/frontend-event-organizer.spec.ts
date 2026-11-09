@@ -13,8 +13,12 @@ import I18NextVue from 'i18next-vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
 import App from '../../src/frontend/app/App.vue';
 import {useDraftProtection} from '../../src/frontend/composables/command';
-import {createFrontendEventSession, createFrontendEventView, frontendEventId as eventId} from '../factories/frontendEventFactory';
-import {frontendEventJson as json, frontendEventButton as button, mountFrontendEvent} from '../keywords/frontendUiKeywords';
+import {
+    createFrontendEventSession, createFrontendEventView, frontendEventId as eventId,
+} from '../factories/frontendEventFactory';
+import {
+    frontendEventJson as json, frontendEventButton as button, mountFrontendEvent,
+} from '../keywords/frontendUiKeywords';
 import {eventKeys, overviewKeys} from '../../src/frontend/app/queryKeys';
 import EventParticipants from '../../src/frontend/features/event/EventParticipants.vue';
 import EventBypassLinks from '../../src/frontend/features/event/EventBypassLinks.vue';
@@ -91,11 +95,13 @@ describe('Event organizer workflows', () => {
             expect(new URL(request.url).pathname).toBe(`/api/v1/events/${eventId}/settings`);
             return json(settings);
         });
+
         // Export-only admission has no general fields or permission editor. The
         // real portal and common Actions panel still expose its document output.
         const surface = new DOMWrapper(document.body);
         const destination = `/event/${eventId}/export/participants`;
         expect(surface.find(`[href="${destination}"]`).exists()).toBe(exportAllowed);
+
         // A single admitted panel keeps its accessible label without drawing
         // redundant tab navigation; the shared dialog owns that presentation.
         expect(surface.findAll('[role="tab"]')).toHaveLength(0);
@@ -132,6 +138,7 @@ describe('Event organizer workflows', () => {
             }
             return json({items: [owned]});
         }, {}, true);
+
         // Closed Overview variants stay cached without a live read owner. A
         // confirmed child deletion makes them stale without forcing discovery
         // or retiring the Event section's independently mounted observer.
@@ -165,6 +172,7 @@ describe('Event organizer workflows', () => {
         expect(wrapper.find('.alert-success').exists()).toBe(false);
         expect(router.currentRoute.value.path).toBe(`/event/${eventId}`);
         stopFailure();
+
         // The first delivery attempt used the original approval. Retry must
         // reconsider even that earlier sibling draft through its current guard.
         confirmation.mockClear().mockReturnValue(false);
@@ -189,6 +197,7 @@ describe('Event organizer workflows', () => {
             capabilities: {editHeader: false, managePermissions: false, duplicate: false, remove: true,
                 manageArchive: true, archive: true, restore: false, manageAutomation: false, export: false},
             archive: event.archive};
+
         // These are actual organizer capabilities: the backend's admin child
         // projection exposes owner actions, independently of roster management.
         const owned = {...card, capabilities: {...card.capabilities, duplicate: true, remove: true}};
@@ -234,6 +243,7 @@ describe('Event organizer workflows', () => {
             context.updates.dispose();
         });
         await flushPromises();
+
         // A real query cancellation can finish after the DELETE response. Hold
         // only that completion to exercise the shared receipt handoff as well
         // as its settled failed-navigation state, without holding HTTP authority.
@@ -258,6 +268,7 @@ describe('Event organizer workflows', () => {
         expect(router.currentRoute.value.path).toBe(origin);
         if (heldInvalidation) expect(releaseInvalidation).toBeTypeOf('function');
         expect(removal.attributes('disabled')).toBeDefined();
+
         // The first delivery is still pending only in the held variant. A real
         // failed delivery replaces its own success with one common warning.
         if (heldInvalidation) {
@@ -325,6 +336,7 @@ describe('Event organizer workflows', () => {
         {name: 'participant things', component: EventThingsToDo, value: {items: [card]}, props: {}, initiallyOpen: true},
         {name: 'organizer child groups', component: EventThingsToDo, value: {items: [card]}, props: {admin: true}, initiallyOpen: false},
     ])('reads initial $name counts but polls only while disclosed and visible', async ({name, component, value, props, initiallyOpen}) => {
+
         // Preserve real asynchronous delivery and control events while advancing
         // only recurring intervals; no timer may manufacture a network response.
         vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']});
@@ -697,6 +709,7 @@ describe('Event organizer workflows', () => {
         document.querySelector<HTMLFormElement>('[role="dialog"] form')!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
         await flushPromises();
         expect(document.body.textContent).toContain('The result is uncertain.');
+
         // Recovery belongs inside the actual open portal. The background list
         // intentionally has no duplicate action while the creation dialog is open.
         const recovery = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]

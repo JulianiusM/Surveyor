@@ -5,7 +5,10 @@ import {expect, test} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
-import {dismissFrontendSuccessNotifications, expectUsableFrontendLayout, updateEntityDefaultsForE2E, updateEntityMetadataForE2E} from '../keywords/e2eCoreKeywords';
+import {
+    dismissFrontendSuccessNotifications, expectUsableFrontendLayout, updateEntityDefaultsForE2E,
+    updateEntityMetadataForE2E,
+} from '../keywords/e2eCoreKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {DEFAULT_PERM, PERM} from '../../src/backend/modules/lib/permissions';
 import {createTranslator} from '../../src/common/localization/translator';
@@ -137,10 +140,12 @@ test('round-trips the saved ambiguous autumn deadline through the actual time zo
     test.setTimeout(90_000);
     const event = await createFrontendEventFixture(page.request);
     const savedInstants: Array<string | null> = [];
+
     // Literal winter, summer and transition conversion vectors live at the direct utility owner.
     const dates = ['2030-10-27T02:30'];
     {
         for (const [index, localDeadline] of dates.entries()) {
+
             // Compare browser entry with the shared operation's actual saved
             // instant. The ambiguous autumn choice remains with that owner.
             await savedMetadata(page.request, event.id, {bindingDeadline: localDeadline, deadlineTz: 'Europe/Berlin'});
@@ -176,8 +181,6 @@ test('round-trips the saved ambiguous autumn deadline through the actual time zo
     }
     expect(savedInstants).toEqual(['2030-10-27T01:30:00.000Z']);
 });
-
-
 
 test('creates, copies and revokes a link through the organizer controls', async ({page, context}) => {
     const event = await createFrontendEventFixture(page.request);
@@ -350,6 +353,7 @@ test('uploads, displays and removes an image, then archives, restores, schedules
     await dialog.getByRole('button', {name: 'Archive for everyone', exact: true}).click();
     await expect(dialog.getByRole('button', {name: 'Restore for everyone', exact: true})).toBeVisible();
     page.once('dialog', confirmation => confirmation.accept());
+
     // The independent persisted read must follow the actual committed command,
     // rather than the click handler's asynchronous request dispatch.
     const restored = page.waitForResponse(response => response.request().method() === 'POST'
@@ -432,6 +436,7 @@ test('keeps deadline rejection drafts, admits independent exceptions and present
         await guest.goto(new URL(`/event/${event.id}?locale=en`, page.url()).href, {waitUntil: 'domcontentloaded'});
         await waitForFrontendHydration(guest);
         await guest.locator('#guest-name').fill(`P2 full guest ${randomUUID().slice(0, 8)}`);
+
         // Answer only this Event guest-entry warning. The owner's later
         // registration-cancellation confirmation keeps its separate handler.
         const confirmation = guest.waitForEvent('dialog').then(async function acceptEventGuest(dialog) {

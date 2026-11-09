@@ -1,7 +1,11 @@
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {ActivityPlanRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirement';
-import {ActivityPlanRequirementOverride} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
-import {ActivityPlanStayRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement';
+import {
+    ActivityPlanRequirementOverride,
+} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
+import {
+    ActivityPlanStayRequirement,
+} from '../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement';
 import type {ParticipantAttendance} from '../../src/types/ActivityRequirementTypes';
 
 export function createRequirementPlan(overrides: Partial<ActivityPlan> = {}): ActivityPlan {

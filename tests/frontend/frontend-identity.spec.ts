@@ -80,6 +80,7 @@ async function mounted(path: string, handler: TestValueCallback<Request, Promise
             {path: '/packing/create', component: defineComponent({template: '<p>Create</p>'})},
             {path: '/help', component: defineComponent({template: '<p>Help</p>'})},
         ]});
+
     // Substitute fixture views without copying production loading declarations.
     for (const route of router.getRoutes()) {
         route.meta.loadingSkeleton = frontendRoutes.find(candidate => candidate.path === route.path)?.meta?.loadingSkeleton;
@@ -98,6 +99,7 @@ async function mounted(path: string, handler: TestValueCallback<Request, Promise
         wrapper.unmount();
     }
     cleanups.push(async () => {
+
         // The fixture owns one application context. Retire its scopes too when tearing
         // it down, so an intentionally retained unknown editor is not another test's state.
         context.epoch.value++;
@@ -122,6 +124,7 @@ describe('identity forms and guarded navigation', () => {
         const focus = vi.spyOn(password.element, 'focus');
 
         try {
+
             // The built identity workflow covers Enter's native implicit submission.
             // This DOM runner dispatches the same form event through the actual
             // identity command and generated HTTP decoder, holding only delivery.
@@ -133,6 +136,7 @@ describe('identity forms and guarded navigation', () => {
             expect(new URL(submitted.url).pathname).toBe('/api/v1/auth/login');
             expect(await submitted.clone().json()).toEqual({username: 'Entered account', password: 'Unaccepted-password1', next: '/users/dashboard'});
             expect(context.bootstrap).not.toHaveProperty('password');
+
             // Happy DOM does not release native focus on disabling like Chromium.
             document.body.tabIndex = -1;
             document.body.focus();
@@ -248,6 +252,7 @@ describe('identity forms and guarded navigation', () => {
         await wrapper.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click');
         await flushPromises();
         try {
+
             // The pending recovery read wins over an uncertainty/discard prompt. The same
             // owner protects identity transitions, unload and client document navigation.
             expect(context.mayChangeIdentity()).toBe(false);
@@ -261,6 +266,7 @@ describe('identity forms and guarded navigation', () => {
             finishRead(json(session));
             await flushPromises();
         }
+
         // An unchanged actor cannot prove the lost creation, mail or logout failed.
         expect(wrapper.text()).toContain(context.messages.value.t('state.unknownOutcome'));
         expect(request.mock.calls.filter(([req]) => (req as Request).method === 'POST')).toHaveLength(1);
@@ -286,6 +292,7 @@ describe('identity forms and guarded navigation', () => {
         unmount();
         finishRead(json(session));
         await flushPromises();
+
         // Only the mounted form may start its resource follow-up. Same-actor bootstrap
         // after retirement must not restart the private query or replay registration.
         expect(request.mock.calls.map(([req]) => new URL((req as Request).url).pathname)).toEqual([
@@ -552,6 +559,7 @@ describe('identity forms and guarded navigation', () => {
         const {wrapper, context, router} = await mounted(origin, async request => {
             if (request.method === 'POST') {
                 logoutCommands++;
+
                 // Native header next takes precedence even when the controller supplies an
                 // OIDC fallback. The browser must never invent an external destination.
                 return json({session: anonymous, personalLink: null, redirect: 'https://provider.test/logout'}, 200, anonymous.context);
@@ -780,6 +788,7 @@ describe('identity forms and guarded navigation', () => {
         await flushPromises();
         expect(registrations).toBe(1);
         if (failBootstrap) {
+
             // A retained confirmation cannot disclose its private link before
             // an authoritative matching actor arrives. Retry reads only session.
             expect(context.ready.value).toBe(false);
@@ -1001,6 +1010,7 @@ describe('identity forms and guarded navigation', () => {
         context.updates.observe({...session.deployment, buildId: 'next-fixture'});
         expect(context.updates.available.value).toBe(true);
         expect(context.updates.requestReload()).toBe(false);
+
         // Static-route policy cannot substitute for protection of this live draft.
         expect(context.updates.requestRecoveryReload()).toBe(false);
         expect(confirm).toHaveBeenCalledTimes(2);
@@ -1021,6 +1031,7 @@ describe('identity forms and guarded navigation', () => {
             {path: `/packing/${eventId}/guest`, fields: [['#guest-name', 'Guest name'], ['#guest-email', 'guest@example.test']]},
         ] as const;
         vi.stubGlobal('confirm', vi.fn(() => false));
+
         // IdentityPage and GuestEntryPage each retain the complete channel test
         // above. This smaller table proves every independently bound field makes
         // its actual owner dirty, then releases that guard when cleared.
@@ -1259,6 +1270,7 @@ describe('identity forms and guarded navigation', () => {
         ])('uses the shared schema for $name without changing the draft', async ({value, valid}) => {
             const {wrapper, request} = await mounted('/users/register', async req => json(req.method === 'POST'
                 ? {changed: true, emailDelivery: 'sent'} : session));
+
             // Rendered controls must allow the schema's full code-point range.
             // Admission remains in the production transport rather than a copied
             // browser counter or a native UTF-16 restriction.
@@ -1305,6 +1317,7 @@ describe('identity forms and guarded navigation', () => {
         const {wrapper, context, request} = await mounted('/users/register', async () => json({valid: true}));
         await wrapper.get('#password').setValue('correct password1');
         await wrapper.get('#password-repeat').setValue('different password1');
+
         // These are the original Pug inline words, deliberately independent of the
         // registration controller's remote rejection, which ends with a period.
         expect(wrapper.get('#password-repeat-info').text()).toBe('Passwords do not match!');
@@ -1376,6 +1389,7 @@ describe('identity forms and guarded navigation', () => {
         try {
             recover.click();
             await flushPromises();
+
             // Mail recovery closes its chooser but retains the blocked form.
             // That sibling command must not borrow Continue's busy/focus owner.
             const continueGuest = wrapper.get<HTMLButtonElement>('form button[type="submit"]');
@@ -1487,6 +1501,7 @@ describe('identity forms and guarded navigation', () => {
             messageKey: 'api:errors.TOKEN_INVALID', params: {}};
         const bootstrap = {session, passwordReset: problem, initialUrl: path};
         const result = await render(path, bootstrap);
+
         // Compare the established native presentation, independently of the API detail.
         // Keeping both consumers on the same API wording previously hid this deviation.
         expect(result.html).toContain('Invalid or expired token');

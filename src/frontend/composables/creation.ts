@@ -1,6 +1,8 @@
 import {computed, ref} from 'vue';
 import {useRoute} from 'vue-router';
-import type {FrontendCreationCollector, FrontendCreationOptions, FrontendCreationAdmissionPurpose} from '../../types/FrontendCreationTypes';
+import type {
+    FrontendCreationCollector, FrontendCreationOptions, FrontendCreationAdmissionPurpose,
+} from '../../types/FrontendComponentTypes';
 import {frontendDocumentUrl} from '../../common/lib/frontendIdentity';
 import {useActionState, useFrontend} from '../app/context';
 import {isReadDenial} from '../app/transport';
@@ -17,6 +19,7 @@ export function useCreationCommand<Result>(options: FrontendCreationOptions<Resu
     const destination = useConfirmedNavigation();
     const submitted = ref(false);
     const admittingSubmission = ref(false);
+
     // Admission Retry and Create share their read fence, but only the initiating
     // action owns pending presentation. Create spans its admission/write handoff.
     const submissionPurpose = ref<FrontendCreationAdmissionPurpose | null>(null);
@@ -84,6 +87,7 @@ export function useCreationCommand<Result>(options: FrontendCreationOptions<Resu
      * deliberate Create, while sibling controls keep the same shared read fence. */
     async function retrySubmissionAdmission(): Promise<void> {
         if (!submissionRetryAction.isAvailable()) return;
+
         // Presentation identifies this read without collecting or submitting.
         submissionPurpose.value = 'recovery';
         try {
@@ -96,6 +100,7 @@ export function useCreationCommand<Result>(options: FrontendCreationOptions<Resu
     /** Collect after admission, send once, then transfer only the confirmed
      * destination. Failed lazy delivery cannot make Create available again. */
     async function submit(collect: FrontendCreationCollector<Result>): Promise<Result | undefined> {
+
         // Admission may redirect or wait for another actor. Collect the mounted
         // draft only after that check, using the current feature eligibility.
         if (!createAction.isAvailable()) return;
@@ -114,6 +119,7 @@ export function useCreationCommand<Result>(options: FrontendCreationOptions<Resu
             const result = await command.run(operation, false, undefined, {success: null});
             submissionPurpose.value = null;
             if (result) {
+
                 // Confirmation hands off to the existing destination receipt.
                 // Failed lazy delivery must not make Create available again.
                 submitted.value = true;

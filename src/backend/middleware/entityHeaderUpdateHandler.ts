@@ -3,14 +3,18 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-import type {EntityHeaderCommitCallback} from '../../types/EntityHeaderTypes';
+import type {
+    EntityHeaderCommitCallback, EntityHeaderCommand, EntityHeaderCommandInput, EntityHeaderDeleteOperation,
+    EntityHeaderMutationResult, EntityHeaderUpdateConfig, EntityHeaderUploadOperation,
+} from '../../types/EntityTypes';
 import type {Request, Response, Router} from 'express';
-import type {EntityHeaderCommand, EntityHeaderCommandInput, EntityHeaderDeleteOperation,
-    EntityHeaderMutationResult, EntityHeaderUpdateConfig, EntityHeaderUploadOperation} from '../../types/EntityHeaderTypes';
+
 import {ApiProblem} from '../modules/api/problem';
 import {requireApiContext} from '../modules/api/session';
-import {decodeApiMultipartImage, executePreparedJson, prepareValidatedJson, receiveApiUpload, sendPreparedJson,
-    sendValidatedJson, validateOperationRequest} from '../modules/api/transport';
+import {
+    decodeApiMultipartImage, executePreparedJson, prepareValidatedJson, receiveApiUpload, sendPreparedJson,
+    sendValidatedJson, validateOperationRequest,
+} from '../modules/api/transport';
 import {asyncHandler} from '../modules/lib/asyncHandler';
 import {prepareFileUploader, removeImage} from '../modules/lib/fileCommons';
 import settings from '../modules/settings';
@@ -21,6 +25,7 @@ import settings from '../modules/settings';
 async function executeHeaderCommand(req: Request, res: Response,
     operation: EntityHeaderUploadOperation | EntityHeaderDeleteOperation,
     input: EntityHeaderCommandInput, command: EntityHeaderCommand, committed?: EntityHeaderCommitCallback): Promise<void> {
+
     // Packing and Event retain their actual-result validation after the original
     // operation completes. A serialization failure must not discard saved bytes.
     if (command.receipt === 'after-write') {
@@ -34,11 +39,13 @@ async function executeHeaderCommand(req: Request, res: Response,
         (result: EntityHeaderMutationResult) => prepareValidatedJson(req, operation, 200, result),
         function executeHeader(prepare) {
             if (command.receipt === 'before-write') {
+
                 // Activity prepares its invariant acknowledgement before its
                 // unchanged operation, without adding a transaction.
                 prepare({changed: true});
                 return command.execute(input);
             }
+
             // Drivers and Survey retain the controller-selected preparation point:
             // under the transaction or before the existing image swap, respectively.
             return command.execute(input, prepare);
@@ -62,6 +69,7 @@ export function createEntityHeaderUpdateRouter(router: Router, config: EntityHea
     async function uploadEntityHeader(req: Request, res: Response): Promise<void> {
         const actor = await requireApiContext(req, res, config.requireProfile);
         const id = String(req.params[config.parameter]);
+
         // The feature preflight rejects forbidden callers before accepting bytes;
         // its command still performs its existing current-authority checks.
         await config.admitUpload(id, actor);
@@ -75,6 +83,7 @@ export function createEntityHeaderUpdateRouter(router: Router, config: EntityHea
                 {id, actor, file: req.file, ifMatch: req.get('If-Match')}, config.command,
                 function retainCommittedUpload() { committed = true; });
         } finally {
+
             // A confirmed write retains its image even when delivery later fails.
             // Rejected parsing, validation or business operations release only
             // this request's upload, never the previously stored image reference.
@@ -85,6 +94,7 @@ export function createEntityHeaderUpdateRouter(router: Router, config: EntityHea
     /** Remove a header through its existing operation without accepting bytes. */
     async function deleteEntityHeader(req: Request, res: Response): Promise<void> {
         const actor = await requireApiContext(req, res, config.requireProfile);
+
         // Removal has no upload preflight; retain its original validation and
         // controller authority rather than adding an extra read or grant check.
         validateOperationRequest(req, config.deleteOperation);

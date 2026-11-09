@@ -24,6 +24,7 @@ export default defineConfig({
     reporter: reporters,
     use: {
         baseURL: 'http://surveyor-client.test',
+
         // A fixture must never depend on an application or an external resource.
         // Asset delivery and refusal of commands remain explicit in each fixture.
         serviceWorkers: 'block',

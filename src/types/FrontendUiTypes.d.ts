@@ -8,6 +8,17 @@ import type {FrontendBootstrap, FrontendPageCompletion} from './FrontendTypes';
 import type {i18n} from 'i18next';
 import type {RouteLocationNormalized, NavigationFailure} from 'vue-router';
 
+/** Optional command context can be withdrawn while the readable source and its local draft remain owned. */
+export interface FrontendActionContextProps {
+    actionsAvailable?: boolean;
+}
+
+/** Actual mounted subsection ownership fences retention across actor/resource changes. */
+export interface FrontendMountedSource {
+    bind(instance: unknown): void;
+    current(): boolean;
+}
+
 /** A controlled checkbox list renders values supplied by its feature owner.
  * Submitted spelling may differ from the domain value without another local draft. */
 export interface FrontendCheckboxChoice<Value extends string = string> {
@@ -44,6 +55,7 @@ export interface FrontendLoadingSkeleton {
     columns?: number;
     hideColumnOnMobile?: number;
     footer?: 'compact' | 'half' | 'two-thirds' | 'full';
+
     /** Match shared page headings without projecting any action authority. */
     balancedHeader?: boolean;
     headerActions?: boolean;
@@ -57,8 +69,10 @@ export interface FrontendPageHeadingProps {
 
 declare module 'vue-router' {
     interface RouteMeta {
+
         /** The declared page family owns both SSR and cold client placeholders. */
         loadingSkeleton?: FrontendLoadingSkeleton;
+
         /** Only a matched Help renderer supplies article/anchor readiness. */
         helpPage?: boolean;
 }
@@ -184,6 +198,7 @@ export type FrontendMetadataFieldPolicy<TValues extends object> = {
  * actor/route receipt across identity remounts without persisting inputs or replaying writes. */
 export interface FrontendConfirmedNavigation {
     pending: Ref<boolean>;
+
     /** Existing shared receipt capacity, not another command/permission lock. */
     available: ComputedRef<boolean>;
     retryAction: FrontendActionState;
@@ -193,6 +208,7 @@ export interface FrontendConfirmedNavigation {
     target: ComputedRef<string | null>;
     notice: ComputedRef<components['schemas']['EntryNotice'] | null>;
     fallbackTarget: ComputedRef<string | null>;
+
     /** The shell observes the existing receipt across every mounted origin.
      * Recovery repeats reads/navigation only; it never repeats the command. */
     recoveryTarget: ComputedRef<string | null>;
@@ -230,6 +246,7 @@ export interface FrontendCommandDraft {
     uncertain?(): boolean;
     unknownMessage: MessageKey;
     problemKey?: FrontendProblemPresentation;
+
     /** Recovery may establish session admission itself. The owner supplies its
      * actual read deadline without applying a resource-read barrier to bootstrap. */
     recoveryEligible?(): boolean;
@@ -258,8 +275,10 @@ export type FrontendPlainMessageKey = {
 
 /** Features select successful feedback through the common notice lifecycle. */
 export interface FrontendCommandFeedback {
+
     /** Null keeps successful maintenance silent; omission retains the ordinary saved notice. */
     success?: FrontendPlainMessageKey | null;
+
     /** Explicit known no-op rejections may be information. Unknown failures,
      * unrelated server codes and command confirmation retain their own semantics. */
     rejectionInformation?: Partial<Record<components['schemas']['Problem']['code'], FrontendPlainMessageKey>>;
@@ -291,12 +310,16 @@ export interface FrontendEntityCardInteraction {
     lifecycle?: boolean;
     readHeader?: FrontendImageRead;
     duplicateUrl?: string;
+
     /** The owning collection identifies this Delete independently of sibling locks. */
     removePending?: boolean;
+
     /** Only the selected card's menu gesture presents the shared command's progress. */
     menuPending?: boolean;
+
     /** A retained confirmed destination pauses only another permanent deletion. */
     removeDisabled?: boolean;
+
     /** Optional collection freshness policy pauses mutations while preserving navigation. */
     writesDisabled?: boolean;
 }
@@ -311,6 +334,7 @@ export interface FrontendUpdateCoordinator {
     observe(deployment: components['schemas']['DeploymentView']): void;
     chunkFailed(): void;
     requestReload(): boolean;
+
     /** Deliberate recovery can retry startup or a consumed marker; live guards always apply. */
     requestRecoveryReload(): boolean;
     dispose(): void;
@@ -326,13 +350,16 @@ export interface FrontendContext {
     locale: Ref<Locale>;
     visible: Ref<boolean>;
     hydrated: Ref<boolean>;
+
     /** Initial features may mount before initialization succeeds; this releases
      * only their skeleton, never JS control/read readiness or request authority. */
     initialContentReady: Ref<boolean>;
     ready: Ref<boolean>;
+
     /** Session revalidation pauses new reads without unmounting admitted presentation
      * or drafts. Only a current successful bootstrap restores this admission. */
     readsReady: Readonly<Ref<boolean>>;
+
     /** The existing bootstrap owner keeps one current read receipt. Actor retirement
      * clears its error, deadline and successful timestamp together. */
     sessionRead: Readonly<ShallowRef<{error: Error | null; updatedAt?: number; pending: boolean}>>;
@@ -345,17 +372,21 @@ export interface FrontendContext {
     pageTitle: Ref<string>;
     updates: FrontendUpdateCoordinator;
     capture(): FrontendRequestScope;
+
     /** Initial presentation belongs to one actor and one committed visit. */
     initialDocumentFor(url: string): FrontendBootstrap | undefined;
     retireInitialDocument(destination?: string): void;
+
     /** Mounted admission contributes presentation only, without retaining its query payload.
      * Registration belongs to the captured actor and the source's current document visit. */
     registerPageOutcome(route: Readonly<Ref<string>>, isStatic: () => boolean): () => void;
     hasStaticPageOutcome(route: Pick<RouteLocationNormalized, 'meta' | 'fullPath'>): boolean;
     requiresClientInitialization(route: Pick<RouteLocationNormalized, 'meta' | 'fullPath'>): boolean;
     isCurrent(scope: FrontendRequestScope, checkLocale?: boolean): boolean;
+
     /** Check dispatch admission separately from a previously captured response's lifetime. */
     mayRead(scope?: FrontendRequestScope, checkLocale?: boolean): boolean;
+
     /** Automatic observer resume also respects its current terminal read rejection. */
     mayObserve(key: readonly unknown[], firstRead?: boolean): boolean;
     refreshSession(fresh?: boolean): Promise<void>;

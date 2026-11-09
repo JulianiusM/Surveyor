@@ -41,6 +41,7 @@ const help: components['schemas']['HelpPageData'] = {locale: 'en', title: 'Fixtu
 async function renderHelp(data = help, url = '/help?doc=fixture', requestFetch?: typeof fetch,
     bootstrap: Partial<FrontendBootstrap> = {}) {
     const context = createFrontendContext({session, help: data, initialUrl: url, ...bootstrap}, true, requestFetch ?? readLoadedHelp);
+
     // This helper exercises an initialized shell/Help workflow. Initial delivery
     // and unavailable-JS behavior have their own real SSR/startup fixtures.
     context.hydrated.value = true;
@@ -190,6 +191,7 @@ describe('native shell and help presentation contract', () => {
         expect(rendered.querySelector('footer i')?.classList.contains('mx-1')).toBe(true);
         expect(rendered.querySelector<HTMLSelectElement>('#frontend-locale')?.value).toBe('en');
         for (const notice of notices) expect(notice.closest('[data-frontend-notices]')).toBe(hosts[0]);
+
         // Markup proves placement; the built-browser fixture owns the actual
         // nonoverlap and SSR-to-hydration viewport/layout assertions.
     });
@@ -293,6 +295,7 @@ describe('native shell and help presentation contract', () => {
             expect(dismiss).toHaveBeenCalledOnce();
             expect(message.value).toBe('Section feedback');
             expect(wrapper.find('.alert').exists()).toBe(true);
+
             // Dismissal emits intent; only the reactive owner releases its VNode.
             message.value = '';
             await flushPromises();
@@ -497,10 +500,12 @@ describe('native shell and help presentation contract', () => {
         const navigation = (window as unknown as FrontendShellNavigationHappyDOM)
             .happyDOM.settings.navigation;
         const nativeNavigation = {...navigation};
+
         // The browser layer covers actual tab/document navigation. This DOM test
         // observes admission without dispatching Happy DOM network side effects.
         Object.assign(navigation, {disableMainFrameNavigation: true, disableChildPageNavigation: true, disableFallbackToSetURL: true});
         let admitted = false;
+
         // Observe the production listener's choice after bubbling, then suppress
         // Happy DOM's simulated document fetch for deliberately native clicks.
         function observeDefault(event: Event): void {
@@ -595,6 +600,7 @@ describe('native shell and help presentation contract', () => {
                 render: () => h(PageMessage, {kind: 'success', message: 'Confirmed fixture message'}),
             })});
         try {
+
             // The shell owns one persistent presentation scope. Empty or disclosed
             // notices never create a feature-specific destination inside the page.
             const region = wrapper.get<HTMLElement>('.frontend-page-notices');

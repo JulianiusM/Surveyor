@@ -1,12 +1,20 @@
-import type {FrontendApiStateHelp, FrontendApiCasesValueStatus} from '../../src/types/TestFrontendTypes';
+import {expectApiProblem as expectProblem} from '../keywords/e2eCoreKeywords';
+import {frontendDocumentState} from '../keywords/e2eCoreKeywords';
+import type {
+    FrontendApiStateHelp, FrontendApiCasesValueStatus,
+} from '../../src/types/TestFrontendTypes';
 import type {components} from '../../src/types/api/v1';
+import type {ListViewWithActions, ListItemViewWithActions} from '../../src/types/ListTypes';
 import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import {expect, test, type APIRequestContext, type APIResponse} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createE2EEvent, createE2ELogin, createE2EPackingList} from '../factories/e2eCoreFactory';
-import {addEntityAdministratorForE2E, commandHeadersForE2E, createProfileForE2E, createResourceViaForm,
-    entitySettingsHeadersForE2E, loginForE2E, registerGuestForE2E, selectProfileForE2E, updateEntityAdministratorForE2E,
-    updateEntityDefaultKeysForE2E, updateEntityDefaultsForE2E, updateEntityEventForE2E, updateEntityMetadataForE2E} from '../keywords/e2eCoreKeywords';
+import {
+    addEntityAdministratorForE2E, commandHeadersForE2E, createProfileForE2E, createResourceViaForm,
+    entitySettingsHeadersForE2E, loginForE2E, registerGuestForE2E, selectProfileForE2E,
+    updateEntityAdministratorForE2E, updateEntityDefaultKeysForE2E, updateEntityDefaultsForE2E,
+    updateEntityEventForE2E, updateEntityMetadataForE2E,
+} from '../keywords/e2eCoreKeywords';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
@@ -33,6 +41,7 @@ async function bootstrap(request: APIRequestContext): Promise<components['schema
 function headersFor(session: components['schemas']['SessionView']): Record<string, string> {
     const baseUrl = test.info().project.use.baseURL;
     if (!baseUrl) throw new Error('The built API fixture requires its configured application origin.');
+
     // Sessionless requests use the same origin/custom-header protections as the
     // client. Only actual stored evidence becomes context/CSRF request headers.
     return {Origin: new URL(baseUrl).origin, 'X-Surveyor-Api-Compatibility': apiCompatibility,
@@ -55,22 +64,6 @@ async function createApiPackingList(request: APIRequestContext) {
     const input = createE2EPackingList();
     Object.assign(input.form, {'defaultPerms[public][0]': 'ACCESS_VIEW'});
     return createResourceViaForm(request, input);
-}
-
-async function expectProblem(response: APIResponse, status: number, code: string): Promise<void> {
-    expect(response.status()).toBe(status);
-    expect(response.headers()['content-type']).toContain('application/problem+json');
-    expect(response.headers().location).toBeUndefined();
-    expect(response.headers()['cache-control']).toContain('no-store');
-    expect(await response.json()).toMatchObject({status, code, requestId: expect.any(String), messageKey: expect.any(String)});
-}
-
-/** Inspect the actual document projection rather than manufacturing a successful
- * creation bootstrap. Browser hydration is asserted separately in the same journey. */
-function frontendDocumentState(html: string): FrontendBootstrap {
-    const serialized = html.match(/<script id="surveyor-frontend-state" type="application\/json">([^<]+)<\/script>/u)?.[1];
-    expect(serialized).toBeTruthy();
-    return JSON.parse(serialized!) as FrontendBootstrap;
 }
 
 /** Compare the real document and API boundaries after serialized login/profile/guest transitions.
@@ -118,6 +111,7 @@ test('preserves canonical packing HTML 404s, standalone guest entry and public d
                 const html = await frontend.text();
                 expect(html).toContain('Packliste nicht gefunden.');
                 expect(html).toContain('class="card-header text-center bg-dark text-light"');
+
                 // Check the error card's actual Home action, rather than a shell
                 // navigation link that happens to reach the same overview URL.
                 expect(html).toMatch(/<a\b(?=[^>]*class="btn btn-primary")(?=[^>]*href="\/")[^>]*>/);
@@ -203,6 +197,7 @@ test('creation and duplicate entries drop missing or forbidden initial events be
     }
 
     await expectSelection(event.id, event.id);
+
     // A different active profile has no attachment grant to the first profile's
     // event. Public duplication of the source remains independently permitted.
     const profileName = `Selection ${randomUUID().slice(0, 8)}`;
@@ -212,6 +207,7 @@ test('creation and duplicate entries drop missing or forbidden initial events be
     expect(profile).toBeTruthy();
     await selectProfileForE2E(page.request, profile.id);
     await expectSelection(event.id, null);
+
     // All six lexical/missing/forbidden selection branches and revocation live
     // at the real reader/controller owner in packing-management-api integration.
 
@@ -251,6 +247,7 @@ test('uses one duplicate admission for serialized account login, profile switch,
     const guestReturn = await browser.newContext({baseURL});
     const anonymous = await browser.newContext({baseURL});
     try {
+
         // Neither account reader owns this list: ordinary login selects the seeded
         // default profile, and a native profile change reloads a distinct third profile.
         await loginForE2E(accountLogin.request, createE2ELogin());
@@ -322,6 +319,7 @@ test('preserves attached packing HTML membership and explicit view alternatives 
         const entryPath = `/api/v1/packing-lists/${list.id}/entry?view=detail`;
         expect(await (await guestContext.request.get(entryPath, {headers: headersFor(guest)})).json())
             .toEqual({entry: {kind: 'denied', status: 400, messageKey: 'packing.eventRegistrationRequired'}, guest: null});
+
         // The event owner counts as an event participant under the native admission owner.
         expect((await page.request.get(`/packing/${list.id}`)).status()).toBe(200);
         await addEntityAdministratorForE2E(page.request, 'packing-lists', list.id, guest.activeProfile!.id, PERM.ACCESS_VIEW);
@@ -353,6 +351,7 @@ test('keeps exact duplicate destinations including query context through account
     const event = await createResourceViaForm(request, createE2EEvent());
     const anonymous = await browser.newContext({baseURL});
     try {
+
         // A fresh anonymous SPA receives the same account decision; its exact frontend
         // source URL is bounded by the existing frontend return owner rather than inferred.
         await anonymous.clearCookies();
@@ -424,6 +423,7 @@ test('renders invalid guest capability links as 401 HTML with guest-specific wor
     await page.goto(`/guest/${id}/login/${token}?locale=en`);
     await waitForFrontendHydration(page);
     await expect(page.locator('#frontend-locale')).toBeEnabled();
+
     // A reactive locale change proves this is the hydrated error surface, not merely the
     // server's initial Error card before the production decoder and route owner run.
     await page.locator('#frontend-locale').selectOption('de');
@@ -447,6 +447,7 @@ test('runs the expiry/logout document journey before invalid stored identity bec
             await selectProfileForE2E(request, profile.id);
             expect((await bootstrap(request)).activeProfile!.id).toBe(profile.id);
         }
+
         // Detach the profile through its real owner workflow while the two other
         // sessions retain the old serialized profile. No session fixture or DB mutation
         // bypasses middleware, persistence or the application's identity ownership check.
@@ -460,6 +461,7 @@ test('runs the expiry/logout document journey before invalid stored identity bec
         expect(await expiryPage.text()).toContain('Session has expired');
         expect((await bootstrap(documentContext.request)).kind).toBe('anonymous');
         await expectProblem(await apiContext.request.get('/api/v1/session'), 401, 'AUTH_REQUIRED');
+
         // API admission is read-only, including invalid stored identity. The
         // existing native logout owner deliberately clears it before reuse.
         await expectProblem(await apiContext.request.get('/api/v1/session'), 401, 'AUTH_REQUIRED');
@@ -487,6 +489,7 @@ test('JavaScript-disabled interactive pages expose skeletons and notices while s
             await expect(page.locator('header button[type="submit"]')).toHaveCount(0);
 
             if (locale === 'en') {
+
                 // One real static article/search adapter remains. No guide prose,
                 // ordering or maintained-corpus breadth is an application oracle.
                 const help = page.locator('#surveyor-frontend-javascript-required').getByRole('link', {name: 'Help', exact: true});
@@ -519,6 +522,7 @@ test('JavaScript-disabled interactive pages expose skeletons and notices while s
 });
 
 test('keeps saved Help path aliases authoritative alongside canonical query links', async ({request}) => {
+
     // Assert selection metadata rather than maintained guide wording. The real SSR
     // route must project the same search/article decision as the shared browser owner.
     const cases = [
@@ -558,6 +562,7 @@ test('keeps initial public documents and API reads free of anonymous session coo
     const list = await createApiPackingList(request);
     const visitor = await browser.newContext({baseURL});
     try {
+
         // These are the real built routes and database-backed public grants. No
         // intercepted bootstrap, prepared session row or native render precedes them.
         expect((await visitor.storageState()).cookies).toEqual([]);
@@ -697,6 +702,7 @@ test('enforces CSRF, media types, UUIDs and closed payloads before a conditional
     await expectProblem(await request.patch(path, {headers: {...headers, 'If-Match': currentTag}, data: {description: 'Would overwrite description'}}), 412, 'PRECONDITION_FAILED');
     const latest = await request.get(path, {headers});
     expect(await latest.json()).toMatchObject({values: {title, description: 'Another tab edit'}});
+
     // The authored JSON Schema counts code points. Preserve Unicode acceptance
     // through the real command and subsequent saved-data projection.
     const unicodeTitle = '\u{1F600}'.repeat(127);
@@ -720,6 +726,7 @@ test('preserves harmless event-link no-ops without weakening changed commands', 
     const root = `/api/v1/packing-lists/${list.id}`;
 
     try {
+
         // The current adapter retains the shared unchanged branch after authorization.
         // Required context/CSRF still applies; no missing or obsolete comparison writes data.
         const initial = await request.get(`${root}/settings`, {headers});
@@ -873,7 +880,10 @@ test('honors native public method grants without disclosing protected packing pr
     const item = original.items[0];
     expect((await request.put(`${rootPath}/items/${item.id}/self-assignment`, {headers: headersFor(owner)})).status()).toBe(200);
     const assigned = await request.get(rootPath, {headers: headersFor(owner)});
-    const assignmentId = (await assigned.json() as components['schemas']['PackingListView']).items[0].assignees[0].assignmentId!;
+    const assignedRoster = (await assigned.json() as components['schemas']['PackingListView']).items[0].assignees;
+    expect(assignedRoster).toBeDefined();
+    if (!assignedRoster) throw new Error('This admitted named item must provide its participant roster.');
+    const assignmentId = assignedRoster[0].assignmentId!;
     const targetName = `Public admin target ${randomUUID().slice(0, 8)}`;
     await createProfileForE2E(request, targetName);
     const target = (await bootstrap(request)).profiles.find(profile => profile.name === targetName)!;
@@ -917,6 +927,7 @@ test('honors native public method grants without disclosing protected packing pr
         const itemBaseline = await itemRead.json() as components['schemas']['PackingItemEditBaseline'];
         expect(Object.keys(itemBaseline).sort()).toEqual(['editToken', 'editableFields', 'id', 'values']);
         const itemHeaders = {...publicHeaders, 'If-Match': itemBaseline.editToken};
+
         // Public comparisons bind resource, method and reviewed values, with no
         // synthetic shared identity. Another stateless visitor has the same
         // effective public scope; this token still cannot edit another item.
@@ -1085,10 +1096,10 @@ test('preserves native signed capacity edits and SQL rounding through the versio
     const headers = headersFor(session);
     const path = `/api/v1/packing-lists/${list.id}`;
 
-    async function readItems(): Promise<components['schemas']['PackingItemView'][]> {
+    async function readItems(): Promise<ListItemViewWithActions<'packing'>[]> {
         const response = await request.get(path, {headers});
         expect(response.status()).toBe(200);
-        const body = await response.json() as components['schemas']['PackingListView'];
+        const body = await response.json() as ListViewWithActions<'packing'>;
         return body.items;
     }
 
@@ -1115,6 +1126,7 @@ test('preserves native signed capacity edits and SQL rounding through the versio
                 expect(versioned.status()).toBe(200);
                 expect(await versioned.json()).toMatchObject({changed: expect.any(Boolean)});
             } else {
+
                 // Preserve native rejection without exposing its SQL message/schema in
                 // v1. A failed persistence attempt remains a safe typed 500, not a new
                 // browser/client validation rule or an automatic command replay.
@@ -1156,7 +1168,7 @@ test('uses typed multipart, item/settings drafts and scoped binary transport for
     const id = (await created.json()).id as string;
     const root = `/api/v1/packing-lists/${id}`;
     expect(created.headers().location).toBe(root);
-    async function view(): Promise<components['schemas']['PackingListView']> {
+    async function view(): Promise<ListViewWithActions<'packing'>> {
         const response = await request.get(root, {headers});
         expect(response.status()).toBe(200);
         return response.json();
@@ -1187,6 +1199,7 @@ test('uses typed multipart, item/settings drafts and scoped binary transport for
         }})).status()).toBe(200);
     const afterHeader = await settings();
     expect(afterHeader.headerVersion).not.toBe(beforeHeader.headerVersion);
+
     // A changed image does not invalidate an independently reviewed audience mask.
     expect((await request.put(`${root}/default-permissions`, {headers: {...headers, 'If-Match': beforeHeader.settingsToken}, data: {guest: 16}})).status()).toBe(200);
     await expectProblem(await request.put(`${root}/default-permissions`, {headers: {...headers, 'If-Match': beforeHeader.settingsToken}, data: {guest: 0}}), 412, 'PRECONDITION_FAILED');

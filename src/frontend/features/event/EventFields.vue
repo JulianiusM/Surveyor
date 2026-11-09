@@ -29,6 +29,7 @@ const propertyInputs = [
 </script>
 
 <template>
+
     <!-- Properties use independent disclosure families, compact generic
          labels and a stricter capacity constraint than creation. Both capacity
          consumers retain their lexical draft until the existing save operation. -->
@@ -58,6 +59,7 @@ const propertyInputs = [
 
         <div v-for="option in flags.filter(option => fields?.includes(option.field))" :key="option.field"
             class="col-12">
+
             <!-- The surrounding editor retains effective fieldset disabling and
                  permission-filtered boolean drafts; the field owns native mechanics. -->
             <FormField :id="prefix + '-' + option.field" type="checkbox" :name="option.field"
@@ -67,6 +69,7 @@ const propertyInputs = [
     </div>
 
     <template v-else>
+
         <!-- Field order, column widths, constraints and unchecked omission are
              retained. These flags configure distinct server-enforced deadline rules. -->
         <FormField :id="prefix + '-title'" class="mb-3" name="title" :model-value="String(values.title ?? '')"
@@ -91,6 +94,7 @@ const propertyInputs = [
                 :model-value="String(values.location ?? '')" :label="messages.t('event.location')" label-icon="bi-geo-alt" label-class=""
                 :max-length="eventFields.location.maxLength" :placeholder="messages.t('event.locationPlaceholder')" @update:model-value="values.location = $event"
                 :pending="pending" />
+
             <!-- Keep raw capacity spelling, zero and the absence of constraints.
                  Explicit lexical handling avoids Vue's number-input blur rewrite;
                  only the existing server coerces the submitted capacity. -->

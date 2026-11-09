@@ -1,7 +1,11 @@
 import {describe, expect, it} from 'vitest';
-import type {ActivityAssignmentRecommendation} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
+import type {
+    ActivityAssignmentRecommendation,
+} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
 import {toRecommendationInput} from '../../src/backend/modules/activity/autoAssignment';
-import {buildRecommendationWarnings, collectAssignmentWarnings, normalizeRecommendationInput, recommendationInputKey} from '../../src/backend/modules/activity/availability';
+import {
+    buildRecommendationWarnings, collectAssignmentWarnings, normalizeRecommendationInput, recommendationInputKey,
+} from '../../src/backend/modules/activity/availability';
 import {overlapConfirmation, requireOverlapConfirmation} from '../../src/backend/modules/activity/recommendations';
 import {createActivitySlotFixture} from '../factories/unitEntityFactory';
 
@@ -75,6 +79,7 @@ describe('Activity recommendation review and allocation identity', () => {
         const conflictId = 'EEEEEEEE-EEEE-4EEE-8EEE-EEEEEEEEEEEE';
         const source = createActivitySlotFixture({id: sourceId, day: '2030-06-01', startTime: '09:00', endTime: '10:00'});
         const target = createActivitySlotFixture({id: targetId, day: source.day, startTime: '12:00', endTime: '13:00'});
+
         // Stored overlap references intentionally contain no display title.
         // The mounted consumer must resolve its own admitted slot label by ID.
         const conflict = {id: conflictId, day: source.day, startTime: '08:00', endTime: '14:00'};

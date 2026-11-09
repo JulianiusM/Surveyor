@@ -1,6 +1,9 @@
 import type {TestValueFactory, TestTitledIdentifierRow} from '../../src/types/TestTypes';
 import type {DriversAdministratorFixtureTarget} from '../../src/types/TestDomainTypes';
-import type {FrontendDriversE2EKeywordsSettingsSurface as SettingsSurface, FrontendDriversE2EKeywordsPresentation as Presentation} from '../../src/types/TestFrontendTypes';
+import type {
+    FrontendDriversE2EKeywordsSettingsSurface as SettingsSurface,
+    FrontendDriversE2EKeywordsPresentation as Presentation,
+} from '../../src/types/TestFrontendTypes';
 import type {components} from '../../src/types/api/v1';
 import {expect, type APIRequestContext, type Locator, type Page, type Request, type TestInfo} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
@@ -34,6 +37,7 @@ export async function openDriversSettingsForE2E(page: Page, path: string, field 
     await opener.click();
     const dialog = page.getByRole('dialog', {name: 'Entity settings', exact: true});
     await expect(dialog.locator(`[name="${field}"]`)).toBeVisible();
+
     // Metadata and settings are independent reads. A title field alone must not
     // let the owner's screenshot race the still-loading permitted settings panels.
     if (field === 'title') await expect(dialog.getByRole('tab', {name: 'Actions', exact: true})).toBeVisible();
@@ -54,6 +58,7 @@ export async function selectDriversSettingsSurface(dialog: Locator, page: Page, 
         await expect(dialog.locator('input[type="file"]')).toBeVisible();
     }
     if (surface === 'Linked event') {
+
         // The selected event can already appear in the unfiltered page. Wait
         // for this exact debounced search before checking its rendered result;
         // an old idle page is not readiness for the query just typed.
@@ -67,6 +72,7 @@ export async function selectDriversSettingsSurface(dialog: Locator, page: Page, 
         expect(searched.status()).toBe(200);
         await searched.finished();
         await expect(dialog.locator(`button[data-event-id="${event.id}"]`)).toHaveCount(1);
+
         // A result from the preceding page is not completed search evidence.
         await expect(dialog.getByRole('list', {name: 'Available events', exact: true})).toHaveAttribute('aria-busy', 'false');
         await expect(dialog.locator('.entity-picker-content')).toContainText('Page 1');

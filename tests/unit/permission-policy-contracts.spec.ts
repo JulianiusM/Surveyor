@@ -1,31 +1,36 @@
 
-import type {PermissionCapabilityId, PermissionPair, PermissionPolicyTarget, PermissionResourceType} from '../../src/types/PermissionPolicyTypes';
 import type {
-    PermissionCell,
-    PermissionListPlanResourceType,
-    PermissionPolicyDraft,
-    PermissionTaskPresetId
-} from '../../src/types/PermissionDraftTypes';
+    PermissionCapabilityId, PermissionPair, PermissionPolicyTarget, PermissionResourceType, PermissionCell,
+    PermissionListPlanResourceType, PermissionPolicyDraft, PermissionTaskPresetId, PermissionCatalogueDefinition,
+} from '../../src/types/PermissionTypes';
 
-import type {PermissionCatalogueDefinition} from '../../src/types/PermissionPolicyTypes';
 import {describe, expect, it} from 'vitest';
-import {createPermissionCatalogue, getPermissionCapabilities, getPermissionCapability, getPermissionOperation, getPermissionPairs,
-    isPermissionCapabilityApplicable, isPermissionPairApplicable, PERMISSION_CAPABILITIES, PERMISSION_CATALOGUE, PERMISSION_PAIR_IDS,
-    getPermissionManagementResponsibility} from '../../src/backend/modules/permissions/catalogue';
-import {PERMISSION_AUDIENCES, PERMISSION_LOCAL_VALUES, PERMISSION_RESPONSIBILITIES,
-    PERMISSION_RESPONSIBILITY_DEFINITIONS} from '../../src/backend/modules/permissions/values';
-import {createPermissionCreationDefaults, createPermissionInheritanceDefaults} from '../../src/backend/modules/permissions/defaults';
-import {applyPermissionPolicyPatch, getPermissionTaskPreset, preparePermissionBulkChange,
-    preparePermissionTaskPreset} from '../../src/backend/modules/permissions/presets';
+import {
+    createPermissionCatalogue, getPermissionCapabilities, getPermissionCapability, getPermissionOperation,
+    getPermissionPairs, isPermissionCapabilityApplicable, isPermissionPairApplicable, PERMISSION_CAPABILITIES,
+    PERMISSION_CATALOGUE, PERMISSION_PAIR_IDS, getPermissionManagementResponsibility,
+} from '../../src/backend/modules/permissions/catalogue';
+import {
+    PERMISSION_AUDIENCES, PERMISSION_LOCAL_VALUES, PERMISSION_RESPONSIBILITIES,
+    PERMISSION_RESPONSIBILITY_DEFINITIONS,
+} from '../../src/backend/modules/permissions/values';
+import {
+    createPermissionCreationDefaults, createPermissionInheritanceDefaults,
+} from '../../src/backend/modules/permissions/defaults';
+import {
+    applyPermissionPolicyPatch, getPermissionTaskPreset, preparePermissionBulkChange, preparePermissionTaskPreset,
+} from '../../src/backend/modules/permissions/presets';
 import {ENTITIES} from '../../src/backend/modules/lib/util';
 import historicalPairIdentities from '../fixtures/permissions/permanent-pair-identities-2026-11-05.json';
 import {permissionPairKey} from '../../src/common/lib/permissionIdentifiers';
-import {createPermissionPolicyFixture, expectedCommonPermissionCapabilities, expectedPermissionPresets,
-    expectedProfileCreationAllows, expectedUnselectedCreationUses,
-    settledPermissionResourceTypes} from '../factories/permissionPolicyFactory';
+import {
+    createPermissionPolicyFixture, expectedCommonPermissionCapabilities, expectedPermissionPresets,
+    expectedProfileCreationAllows, expectedUnselectedCreationUses, settledPermissionResourceTypes,
+} from '../factories/permissionPolicyFactory';
 
 const presetIds = ['basic-reading', 'self-contribution', 'own-item-authoring', 'assignment-coordination'] as const;
 const firstFuturePairId = Math.max(...PERMISSION_CATALOGUE.allocatedPairs.map(pair => pair.id)) + 1;
+
 // Preserve a deliberately sparse allocation without freezing today's catalogue size.
 const sparseFuturePairId = firstFuturePairId + 817;
 
@@ -42,6 +47,7 @@ function explicitCell(draft: PermissionPolicyDraft, capability: PermissionCapabi
 
 /** Extend only test-owned static metadata; no extra production capability or responsibility is activated. */
 function futureCatalogueDefinition(): PermissionCatalogueDefinition<string, string, string> {
+
     // Retain the real published pair identities while adding one independent host and two declared roles.
     return {hosts: [...Object.values(ENTITIES), 'future'],
         capabilities: [...Object.entries(PERMISSION_CAPABILITIES).map(([id, definition]) => ({id, owner: definition.owner})),
@@ -205,6 +211,7 @@ describe('explicit permanent permission catalogue identities', () => {
 
 describe('finite permission catalogue contracts', () => {
     it('retains every historical pair identity while allowing any number of appended declarations', () => {
+
         // This fixture freezes earlier meanings, never the current catalogue's size
         // or vocabulary. New capabilities/roles do not require updating this test.
         for (const pair of historicalPairIdentities.pairs) {
@@ -212,21 +219,15 @@ describe('finite permission catalogue contracts', () => {
         }
     });
 
+it('keeps Read prerequisites finite while retaining literal catalogue kinds', () => {
 
-
-    it('keeps Read prerequisites finite while retaining literal catalogue kinds', () => {
         // This independent historical subset allows added information fields;
         // it does not freeze the current catalogue's complete future vocabulary.
 
-
-
-
-        // A broad helper return would erase these discriminators and prevent
+// A broad helper return would erase these discriminators and prevent
         // catalogue-only information additions from entering the derived Read type.
 
-
-
-        expect(getPermissionCapability('description.read').kind).toBe('information');
+expect(getPermissionCapability('description.read').kind).toBe('information');
         expect(getPermissionCapability('event.attachments.read').kind).toBe('action');
         expect(getPermissionCapability('event.admin.access').kind).toBe('admission');
     });
@@ -240,9 +241,7 @@ describe('finite permission catalogue contracts', () => {
         ] as const) expect(getPermissionManagementResponsibility(responsibility), responsibility).toBe(management);
     });
 
-
-
-    it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s independently of host operations', resourceType => {
+it.each(Object.values(ENTITIES))('keeps shared policy identities valid at %s independently of host operations', resourceType => {
         const capabilities = getPermissionCapabilities(resourceType);
         expect(capabilities.filter(capability => getPermissionCapability(capability).owner === 'common').sort())
             .toEqual([...expectedCommonPermissionCapabilities].sort());
@@ -387,6 +386,7 @@ describe('information projection and independent reading contexts', () => {
             expect(operation.requiredReads.filter(requirement => requirement.context === 'sourceInspection')).toEqual([]);
             expect(operation.requiredReads).toContainEqual({context: 'ordinary', capabilities: ['resource.read']});
             expect(operation.contexts).not.toContain('retainedOwn');
+
             // Retained own logistics/dietary facts use the independently admitted source
             // relationship. Broad Event information permissions cannot gate that own output.
             expect(operation.contexts).not.toContain('access');
@@ -428,11 +428,7 @@ describe('approved local creation defaults', () => {
         }
     });
 
-
-
-
-
-    it('keeps unselected Event defaults partial instead of inventing empty complete policies', () => {
+it('keeps unselected Event defaults partial instead of inventing empty complete policies', () => {
         const result = createPermissionCreationDefaults('event');
         expect(result.completeness).toBe('partial');
         expect(result.unresolved).toEqual(expect.arrayContaining([{capability: 'resource.read', responsibility: 'use'}]));
@@ -448,6 +444,7 @@ describe('approved local creation defaults', () => {
         const first = createPermissionCreationDefaults('packing');
         const profile = first.policies.find(policy => policy.target.kind === 'audience' && policy.target.audience === 'profile')!;
         const read = explicitCell(profile, 'resource.read')!;
+
         // Even an untyped editor which mutates its local starter cannot alter the next
         // creation/recovery input or the static catalogue shared by another request.
         expect(Reflect.set(read, 'value', 'deny')).toBe(true);
@@ -466,6 +463,7 @@ describe('enabled finite new-association inheritance defaults', () => {
         const mandatory = [{capability: 'connections.read', responsibility: 'use'},
             {capability: 'connections.manage', responsibility: 'use'}] as const;
         const mandatoryKeys = mandatory.map(pairKey);
+
         // This oracle is authored from the finite shared contract and independent
         // responsibility choices, not the production catalogue or initializer recipe.
         const expected = expectedCommonPermissionCapabilities.flatMap(capability =>
@@ -524,6 +522,7 @@ describe('finite manual task presets', () => {
             {capability: 'description.read', responsibility: 'use'},
             {capability: 'items.add', responsibility: 'use'},
             {capability: 'items.own.manage', responsibility: 'use'},
+
             // Management of shared-text Read is not its missing ordinary Use cell.
             {capability: 'activity.sharedText.read', responsibility: 'share'},
         ]);

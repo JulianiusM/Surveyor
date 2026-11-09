@@ -5,9 +5,9 @@ documentation-metadata
 audience: maintainers; documentation contributors; AI agents
 owner: documentation maintainers
 status: current
-last-verified: 2026-11-07
+last-verified: 2026-11-08
 verification-baseline: docs-baseline-2026-09-06-ci-repair
-verification-scope: explicit plan/history separation amendment and advisory enforcement; classification, review and final-answer approval provenance retained
+verification-scope: explicit consolidated-history correction and current-only profile/plan responsibilities; classification and approval provenance retained
 source-anchors: docs/policies/DEVELOPMENT_POLICY.md; scripts/check-documentation.mjs; scripts/tests/documentation-check.test.mjs; repository-tree; src/backend/controller/helpController.ts; src/frontend/features/help/; src/common/locales/; .github/workflows/release.yml; docs/decisions/DEC-004-HELP-MARKDOWN-TRUST-MODEL.md; docs/policies/documentation-check.json; docs/backlog/documentation-remediation.yml; scripts/check-help-documentation.mjs; docs/features/help/HELP_VISUALS.md; tests/unit/help-documentation.spec.ts; tests/unit/help-localization.spec.ts
 next-review: documentation-pipeline-or-help-trust-boundary-change
 -->
@@ -154,6 +154,17 @@ payloads using the policy-owned limits in `documentation-check.json`. Historical
 they are actually inside a history directory and declare historical status. Passing syntax does not establish
 that prose describes the right work or that history was preserved; semantic and root review remain required.
 These diagnostics add no delivery gate, lifecycle hook or application-test prerequisite.
+
+**Consolidated-history correction (2026-11-08):** the maintainer explicitly rejects profiles, plans and similar
+working documents as ledgers of completed work, and requires historical evidence only in consolidated form in
+the task's existing classified history owner. This supersedes the earlier separate-file practice above.
+Profiles contain current activation rules and task boundaries; plans contain intended actions and concise present
+status. Status/reference documents describe the current contract or condition, rather than accumulating earlier
+reviews, test transcripts, measurements or implementation narratives. Route useful historical findings to one
+consolidated `HISTORY.md` in the existing history directory; do not produce a new file for each pass or run.
+Consolidate overlapping records, preserving material original decisions, provenance, failures and withdrawn
+acceptance with their actual scope. Raw incidental reports remain ignored artifacts. A historical record does
+not grant implementation approval, and consolidation must not erase a live requirement or prerequisite.
 
 ## Document roles and optional task profiles
 

@@ -15,35 +15,26 @@
  */
 
 // src/lib/permEngine.ts
-import type {EntityAdministratorReviewOrder} from '../../types/PermissionTypes';
-import type {EntityAdministratorGrantReviewer, EntityPropertyPermissionEntry} from '../../types/PermissionTypes';
-import type {EntityManager} from 'typeorm';
 import type {
-    Audience,
-    EntityDescriptor,
-    EntityPermissionQueryScope,
-    EntityAdministratorCommand,
-    EntityAdministratorOutcome,
-    EntityAdministratorGrantReview,
-    ItemDescriptor,
-    PermBundle,
-    PermData,
-    PermEngineCaches,
-    PermType,
-    PermView,
-    SaveOpts,
-    SessionLike,
-    Subject
+    EntityAdministratorReviewOrder, EntityAdministratorGrantReviewer, EntityPropertyPermissionEntry, Audience,
+    EntityDescriptor, EntityPermissionQueryScope, EntityAdministratorCommand, EntityAdministratorOutcome,
+    EntityAdministratorGrantReview, ItemDescriptor, PermBundle, PermData, PermEngineCaches, PermType, PermView,
+    SaveOpts, SessionLike, Subject,
 } from '../../types/PermissionTypes';
+
+import type {EntityManager} from 'typeorm';
+
 import type {CombEntityType, EntityType} from '../../types/UtilTypes';
-import type {EntityPropertyField} from '../../types/EntityPropertyTypes';
+import type {EntityPropertyField} from '../../types/EntityTypes';
 import type {EventMethod} from '../../types/EventTypes';
-import {APIError} from './lib/errors';
+import {APIError} from './lib/apiError';
 import {ApiProblem} from './api/problem';
 import * as entityAdminService from './database/services/EntityAdminService';
 import * as userService from './database/services/UserService';
 import {isRegisteredForEvent} from './database/services/EventService';
-import {ALL_MASK, getInitialPerms, getPermMeta, getPresets, hasPerm, PERM, toMaskFromBodyValue} from './lib/permissions';
+import {
+    ALL_MASK, getInitialPerms, getPermMeta, getPresets, hasPerm, PERM, toMaskFromBodyValue,
+} from './lib/permissions';
 import {jsonReplacer, normalizeToArray, sameUuid, uuidKey} from './lib/util';
 
 function keyUser(t: CombEntityType, id: string, profileId: string) {
@@ -97,6 +88,7 @@ async function computeMaskFor(
     caches?: PermEngineCaches,
     manager?: EntityManager,
 ): Promise<number> {
+
     // 0) Owner ⇒ full mask
     if (isOwner(session, ownerId)) return ALL_MASK;
 
@@ -130,6 +122,7 @@ async function computeMaskFor(
 /** Read only this profile's named grant for the selected subject. Cache keys include
  * subject type, ID and profile; uncached reads retain the caller's optional manager. */
 async function loadUserPerms(t: CombEntityType, id: string, profileId: string | null, caches?: PermEngineCaches, manager?: EntityManager) {
+
     // Anonymous sessions cannot have a profile-specific grant. Preserve a cached
     // zero as a loaded result rather than repeatedly querying an absent ACL row.
     if (profileId) {
@@ -137,6 +130,7 @@ async function loadUserPerms(t: CombEntityType, id: string, profileId: string | 
         if (caches?.userPerms?.has(k)) {
             return caches.userPerms.get(k)!;
         } else {
+
             // Publish the DBAL result only in this evaluation's caller-owned cache.
             // Passing the manager preserves the locked command's read boundary.
             const u = await entityAdminService.getProfilePerms(t, id, profileId, manager);
@@ -151,17 +145,20 @@ async function loadUserPerms(t: CombEntityType, id: string, profileId: string | 
  * rule. The event-only cache is valid for one actor's evaluation; it stores membership,
  * while each subject still supplies its own participant permission mask. */
 async function loadEventParticipantPerms(eventId: string | null | undefined, profileId: string | null, defaults?: Record<string, number>, caches?: PermEngineCaches, manager?: EntityManager) {
+
     // A standalone subject has no event-derived participant audience. For linked
     // subjects, false is a complete cached membership result, not a cache miss.
     if (eventId) {
         const key = uuidKey(eventId);
         let isPart: boolean | undefined = caches?.participant?.get(key);
         if (isPart === undefined) {
+
             // Use the shared membership owner, including its event-owner rule, in
             // the same transaction as any other uncached permission inputs.
             isPart = await isRegisteredForEvent(profileId || '', eventId, manager);
             caches?.participant?.set?.(key, isPart);
         }
+
         // Membership alone grants no bit: the evaluated subject must define it.
         if (isPart && defaults?.participant) return defaults.participant;
     }
@@ -170,6 +167,7 @@ async function loadEventParticipantPerms(eventId: string | null | undefined, pro
 
 /** Expose separate subject/parent masks through the established permission predicates. */
 function makePermView(mask: number, parentMask: number): PermView {
+
     // Capture both raw masks; only allow() consults caller-selected parent fallbacks.
     const selfHas = (k: PermType) => hasPerm(mask, PERM[k]);
     const parentHas = (k: PermType) => hasPerm(parentMask, PERM[k]);
@@ -198,6 +196,7 @@ export async function evaluateSubject(
     caches?: PermEngineCaches,
     manager?: EntityManager,
 ): Promise<PermView> {
+
     // A root has no parent fallback. Item callers receive both masks and select
     // their operation's permitted fallback through PermView rather than merging ACLs.
     if (subject.kind === 'entity') {
@@ -211,6 +210,7 @@ export async function evaluateSubject(
         );
         return makePermView(m, 0);
     } else {
+
         // Evaluate parent and item independently. An item may use its parent's
         // event membership without inheriting every parent permission bit.
         const parentMask = await computeMaskFor(
@@ -242,6 +242,7 @@ export async function evaluateSubject(
  * that relationship does not itself copy the event's administrative grants to a child.
  */
 export async function evaluateEntities(entities: EntityDescriptor[], session: SessionLike, manager?: EntityManager): Promise<Map<string, PermView>> {
+
     // The same root may occur in both dashboard collections or as several children's parent.
     // Deduplicate before loading permission rows so all callers share one result for that root.
     const entitiesByKey = new Map<string, EntityDescriptor>();
@@ -251,6 +252,7 @@ export async function evaluateEntities(entities: EntityDescriptor[], session: Se
     const unique = Array.from(entitiesByKey.values());
     const profileId = session.profile?.id;
     const inputs = await entityAdminService.getEntityPermissionInputs(unique, profileId, manager);
+
     // These caches live only for this evaluation and this session. Never retain profile grants
     // or event membership globally: another viewer or a later request may have different access.
     const caches: Required<PermEngineCaches> = {
@@ -271,21 +273,25 @@ export async function evaluateEntities(entities: EntityDescriptor[], session: Se
             caches.participant.set(uuidKey(entity.eventId), false);
         }
     }
+
     // Overlay only returned rows on the known-empty inputs. The service queries individual
     // grants only when profileId exists, so every row below belongs to that same active profile.
     for (const row of inputs.individual) {
         caches.userPerms.set(keyUser(row.entityType, row.entityId, profileId!), row.perms);
     }
+
     // One entity can have several audience rows; preserve each named audience for the normal
     // evaluator to combine according to the session rather than combining masks prematurely.
     for (const row of inputs.defaults) {
         caches.defaults.get(entityPermissionKey(row.entityType, row.entityId))![row.audience] = row.perms;
     }
+
     // Registration rows contribute membership only. The participant grant itself still comes
     // from each evaluated entity's audience defaults, including when multiple children share an event.
     for (const row of inputs.registrations) {
         caches.participant.set(uuidKey(row.event.id), true);
     }
+
     // Ordinary event membership includes its owner without requiring a registration row.
     // Preserve that same rule in batches, especially when evaluating a separately owned
     // child whose participant audience is governed by this event.
@@ -311,6 +317,7 @@ export async function buildPermBundle(
     items: ItemDescriptor[],
     session: SessionLike
 ): Promise<PermBundle> {
+
     // Share fetched evidence within this bundle only, never across actors or requests.
     const caches: PermEngineCaches = {
         participant: new Map(),
@@ -354,6 +361,7 @@ export async function can(
     requiredParentPerm?: number | number[],
     manager?: EntityManager,
 ): Promise<boolean> {
+
     // Fresh caches belong to this one decision; a previous request's grants or
     // membership cannot stand in for authorization under the supplied manager.
     const view = await evaluateSubject(subject, session, {
@@ -370,7 +378,6 @@ export async function can(
     // Only the caller-selected parent bits can satisfy an item fallback. The
     // default uses the same required bit and preserves ordinary direct callers.
     return 'parentMask' in view && parentPerms.some((perm) => hasPerm(view.parentMask, perm));
-
 
 }
 
@@ -415,6 +422,7 @@ export async function saveDefaultPermsFromBody(
         const mask = opts.inputFormat === 'masks' ? raw as number | undefined : toMaskFromBodyValue(raw, PERM);
         if (mask === undefined) {
             if (opts.clearMissing) partial[aud] = 0; // explicit clear if requested
+
             // else: untouched
         } else {
             partial[aud] = mask; // set to computed mask (can be 0 if user ticked none)
@@ -442,6 +450,7 @@ export async function applyEntityAdministrator(
     command: EntityAdministratorCommand, manager?: EntityManager,
     reviewCurrentGrant?: EntityAdministratorGrantReviewer,
 ): Promise<EntityAdministratorOutcome> {
+
     // Both adapters retain profile-first diagnostics. The optional review callback
     // runs only after this evidence and inside the supplied caller transaction.
     const profile = await userService.getProfileById(profileId, manager);
@@ -466,6 +475,7 @@ export async function applyEntityAdministrator(
  * compare only its supplied audiences with the already reviewed complete baseline. */
 export async function saveReviewedEntityDefaults(type: EntityType, id: string, defaults: PermData,
     current: Record<Audience, number>, manager?: EntityManager) {
+
     // Omitted audiences stay untouched; the collector retains its exact numeric-mask
     // semantics and the caller's existing transaction, without another baseline read.
     await saveDefaultPermsFromBody(type, id, {defaultPerms: defaults}, {manager, inputFormat: 'masks'});
@@ -479,6 +489,7 @@ export async function saveReviewedEntityAdministrator(type: EntityType, id: stri
     mask: number | null, session: SessionLike, reviewCurrentGrant: EntityAdministratorGrantReview,
     manager?: EntityManager, reviewOrder: EntityAdministratorReviewOrder = 'profile-first') {
     let previousMask: number | null = null;
+
     /** Read and compare the existing row before choosing the normalized business command. */
     async function reviewGrant(): Promise<EntityAdministratorCommand> {
         const current = await entityAdminService.getAdminGrant(type, id, profileId, manager);

@@ -22,6 +22,7 @@ export default defineConfig({
     fullyParallel: false,
     workers: 1,
     reporter: reporters,
+
     // Complete/nightly orchestration opts into one owned source-server lifetime.
     // Explicit ordinary integration callers may still provide their own server.
     webServer: process.env.SURVEYOR_MANAGED_SOURCE_TEST === '1' ? {
@@ -30,11 +31,13 @@ export default defineConfig({
         reuseExistingServer: false,
         timeout: 180_000,
         stdout: 'pipe', stderr: 'pipe',
+
         // E2E settings retain disposable DB/uploads/SMTP while explicitly enabling source rendering.
         env: {NODE_ENV: 'e2e', TS_NODE_PROJECT: 'tsconfig.server.json', SURVEYOR_FRONTEND_DEV: '1',
             E2E_SMTP_HOST: '127.0.0.1', E2E_SMTP_PORT: '1', E2E_SMTP_SECURE: 'false', E2E_SMTP_POOL: 'false'},
     } : undefined,
     use: {
+
         // Preserve the existing selected-server URL; no implicit built-server
         // startup can replace the caller's owned development target.
         baseURL: process.env.ROOT_URL ?? `http://localhost:${process.env.APP_PORT ?? '3001'}`,

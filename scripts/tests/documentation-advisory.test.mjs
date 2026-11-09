@@ -54,6 +54,7 @@ fs.writeFileSync(p, JSON.stringify({summary:{totalErrors:1},errors:[{type:'sourc
 const helpFindings = `console.log(JSON.stringify({ok:false,errors:[{message:'missing guide'}]}));`;
 const cleanHelp = `console.log(JSON.stringify({ok:true,errors:[]}));`;
 function run(root, flags = [], nodeArguments = []) {
+
     // Model a fresh CLI rather than inheriting the outer Node test worker.
     // Its real --all-tests Node child must execute each selected fixture file.
     const externalEnvironment = {...process.env};
@@ -112,6 +113,7 @@ test('content runner failures remain reported, not prerequisite failures', t => 
     run(root, ['--content']);
     assert.equal(report(root, 'content').checks[0].status, 'failed');
     assert.equal(report(root, 'content').checks[0].childExitCode, 1);
+
     // Whole-workload reporting sequences the same real runner boundaries once
     // each and retains advisory failures without a delivery-gate exit.
     const policy = JSON.parse(fs.readFileSync(path.join(root, 'tests/suites.json'), 'utf8'));

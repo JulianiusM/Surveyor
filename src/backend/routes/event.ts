@@ -31,12 +31,14 @@ router.get('/:eventId/invoice-pools/:poolId/invoices/:invoiceId/proof',
     asyncHandler(async function downloadInvoiceProof(req, res) {
         const actor = await captureApiActor(req);
         const file = await invoiceController.readEventInvoiceProof(String(req.params.eventId), String(req.params.poolId), String(req.params.invoiceId), actor);
+
         // Proof contents remain private and are never retained by shared caches.
         res.set('Cache-Control', 'private, no-store').sendFile(file);
     }), handleApiProblem);
 
 // Event outputs retain document guest admission before their method grants.
 router.use('/:id/export', asyncHandler(async function admitEventOutput(req, res, next) {
+
     // Use the same hydrated actor as the independent output grant middleware.
     if ((await captureApiActor(req)).profile) return next();
     res.redirect(`/event/${encodeURIComponent(String(req.params.id))}/guest`);
@@ -51,6 +53,7 @@ function eventPermission(req: Request): EntityDescriptor {
 
 router.get('/:id/export/participants', requirePermission(eventPermission, eventMethodPermission('exportParticipants')),
     asyncHandler(async function exportParticipants(req, res) {
+
         // Read the existing projection; exporting never changes registrations.
         const data = await eventController.getParticipantsExtended(getResource(req, 'event'));
         res.contentType('application/pdf').send(await eventController.createParticipantsPdf(data).getBuffer());
@@ -59,6 +62,7 @@ router.get('/:id/export/participants', requirePermission(eventPermission, eventM
 router.get('/:id/export/invoice-pools/:poolId/shares', isLoggedIn,
     requirePermission(eventPermission, eventMethodPermission('manageAssignments')),
     asyncHandler(async function exportInvoiceShares(req, res) {
+
         // Reuse the complete saved ledger regardless of browser display filters.
         const data = await invoiceController.getInvoiceSharesPdfData(getResource(req, 'event'), String(req.params.poolId), req.query);
         const pdf = createInvoiceSharesPdf(data, data.pdfOptions);

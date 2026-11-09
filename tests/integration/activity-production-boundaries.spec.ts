@@ -7,14 +7,25 @@ import {applyRecommendations, updateRecommendations} from '../../src/backend/mod
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import {ActivityPlanStayRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement';
+import {
+    ActivityPlanStayRequirement,
+} from '../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement';
 import {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
-import {ActivityAssignmentRecommendation} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
-import {AddActivityRecommendationPairing1793232000000} from '../../src/backend/migrations/1793232000000-AddActivityRecommendationPairing';
+import {
+    ActivityAssignmentRecommendation,
+} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
+import {
+    AddActivityRecommendationPairing1793232000000,
+} from '../../src/backend/migrations/1793232000000-AddActivityRecommendationPairing';
 import settings from '../../src/backend/modules/settings';
-import {assignActivitySlot, createEventActivityPlan, createIntegrationEvent, persistIntegrationProfile,
-    registerEventAttendance} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    assignActivitySlot, createEventActivityPlan, createIntegrationEvent, persistIntegrationProfile,
+    registerEventAttendance,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 beforeAll(async () => { await withIntegrationDatabaseFixture(initializeIntegrationDatabase)(); });
 afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
@@ -31,6 +42,7 @@ describe('Activity production boundaries', () => {
         const runner = AppDataSource.createQueryRunner();
         const migration = new AddActivityRecommendationPairing1793232000000();
         try {
+
             // Remove only the new columns on the guarded disposable schema,
             // reproducing a real pre-upgrade recommendation table with saved data.
             await migration.down(runner);
@@ -39,6 +51,7 @@ describe('Activity production boundaries', () => {
             expect(await repository.findOneByOrFail({id: legacy.id})).toMatchObject({
                 id: legacy.id, pairingKnown: false, swapGroup: null, operation: 'REASSIGN', status: 'PENDING', manual: true,
             });
+
             // The same upgraded predecessor now contains reviewed intent. Down
             // must refuse before dropping either column or changing that row.
             await recommendationService.saveRecommendations(planId, [{itemId: second.id, profileId: owner.id,
@@ -62,6 +75,7 @@ describe('Activity production boundaries', () => {
             settings.value.activityMaxDurationDays = 30;
             expect(() => activityController.preprocessCreate({startDate: '2027-01-01', endDate: '2027-02-01', slots: '{}'}))
                 .toThrowError(expect.objectContaining({cause: 'ACTIVITY_DURATION_LIMIT'}));
+
             // Seed an existing long range through DBAL, never through newly restricted admission.
             await activityService.updateActivityPlanProperties(planId, {startDate: '2027-06-01', endDate: '2028-06-01'});
             const repository = AppDataSource.getRepository(ActivityPlanStayRequirement);
@@ -88,6 +102,7 @@ describe('Activity production boundaries', () => {
             expect(last.stayRequirements[0]!.stayDays).toBe(201);
             await expect(calculateBaselineRequirement(planId)).rejects.toMatchObject({cause: 'ACTIVITY_REQUIREMENTS_OVERSIZED'});
             await expect(activityController.updateRequirements(planId, {stayRequirements: []})).rejects.toMatchObject({cause: 'ACTIVITY_REQUIREMENTS_OVERSIZED'});
+
             // Rejected editing/calculation and bounded reads must preserve every saved duration.
             expect(await repository.countBy({entity: {id: planId}})).toBe(205);
             await expect(activityController.updateProperties(plan, {endDate: '2029-06-01'})).rejects.toMatchObject({cause: 'ACTIVITY_DURATION_LIMIT'});
@@ -130,6 +145,7 @@ describe('Activity production boundaries', () => {
     }));
 
     it('does not block independent reciprocal moves when one participant cannot attend its target', withIntegrationDatabaseFixture(async () => {
+
         // Reproduce against public backend operations and real persisted assignments.
         // These are four explicitly independent moves, not two inferred swaps.
         const owner = await persistIntegrationProfile();
@@ -142,6 +158,7 @@ describe('Activity production boundaries', () => {
         }
         const planId = await createEventActivityPlan(owner.id, eventId);
         const [first, second] = await activityService.getActivitySlotsFlat(planId);
+
         // Arrival-day mornings are independently forbidden. Use an admitted
         // evening source so only the first person's departure-evening target blocks.
         await activityService.updateActivitySlot(first.id, {maxAssignees: 3, startTime: '18:00', endTime: '19:00'});

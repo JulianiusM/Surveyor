@@ -1,29 +1,41 @@
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
-import type {PermissionStoredDecision} from '../../src/types/PermissionStorageTypes';
-import type {PermissionResourceReference} from '../../src/types/PermissionPolicyTypes';
+import type {PermissionStoredDecision, PermissionResourceReference, SessionLike} from '../../src/types/PermissionTypes';
+
 import type {OverviewQuery} from '../../src/types/UserTypes';
-import type {SessionLike} from '../../src/types/PermissionTypes';
+
 import type {TestIdentifierRow} from '../../src/types/TestTypes';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
+import {
+    PermissionPersonalPolicy,
+} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
-import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
+import {
+    PermissionAudiencePolicy,
+} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
-import {EntityVisibilityPreference} from '../../src/backend/modules/database/entities/archive/EntityVisibilityPreference';
+import {
+    EntityVisibilityPreference,
+} from '../../src/backend/modules/database/entities/archive/EntityVisibilityPreference';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {readPermissionOverview} from '../../src/backend/modules/permissions/discovery';
-import {readPermissionEventConnectionChoices} from '../../src/backend/modules/event/discovery';
+import {readPermissionOverview, readPermissionOverviewViews} from '../../src/backend/modules/permissions/discovery';
+import {readPermissionEventConnectionChoices, readPermissionEventPickerOptions} from '../../src/backend/modules/event/discovery';
+import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {readPermissionPageEntry} from '../../src/backend/middleware/guestFlowFactory';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 const reading: PermissionStoredDecision = {capability: 'resource.read', responsibility: 'use', value: 'allow'};
 const description: PermissionStoredDecision = {capability: 'description.read', responsibility: 'use', value: 'allow'};
+const overviewPaginationCase = 'authorizes personal/group roots before pagination and prevents denied descriptions from influencing search';
+let overviewPaginationContext: Awaited<ReturnType<typeof prepareOverviewPagination>> | undefined;
 
 /** The actual actor owner is independently checked by the common source snapshot entry. */
 function actor(profile: Profile): SessionLike {
@@ -57,9 +69,37 @@ async function group(resource: PermissionResourceReference, profile: Profile, ce
     await AppDataSource.getRepository(PermissionGroupMember).save({groupId: policy.id, profileId: profile.id});
 }
 
+/** Build the complete mixed-policy predecessor separately from the timed discovery/search assertions. */
+async function prepareOverviewPagination() {
+    const owner = await persistIntegrationProfile();
+    const reader = await persistIntegrationProfile();
+    const denied = await root(owner, 'A denied personal card');
+    const emptyGroup = await root(owner, 'A empty group card');
+    await personal(denied, reader, [{...reading, value: 'deny'}, description]);
+    await group(emptyGroup, reader, []);
+
+    // Retain all twenty-five allowed roots and both actual personal/group source paths across the page boundary.
+    const resources: PermissionResourceReference[] = [];
+    for (let index = 0; index < 25; index++) {
+        const resource = await root(owner, `Visible ${String(index).padStart(2, '0')}`);
+        resources.push(resource);
+        if (index === 24) await group(resource, reader, [reading]);
+        else await personal(resource, reader, [reading]);
+    }
+    return {reader, resources};
+}
+
 describe('staged normalized overview discovery', () => {
     beforeAll(async () => { await withIntegrationDatabaseFixture(initializeIntegrationDatabase)(); }, 300_000);
-    beforeEach(drainIntegrationDatabaseFixtures);
+    beforeEach(async ({task}) => {
+        await drainIntegrationDatabaseFixtures();
+        overviewPaginationContext = undefined;
+
+        // Track preparation through hook failure, and keep the actual reader/search budget unchanged.
+        if (task.name === overviewPaginationCase) {
+            overviewPaginationContext = await withIntegrationDatabaseFixture(prepareOverviewPagination)();
+        }
+    });
     afterEach(drainIntegrationDatabaseFixtures);
     afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
 
@@ -84,22 +124,35 @@ describe('staged normalized overview discovery', () => {
             {resource: literal, title: 'C literal%_! connection', ownerName: owner.name, event: null}]);
         expect(await readPermissionPageEntry(allowed, identity)).toMatchObject({entry: {kind: 'denied', status: 403}});
         await expect(readPermissionEventConnectionChoices({}, '')).rejects.toMatchObject({status: 401});
+
+        // Actual selector output exposes only connection metadata; private filter predicates are unavailable.
+        const options = await readPermissionEventPickerOptions({q: 'visible', selectedId: literal.resourceId.toUpperCase()}, identity);
+        expect(contractValidator('EventPickerOptions')(options)).toBe(true);
+        expect(options).toEqual({items: [{id: allowed.resourceId, title: 'B visible connection'}],
+            selected: {id: literal.resourceId, title: 'C literal%_! connection'}, nextCursor: null, supportsDetailFilters: false});
+        expect(() => readPermissionEventPickerOptions({from: '2027-06-01'}, identity))
+            .toThrowError(expect.objectContaining({status: 400}));
+        expect(() => readPermissionEventPickerOptions({archive: 'archived'}, identity))
+            .toThrowError(expect.objectContaining({status: 400}));
+
+        // One authorized lookahead distinguishes a full page from a terminal page without using hidden metadata.
+        for (let index = 0; index < 24; index++) {
+            const extra = await root(owner, `D paged ${String(index).padStart(2, '0')}`, 'event');
+            await personal(extra, reader, uses);
+        }
+        const firstPage = await readPermissionEventPickerOptions({}, identity);
+        expect(firstPage.items).toHaveLength(25);
+        expect(firstPage.nextCursor).toEqual(expect.any(String));
+        const lastPage = await readPermissionEventPickerOptions({cursor: firstPage.nextCursor}, identity);
+        expect(lastPage.items.map(item => item.title)).toEqual(['D paged 23']);
+        expect(lastPage.nextCursor).toBeNull();
+        await expect(readPermissionEventPickerOptions({q: 'changed', cursor: firstPage.nextCursor}, identity)).rejects.toMatchObject({status: 400});
+        await expect(readPermissionEventPickerOptions({cursor: firstPage.nextCursor}, actor(owner))).rejects.toMatchObject({status: 400});
     }));
 
-    it('authorizes personal/group roots before pagination and prevents denied descriptions from influencing search', withIntegrationDatabaseFixture(async () => {
-        const owner = await persistIntegrationProfile();
-        const reader = await persistIntegrationProfile();
-        const denied = await root(owner, 'A denied personal card');
-        const emptyGroup = await root(owner, 'A empty group card');
-        await personal(denied, reader, [{...reading, value: 'deny'}, description]);
-        await group(emptyGroup, reader, []);
-        const resources: PermissionResourceReference[] = [];
-        for (let index = 0; index < 25; index++) {
-            const resource = await root(owner, `Visible ${String(index).padStart(2, '0')}`);
-            resources.push(resource);
-            if (index === 24) await group(resource, reader, [reading]);
-            else await personal(resource, reader, [reading]);
-        }
+    it(overviewPaginationCase, withIntegrationDatabaseFixture(async () => {
+        if (!overviewPaginationContext) throw new Error('Overview pagination predecessor was not prepared');
+        const {reader, resources} = overviewPaginationContext;
         const session = actor(reader);
         const [first] = await readPermissionOverview({session, queries: [navigation()]});
         expect(first).toMatchObject({collectionTotal: 25, regionTotal: 25, matchingTotal: 25, cardTotal: 25, pageSize: 24});
@@ -123,6 +176,7 @@ describe('staged normalized overview discovery', () => {
         const reader = await persistIntegrationProfile();
         const requestedEventId = randomUUID().toUpperCase();
         const suppliedEvent = await root(owner, 'Private Event title', 'event', undefined, requestedEventId);
+
         // Native MariaDB UUIDs canonicalize; retained MySQL text IDs keep the inserted uppercase spelling.
         // Observe the physical key independently and require selected navigation to propagate that exact key.
         const storedEvent = await getRootRepository(AppDataSource.manager, 'event').createQueryBuilder('storedEvent')
@@ -146,6 +200,15 @@ describe('staged normalized overview discovery', () => {
         }
         expect(JSON.stringify(privateParent)).not.toContain(event.resourceId);
         expect(JSON.stringify(privateParent)).not.toContain('Private Event title');
+
+        // The same admitted relation now reaches the actual renderer schema, without false management or
+        // private inherited archive facts being inserted to satisfy a legacy mandatory field.
+        const [ordinaryRegion] = await readPermissionOverviewViews({session, queries: [navigation()]});
+        expect(contractValidator('OverviewRegion')(ordinaryRegion)).toBe(true);
+        expect(ordinaryRegion.items.map(item => item.id).sort()).toEqual([first.resourceId, second.resourceId].sort());
+        expect(ordinaryRegion.items.every(item => !Object.hasOwn(item, 'capabilities')
+            && !Object.hasOwn(item, 'inheritedArchived') && !Object.hasOwn(item, 'archived'))).toBe(true);
+        expect(JSON.stringify(ordinaryRegion)).not.toContain(event.resourceId);
 
         await personal(event, reader, [reading]);
         const [grouped] = await readPermissionOverview({session, queries: [navigation()]});
@@ -205,6 +268,7 @@ describe('staged normalized overview discovery', () => {
         } finally {
             await AppDataSource.getRepository(PermissionPersonalPolicy).update(policy.id, {policyData: policy.policyData});
         }
+
         // A named Event source alone never adds a linked child to a nonparticipant's discovery candidates.
         await AppDataSource.getRepository(PermissionPersonalPolicy).delete(policy.id);
         await personal(event, reader, [reading]);

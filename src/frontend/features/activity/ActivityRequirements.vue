@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import type {
-    ActivityRequirementsProps,
-    ActivityRequirementsEmits,
-    ActivityRequirementsCalculationBaselineDifference
+    ActivityRequirementsProps, ActivityRequirementsEmits, ActivityRequirementsCalculationBaselineDifference,
+    ActivityRequirementConfiguration, ActivityRequirementDraft,
 } from '../../../types/FrontendActivityTypes';
-import type {ActivityRequirementConfiguration, ActivityRequirementDraft} from '../../../types/FrontendActivityRequirementTypes';
+
 import {computed, ref, shallowRef, watch} from 'vue';
 import {calculateBaselineRequirementForPlan, hasValidRequirementValues} from '../../../common/activity/requirements';
 import {useFrontend} from '../../app/context';
@@ -13,7 +12,10 @@ import {retireQueryFamily} from '../../app/queryCache';
 import {useListCommands, useListDetail} from '../../composables/listDetail';
 import {useActivityApi} from './api';
 import {activityDateLabel, activityParticipantName} from './presentation';
-import {analyzeRequirementDraft, createRequirementDraft, requirementCoverage, requirementInput, requirementAnalysisInput} from './requirements';
+import {
+    analyzeRequirementDraft, createRequirementDraft, requirementCoverage, requirementInput,
+    requirementAnalysisInput,
+} from './requirements';
 import ActivityParticipants from './ActivityParticipants.vue';
 import ActionButton from '../../components/ActionButton.vue';
 import FormField from '../../components/FormField.vue';
@@ -55,6 +57,7 @@ const targets = computed(() => [...(configuration.value?.overrideTargets ?? [])]
 function targetLabel(target: ActivityRequirementConfiguration['overrideTargets'][number]): string {
     return activityParticipantName(target.label, messages.value.t, target.nameIsFallback, target.profileId);
 }
+
 // Live coverage also gates Auto-generate from the unsaved mode. Publish
 // that presentation input only; this form remains the sole requirement draft.
 watch(() => draft.value?.assignmentMode ?? null, mode => emit('mode', mode), {immediate: true});
@@ -62,6 +65,7 @@ watch(() => draft.value?.assignmentMode ?? null, mode => emit('mode', mode), {im
 /** A validated denial releases this editor's private snapshots and lexical
  * values while shared command protection retains any outstanding receipt. */
 function revokeRequirements(failure: Error): void {
+
     // Lost read authority retires both the independent draft and its cached
     // calculation inputs. Clearing only rendered controls leaves private data
     // available to later cache observers in this same actor/resource family.
@@ -76,6 +80,7 @@ function revokeRequirements(failure: Error): void {
 
 /** Only clean, explicitly reloaded or newly admitted forms accept a snapshot. */
 function accept(config: ActivityRequirementConfiguration): void {
+
     // Every acceptance path, including explicit Reload, guards allocation.
     // Read-only pages never construct the full duration-sized editable draft.
     configuration.value = config;
@@ -84,11 +89,13 @@ function accept(config: ActivityRequirementConfiguration): void {
     dirty.value = false;
     calculation.value = null;
 }
+
 // A newly mounted editor can already have an admitted cached configuration.
 // Initialize it now: an equal background GET keeps that cache object's identity
 // and cannot trigger this watcher later. Dirty controls retain their own values.
 watch(data, config => {
     if (config?.paging?.readOnly) {
+
         // A new duration policy suspends the editor without discarding a dirty
         // local draft. Read-only pages never allocate a complete duration table.
         if (!dirty.value) { configuration.value = config; draft.value = null; }
@@ -98,6 +105,7 @@ watch(data, config => {
     if (config && (!draft.value || !dirty.value)) accept(config);
 }, {immediate: true});
 watch([planId, context.epoch], () => {
+
     // A new resource/actor releases this draft rather than carrying profile IDs
     // or private requirement values into another admission journey.
     draft.value = null;
@@ -109,15 +117,19 @@ watch([planId, context.epoch], () => {
     command.acknowledge();
 });
 function markDirty(): void { dirty.value = true; calculation.value = null; }
+
 /** Resolve only names from this form's admitted role catalog. */
 function roleTitle(id: string): string {
+
     // A removed catalog entry retains its opaque saved identity for display;
     // the label does not create or authorize a role relationship.
     const roles = readOnly.value ? data.value?.allRoles : configuration.value?.allRoles;
     return roles?.find(role => role.id === id)?.title ?? String(id);
 }
+
 /** Former-event overrides remain visible and removable; their saved values stay fixed. */
 function retained(profileId: string): boolean {
+
     // A blank new selection is incomplete rather than a retained saved profile.
     return !!profileId && !targets.value.some(target => target.profileId === profileId);
 }
@@ -136,9 +148,11 @@ function addOverride(): void {
     draft.value.overrides.push({key: nextOverride++, profileId: '', roleId: '', value: '0'});
     markDirty();
 }
+
 /** Remove one deliberately selected local row without persisting other changes. */
 function removeOverride(key: number): void {
     if (blocked.value || !draft.value) return;
+
     // Local row identity stays independent of persisted override IDs, including
     // newly added rows which have not received a server identity yet.
     const removed = draft.value.overrides.find(row => row.key === key);
@@ -156,6 +170,7 @@ function calculate(): void {
         command.setError('activity.requirements.invalidCalculation');
         return;
     }
+
     // The engine supplies both the baseline and complete duration table; copying
     // a rounded formula here would diverge from role/override precedence.
     const result = calculateBaselineRequirementForPlan({plan: {...configuration.value.plan, roundingMode: input.plan.roundingMode},
@@ -173,6 +188,7 @@ function calculate(): void {
 async function reload(): Promise<void> {
     if (!readAction.isAvailable() || command.pending.value || command.recovering.value) return;
     if (dirty.value && !window.confirm(messages.value.t('activity.requirements.discard'))) return;
+
     // Equal server JSON may retain its cache object identity. Explicit reload
     // must still adopt that freshly read snapshot after successful consent.
     if (await refresh() && data.value) accept(data.value);
@@ -189,16 +205,19 @@ async function save(): Promise<void> {
     const input = requirementInput(draft.value);
     const resource = props.planId;
     await command.run(
+
         /** Release only this current actor/resource's confirmed draft before the
      * causal refresh. Removed IDs already committed must never be sent again
      * merely because that following read fails. */
         async scope => {
             const result = await api.saveRequirements(resource, input, scope);
+
             // Do not publish an old actor's draft into a later visit. The command
             // owner independently retains pending/unknown status through retirement.
             if (isActive() && context.isCurrent(scope) && resource === props.planId) {
                 dirty.value = false;
                 calculation.value = null;
+
                 // This removal is already committed even if the follow-up read
                 // fails. A later edit must not resend IDs which no longer exist.
                 if (draft.value) draft.value.removedOverrideIds = [];
@@ -257,6 +276,7 @@ async function save(): Promise<void> {
             </div>
             <template v-if="!readOnly && draft && configuration && analysis && coverage">
                 <p class="text-secondary small mb-3">{{ messages.t('activity.requirements.description') }}</p>
+
                 <!-- Live coverage belongs to the unsaved controls. Saved badges
                 describe persistence only, never a promise of timetable feasibility. -->
                 <StatusNotice id="requirementCoverageStatus" class="requirement-coverage-status py-2 px-3" :kind="coverage.variant"
@@ -277,6 +297,7 @@ async function save(): Promise<void> {
                         </div>
                     </div>
                 </StatusNotice>
+
                 <!-- Calculation writes the draft before presenting this result.
                      Dismissal releases feedback only; another calculation renews
                      its receipt without discarding the unsaved baseline. -->
@@ -331,6 +352,7 @@ async function save(): Promise<void> {
                             <span v-if="!draft.stays.length" class="text-secondary small">{{ messages.t('activity.requirements.noStays') }}</span>
                         </div>
                     </div>
+
                     <!-- These switches persist independently of coverage demand.
                     They retain the assignment/attendance policy meanings. -->
                     <div class="form-check form-switch my-3">

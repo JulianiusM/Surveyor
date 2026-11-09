@@ -1,3 +1,5 @@
+import {deferredResponse} from '../support/frontendAsync';
+
 // @vitest-environment happy-dom
 import type {TestValueCallback, TestValueFactory, TestValueConsumer, TestVoidCallback} from '../../src/types/TestTypes';
 import {afterEach, describe, expect, it, vi} from 'vitest';
@@ -16,7 +18,9 @@ import I18NextVue from 'i18next-vue';
 import {createFrontendContext, observeInitialDocument, frontendContextKey} from '../../src/frontend/app/context';
 import {overviewKeys} from '../../src/frontend/app/queryKeys';
 import {useQueryInvalidation, useQuerySnapshotRetention} from '../../src/frontend/app/queryCache';
-import {completePageEntry, navigatePageEntry, useConfirmedNavigation, usePageEntry} from '../../src/frontend/composables/pageEntry';
+import {
+    completePageEntry, navigatePageEntry, useConfirmedNavigation, usePageEntry,
+} from '../../src/frontend/composables/pageEntry';
 
 const page = defineComponent({template: '<p>Admitted page</p>'});
 
@@ -185,11 +189,7 @@ function json(value: unknown, status = 200): Response {
     return new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json',
         'X-Surveyor-Context': session.context!}});
 }
-function deferredResponse() {
-    let resolve!: TestValueConsumer<Response>;
-    const response = new Promise<Response>(accept => { resolve = accept; });
-    return {response, resolve};
-}
+
 /** The public owner needs an actual router, context and mounted lifecycle. Feature
  * admission and shell presentation stay in their existing integration fixture. */
 async function mountedPageEntry(path: string, handler: TestValueCallback<Request, Promise<Response>>) {
@@ -206,6 +206,7 @@ async function mountedPageEntry(path: string, handler: TestValueCallback<Request
     await router.isReady();
     const stopInitialDocument = observeInitialDocument(context, router);
     const wrapper = mount(defineComponent({
+
         // The real shell Header retains this application owner across route
         // changes. Keep that actual lifetime without importing the App graph.
         setup() { useConfirmedNavigation(); return {}; },
@@ -305,6 +306,7 @@ it.each([false, true])('retires admission before Router capture without cancelin
         const destination = '/users/login?next=/users/dashboard';
         const delivery = navigatePageEntry(context, router, {kind: 'redirect', url: destination,
             notice: {kind: 'info', messageKey: 'auth.loginRequired'}});
+
         // Real identity acceptance retires the actor synchronously before its
         // authoritative GET. Router's existing guard pipeline has not run yet.
         const admitted = context.acceptIdentity({session: account, personalLink: null, redirect: null});
@@ -360,8 +362,10 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         await flushPromises();
         expect(reload).not.toHaveBeenCalled();
         expect(context.updates.requestReload()).toBe(false);
+
         // Deliberate recovery must retain the confirmed destination's guard too.
         expect(context.updates.requestRecoveryReload()).toBe(false);
+
         // A caller cannot replace a confirmed receipt by attempting its command destination
         // again. The only recovery operation retained here is delivery of that first result.
         expect(await completion.navigate('/help')).toBe(false);
@@ -373,8 +377,7 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         expect(completion.available.value).toBe(true);
     });
 
-
-    it('invalidates every selected warm variant before an existing read cooldown can pause confirmed delivery', async () => {
+it('invalidates every selected warm variant before an existing read cooldown can pause confirmed delivery', async () => {
         let unavailable = true;
         const visit = await confirmedReadVisit(async () => unavailable
             ? new Response('{}', {status: 429, headers: {'Content-Type': 'application/json',
@@ -389,6 +392,7 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         vi.useFakeTimers();
         await observer.refetch();
         expect(visit.request).toHaveBeenCalledOnce();
+
         // Warm another inactive locale after the failure has established its
         // deadline; session error handling can already invalidate observed keys.
         visit.context.queryClient.setQueryData(hiddenKey, session);
@@ -411,8 +415,7 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         expect(visit.request).toHaveBeenCalledTimes(2);
     });
 
-
-    it('retires a confirmed read dependency when its actor changes during a held read without delivering the destination', async () => {
+it('retires a confirmed read dependency when its actor changes during a held read without delivering the destination', async () => {
         const held = deferredResponse();
         const visit = await confirmedReadVisit(async () => held.response);
         const family = ['confirmed-dependency', session.context] as const;
@@ -436,8 +439,7 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         expect(visit.request.mock.calls.every(([request]) => (request as Request).method === 'GET')).toBe(true);
     });
 
-
-    it('delivers a confirmed receipt without forcing a hidden dependency or requiring an absent query family', async () => {
+it('delivers a confirmed receipt without forcing a hidden dependency or requiring an absent query family', async () => {
         const visit = await confirmedReadVisit(async () => json(session));
         const family = ['confirmed-dependency', session.context] as const;
         const read = vi.fn(async () => session);
@@ -452,8 +454,7 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         expect(visit.request).not.toHaveBeenCalled();
     });
 
-
-    it('keeps confirmed dependency Retry closed during a temporary shared read barrier without consuming its receipt', async () => {
+it('keeps confirmed dependency Retry closed during a temporary shared read barrier without consuming its receipt', async () => {
         const heldSession = deferredResponse();
         let sessionReads = 0;
         const visit = await confirmedReadVisit(async function readSession(): Promise<Response> {
@@ -467,6 +468,7 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         cleanups.push(async () => { stopRead(); });
         const hiddenKey = [...family, 'another-locale'];
         visit.context.queryClient.setQueryData(hiddenKey, session);
+
         // The actual session owner closes resource-read admission while its
         // bootstrap is held; the public readonly projection stays untouched.
         const restoringSession = visit.context.refreshSession();
@@ -497,8 +499,7 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         expect(visit.router.currentRoute.value.path).toBe('/help');
     });
 
-
-    it('protects a pending confirmed destination and retires a cancelled receipt on another actor', async () => {
+it('protects a pending confirmed destination and retires a cancelled receipt on another actor', async () => {
         const {context, router} = await mountedPageEntry(`/packing/${firstId}/guest`, async () => json({
             entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'},
         }));
@@ -529,6 +530,7 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         expect(router.currentRoute.value.fullPath).toBe(origin);
         context.locale.value = 'de';
         finishDelivery(Destination);
+
         // The competing aborted navigation supersedes the first router attempt. Its
         // confirmed receipt stays reachable; Retry still navigates and never writes.
         expect(await navigation).toBe(false);
@@ -541,8 +543,7 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         expect(router.currentRoute.value.fullPath).toBe(origin);
     });
 
-
-    it('shows a retained delivery Retry only in the same-type instance that confirmed its command', async () => {
+it('shows a retained delivery Retry only in the same-type instance that confirmed its command', async () => {
         const {router, wrapper} = await mountedPageEntry(`/packing/${firstId}/guest`, async () => json({
             entry: {kind: 'render'}, guest: {id: firstId, title: 'Guest fixture'},
         }));
@@ -572,8 +573,7 @@ it('retains a confirmed destination after lazy delivery fails and retries only n
         } finally { cancelDelivery(); }
     });
 
-
-    it.each([false, true])('retains confirmed completion across a locale change before or during lazy navigation (before=%s)', async before => {
+it.each([false, true])('retains confirmed completion across a locale change before or during lazy navigation (before=%s)', async before => {
         const origin = `/packing/${firstId}/guest`;
         const destination = '/packing/completion-fixture';
         const {context, router} = await mountedPageEntry(origin, async () => json({

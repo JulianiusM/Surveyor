@@ -15,20 +15,22 @@ import * as adminService from '../../src/backend/modules/database/services/Entit
 
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 
-import {createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
+    persistIntegrationProfile, prepareIntegrationProfileFixture,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let participant: Profile;
 let secondParticipant: Profile;
 
-async function prepareNativeIntegrationFixture(): Promise<void> {
-    await initializeIntegrationDatabase();
-    owner = await persistIntegrationProfile();
-    participant = await persistIntegrationProfile();
-    secondParticipant = await persistIntegrationProfile();
-}
-beforeAll(async () => { await withIntegrationDatabaseFixture(prepareNativeIntegrationFixture)(); });
+beforeAll(async function prepareWorkflowActors() {
+    ({owner, participant, secondParticipant} = await prepareIntegrationProfileFixture());
+});
 beforeEach(drainIntegrationDatabaseFixtures);
 afterEach(drainIntegrationDatabaseFixtures);
 
@@ -40,6 +42,7 @@ afterAll(async () => {
 describe('permission user stories', () => {
     it.each(['packing', 'drivers', 'event', 'activity'] as const)(
         '%s preserves administrator target and comparison rejection order', withIntegrationDatabaseFixture(async function retainsAdministratorAdmissionOrder(type) {
+
             // Use each public feature command and real persisted root. Activity's
             // direct path deliberately reviews comparison evidence before the profile;
             // the other roots retain their locked profile-first diagnostics.
@@ -153,6 +156,7 @@ describe('permission user stories', () => {
     }));
 
     it('persists audience permissions under a survey resource type', withIntegrationDatabaseFixture(async () => {
+
         // Retain the polymorphic storage boundary formerly checked by the general
         // service suite. Packing and Drivers management remain in their own workflows.
         const surveyId = await surveyService.createSurveyTx(owner.id, 'Shared survey', 'Visibility', [

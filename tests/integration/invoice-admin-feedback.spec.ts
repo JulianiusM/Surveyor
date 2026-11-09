@@ -10,8 +10,13 @@ import * as eventService from '../../src/backend/modules/database/services/Event
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import mailer from '../../src/backend/modules/email';
 import {projectEventParticipants} from '../../src/backend/modules/lib/util';
-import {createIntegrationEvent, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let participant: Profile;
 let sharedContext: Awaited<ReturnType<typeof createEventContext>>;

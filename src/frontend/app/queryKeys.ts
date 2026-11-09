@@ -1,5 +1,5 @@
 import {matchQuery} from '@tanstack/vue-query';
-import type {EntityEntryRetirementSource, EntityRouteIntent} from '../../types/FrontendEntityEntryTypes';
+import type {EntityEntryRetirementSource, EntityRouteIntent} from '../../types/FrontendEntityTypes';
 import type {FrontendProfileAdministrationView} from '../../types/IdentityPresentationTypes';
 import type {FrontendProfileWorkflow} from '../../types/FrontendTypes';
 
@@ -31,6 +31,7 @@ export const eventKeys = {
 /** Matching entity keys share their literal layout through this one owner.
  * Feature extensions remain explicit; no constructor reads grants or cached data. */
 function entityQueryKeys<Feature extends string>(feature: Feature) {
+
     // Every descendant derives from this actor/resource prefix, so grouped
     // invalidation and private-data retirement retain their established layout.
     const keys = {
@@ -52,6 +53,7 @@ function entityQueryKeys<Feature extends string>(feature: Feature) {
  * Optional event selection retains its exact previous spelling and family prefix;
  * user-authored representations deliberately omit locale from these keys. */
 function listQueryKeys<Feature extends string>(feature: Feature) {
+
     // Lists add only their shared search and Event-selection families; Activity
     // extends this result and standalone Survey never acquires these branches.
     const keys = {
@@ -93,10 +95,12 @@ export const surveyKeys = {
 /** Overview owns the mixed-feature projection, rather than placing five entity types in packing. */
 export const overviewKeys = {
     all: (context: string | null | undefined) => ['v1', context, 'overview'] as const,
+
     // TanStack matches the partial parameter object, covering this region's older
     // searches/pages without cancelling another region or reading tuple offsets.
     regionFamily: (context: string | null | undefined, locale: string, collection: string, region: string) =>
         [...overviewKeys.all(context), {locale}, {collection, region}] as const,
+
     // Authorization is independent of language. An empty locale matcher retires all
     // translated variants of this region while retaining other independent regions.
     regionAuthority: (context: string | null | undefined, collection: string, region: string) =>
@@ -130,6 +134,7 @@ export function belongsToQueryFamily(query: Parameters<typeof matchQuery>[1], fa
  * Resource extraction follows the existing Event prefix; the finance factory alone
  * defines the remaining shape, including its discriminator and descendant boundary. */
 function belongsToEventFinanceFamily(query: Parameters<typeof matchQuery>[1], context: string | null): boolean {
+
     // Read only the resource following the current prefix, without fixing that
     // prefix's length or independently interpreting a finance segment's position.
     const [resourceId] = query.queryKey.slice(eventKeys.all(context).length);
@@ -141,8 +146,10 @@ function belongsToEventFinanceFamily(query: Parameters<typeof matchQuery>[1], co
  * machine snapshots remain available during a language preference command. Future
  * language-owned projections extend this owner rather than invalidating the whole cache. */
 export function belongsToLocalizedQueryFamily(query: Parameters<typeof matchQuery>[1], context: string | null): boolean {
+
     // Match complete actor families, including obsolete locale variants and inactive pages.
     return belongsToQueryFamily(query, helpKeys.all(context)) || belongsToQueryFamily(query, overviewKeys.all(context))
+
         // Finance contains request-local presenter wording. Reuse its family
         // definition while other Event projections remain locale-independent.
         || belongsToEventFinanceFamily(query, context);

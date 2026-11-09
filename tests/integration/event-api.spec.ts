@@ -17,15 +17,19 @@ import type {Request} from 'express';
 import type {components} from '../../src/types/api/v1';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {randomUUID} from 'node:crypto';
-import {registerAttendance, canBypassDeadlineWithToken, isEventFull,
-    cancelRegistration} from '../../src/backend/modules/event/registration';
+import {
+    registerAttendance, canBypassDeadlineWithToken, isEventFull, cancelRegistration,
+} from '../../src/backend/modules/event/registration';
 import * as activityService from '../../src/backend/modules/database/services/ActivityService';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import type {SessionLike} from '../../src/types/PermissionTypes';
 import {createIntegrationEvent, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let participant: Profile;
@@ -100,6 +104,7 @@ describe('versioned Event projections and native operation adoption', () => {
                 guest: PERM.ACCESS_REGISTRATION, participant: PERM.ACCESS_ITEMS}};
         const result = await eventApi.createEvent(values, undefined, sessionFor(owner));
         expect(contractValidator('EventCreated')(result)).toBe(true);
+
         // Native tinyint columns retain numeric flags; the bounded wire copy
         // below independently projects those same true and false values.
         expect(await eventService.getEventById(result.id)).toMatchObject({title: values.title, ownerId: owner.id,
@@ -232,6 +237,7 @@ describe('versioned Event projections and native operation adoption', () => {
     it('projects only own attendance and counts without roster, invoice, account or storage details', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Private Event projections');
         await eventService.updateHeaderImage(id, 'uploads/private-event-storage.png');
+
         // Native header delivery precedes page admission. Its controller can
         // resolve this public method while full Event details remain profile-only.
         expect(await eventApi.readEventHeaderPath(id, {})).toBe('uploads/private-event-storage.png');
@@ -246,6 +252,7 @@ describe('versioned Event projections and native operation adoption', () => {
         const serialized = JSON.stringify(view);
         for (const hidden of ['ownerId', 'participants', 'invoicePools', 'Private allergy', other.id,
             other.user!.email, 'private-event-storage']) {
+
             // The participants capability key is expected; a roster collection is forbidden.
             if (hidden !== 'participants') expect(serialized).not.toContain(hidden);
         }
@@ -390,6 +397,7 @@ describe('versioned Event projections and native operation adoption', () => {
     it('preserves native own-profile cancellation no-ops and checks the deadline before deleting attendance', withIntegrationDatabaseFixture(async () => {
         const id = await createEvent('Cancellation parity');
         const event = (await eventService.getEventById(id))!;
+
         // An admitted profile without attendance is a successful native no-op,
         // including a second cancellation after another tab removed its row.
         await expect(cancelRegistration(event, sessionFor(participant))).resolves.toBe('Registration cancelled');
@@ -434,6 +442,7 @@ describe('versioned Event projections and native operation adoption', () => {
         const id = await createEvent('Event before failed delivery preparation');
         const baseline = await eventApi.readEventMetadata(id, sessionFor(owner));
         await expect(eventApi.patchEventMetadata(id, {title: 'Must roll back'}, baseline.editToken, sessionFor(owner), saved => {
+
             // Deliberately malformed output reaches the production generated validator,
             // exercising its failure while the actual metadata transaction is still open.
             const malformed = {...saved, values: {...saved.values, title: 42}} as unknown as components['schemas']['EventMetadata'];

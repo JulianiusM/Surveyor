@@ -1,6 +1,10 @@
 import type {TestWorkflowHttpMethod} from '../../src/types/TestFrontendTypes';
 import type {TestRestCallback} from '../../src/types/TestTypes';
-import type {FrontendProfileWorkflowsDocumentResponse as DocumentResponse, FrontendProfileWorkflowsHttpSubmission as HttpSubmission, FrontendProfileWorkflowsPreview as Preview, FrontendProfileWorkflowsActor as Actor} from '../../src/types/TestIdentityTypes';
+import type {
+    FrontendProfileWorkflowsDocumentResponse as DocumentResponse,
+    FrontendProfileWorkflowsHttpSubmission as HttpSubmission, FrontendProfileWorkflowsPreview as Preview,
+    FrontendProfileWorkflowsActor as Actor,
+} from '../../src/types/TestIdentityTypes';
 import type {SessionData} from 'express-session';
 import type {FrontendBootstrap} from '../../src/types/FrontendTypes';
 import type {components} from '../../src/types/api/v1';
@@ -17,8 +21,10 @@ import * as emailOwner from '../../src/backend/modules/email';
 import settings from '../../src/backend/modules/settings';
 import {decodeBootstrap} from '../../src/frontend/app/serializeBootstrap';
 import {registerLocalAccount} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
-    withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 import {prepareFrontendSsrModules} from '../support/frontendRenderer';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {createTranslator} from '../../src/common/localization/translator';
@@ -40,6 +46,7 @@ function createHttpActor() {
         let body: string | URLSearchParams | undefined;
         if (submission?.fields) body = submission.format === 'json' ? JSON.stringify(submission.fields) : new URLSearchParams(submission.fields);
         const response = await fetch(new URL(target, origin), {method, headers, redirect: 'manual', body});
+
         // Express owns all session creation, signatures and persistence. The fixture
         // merely returns its emitted cookie on later requests from this one actor.
         const received = response.headers.getSetCookie();
@@ -63,6 +70,7 @@ function createHttpActor() {
     function postEmpty(target: string, headers: Record<string, string>): Promise<DocumentResponse> {
         return dispatch('POST', target, {headers});
     }
+
     /** Locate only this actor's real persisted session for a legacy-format fixture;
      * no signature, Session object or authenticated request is manufactured here. */
     function sessionId(): string {
@@ -78,10 +86,12 @@ function createHttpActor() {
  * infrastructure before opening the fixture listener, matching installed startup. */
 async function prepareApplicationListener(rendererReady: Promise<void>): Promise<void> {
     await initializeIntegrationDatabase();
+
     // Replace only external delivery. Actual routing, account/profile decisions,
     // sessions and persistence remain intact, including deliberately retained partial failures.
     vi.spyOn(mailer, 'sendMigrationEmail').mockResolvedValue();
     vi.spyOn(mailer, 'sendDeletionEmail').mockResolvedValue();
+
     // Preserve real recipient/template preparation, replacing only the returned
     // external SMTP delivery receipt for committed migration/deletion operations.
     for (const method of ['prepareMigrationEmail', 'prepareDeletionEmail'] as const) {
@@ -92,6 +102,7 @@ async function prepareApplicationListener(rendererReady: Promise<void>): Promise
         }) as typeof prepare);
     }
     const application = (await vi.importActual<typeof import('../../src/backend/app')>('../../src/backend/app')).default;
+
     // Module preparation is independent of persistence. Its failure must prevent
     // HTTP readiness while the shared hook still awaits both preparation branches.
     await rendererReady;
@@ -108,6 +119,7 @@ async function prepareApplicationListener(rendererReady: Promise<void>): Promise
 async function prepareApplicationInfrastructure(): Promise<void> {
     const rendererReady = prepareFrontendSsrModules(['ProfileWorkflowPage']);
     const preparation = await Promise.allSettled([prepareApplicationListener(rendererReady), rendererReady]);
+
     // A failed module lookup or database setup must not leave its independent
     // branch running when the suite closes its listener/session store/database.
     for (const result of preparation) if (result.status === 'rejected') throw result.reason;
@@ -124,6 +136,7 @@ afterEach(async () => {
     vi.clearAllMocks();
 });
 afterAll(async function retireRealApplication() {
+
     // A framework hook timeout does not stop its callback. Retain the complete
     // parallel preparation before closing its listener, spies or real database.
     await drainIntegrationDatabaseFixtures();
@@ -244,6 +257,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect((await userService.getProfileById(actor.profileId))!.migrationToken).toBe(documentToken);
         const explicit = await issueMigrationToken(actor);
         expect(explicit.token).not.toBe(documentToken);
+
         // Initial-document GET deliberately rotates again; warm admission and the
         // explicit JSON command above keep their separate unchanged/changed oracles.
         const second = await workflowDocument(actor, 'profile/migrate/request');
@@ -315,6 +329,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect(completion).toMatchObject({destination: '/users/profile/manage',
             resultingContext: entry.state.session.context, notice: {kind: 'success', messageKey: candidate.key}, redirect: null});
         expect(completion).not.toHaveProperty('message');
+
         // Retain the complete original notice, including the empty cleanup
         // suffix, through the key actually selected by the integrated command.
         expect(createTranslator('en').t(candidate.key)).toBe(`Migration successful. ${candidate.suffix}`);
@@ -341,6 +356,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
         const partialContext = 'partial-legacy-' + randomUUID();
         stored.frontendContext = partialContext;
         delete stored.frontendCsrfToken;
+
         // Change only the persisted fixture's historical metadata shape. All
         // subsequent admission, transfer and response delivery use the actual app.
         await repository.update(storedRow.id, {json: JSON.stringify(stored)});

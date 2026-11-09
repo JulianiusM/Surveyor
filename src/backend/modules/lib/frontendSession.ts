@@ -1,4 +1,4 @@
-import type {FrontendSessionDerivationLabel} from '../../../types/IdentityAdmissionTypes';
+import type {FrontendSessionDerivationLabel} from '../../../types/IdentityTypes';
 import {createHmac, randomBytes} from 'node:crypto';
 import type {Request} from 'express';
 import type {SessionData} from 'express-session';
@@ -14,12 +14,14 @@ import settings from '../settings';
 export function readGuestLinkHandoff(value: unknown, context: string): FrontendGuestLinkHandoff | undefined {
     if (typeof value !== 'string') return;
     try {
+
         // Flash storage is untyped. Preserve the existing actor-global first-GET
         // feedback while requiring this link's committed identity context.
         const data = JSON.parse(value) as Partial<FrontendGuestLinkHandoff> | null;
         if (!data || data.context !== context || typeof data.personalLink !== 'string') return;
         return {context, personalLink: data.personalLink};
     } catch {
+
         // A legacy or damaged flash is not document authority or an error state.
         return;
     }
@@ -30,6 +32,7 @@ export function readGuestLinkHandoff(value: unknown, context: string): FrontendG
  * objects or interpreting incidental feedback/display changes as actor changes.
  */
 export function sameFrontendSessionIdentity(left: Partial<SessionData>, right: Partial<SessionData>): boolean {
+
     // IDs come from server-loaded session records. Serialized ORM relations and
     // browser-supplied profile/context claims are never inputs to this comparison.
     return left.auth?.user?.id === right.auth?.user?.id && left.auth?.guest?.id === right.auth?.guest?.id
@@ -43,6 +46,7 @@ export function sameFrontendSessionIdentity(left: Partial<SessionData>, right: P
  * Anonymous visitors receive no invented per-visitor session or authority.
  */
 export function readFrontendSessionMetadata(session: Partial<SessionData>, sessionId: string): FrontendSessionMetadata {
+
     // Existing complete generations remain byte-for-byte compatible. Explicit
     // identity transitions keep rotating and persisting their ordinary random pair.
     if (session.frontendContext && session.frontendCsrfToken) {

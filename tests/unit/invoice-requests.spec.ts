@@ -1,6 +1,8 @@
 import {describe, expect, it} from 'vitest';
-import {prepareSharesPdfOptions, preparePoolSubmissionState, preparePoolCreation, prepareOrganizerInvoice} from '../../src/backend/modules/invoice/requests';
-import {APIError} from '../../src/backend/modules/lib/errors';
+import {
+    prepareSharesPdfOptions, preparePoolSubmissionState, preparePoolCreation, prepareOrganizerInvoice,
+} from '../../src/backend/modules/invoice/requests';
+import {APIError} from '../../src/backend/modules/lib/apiError';
 
 describe('invoice shares PDF preferences', () => {
     it('preserves the existing example when no preference is supplied', () => {
@@ -16,6 +18,7 @@ describe('invoice shares PDF preferences', () => {
 
     it.each(['invalid', 0, ['false'], null])(
         'rejects an ambiguous or invalid preference %j', (example) => {
+
             // One rejection supplies both the error contract and HTTP status.
             let failure: unknown;
             try {

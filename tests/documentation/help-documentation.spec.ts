@@ -1,8 +1,9 @@
 /* Copyright 2026 Julian Malovanij. Licensed under the Apache License, Version 2.0. */
 
 import {beforeAll, describe, expect, it} from 'vitest';
-import {fetchHelpDoc, fetchHelpIndex, renderTrustedHelpMarkdown, searchHelpDocuments,
-    validateTrustedHelpMarkdown} from '../../src/backend/controller/helpController';
+import {
+    fetchHelpDoc, fetchHelpIndex, renderTrustedHelpMarkdown, searchHelpDocuments, validateTrustedHelpMarkdown,
+} from '../../src/backend/controller/helpController';
 
 describe('maintained help corpus (advisory)', () => {
     let index: ReturnType<typeof fetchHelpIndex>;
@@ -10,6 +11,7 @@ describe('maintained help corpus (advisory)', () => {
     beforeAll(() => { index = fetchHelpIndex(); });
 
     it('lists every shipped guide once', () => {
+
         // Editorial group titles and ordering are reviewed content rather than
         // another runtime specification. Keep completeness and deduplication.
         expect(index.docsList.map(doc => doc.path).sort()).toEqual([

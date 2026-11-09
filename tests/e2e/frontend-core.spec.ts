@@ -1,16 +1,29 @@
 import type {PersonalVisibility} from '../../src/types/ArchiveTypes';
 import type {TestValueFactory} from '../../src/types/TestTypes';
-import type {FrontendCoreCaptureStateOptionsViewportOnlyReachable, FrontendCoreOrdersItemIdPosition, FrontendCoreConfirmationsTypeMessage, FrontendCoreWritesMethodPath, FrontendCoreHeldControlOperation as HeldControlOperation} from '../../src/types/TestFrontendTypes';
+import type {
+    FrontendCoreCaptureStateOptionsViewportOnlyReachable, FrontendCoreOrdersItemIdPosition,
+    FrontendCoreConfirmationsTypeMessage, FrontendCoreWritesMethodPath,
+    FrontendCoreHeldControlOperation as HeldControlOperation,
+} from '../../src/types/TestFrontendTypes';
 import type {FrontendCoreChangedPermissionsKeyChecked} from '../../src/types/TestPermissionTypes';
 import type {TestSessionView as Session} from '../../src/types/TestIdentityTypes';
 import type {components} from '../../src/types/api/v1';
-import {expect, test, type APIRequestContext, type Dialog, type Locator, type Page, type Request, type Route, type TestInfo} from '@playwright/test';
+import type {ListViewWithActions} from '../../src/types/ListTypes';
+import {
+    expect, test, type APIRequestContext, type Dialog, type Locator, type Page, type Request, type Route,
+    type TestInfo,
+} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {writeFile} from 'node:fs/promises';
-import {createE2EActivityPlan, createE2EEvent, createE2ELogin, createE2EPackingList, createE2ESurvey} from '../factories/e2eCoreFactory';
-import {createProfileForE2E, createResourceViaForm, createPackingOverviewRootsForE2E, expectMobileOverviewActionRows, expectUsableFrontendLayout, loginForE2E, registerGuestForE2E, selectProfileForE2E,
-    projectCreationPermissionDisclosure, readVisiblePresentation} from '../keywords/e2eCoreKeywords';
+import {
+    createE2EActivityPlan, createE2EEvent, createE2ELogin, createE2EPackingList, createE2ESurvey,
+} from '../factories/e2eCoreFactory';
+import {
+    createProfileForE2E, createResourceViaForm, createPackingOverviewRootsForE2E, expectMobileOverviewActionRows,
+    expectUsableFrontendLayout, loginForE2E, registerGuestForE2E, selectProfileForE2E,
+    projectCreationPermissionDisclosure, readVisiblePresentation,
+} from '../keywords/e2eCoreKeywords';
 import {createBrowserReadGate as readGate, waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {readActivitySettingsForE2E} from '../keywords/frontendActivityE2EKeywords';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
@@ -47,16 +60,19 @@ async function bootstrap(request: APIRequestContext): Promise<Session> {
     expect(result.status()).toBe(200);
     return await result.json() as Session;
 }
+
 /** Reproduce browser mutation protections while preserving absent initial session evidence. */
 function headers(session: Session): Record<string, string> {
     const baseUrl = test.info().project.use.baseURL;
     if (!baseUrl) throw new Error('The built frontend fixture requires its configured application origin.');
+
     // Keep null initial evidence absent while retaining the browser's mutation
     // protections and the precise string pair of every established session.
     return {Origin: new URL(baseUrl).origin, 'X-Surveyor-Api-Compatibility': apiCompatibility,
         ...(session.context === null ? {} : {'X-Surveyor-Context': session.context, 'X-CSRF-Token': session.csrfToken}),
         'X-Surveyor-Locale': session.locale};
 }
+
 /** Fixture creation and browser delivery are separate so loading checks can hold a real read. */
 async function packingFixture(request: APIRequestContext, publicView = false) {
     await loginForE2E(request, createE2ELogin());
@@ -68,6 +84,7 @@ async function packingFixture(request: APIRequestContext, publicView = false) {
 
 async function packing(page: Page, publicView = false) {
     const list = await packingFixture(page.request, publicView);
+
     // Readiness is proved by the real hydrated controls below; unrelated external
     // assets must not keep an already usable application behind a full-load wait.
     await page.goto(`/packing/${list.id}`, {waitUntil: 'domcontentloaded'});
@@ -81,6 +98,7 @@ async function packing(page: Page, publicView = false) {
 async function captureMatchedPresentation(page: Page, info: TestInfo, name: string, surface: Locator, selectors: string[], focus?: Locator, creation = false) {
     await expectUsableFrontendLayout(surface);
     await page.evaluate(() => document.fonts.ready);
+
     // A no-op uncheck leaves native unfocused, while clearing the shared Packed
     // key in Vue performs a real click. Establish the same deliberate focus state
     // in both documents; keep focus-ring styles in the complete comparison.
@@ -145,12 +163,14 @@ for (const width of [390]) {
         const items = Array.from({length: 32}, function createScrollableItem(_value, index) {
             return {title: `Scroll item ${index + 1}`, description: 'Shared equipment', maxAssignees: 1, requiredByAll: false};
         });
+
         // Legitimate initial rows provide the long-page geometry. No document,
         // app response, stylesheet, timer or navigation is substituted by the test.
         input.form.items = JSON.stringify(items);
         const list = await createResourceViaForm(page.request, input);
         const created = await readPacking(page.request, list.id);
         expect(created.items).toHaveLength(32);
+
         // Establish dense positions through the actual conditional operation so
         // the saved item and the scrolled control have an unambiguous row order.
         const orders: Array<FrontendCoreOrdersItemIdPosition> = [];
@@ -200,12 +220,14 @@ for (const width of [390]) {
                 function stopObservation(): void { document.removeEventListener('focusin', captureGlobalFocus); }
             });
             try {
+
                 // Remove this real saved assignment through the mounted command.
                 const action = row.locator('td').last().getByRole('button', {name: 'Remove', exact: true});
                 const initiator = action;
                 await row.evaluate(function centerScrollableRow(element) {
                     element.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
                 });
+
                 // Horizontal overflow is part of the native mobile table. Reach
                 // the real control without dropping columns or changing styles;
                 // nearest-edge alignment can clip a fractional cell border.
@@ -237,6 +259,7 @@ for (const width of [390]) {
                 expect(after.documentMarker).toBe(marker);
                 {
                     expect(after.globalFocusEvents).toBe(0);
+
                     // Natural-flow feedback reserves space above the table.
                     // Browser anchoring may compensate scrollY; the actual row
                     // and initiating control must retain their viewport position.
@@ -286,6 +309,7 @@ for (const width of [390]) {
         const browserErrors: string[] = [];
         page.on('pageerror', error => browserErrors.push(error.message));
         const list = await packingFixture(page.request);
+
         // Consume setup's one-time flash. The same actor, entity, storage and
         // viewport then supply both renderers without manufacturing application HTML.
         await page.request.get('/users/profile');
@@ -311,6 +335,7 @@ for (const width of [390]) {
                 const item = row.getByRole('textbox', {name: 'Item 1', exact: true});
                 const description = row.getByRole('textbox', {name: 'Description 1', exact: true});
                 const capacity = row.getByRole('spinbutton', {name: 'Max # 1', exact: true});
+
                 // Shared hidden labels preserve the original accessible row and
                 // column context without adding duplicate painted table text.
                 await expect(item).toHaveAccessibleName('Item 1');
@@ -333,6 +358,7 @@ for (const width of [390]) {
                     }
                     const remove = row.getByRole('button', {name: 'Remove row', exact: true});
                     await remove.scrollIntoViewIfNeeded();
+
                     // Scroll offsets are integral while table/button bounds can
                     // be fractional. Permit one CSS pixel at the viewport edge,
                     // while retaining the whole usable action and its hit target.
@@ -351,6 +377,7 @@ for (const width of [390]) {
                     await captureMatchedPresentation(page, info, `frontend-packing-create-inputs-${creationWidth}`, viewport,
                         ['input', 'button']);
                 }
+
                 // Restore the original pristine row before the existing switch
                 // keyboard checks and deliberate navigation to the saved list.
                 await item.fill('');
@@ -380,6 +407,7 @@ for (const width of [390]) {
             await waitForFrontendHydration(page);
             const table = page.locator('main table');
             await expect(table.locator('tbody tr')).toHaveCount(1);
+
             // Native and Vue intentionally share the existing personal Packed
             // key. Restore its unchecked baseline before comparing each renderer.
             const packed = table.locator('tbody tr').first().getByRole('checkbox');
@@ -432,6 +460,7 @@ for (const width of [390]) {
             }
             {
                 const path = '/users/dashboard';
+
                 // Native Overview owns a closed navigation query and rejects
                 // frontend-only locale fields. Compare its real admitted URL, with
                 // the same feature filter and the frontend's explicit English UI.
@@ -456,6 +485,7 @@ for (const width of [390]) {
                     await expect(surface.getByRole('button', {name: 'Delete', exact: true})).toBeEnabled();
                     if (width === 390) await expectMobileOverviewActionRows(surface);
                 }
+
                 // The Vue Refresh control is outside the compared card and empty-state
                 // surfaces. Its visible exception needs an explicit decision; this
                 // scoped comparison cannot supply that approval.
@@ -512,6 +542,7 @@ test('keeps initial server notification space reserved through real hydration', 
 
     await page.route(pattern, holdEntry);
     try {
+
         // The actual anonymous admission redirects with its real one-visit notice.
         // Only delivery of the genuine built module waits; no document is replaced.
         await page.goto('/packing/create?locale=en', {waitUntil: 'commit'});
@@ -543,6 +574,7 @@ test('keeps initial server notification space reserved through real hydration', 
         expect(Math.abs(after.noticeHeight - before.noticeHeight)).toBeLessThanOrEqual(1);
         expect(Math.abs(after.reservedHeight - before.reservedHeight)).toBeLessThanOrEqual(1);
         expect(after.mainY).toBeGreaterThanOrEqual(after.headerBottom);
+
         // Static mobile navigation is expanded until its collapse control works.
         // Its intentional hydration collapse moves the whole page; notice
         // relocation and skeleton replacement must add no movement within it.
@@ -587,6 +619,7 @@ test('boots real create and duplicate skeletons before exposing working controls
         await page.route(pattern, holdClient);
         page.on('request', countCreation);
         try {
+
             // Hold only the actual built entry module. The genuine server document
             // supplies a skeleton, with no dead creation form or command to replay.
             await page.goto(destination, {waitUntil: 'commit'});
@@ -670,7 +703,7 @@ function createAdmissionPresentation() {
     };
 }
 
-async function readPacking(request: APIRequestContext, id: string): Promise<components['schemas']['PackingListView']> {
+async function readPacking(request: APIRequestContext, id: string): Promise<ListViewWithActions<'packing'>> {
     const session = await bootstrap(request);
     const response = await request.get(`/api/v1/packing-lists/${id}`, {headers: headers(session)});
     expect(response.status()).toBe(200);
@@ -704,6 +737,7 @@ async function expectRetainedControlFocus(page: Page, control: Locator, operatio
         if (route.request().method() !== operation.method) return route.continue();
         intercepted = true;
         try {
+
             // The shared controller/persistence operation decides the result
             // before the test pauses delivery of those unchanged response bytes.
             const response = await route.fetch();
@@ -712,6 +746,7 @@ async function expectRetainedControlFocus(page: Page, control: Locator, operatio
             await delivery.promise;
             await route.fulfill({response});
         } catch (failure) {
+
             // Surface a genuine origin failure at the observation boundary;
             // no failed route may strand the test behind its delivery gate.
             responseFailure = failure;
@@ -721,6 +756,7 @@ async function expectRetainedControlFocus(page: Page, control: Locator, operatio
     }
     await page.route(pattern, holdActualDelivery);
     try {
+
         // Preserve the reader's position when a header control is outside the
         // current viewport. The actual keyboard/change action follows below.
         await control.evaluate(element => (element as HTMLElement).focus({preventScroll: true}));
@@ -734,11 +770,13 @@ async function expectRetainedControlFocus(page: Page, control: Locator, operatio
         expect(actualStatus).toBe(operation.status);
         await expect(control).toBeDisabled();
         await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+
         // Keep this intentional focus move separate from the browser's smooth
         // focus-scroll animation, which can outlive command response delivery.
         if (deliberateFocus) await deliberateFocus.evaluate(function focusDeliberately(element) {
             (element as HTMLElement).focus({preventScroll: true});
         });
+
         // A deliberate later focus/scroll choice becomes the user's current
         // context. Command completion must preserve that choice independently.
         // An offscreen preventScroll focus choice does not move the reader's
@@ -765,6 +803,7 @@ async function expectRetainedControlFocus(page: Page, control: Locator, operatio
             top: element.getBoundingClientRect().top, documentHeight: document.documentElement.scrollHeight}));
         expect(settled.x).toBe(waiting.x);
         if (settled.y !== waiting.y) {
+
             // A new result occupies ordinary document space. Browser anchoring
             // may compensate by exactly that height while retaining the chosen
             // reader target in the viewport; unrelated scrolling still fails.
@@ -772,6 +811,7 @@ async function expectRetainedControlFocus(page: Page, control: Locator, operatio
             expect(Math.abs((settled.y - waiting.y) - (settled.documentHeight - waiting.documentHeight))).toBeLessThan(1);
         }
     } finally {
+
         // Release any waiting real delivery and its exact interceptor together,
         // including when an assertion fails before response completion.
         delivery.release();
@@ -901,6 +941,7 @@ test('accepts native Unicode titles without imposing a new browser length policy
     expect(await quickTitle.getAttribute('maxlength')).toBeNull();
     await quickTitle.fill(title);
     await packingCommand(page, id, '/items', 'POST', () => page.getByRole('button', {name: 'Add', exact: true}).click(), 201);
+
     // The command response precedes its authoritative list refresh. The native
     // quick-add reset is the observable completion boundary for opening an editor.
     await expect(quickTitle).toHaveValue('');
@@ -921,6 +962,7 @@ async function navigationDisclosure(page: Page): Promise<void> {
     const overview = page.locator('header .dropdown-toggle').filter({hasText: /^\s*Overview\s*$/});
     await create.focus();
     await page.keyboard.press('ArrowDown');
+
     // Native icon fonts contribute their glyph to the accessible name; the frontend
     // hides decorative icons. Match the same visible label suffix on both shells.
     await expect(menu.getByRole('link', {name: /Survey$/u})).toBeFocused();
@@ -1039,6 +1081,7 @@ test('shared recovery finishes once at its canonical URL and reload opens a clea
     const frontend = await browser.newContext({baseURL});
     const email = `no-matching-guest-${randomUUID()}@example.test`;
     try {
+
         // An unused fictional address exercises non-disclosure through the real
         // recovery controller without an external mail dependency.
         const frontendPage = await frontend.newPage();
@@ -1091,11 +1134,13 @@ test('frontend navigates without replacing the document and preserves the legacy
         {type: 'confirm', message: 'Discard changes?', accepted: false},
         {type: 'confirm', message: 'Discard changes?', accepted: true},
     ]);
+
     // Browser-owned confirm chrome is not present in page screenshots; retain its observed
     // message and decisions separately instead of fabricating an in-page dialog image.
     if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') await testInfo.attach('native-discard-confirmations', {
         body: JSON.stringify(confirmations, null, 2), contentType: 'application/json',
     });
+
     // Native Help has no resource-specific return link. Browser Back restores the
     // previous visit while preserving the enhanced document and personal Packed state.
     await page.goBack();
@@ -1120,6 +1165,7 @@ test('loading overview regions renders the shell and faster authority independen
     const html = await response.text();
     const serialized = /<script id="surveyor-frontend-state" type="application\/json">([^<]+)<\/script>/u.exec(html);
     expect(serialized).not.toBeNull();
+
     // Initial HTML carries the authoritative session and shared startup skeleton.
     // Independent region shells mount after initialization, without waiting for
     // all four Overview projections before the browser can show ready content.
@@ -1191,6 +1237,7 @@ test('loading packing and settings reveals available sections without replacing 
         await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
         const dialog = page.getByRole('dialog');
         const title = dialog.locator('[name="title"]');
+
         // The genuine metadata read completes while the independent settings read
         // is held. Its authorized form can already accept a local draft.
         await expect(title).toBeVisible();
@@ -1199,6 +1246,7 @@ test('loading packing and settings reveals available sections without replacing 
         await expect(title).toBeFocused();
         await captureState(page, testInfo, 'loading-settings-metadata-ready', dialog, {viewportOnly: true});
         settingsGate.release();
+
         // Inactive panels preserve their mounted drafts. Their undisclosed picker
         // may retain a placeholder until discovery is enabled by opening that panel.
         await expect(dialog.locator('[data-loading-skeleton]:visible')).toHaveCount(0);
@@ -1298,6 +1346,7 @@ test('frontend owner keyboard dialog and mobile guest assignment retain readable
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog).toBeFocused();
+
     // Both implementations retain native roving tab focus and panel activation.
     // This crosses the real keyboard/Bootstrap boundary that happy-dom cannot prove.
     async function checkTabs(surface: ReturnType<Page['locator']>): Promise<void> {
@@ -1350,6 +1399,7 @@ test('frontend owner keyboard dialog and mobile guest assignment retain readable
             await mobile.screenshot({path: testInfo.outputPath('packing-guest-mobile.png'), fullPage: true});
         }
         const scrollRegion = mobile.locator('.table-responsive');
+
         // Natural table sizing may fit or scroll with the same rules as the current page.
         // Reachability matters; the frontend must not impose a separate fixed mobile table width.
         await scrollRegion.evaluate(element => { element.scrollLeft = element.scrollWidth; });
@@ -1460,6 +1510,7 @@ test('pristine properties Save sends no command and pending work freezes Setting
                 }));
             });
             expect(unlocked, 'Every rendered Settings control must stay locked during the held command/read').toEqual([]);
+
             // Native disabled tabs retain their last tabindex. Test effective
             // keyboard/programmatic focus rather than Reka's decorative attribute.
             expect(await dialog.locator('[role="tab"]').evaluateAll(function tabsRejectFocus(tabs) {
@@ -1521,6 +1572,7 @@ test('frontend retains a dirty draft across a locale refresh and requires review
     await description.focus();
     const current = await bootstrap(page.request);
     expect((await page.request.put('/api/v1/locale', {headers: headers(current), data: {locale: 'de'}})).status()).toBe(200);
+
     // Another tab's locale preference is discovered on focus; the active modal retains its input node.
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(dialog.getByRole('heading', {name: 'Entitätseinstellungen', exact: true})).toBeVisible();
@@ -1540,6 +1592,7 @@ test('frontend retains a dirty draft across a locale refresh and requires review
         data: {title: `Remote ${list.title}`, description: 'Remote description to compare'},
     });
     expect(changed.status()).toBe(200);
+
     // Enter in a native field inherits disabling from the metadata fieldset.
     // The actual stale response must return focus to this same retained input.
     const metadataTitle = dialog.locator('[name="title"]');
@@ -1615,6 +1668,7 @@ test('frontend edits items with conflict review, quick-adds, reorders and remove
     const title = row.getByRole('textbox', {name: 'Title', exact: true});
     await title.fill('Local tent title');
     const session = await bootstrap(page.request);
+
     // Commit an actual competing write; the mounted editor still owns its earlier item token.
     expect((await page.request.patch(`/api/v1/packing-lists/${resource.id}/items/${original.id}`, {
         headers: {...headers(session), 'If-Match': original.editToken}, data: {title: 'Remote tent title'},
@@ -1628,6 +1682,7 @@ test('frontend edits items with conflict review, quick-adds, reorders and remove
     const previousViewport = page.viewportSize()!;
     await page.setViewportSize({width: 390, height: 844});
     const conflict = row.locator('.frontend-inline-conflict');
+
     // Gecko may report the 224px minimum as 223.9999847; compare whole CSS pixels
     // while the following viewport checks still protect readable, reachable controls.
     expect(Math.round((await conflict.boundingBox())!.width)).toBeGreaterThanOrEqual(224);
@@ -1640,6 +1695,7 @@ test('frontend edits items with conflict review, quick-adds, reorders and remove
     await row.getByRole('button', {name: 'Review changes', exact: true}).click();
     await packingCommand(page, resource.id, `/items/${original.id}`, 'PATCH', () => title.press('Enter'));
     await expect(row.locator('td').nth(2)).toHaveText('Local tent title');
+
     // Existing item titles may be cleared even though new-item titles are required.
     await row.locator('td').nth(2).dblclick();
     await title.fill('');
@@ -1667,6 +1723,7 @@ test('frontend edits items with conflict review, quick-adds, reorders and remove
     await expect(addedRow).toContainText('Bring gas');
     await expect(addedRow).toHaveAttribute('draggable', 'true');
     await expect(row).toHaveAttribute('draggable', 'true');
+
     // The retained failure trace showed the document scrolling between mouse
     // down/up (69 -> 76 -> 0), leaving the targets only two screen pixels apart
     // and sending no command. Finish fixture scrolling before the real gesture;
@@ -1676,6 +1733,7 @@ test('frontend edits items with conflict review, quick-adds, reorders and remove
     });
     await expect(addedRow).toBeInViewport({ratio: 1});
     await expect(row).toBeInViewport({ratio: 1});
+
     // Blank first-cell padding avoids controls and retains a meaningful native
     // pointer movement. The existing HTTP/UI/persisted-order assertions follow.
     await packingCommand(page, resource.id, '/item-order', 'PUT', () => addedRow.dragTo(row, {
@@ -1685,9 +1743,11 @@ test('frontend edits items with conflict review, quick-adds, reorders and remove
     expect((await readPacking(page.request, resource.id)).items.sort((a, b) => a.position - b.position).map(item => item.id))
         .toEqual([added.id, original.id]);
     const everyone = addedRow.getByRole('switch', {name: 'All', exact: true});
+
     /** Acknowledge earlier receipts before measuring this native control. No
      * inline editor is open here; their blur-submitted drafts must stay untouched. */
     async function dismissPreviousNotices(): Promise<void> {
+
         // Otherwise clearing the preceding receipt on command admission changes
         // document height and invokes browser scroll anchoring during this check.
         const dismiss = page.locator('[data-frontend-notices] .alert-dismissible > button.btn-close:visible');
@@ -1717,7 +1777,11 @@ test('frontend edits items with conflict review, quick-adds, reorders and remove
             {headers: headers(guestSession)})).status()).toBe(200);
         await page.getByRole('button', {name: 'Refresh', exact: true}).click();
         await expect(row.locator('td').nth(1)).toContainText(name);
-        const assigned = (await readPacking(page.request, resource.id)).items.find(item => item.id === original.id)!.assignees[0]!;
+        const assignees = (await readPacking(page.request, resource.id)).items.find(item => item.id === original.id)!.assignees;
+        expect(assignees).toBeDefined();
+        if (!assignees) throw new Error('This admitted named item must provide its participant roster.');
+        const assigned = assignees[0]!;
+
         // Native manager assignment removal submits immediately. Register a confirm
         // handler only for the later item deletion, which actually asks for consent.
         await packingCommand(page, resource.id, `/assignments/${assigned.assignmentId}`, 'DELETE',
@@ -1741,6 +1805,7 @@ test('frontend settings manage delegated access, header images, event links and 
     const event = await createResourceViaForm(page.request, eventInput);
     const delegate = await browser.newContext({baseURL});
     try {
+
         // The native administrator search deliberately lists full-account profiles.
         // A distinct active profile keeps this session from inheriting the owner's grant.
         const delegateName = `Delegate ${randomUUID().slice(0, 8)}`;
@@ -1833,6 +1898,7 @@ test('frontend settings manage delegated access, header images, event links and 
 test('frontend creates and duplicates complete lists through the SPA forms with row and Everyone controls', async ({page}, testInfo) => {
     test.setTimeout(60_000);
     await loginForE2E(page.request, createE2ELogin());
+
     // Repeated contextual values remain a native no-selection URL. Fragment movement
     // must not mistake the router's new query-array objects for a new creation draft.
     const contextualIds = [randomUUID(), randomUUID()];
@@ -1951,6 +2017,7 @@ test('frontend creates and duplicates complete lists through the SPA forms with 
 async function createOverviewActivity(request: APIRequestContext, title: string, eventId?: string) {
     const input = createE2EActivityPlan();
     input.title = input.form.title = title;
+
     // Future dates keep the genuine scheduler from changing this fixture during
     // resume. Linked and standalone plans otherwise use the same creation owner.
     Object.assign(input.form, {startDate: '2099-10-07', endDate: '2099-10-09',
@@ -1968,6 +2035,7 @@ async function openOverviewArchivalMenu(card: Locator): Promise<Locator> {
     await footer.getByRole('button', {name: /^Archival and visibility for /u}).click();
     const menu = footer.locator('.dropdown-menu');
     await expect(menu).toBeVisible();
+
     // Both native Popper and the shared Vue owner position asynchronously. Check
     // actual viewport placement before recording or activating the menu.
     await expect.poll(async function menuFitsViewport() {
@@ -1976,6 +2044,7 @@ async function openOverviewArchivalMenu(card: Locator): Promise<Locator> {
         return !!box && box.x >= -1 && box.y >= -1
             && box.x + box.width <= viewport.width + 1 && box.y + box.height <= viewport.height + 1;
     }).toBe(true);
+
     // Bounds alone do not detect another region covering a menu. Retain the
     // original browser hit test for every real action after placement settles.
     for (const action of await menu.locator('button, a').all()) {
@@ -2018,6 +2087,7 @@ for (const width of [390]) {
         test.setTimeout(90_000);
         await page.setViewportSize({width, height: 900});
         await loginForE2E(page.request, createE2ELogin());
+
         // Isolate membership through a real profile rather than deleting other
         // records or substituting the bounded Overview response.
         const marker = `Schedule ${randomUUID().slice(0, 8)}`;
@@ -2068,6 +2138,7 @@ for (const width of [390]) {
         page.on('request', observeWrite);
         page.on('pageerror', observeError);
         try {
+
             // The same records supply both comparators. Cancel native commands:
             // Vue must start from precisely the observed persisted schedule state.
             {
@@ -2172,6 +2243,7 @@ for (const width of [390]) {
                 await expect(eventCard.locator('.entity-overview-children')).toHaveCount(0);
                 const activityAutomaticPath = `/api/v1/activity-plans/${activity.id}/automatic-archive`;
                 const activityRestorePath = `/api/v1/activity-plans/${activity.id}/restore`;
+
                 // Pause first, then resume before restoration. The final paused
                 // state must be produced by Restore itself, rather than merely
                 // preserving a schedule which was already paused beforehand.
@@ -2214,6 +2286,7 @@ for (const width of [390]) {
                 expect(await page.evaluate(() => document.documentElement.dataset.frontendDocument)).toBe('overview-schedules');
             }
             expect(errors).toEqual([]);
+
             // Preserve the observed confirmation choices as behavioral
             // evidence alongside original menu captures; no simulated UI image.
             await info.attach('overview-schedule-confirmations', {body: JSON.stringify(confirmations, null, 2), contentType: 'application/json'});
@@ -2228,6 +2301,7 @@ for (const width of [390]) {
 test('frontend overview preserves personal visibility, shared archive state and linked navigation across collections', async ({page}, info) => {
     test.setTimeout(60_000);
     await loginForE2E(page.request, createE2ELogin());
+
     // A fresh active profile gives this lifecycle a bounded overview without deleting existing fixtures.
     const marker = `Overview ${randomUUID().slice(0, 8)}`;
     await createProfileForE2E(page.request, marker);
@@ -2316,6 +2390,7 @@ test('frontend overview preserves personal visibility, shared archive state and 
     expect((await readPacking(page.request, standalone.id)).archived).toBe(false);
 
     await owner.getByRole('searchbox').fill('');
+
     // Native search commits after 300 ms and replaces/closes its old disclosure.
     // Open Filter only after that observable region refresh has settled.
     await expect(page).not.toHaveURL(/[?&]owner_main_q=/);
@@ -2332,6 +2407,7 @@ test('frontend overview preserves personal visibility, shared archive state and 
     try { await expect(popup).toHaveURL(new RegExp('owner_main_event=' + event.id)); }
     finally { await popup.close(); }
     expect(page.url()).toBe(originalUrl);
+
     // Previous commands left timed alerts above this region. Dismiss them through their
     // actual controls before measuring scroll, so expiry cannot remove height during Back.
     const transientAlerts = page.locator('#liveAlerts .alert, [data-frontend-notices] .alert');
@@ -2342,6 +2418,7 @@ test('frontend overview preserves personal visibility, shared archive state and 
     await page.evaluate(() => document.fonts.ready);
     await expansion.scrollIntoViewIfNeeded();
     const originalScroll = await page.evaluate(() => window.scrollY);
+
     // Both renderers save the position at activation. Playwright may scroll the
     // anchor again while preparing its click, so observe that real event without
     // reading component state or changing the gesture's default behavior.
@@ -2383,6 +2460,7 @@ test('disclosures keep link semantics and failed pagination retains its confirme
     const empty = await page.request.get('/api/v1/overview?collection=owner&region=main', {headers: headers(scope)});
     expect(empty.status()).toBe(200);
     const pageSize = (await empty.json() as components['schemas']['OverviewRegion']).pageSize;
+
     // The built writer supplies exactly one overflow page without replaying the
     // unrelated full form/default/item creation adapter for each empty root.
     await createPackingOverviewRootsForE2E(page.request,
@@ -2420,6 +2498,7 @@ test('disclosures keep link semantics and failed pagination retains its confirme
         pageReads++;
         if (!pageUnavailable) { await route.continue(); return; }
         failedReads++;
+
         // A temporary server failure retains confirmed cards. Known 401/403/404
         // admission denials deliberately retire them and are covered separately.
         // Keep the outage through the initial read and its two automatic retries;
@@ -2557,6 +2636,7 @@ test('isolates document locale and escaped Profile text between independent serv
         ]);
         await expect(englishPage.locator('html')).toHaveAttribute('lang', 'en');
         await expect(germanPage.locator('html')).toHaveAttribute('lang', 'de');
+
         // The real static Help GET/search binding has its own no-JavaScript
         // adapter witness; document isolation needs no maintained guide corpus.
         await loginForE2E(english.request, createE2ELogin());

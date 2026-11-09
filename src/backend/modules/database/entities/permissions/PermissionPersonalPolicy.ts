@@ -1,7 +1,7 @@
 import {Column, Entity, Index, JoinColumn, ManyToOne, RelationId} from 'typeorm';
 import type {EntityType} from '../../../../../types/UtilTypes';
-import {NumericBase} from '../abstract/TrackedBase';
-import {PermissionPolicyColumns} from '../abstract/PermissionRecord';
+import {NumericBase} from '../abstract/NumericBase';
+import {PermissionPolicyColumns} from '../abstract/PermissionPolicyColumns';
 import {Profile} from '../user/Profile';
 
 /** Personal policy identity and attribution survive removing the last explicit decision. */

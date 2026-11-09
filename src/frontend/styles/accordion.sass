@@ -2,8 +2,10 @@
 
 // Palette helpers
 $dash-bg: $gray-900
+
 // card dark bg
 $dash-bg-2: mix($black, $gray-900, 8%)
+
 // slightly darker for active header
 $dash-border: rgba($white, .12)
 $dash-border-sub: rgba($white, .08)
@@ -16,6 +18,7 @@ $dash-input-addon: #2a2f34
 
 // Dark variant for accordion using Bootstrap’s CSS variables
 .accordion-dark
+
   // Header/button + body colors via CSS vars (Bootstrap 5.3+)
   --bs-accordion-color: #{$dash-body}
   --bs-accordion-bg: #{$dash-bg}
@@ -37,6 +40,7 @@ $dash-input-addon: #2a2f34
 
 
   .accordion-button
+
     // Remove default shadow; use border line when collapsed
     @include box-shadow(none)
 
@@ -44,9 +48,11 @@ $dash-input-addon: #2a2f34
       border-bottom: 1px solid $dash-border-sub
 
     position: relative
+
     // ensure pseudo-element placement
 
     &::after
+
       // remove Bootstrap's bg image if any
       background-image: none !important
 
@@ -87,12 +93,14 @@ $dash-input-addon: #2a2f34
 // Keep this sizing scoped to entity overviews so other themed accordions preserve their existing behavior.
 .entity-overview
   .dropdown-menu
+
     // Leave a viewport gutter on small screens while preserving a readable action width on larger ones.
     // The shared dropdown placement owner selects above/below on disclosure, scrolling and viewport changes.
     min-width: min(18rem, calc(100vw - 2rem))
     max-width: calc(100vw - 2rem)
 
   .dropdown-item, .dropdown-item-text
+
     // Both buttons and the event-inheritance explanation may exceed one line. Allow even unbroken text
     // to wrap rather than forcing the menu outside the viewport or clipping an action's readable label.
     white-space: normal
@@ -127,6 +135,7 @@ $dash-input-addon: #2a2f34
 
     // create button attached to the input group (right side)
     .btn
+
       // zero left radius to join the input seamlessly
       @include border-start-radius(0)
 

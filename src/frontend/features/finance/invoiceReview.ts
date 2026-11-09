@@ -1,9 +1,6 @@
 import type {
-    InvoiceReviewUseFinanceInvoiceReviewActionAmount,
-    InvoiceReviewUseFinanceInvoiceReviewActionReason,
-    FinanceInvoiceReviewInput,
-    FinanceInvoiceReviewCallbacks,
-    FinanceInvoiceDecision
+    InvoiceReviewUseFinanceInvoiceReviewActionAmount, InvoiceReviewUseFinanceInvoiceReviewActionReason,
+    FinanceInvoiceReviewInput, FinanceInvoiceReviewCallbacks, FinanceInvoiceDecision,
 } from '../../../types/FrontendFinanceReviewTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendPlainMessageKey, FrontendRequestScope} from '../../../types/FrontendUiTypes';
@@ -17,12 +14,14 @@ import {financeDecimal} from './numbers';
  * Inline rows and dialog editors use the same owner; callers supply only their
  * admitted source and local close/receipt callbacks, never a second draft. */
 export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callbacks: FinanceInvoiceReviewCallbacks) {
+
     // Keep the existing command/admission/feedback collaborators scoped to this
     // mounted invoice. Filtering can hide its row without creating another owner.
     const context = useFrontend();
     const api = useFinanceApi(context);
     const id = useId();
     const form = ref<HTMLFormElement | null>(null);
+
     // Unselected rows retain their admitted props, not a second saved DTO.
     // Only an explicitly selected review freezes evidence for its command.
     const capturedInvoice = ref<components['schemas']['FinanceInvoice'] | null>(props.inline ? null : {...props.invoice});
@@ -40,6 +39,7 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
     const rejection = computed(() => operation.value === 'decline' || operation.value === 'reject');
     const command = useCommand(props.refresh, true, {dirty: () => JSON.stringify(draft) !== baseline.value,
         unknownMessage: 'draft.leaveUnknown', recoveryEligible: () => props.active});
+
     /** A stale review must be explicitly abandoned and reopened from current data.
      * Inspection alone never upgrades this review's captured calculation revision. */
     const {inspected, inspect: inspectSaved, acknowledge} = useCommandReview(command, () => props.refresh(), {
@@ -48,6 +48,7 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
 
     const actionState = useActionState({eligible: () => props.active && !completed.value
             && (!props.inline || props.invoice.status === 'NEW')
+
             // Participant recovery keeps read admission after status changes; only
             // another Close dispatch depends on this current own-row capability.
             && (!props.participant || operation.value === 'close' && props.currentInvoice?.id === invoice.value.id
@@ -64,6 +65,7 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
     watch([() => props.invoice.status, () => props.open, command.pending, command.recovering, command.uncertain], releaseInlineReview);
 
     function initialDraft() {
+
         // Saved wire precision must not change the former clean form spelling.
         // Subsequent edits retain their exact lexical value until explicit reset.
         return {amount: props.action === 'revise' ? financeDecimal(props.invoice.correctedAmount ?? props.invoice.amount) : '',
@@ -85,6 +87,7 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
      * and command settle. A status read cannot discard pending or unknown work. */
     function releaseInlineReview(): void {
         if (!props.inline || props.open || command.pending.value || command.recovering.value || command.uncertain.value) return;
+
         // Cancel preserves a still-NEW row's lexical inputs. External acceptance
         // retires inputs no longer rendered, avoiding an invisible dirty blocker.
         capturedInvoice.value = null;
@@ -93,13 +96,16 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
             Object.assign(draft, initialDraft());
             baseline.value = JSON.stringify(draft);
         }
+
         // Command feedback/outcome belong to the persistent row owner and are
         // deliberately untouched, including a confirmed write's failed read.
     }
+
     /** Inline cancellation retains its row draft. A real departure respects
      * pending/recovery/unknown guards, acknowledging only accepted uncertainty
      * before the feature's existing close callback releases this presentation. */
     function close(): void {
+
         // Canceling an inline confirmation leaves its row and unsaved fields in
         // place. It is not a departure from their existing draft owner.
         if (props.inline && !command.pending.value && !command.recovering.value && !command.uncertain.value) {
@@ -116,6 +122,7 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
      * positive-number validation in the existing transport/controller owners. */
     function beginInline(selected: FinanceInvoiceDecision): boolean {
         if (!props.inline || !actionState.isAvailable()) return false;
+
         // Each click captures the latest admitted row identity, while the local
         // lexical draft itself survives ordinary saved reads and filtering.
         if (selected === 'decline' && !draft.reason.trim()) {
@@ -137,6 +144,7 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
     async function submit(): Promise<void> {
         if (!actionState.isAvailable() || !form.value) return;
         if (props.inline && !capturedNew.value) return;
+
         // NEW acceptance reads optional numeric corrections from a row's
         // button, without HTML step/min validation. Preserve its positive-number
         // contract; generated validation and the shared controller decide admission.
@@ -146,6 +154,7 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
             return;
         }
         if (retroactive.value && !reviewing.value) {
+
             // Blank correction text restores the original description. Rejection
             // carries only its own required reason and cannot leak a correction.
             capturedRevision.value = {confirmed: true, expectedRevision: invoice.value.revision,
@@ -162,9 +171,11 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
     async function save(): Promise<void> {
         const row = invoice.value;
         const selected = operation.value;
+
         // This audience never adopts organizer review authority. Its captured
         // Close reuses the existing participant endpoint and server admission.
         if (props.participant && selected !== 'close') return;
+
         // Inline confirmation freezes the relevant payload before its await.
         // The hidden row cannot change that reviewed command after the gate.
         const amount = capturedNew.value?.action === 'approve' ? capturedNew.value.amount : draft.amount;
@@ -176,16 +187,19 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
         const rejected = capturedRejection.value;
         if (selected === 'revise' && !revision || selected === 'reject' && !rejected) return;
         inspected.value = false;
+
         // All fields, action and revision were captured before pending disables the
         // form. Refresh may fail after confirmation without changing that outcome.
         const notice = successNotice(selected);
         const result = await command.run(dispatch, true, true, {success: notice});
         if (!result) return;
+
         // Retain a failed-read warning with its actual command owner. The completed
         // fields remain visible and locked; closing cannot offer the saved write again.
         baseline.value = JSON.stringify(draft);
         completed.value = true;
         if (command.outcome.value?.refresh !== 'failed') {
+
             // The dialog retires on normal confirmation. Its parent receives the
             // completed notice for the persistent common host before this unmounts.
             callbacks.saved(notice);
@@ -194,6 +208,7 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
 
         /** Select one authored transport operation from the captured review. */
         function dispatch(scope: FrontendRequestScope) {
+
             // Every branch receives only the fields admitted for its reviewed action.
             if (props.participant) return api.close(props.eventId, row.poolId, row.id, scope);
             if (selected === 'approve') return api.approve(props.eventId, row.poolId, row.id, acceptance, scope);
@@ -210,6 +225,7 @@ export function useFinanceInvoiceReview(props: FinanceInvoiceReviewInput, callba
         if (action === 'approve') return 'finance.invoiceAccepted2';
         if (action === 'decline') return 'finance.invoiceRejected2';
         if (action === 'close') return 'finance.invoiceClosed2';
+
         // Retroactive source changes have a separate recalculation reminder.
         if (action === 'revise') return closedPool.value ? 'finance.invoiceCorrectedClosed' : 'finance.invoiceCorrected';
         return closedPool.value ? 'finance.invoiceRejectedClosed' : 'finance.invoiceRejectedFromThePool';

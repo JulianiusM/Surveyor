@@ -13,8 +13,10 @@ import settings from '../modules/settings';
  * authoritative; this middleware never changes identity or provider state.
  */
 export function addNextQuery(localPart: string, notStartsWith?: string): RequestHandler {
+
     /** Redirect to the same entry with bounded navigation before its existing work. */
     return /** Fill only an absent, safe same-application return choice. */ function preserveInternalReferrer(req, res, next): void {
+
         // Explicit values, including malformed values, belong to the existing
         // entry sanitizer. A referrer must never replace that caller's choice.
         if (req.query.next !== undefined && req.query.next !== '') return next();
@@ -38,6 +40,7 @@ export function addNextQuery(localPart: string, notStartsWith?: string): Request
             || notStartsWith && pathname.startsWith(notStartsWith)) return next();
 
         const destination = pathname + referrer.search + referrer.hash;
+
         // Invalid route families fall through. Manufacturing the sanitizer's
         // default here would incorrectly override the existing logout/provider
         // destination when there was no eligible internal referrer.

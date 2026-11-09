@@ -5,6 +5,7 @@ import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createTranslator} from '../../src/common/localization/translator';
 
 test('keeps public Home separate from the authenticated Dashboard through direct and warm Login', async ({page, request}) => {
+
     // The independent HTTP actor proves actual document admission and its saved
     // one-visit notice; the browser then exercises the ordinary warm journey.
     const destination = '/users/dashboard?owner_main_q=route-test&locale=de';
@@ -54,6 +55,7 @@ test('admits the registered Event admin operation for a mixed-case trailing-slas
         return response.request().method() === 'GET' && url.pathname === `/api/v1/events/${event.id}`
             && url.searchParams.get('view') === 'admin';
     });
+
     // Both Express and Vue Router admit this spelling. Their independent entry
     // decisions and the mounted page must retain the same administration intent.
     const response = await page.goto(`/EVENT/${event.id}/ADMIN/?locale=en`);

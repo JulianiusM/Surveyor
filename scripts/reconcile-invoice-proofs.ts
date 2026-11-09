@@ -4,8 +4,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import settings from '../src/backend/modules/settings';
 import {AppDataSource, initDataSource} from '../src/backend/modules/database/dataSource';
-import {createInvoiceProofManifest, invoiceProofDatabaseTarget, reconcileInvoiceProofs} from '../src/backend/modules/invoice/proofs';
-import type {InvoiceProofReconciliationAction} from '../src/types/InvoiceProofTypes';
+import {
+    createInvoiceProofManifest, invoiceProofDatabaseTarget, reconcileInvoiceProofs,
+} from '../src/backend/modules/invoice/proofs';
+import type {InvoiceProofReconciliationAction} from '../src/types/InvoicePoolTypes';
 import {invoiceProofReconciliationActions} from '../src/backend/modules/invoice/requests';
 
 const usage = 'Use --offline --expected-database NAME --mode inventory --recovery-days DAYS --output FILE, '
@@ -46,6 +48,7 @@ async function main(): Promise<void> {
     await initDataSource();
     try {
         if (mode === 'inventory') {
+
             // Refuse overwrite: an earlier reviewed manifest remains immutable evidence.
             const manifest = await createInvoiceProofManifest(Number(selected.get('--recovery-days')));
             await fs.writeFile(path.resolve(selected.get('--output')!), JSON.stringify(manifest, null, 2) + '\n', {flag: 'wx', mode: 0o600});
@@ -56,6 +59,7 @@ async function main(): Promise<void> {
             process.stdout.write(`${mode}: ${result.processed} processed, ${result.skipped} already completed.\n`);
         }
     } finally {
+
         // Close only the connection created by this maintenance process; never
         // leave a pool running after failure or interpret partial work as rollback.
         if (AppDataSource?.isInitialized) await AppDataSource.destroy();

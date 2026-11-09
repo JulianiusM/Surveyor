@@ -4,7 +4,9 @@ import {describe, expect, it} from 'vitest';
 import {addCivilDays, civilDateWeeks, civilDateWindow, formatCivilDate} from '../../src/common/lib/civilDate';
 import {activityCreationWeeks} from '../../src/frontend/features/activity/presentation';
 import {countInclusiveDays} from '../../src/common/activity/requirements';
-import {formatEventCivilDate, formatEventDate, formatEventTimestamp} from '../../src/frontend/features/event/presentation';
+import {
+    formatEventCivilDate, formatEventDate, formatEventTimestamp,
+} from '../../src/frontend/features/event/presentation';
 
 describe('shared civil calendar presentation', () => {
     it('bounds a centuries-long saved calendar before day allocation and rejects oversized creation previews', () => {
@@ -38,6 +40,7 @@ describe('shared civil calendar presentation', () => {
     });
 
     it('finishes upper-year Activity requirements and Event totals within a bounded process', () => {
+
         // Keep the real production loops outside Vitest: a regression must fail
         // at the child deadline instead of freezing the runner's event loop.
         const script = `
@@ -57,6 +60,7 @@ describe('shared civil calendar presentation', () => {
                     [], [], [{stayDays: 1, requiredShifts: 2}]),
             }));
         `;
+
         // Load source owners without an application, database or generated build.
         // Only the child receives the loader settings and hard termination limit.
         const result = spawnSync(process.execPath, ['--require', 'ts-node/register/transpile-only', '-e', script], {

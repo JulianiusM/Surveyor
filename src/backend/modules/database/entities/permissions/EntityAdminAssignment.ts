@@ -14,9 +14,12 @@
  * limitations under the License.
  */
 
+/** Persist the active legacy Profile-specific grant mask and optional creator attribution.
+ * Entity/Profile uniqueness and the shared Profile lifetime remain storage facts; the legacy permission feature interprets grants. */
+
 import {Column, Entity, Unique} from 'typeorm';
 import type {CombEntityType} from '../../../../../types/UtilTypes';
-import {NumericProfileBase} from '../abstract/Base';
+import {NumericProfileBase} from '../abstract/NumericProfileBase';
 
 @Entity("entity_admin_assignments")
 @Unique("uk_entity_admin_assignment_user", ["entityType", "entityId", "profile"])

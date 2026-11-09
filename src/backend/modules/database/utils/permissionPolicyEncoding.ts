@@ -1,7 +1,8 @@
-import type {PermissionExplicitValue} from '../../../../types/PermissionPolicyTypes';
-import type {CanonicalPolicyDocument} from '../../../../types/PermissionCompiledTypes';
-import type {StoredCanonicalPolicyDocument, StoredCanonicalPermissionCell} from '../../../../types/PermissionCompiledTypes';
-import type {PermissionIdentifierKind} from '../../../../types/PermissionPolicyTypes';
+import type {
+    PermissionExplicitValue, CanonicalPolicyDocument, StoredCanonicalPolicyDocument, StoredCanonicalPermissionCell,
+    PermissionIdentifierKind,
+} from '../../../../types/PermissionTypes';
+
 import type {ValueTransformer} from 'typeorm';
 import {TextDecoder} from 'node:util';
 import {isPermissionIdentifier, PERMISSION_IDENTIFIER_LIMITS} from '../../../../common/lib/permissionIdentifiers';
@@ -37,6 +38,7 @@ export function decodePermissionIdentifier(value: unknown, kind: PermissionIdent
 /** Keep entity-facing identifiers as strings while native ORM persistence owns their exact binary keys. */
 export function permissionIdentifierTransformer(kind: PermissionIdentifierKind): ValueTransformer {
     return {to: value => encodePermissionIdentifier(value, kind), from: value => {
+
         // ORM save-result hydration can revisit a primary key already decoded to its logical value.
         // Raw source projections still call the strict Buffer-only decoder directly.
         if (typeof value === 'string') {
@@ -61,6 +63,7 @@ function canonicalEnvelope(value: unknown): unknown[] {
 /** Pack the writer's finite cell DTO as self-contained tuples, preserving every identity/value and its order. */
 export function storePermissionCanonical(document: CanonicalPolicyDocument): StoredCanonicalPolicyDocument {
     const cells = Array.from(canonicalEnvelope(document), (cell): StoredCanonicalPermissionCell => {
+
         // Reject extra/tracking properties rather than silently discarding evidence during persistence.
         if (!cell || typeof cell !== 'object' || Array.isArray(cell) || !('capability' in cell) || !('responsibility' in cell)
             || !('value' in cell) || !isPermissionIdentifier(cell.capability, 'capability')
@@ -80,6 +83,7 @@ export function readStoredPermissionCanonical(value: unknown): CanonicalPolicyDo
             || !isPermissionIdentifier(cell[1], 'responsibility') || cell[2] !== 'allow' && cell[2] !== 'deny') {
             throw new TypeError('Invalid stored canonical permission tuple');
         }
+
         // Only the physical tuple is decoded here. The feature validates these exact finite identities.
         return {capability: cell[0], responsibility: cell[1], value: cell[2] as PermissionExplicitValue};
     });
@@ -90,6 +94,7 @@ export function readStoredPermissionCanonical(value: unknown): CanonicalPolicyDo
 export function encodePermissionWords(words: readonly number[]): Buffer {
     if (!Array.isArray(words)) throw new TypeError('Permission vectors require an array');
     for (const word of words) {
+
         // Iteration visits sparse holes as undefined; a missing word cannot be silently coerced to zero.
         if (!Number.isInteger(word) || word < 0 || word > 0xffff_ffff) throw new TypeError('Permission vectors require unsigned 32-bit words');
     }
@@ -97,6 +102,7 @@ export function encodePermissionWords(words: readonly number[]): Buffer {
     while (length && words[length - 1] === 0) length--;
     const stored = Buffer.allocUnsafe(length * 4);
     for (let index = 0; index < length; index++) stored.writeUInt32LE(words[index]!, index * 4);
+
     // Trim bytes too: decoding a final partial word restores its absent high bytes as zero.
     let bytes = stored.length;
     while (bytes && stored[bytes - 1] === 0) bytes--;
@@ -108,6 +114,7 @@ export function decodePermissionWords(value: unknown): number[] {
     if (!Buffer.isBuffer(value)) throw new TypeError('Permission vectors require binary storage');
     const words: number[] = [];
     for (let offset = 0; offset < value.length; offset += 4) {
+
         // Missing bytes and omitted suffix words mean zero, not a different layout or an implicit grant.
         const word = (value[offset] ?? 0) + (value[offset + 1] ?? 0) * 256
             + (value[offset + 2] ?? 0) * 65_536 + (value[offset + 3] ?? 0) * 16_777_216;
@@ -120,6 +127,7 @@ export function decodePermissionWords(value: unknown): number[] {
 export function permissionPolicySqlWord(owner: string, kind: PermissionExplicitValue, word: number | string): string {
     if (typeof word === 'number' && (!Number.isSafeInteger(word) || word < 0)) throw new RangeError('Invalid permission word index');
     const column = `${owner}.policy_${kind}`;
+
     // BLOB substrings reverse bytes, so hexadecimal conversion reads the chunk as one LE32 value.
     // Empty/partial suffixes restore zero high bytes; complete-frame preflight still rejects NULL storage.
     return `CAST(COALESCE(CONV(HEX(REVERSE(SUBSTRING(${column}, (4 * (${word})) + 1, 4))), 16, 10), 0) AS UNSIGNED)`;

@@ -18,7 +18,8 @@ import {TableForeignKey} from 'typeorm';
 import type {QueryRunner, Table, TableColumn} from 'typeorm';
 import type {
     IdColumnMetadata, MigrationCheckMetadata, MigrationCheckRow, MigrationColumnStorage, MigrationEngineRow,
-    MigrationObjectRow, MigrationPrimaryColumnRow, MigrationIndexColumnRow, MigrationReference, MigrationReferencePlan,
+    MigrationObjectRow, MigrationPrimaryColumnRow, MigrationIndexColumnRow, MigrationReference,
+    MigrationReferencePlan, MigrationRollbackCheck,
 } from '../../../../types/MigrationTypes';
 
 /** Quote only migration-authored identifiers, never arbitrary SQL fragments. */
@@ -27,8 +28,36 @@ function migrationIdentifier(value: string): string {
     return `\`${value}\``;
 }
 
+/** Refuse a rollback before any write when its older schema cannot represent retained evidence.
+ * Callers supply frozen predicates and bound values; this read-only preflight neither rewrites defaults
+ * nor grants permission to discard data. Complete every check before issuing any rollback DDL or mutation. */
+export async function assertMigrationRollbackPreservesData(queryRunner: QueryRunner,
+    checks: readonly MigrationRollbackCheck[]): Promise<void> {
+    for (const check of checks) {
+
+        // Missing optional historical tables/columns have no value to lose; partial comparison sources must be complete.
+        const table = migrationIdentifier(check.table);
+        if (check.column) migrationIdentifier(check.column);
+        if (!await tableExists(queryRunner, check.table)) continue;
+        if (check.column && !await columnExists(queryRunner, check.table, check.column)) continue;
+        for (const dependency of check.dependencies ?? []) {
+            migrationIdentifier(dependency);
+            if (!await columnExists(queryRunner, check.table, dependency)) {
+                throw new Error(`Cannot revert ${check.table}: missing preservation source ${dependency}`);
+            }
+        }
+
+        // A single retained counterexample is enough to refuse. Values stay parameterized and all source rows stay untouched.
+        if (!check.predicate.trim()) throw new Error('A migration preservation predicate is required');
+        const rows = await queryRunner.query(`SELECT 1 FROM ${table} WHERE ${check.predicate} LIMIT 1`,
+            [...check.parameters ?? []]);
+        if (rows.length) throw new Error(`Cannot revert ${check.table}: ${check.reason}; preserve the data and use a compatible version or paired restore`);
+    }
+}
+
 /** Copy a parent's physical representation without its identity, generation or default ownership. */
 export function migrationReferenceColumn(parent: TableColumn, name: string, nullable = false): TableColumn {
+
     // Keep the caller's relation lifetime independent of the parent's generated identity.
     const column = parent.clone();
     column.name = name;
@@ -59,6 +88,7 @@ export function migrationUuidStorageDefinition(column: IdColumnMetadata, identit
         throw new Error(`Unexpected column type in ${identity.toLowerCase()} ID metadata`);
     }
     if (!text) return column.columnType;
+
     // Character identifiers cannot be bound as values; validate before rendering DDL.
     if (!column.characterSet || !column.collation) throw new Error(`${identity} text ID character metadata is missing`);
     for (const [label, value] of [['character set', column.characterSet], ['collation', column.collation]]) {
@@ -70,6 +100,7 @@ export function migrationUuidStorageDefinition(column: IdColumnMetadata, identit
 /** Render shared column attributes while retaining distinct historical and new-schema contracts. */
 function migrationColumnAttributes(column: TableColumn, physical: boolean, emitNullability: boolean): string {
     let definition = '';
+
     // Physical copies retain quoted metadata, comments and generated expressions.
     // Authored schema columns omit those historical-only additions and JSON character attributes.
     const character = physical || column.type !== 'json';
@@ -100,6 +131,7 @@ export function migrationSchemaColumnDefinition(column: TableColumn): string {
 
 /** Quote configured metadata identifiers separately, preserving literal punctuation. */
 function migrationMetadataPath(queryRunner: QueryRunner): string {
+
     // Native bookkeeping uses the configured metadata-table database, which
     // remains distinct from the generated column's selected historical schema.
     const options = queryRunner.dataSource.options;
@@ -113,6 +145,7 @@ function migrationMetadataPath(queryRunner: QueryRunner): string {
  * actual source type plus the caller's cloned non-primary column attributes. */
 export async function migrationColumnDefinition(queryRunner: QueryRunner, table: string,
     sourceColumn: string, column: TableColumn): Promise<string> {
+
     // Read the complete stored type before writing: normalized ORM metadata
     // alone cannot preserve numeric display width or a ZEROFILL attribute.
     const rows = await queryRunner.query(`SELECT COLUMN_TYPE AS columnType FROM information_schema.COLUMNS
@@ -120,6 +153,7 @@ export async function migrationColumnDefinition(queryRunner: QueryRunner, table:
     if (rows.length !== 1 || typeof rows[0].columnType !== 'string') {
         throw new Error(`Missing migration column metadata for ${table}.${sourceColumn}`);
     }
+
     // MariaDB excludes NULL/NOT NULL on generated columns. Ordinary reference
     // clones and nullable registration changes retain their selected nullability.
     const emitNullability = !(queryRunner.dataSource.options.type === 'mariadb' && column.asExpression
@@ -132,6 +166,7 @@ export async function migrationColumnDefinition(queryRunner: QueryRunner, table:
  * values keep database defaults rather than being converted into explicit NULL. */
 export async function recordMigrationGeneratedColumn(queryRunner: QueryRunner, table: Table | string,
     column: TableColumn): Promise<void> {
+
     // Resolve the same historical target rather than recording an entity name
     // from today's application metadata or inventing another schema owner.
     const target = queryRunner.dataSource.driver.parseTableName(table);
@@ -149,6 +184,7 @@ export async function recordMigrationGeneratedColumn(queryRunner: QueryRunner, t
  * Preserve generated-column bookkeeping if a pre-existing table has it, using
  * the same selected schema and configured TypeORM metadata table. */
 export async function dropMigrationTable(queryRunner: QueryRunner, name: string): Promise<void> {
+
     // Public getTable reloads physical metadata, including after earlier raw DDL;
     // no cached pre-migration dependency list supplies authority for these drops.
     const table = await queryRunner.getTable(name);
@@ -196,6 +232,7 @@ export async function getMigrationColumnStorage(queryRunner: QueryRunner, table:
     if (!text && !binary && !integer && columnType !== 'uuid') {
         throw new Error(`Unsupported identifier storage for ${table}.${column}`);
     }
+
     // Character identifiers cannot be SQL-bound; validate metadata before DDL.
     let definition = columnType;
     if (text) {
@@ -215,6 +252,7 @@ export async function getMigrationColumnStorage(queryRunner: QueryRunner, table:
 /** Compare the physical attributes required by an actual foreign key. */
 export function sameMigrationColumnStorage(left: IdColumnMetadata, right: IdColumnMetadata, caseInsensitive = false): boolean {
     if (caseInsensitive) {
+
         // Historical Activity alignment compares metadata spelling without case;
         // stricter reference admission compares its already-normalized values exactly.
         return left.columnType.toLowerCase() === right.columnType.toLowerCase()
@@ -260,6 +298,7 @@ export async function migrationIndexMatches(queryRunner: QueryRunner, table: str
     migrationIdentifier(index);
     for (const column of columns) migrationIdentifier(column);
     if (!columns.length) return false;
+
     // ORM TableIndex hydration omits prefix lengths and does not explicitly order
     // every driver's metadata rows. Read all components with their real ordinals.
     const rows: MigrationIndexColumnRow[] = await queryRunner.query(`SELECT COALESCE(COLUMN_NAME, '') AS columnName,
@@ -282,6 +321,7 @@ export async function getMigrationPrimaryColumns(queryRunner: QueryRunner, table
 /** A foreign key installed with checks disabled cannot prove current reference integrity. */
 export async function migrationReferenceHasOrphans(queryRunner: QueryRunner, table: string,
     column: string, parent: string, parentColumn: string, parentExists = true): Promise<boolean> {
+
     // A missing parent table cannot be joined; every retained non-NULL child is then unresolved.
     const rows = parentExists
         ? await queryRunner.query(`SELECT 1 FROM ${migrationIdentifier(table)} child LEFT JOIN ${migrationIdentifier(parent)} parent
@@ -305,6 +345,7 @@ export async function getMigrationChecks(queryRunner: QueryRunner, tables: reado
                 AND metadataCheck.CONSTRAINT_NAME = constraintOwner.CONSTRAINT_NAME
         WHERE constraintOwner.CONSTRAINT_SCHEMA = DATABASE() AND constraintOwner.CONSTRAINT_TYPE = 'CHECK'
             AND constraintOwner.TABLE_NAME IN (${placeholders})`, [...tables]);
+
     // Some engines allow repeated check names. Never borrow another table's clause.
     const checks = rows.filter(row => row.TABLE_NAME === undefined || row.TABLE_NAME === row.ownerTable)
         .map(row => ({tableName: row.ownerTable, constraintName: row.CONSTRAINT_NAME, clause: row.CHECK_CLAUSE}));
@@ -382,6 +423,7 @@ export async function assertMigrationColumnCanBeRetired(queryRunner: QueryRunner
         || metadata.indices.some(index => index.columnNames.includes(column) && (index.isUnique || index.columnNames.length !== 1))) {
         throw new Error(`Unsupported retiring-column dependencies on ${table}.${column}`);
     }
+
     // The installed MySQL driver does not load CHECK constraints. Generated
     // dependencies can live in another column, so inspect real schema metadata.
     const checks = await queryRunner.query(`SELECT CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS
@@ -408,6 +450,7 @@ async function admitEmptyReferenceAlignment(queryRunner: QueryRunner, reference:
     if (table.foreignKeys.some(key => key.columnNames.includes(reference.column))) {
         throw new Error(`Existing constraint prevents empty reference alignment on ${reference.table}.${reference.column}`);
     }
+
     // Reuse the same actual-schema dependency admission as verified retirement;
     // neither a computed sibling nor an unloaded CHECK may hide a coercion path.
     await assertMigrationColumnCanBeRetired(queryRunner, reference.table, reference.column);
@@ -443,6 +486,7 @@ export async function prepareMigrationReferences(queryRunner: QueryRunner,
     const plans: MigrationReferencePlan[] = [];
     const seen = new Set<string>();
     for (const reference of references) {
+
         // Resolve all parents/children and metadata before allowing additive DDL.
         for (const name of [reference.table, reference.column, reference.referencedTable, reference.referencedColumn]) migrationIdentifier(name);
         if (reference.foreignKey) migrationIdentifier(reference.foreignKey.name);
@@ -462,6 +506,7 @@ export async function prepareMigrationReferences(queryRunner: QueryRunner,
             action = sameMigrationColumnStorage(child, storage) ? 'preserve' : 'align';
             if (action === 'align') await admitEmptyReferenceAlignment(queryRunner, reference, child, table);
             else {
+
                 // Existing FKs may have been installed while checks were disabled.
                 if (await migrationReferenceHasOrphans(queryRunner, reference.table, reference.column,
                     reference.referencedTable, reference.referencedColumn)) throw new Error(`Unresolved reference ${key}`);
@@ -480,6 +525,7 @@ export async function applyMigrationReferences(queryRunner: QueryRunner,
     for (let index = 0; index < plans.length; index++) {
         if (!sameMigrationColumnStorage(plans[index]!.storage, admitted[index]!.storage)) throw new Error('Referenced storage changed after migration preflight');
     }
+
     // No primary, unique, generated or default attribute is copied from parents.
     for (const plan of plans) {
         if (plan.action === 'preserve') continue;
@@ -487,6 +533,7 @@ export async function applyMigrationReferences(queryRunner: QueryRunner,
         await queryRunner.query(`ALTER TABLE ${migrationIdentifier(plan.reference.table)} ${operation}
             ${migrationIdentifier(plan.reference.column)} ${plan.storage.definition} NULL`);
     }
+
     // Recheck new physical columns and all rows before installing missing FKs.
     const completed = await prepareMigrationReferences(queryRunner, plans.map(plan => plan.reference));
     for (const plan of completed) {
@@ -504,6 +551,7 @@ export async function columnExists(
     table: string,
     column: string
 ): Promise<boolean> {
+
     // Bind object names as metadata values rather than interpolating a target schema.
     const result = await queryRunner.query(
         `
@@ -525,6 +573,7 @@ export async function constraintExists(
     table: string,
     constraint: string
 ): Promise<boolean> {
+
     // Restrict information_schema to DATABASE() before answering the migration guard.
     const result = await queryRunner.query(
         `
@@ -545,6 +594,7 @@ export async function tableExists(
     queryRunner: QueryRunner,
     table: string
 ): Promise<boolean> {
+
     // The caller's selected connection owns the target; no fallback database is used.
     const result = await queryRunner.query(
         `
@@ -565,6 +615,7 @@ export async function indexExists(
     table: string,
     index: string
 ): Promise<boolean> {
+
     // Bound table/index metadata values keep this guard local to DATABASE().
     const result = await queryRunner.query(
         `
@@ -587,6 +638,7 @@ export async function addColumn(queryRunner: QueryRunner, table: string, column:
 
 /** Apply a migration-authored column definition only when its metadata is absent. */
 export async function addColumnIfNotExists(queryRunner: QueryRunner, table: string, column: string, type: string, params?: string) {
+
     // Reuse this same runner for the existence check and the existing DDL operation.
     if (!await columnExists(queryRunner, table, column)) {
         return await addColumn(queryRunner, table, column, type, params);
@@ -600,6 +652,7 @@ export async function dropColumn(queryRunner: QueryRunner, table: string, column
 
 /** Preserve an idempotent migration drop using the current connection's metadata. */
 export async function dropColumnIfExists(queryRunner: QueryRunner, table: string, column: string) {
+
     // An absent column remains a no-op rather than an unconditional DDL failure.
     if (await columnExists(queryRunner, table, column)) {
         return await dropColumn(queryRunner, table, column);
@@ -613,6 +666,7 @@ export async function createConstraint(queryRunner: QueryRunner, table: string, 
 
 /** Create the supplied migration constraint only after a same-schema absence check. */
 export async function createConstraintIfNotExists(queryRunner: QueryRunner, table: string, constraint: string, definition: string) {
+
     // Definition text is owned by the migration; this helper changes no validation policy.
     if (!await constraintExists(queryRunner, table, constraint)) {
         return await createConstraint(queryRunner, table, constraint, definition);
@@ -626,6 +680,7 @@ export async function dropFkConstraint(queryRunner: QueryRunner, table: string, 
 
 /** Drop a migration-selected foreign key only while its named constraint exists. */
 export async function dropFkConstraintIfExists(queryRunner: QueryRunner, table: string, constraint: string) {
+
     // The guard and DDL use the same runner and retain the caller's operation order.
     if (await constraintExists(queryRunner, table, constraint)) {
         return await dropFkConstraint(queryRunner, table, constraint);
@@ -634,6 +689,7 @@ export async function dropFkConstraintIfExists(queryRunner: QueryRunner, table: 
 
 /** Create a nonunique migration index if this schema does not already contain it. */
 export async function createIndexIfNotExists(queryRunner: QueryRunner, table: string, index: string, columns: string) {
+
     // Identifiers/column expressions remain migration-authored; existing indexes are retained.
     if (!await indexExists(queryRunner, table, index)) {
         return await queryRunner.query(`CREATE INDEX \`${index}\` ON \`${table}\` (${columns})`);
@@ -642,6 +698,7 @@ export async function createIndexIfNotExists(queryRunner: QueryRunner, table: st
 
 /** Create the requested unique migration index only when its name is absent. */
 export async function createUniqueIndexIfNotExists(queryRunner: QueryRunner, table: string, index: string, columns: string) {
+
     // Preserve existing data/constraint failure behavior by delegating the same DDL.
     if (!await indexExists(queryRunner, table, index)) {
         return await queryRunner.query(`CREATE UNIQUE INDEX \`${index}\` ON \`${table}\` (${columns})`);
@@ -650,6 +707,7 @@ export async function createUniqueIndexIfNotExists(queryRunner: QueryRunner, tab
 
 /** Drop only an existing migration-selected index on the current connection. */
 export async function dropIndexIfExists(queryRunner: QueryRunner, table: string, index: string) {
+
     // Missing metadata retains the old idempotent no-op path.
     if (await indexExists(queryRunner, table, index)) {
         return await queryRunner.query(`DROP INDEX \`${index}\` ON \`${table}\``);

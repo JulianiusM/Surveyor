@@ -25,6 +25,7 @@ beforeAll(async function prepareResourceRouteModules(): Promise<void> {
     const history = createMemoryHistory();
     const router = createRouter({history, routes: frontendRoutes});
     try {
+
         // Resolve canonical bindings without navigation or rendering. Their lazy
         // imports retain the same module IDs used by each spelling's real router,
         // while case-owned admission, queries and private state remain untouched.
@@ -145,6 +146,7 @@ describe('matched resource route intent', () => {
             await vi.waitFor(() => expect(root.findComponent(GuestEntryPage).exists()).toBe(true));
             expect(root.get('h1').text()).toBe('Join «Public join fixture»');
             expect(root.findAll('form')).toHaveLength(1);
+
             // The real Event wrapper supplies its linked-access guidance explicitly;
             // matching guest consumers keep the original generic notice and email hint.
             expect(root.find('.alert-info').exists()).toBe(family === 'event');

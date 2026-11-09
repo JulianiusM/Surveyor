@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type {CommandFeedbackEmits} from '../../types/FrontendFeedbackTypes';
-import type {CommandFeedbackProps} from '../../types/FrontendFeedbackTypes';
+import type {CommandFeedbackEmits, CommandFeedbackProps} from '../../types/FrontendFeedbackTypes';
+
 import {useFrontend} from '../app/context';
 import StatusNotice from './StatusNotice.vue';
 import ActionButton from './ActionButton.vue';
@@ -15,6 +15,7 @@ const {messages} = useFrontend();
 </script>
 
 <template>
+
     <!-- One nearest page/dialog host presents each command outcome. Uncertainty
          combines its safe diagnostic with the honest result and review controls;
          the command retains expiry, renewal, recovery and dismissal ownership. -->
@@ -36,6 +37,7 @@ const {messages} = useFrontend();
         @dismiss="feedback.dismissNotice">
         <p v-if="feedback.uncertain.value && feedback.error.value" class="mb-2">{{ feedback.error.value }}</p>
         {{ messages.t(feedback.notice.value) }}<slot name="notice" />
+
         <!-- Matching list/Survey creation uncertainty remains inside the same
              durable notice. Feature flags/action state own eligibility; paragraph
              spacing and wording stay explicit, and custom notice slots still work. -->
@@ -48,6 +50,7 @@ const {messages} = useFrontend();
             </ActionButton>
         </template>
     </StatusNotice>
+
     <!-- Split consumers customize uncertainty without producing a second error
          box for the same receipt. Safe reason and recovery remain together. -->
     <StatusNotice v-if="part === 'uncertain' && feedback.uncertain.value" kind="warning" :no-margin="noMargin"

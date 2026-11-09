@@ -1,10 +1,7 @@
 import {expect, test, type APIRequestContext, type BrowserContext, type Page} from '@playwright/test';
 import type {components} from '../../src/types/api/v1';
 import {
-    createE2EActivityPlan,
-    createE2EEvent,
-    createE2ELogin,
-    createE2ESurvey,
+    createE2EActivityPlan, createE2EEvent, createE2ELogin, createE2ESurvey,
 } from '../factories/e2eCoreFactory';
 import type {CreatedResource} from '../../src/types/TestDomainTypes';
 import {createResourceViaForm, expectCreatedResourceLoaded, loginForE2E} from '../keywords/e2eCoreKeywords';
@@ -26,6 +23,7 @@ test.describe('authenticated core workflow smoke suite', () => {
         authedRequest = context.request;
         await loginForE2E(authedRequest, createE2ELogin());
         page = await context.newPage();
+
         // Only the two context-specific creation cases need a shared parent.
         // Generic family create/read/Overview smoke lives in deeper SPA journeys.
         resources.event = await createResourceViaForm(authedRequest, createE2EEvent());

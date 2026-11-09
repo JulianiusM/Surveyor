@@ -24,17 +24,16 @@ import * as packingService from '../../src/backend/modules/database/services/Pac
 import {buildPermBundle} from '../../src/backend/modules/permissionEngine';
 import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
 import {
-    createActivityPlanWithSlot,
-    createDriversListWithItem,
-    createIntegrationEvent,
-    createPackingListWithItem,
-    createSurveyWithCombinations,
-    persistIntegrationProfile,
-    registerEventAttendance,
+    createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,
+    createSurveyWithCombinations, persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture} from '../support/database';
+import {
+    closeIntegrationDatabase, initializeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
+
 // Includes multiline prose, non-ASCII characters, and supplementary Unicode characters.
 const description = 'Plan 食 🥜\n'.repeat(1600);
 const notes = 'Allergies: ä 食 🥜\n'.repeat(250).slice(0, 4000);
@@ -51,6 +50,7 @@ beforeAll(async () => {
 afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
 
 describe('long free-text persistence and validation', () => {
+
     // This populated-schema rehearsal executes down/up DDL for six columns and
     // checks refusal/recovery. Await that bounded schema work before ordinary
     // content cases begin, rather than applying their default workflow deadline.

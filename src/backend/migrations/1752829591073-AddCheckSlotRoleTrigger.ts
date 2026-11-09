@@ -14,11 +14,18 @@
  * limitations under the License.
  */
 
+/** Install the historical Activity insert trigger that enforces per-slot role capacity.
+ * It reads actual assignment rows in the then-current slot-column schema; later migrations own renamed-column definitions. */
+
 import {MigrationInterface, QueryRunner} from 'typeorm';
 
 export class AddCheckSlotRoleTrigger1752829591073 implements MigrationInterface {
 
+    /** Replace any existing trigger with the original slot-role capacity check. */
     public async up(queryRunner: QueryRunner): Promise<void> {
+
+        // Install one trigger definition after removing the previous definition under the same name.
+
         // Drop trigger if exists to make migration idempotent
         await queryRunner.query(`DROP TRIGGER IF EXISTS trg_check_slot_role_limit`);
 
@@ -55,7 +62,10 @@ export class AddCheckSlotRoleTrigger1752829591073 implements MigrationInterface 
     `);
     }
 
+    /** Remove this historical trigger when reversing its installation. */
     public async down(queryRunner: QueryRunner): Promise<void> {
+
+        // Remove only the named trigger; assignment and role rows remain untouched.
         await queryRunner.query(`DROP TRIGGER IF EXISTS trg_check_slot_role_limit`);
     }
 

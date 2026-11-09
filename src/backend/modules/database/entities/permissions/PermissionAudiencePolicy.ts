@@ -1,9 +1,9 @@
 import {Column, Entity, Index} from 'typeorm';
 import type {EntityType} from '../../../../../types/UtilTypes';
-import type {PermissionAudience} from '../../../../../types/PermissionPolicyTypes';
+import type {PermissionAudience} from '../../../../../types/PermissionTypes';
 import {PERMISSION_AUDIENCES} from '../../../permissions/values';
-import {NumericBase} from '../abstract/TrackedBase';
-import {PermissionPolicyColumns} from '../abstract/PermissionRecord';
+import {NumericBase} from '../abstract/NumericBase';
+import {PermissionPolicyColumns} from '../abstract/PermissionPolicyColumns';
 
 /** Target audience identity is separate from personal policies and the live legacy mask table. */
 @Entity('permission_audience_policies')

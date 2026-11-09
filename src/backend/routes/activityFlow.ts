@@ -15,13 +15,14 @@ export const activityFlow = createGuestFlow<'activity', ActivityPlan>({
     async withRoot(id, operation) { return operation(await service.getActivityPlanById(id)); },
     pageAdmission(root, actor, manager) { return getEntityViewAdmission('activity', root, actor, manager); },
     detailAddress: 'requested', guestAddress: 'requested',
-    profiles: {duplicate: false, header: true},
+    profiles: {detail: true, duplicate: false, header: true},
     formContext: controller.activityFormContext,
     readCreateContext: controller.readActivityCreateContext,
     requireCreation(actor) { controller.readActivityCreateContext(actor); },
     selectEvent: readEventLinkSelection,
     searchEvents: controller.searchActivityEvents,
     create(input, file, actor, lifecycle) {
+
         // The root/slot commit releases the upload even when later default saving
         // fails. Receipt preparation remains inside the original creation owner.
         return controller.createActivityPlan(input, file, actor, lifecycle.prepare, lifecycle.retainImage);

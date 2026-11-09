@@ -1,3 +1,5 @@
+import type {ItemAssignmentCount, DatabaseManagerAction} from '../../../../types/UtilTypes';
+
 /*
  * Copyright 2026 Julian Malovanij
  *
@@ -14,9 +16,10 @@
  * limitations under the License.
  */
 
-import type {DatabaseManagerAction} from '../../../../types/UtilTypes';
 import type {
-    AssignmentCandidate, ActivityCreationCompletion, ActivityPropertyPatch,
+    AssignmentCandidate, ActivityCreationCompletion, ActivityPropertyPatch, ActivityRoleAssignmentReference,
+    ActivityAssignmentRoleReference, ActivitySlotPosition, ActivityCountString, ActivityParticipantRoleIds,
+    ActivityAssignedQuantityRow, ActivityRoleCapacityRow,
 } from '../../../../types/ActivityTypes';
 import type {CivilDateWindow} from '../../../../types/CivilDateTypes';
 
@@ -39,11 +42,11 @@ import {ActivityAssignmentRecommendation} from '../entities/activity/ActivityAss
 import * as entityAdminService from './EntityAdminService';
 import { preparedRootReference, RootIdentityScopeError } from './EntityLifecycleService';
 import { profileReference } from './UserService';
-import type {ActivityRoleAssignmentReference, ActivityAssignmentRoleReference, ActivityAssignedCount, ActivitySlotPosition, ActivityCountString, ActivityParticipantRoleIds, ActivityAssignedQuantityRow, ActivityRoleCapacityRow} from '../../../../types/ActivityTypes';
 
 /** Validate only the assignment graph already loaded by a concrete projection or locked source read. */
 function assertActivityAssignmentReferences(assignment: ActivityAssignment | null): void {
     if (!assignment) return;
+
     // Loaded slots and role links must belong to the assignment's plan.
     // Named role membership remains the existing algorithm's responsibility;
     // this finite graph check adds no lookup, lock or owner eligibility rule.
@@ -59,6 +62,7 @@ function assertActivityAssignmentReferences(assignment: ActivityAssignment | nul
  * must be reused by every operation so validation never observes a different transaction.
  */
 export async function withActivityTransaction<T>(work: DatabaseManagerAction<T>): Promise<T> {
+
     // Discovery before a lock wait must not pin a repeatable-read snapshot of the old event.
     return AppDataSource.transaction('READ COMMITTED', work);
 }
@@ -87,6 +91,7 @@ export async function lockActivityContext(manager: EntityManager, planId: string
         planIds = [...new Set([planId, ...siblings.map((plan) => plan.id)].map(uuidKey))].sort();
     }
     const plan = await lockActivityPlan(manager, planId);
+
     // Rejecting a concurrent reassociation is the controller's responsibility. Avoid taking
     // locks in its new event before that decision, which would invert the parent lock order.
     if (plan && ((plan.eventId ?? null) === initialEventId || sameUuid(plan.eventId, initialEventId))) {
@@ -159,6 +164,7 @@ export async function getConfiguredSlotRoles(manager: EntityManager, slotId: str
     const roles = await manager.getRepository(ActivitySlotRole).find({
         where: {item: {id: slotId}}, relations: {role: true}, lock: {mode: 'pessimistic_write'},
     });
+
     // Actual slot callers already hold its Root and supply that same physical
     // key. Validate loaded role scope without adding a query or Root lock.
     if (planId && roles.some(row => row.role && !sameUuid(row.role.entityId, planId))) throw new RootIdentityScopeError();
@@ -202,8 +208,10 @@ export async function writeAssignmentChanges(
  * Existing role properties remain intact; new rows retain the supplied default
  * and description values in the caller's manager or the existing transaction. */
 export async function ensureRoleId(planId: string, roleNames: string[] | string, isDefault?: boolean, description?: string, manager?: EntityManager): Promise<ActivityRole[]> {
+
     /** Resolve and save the same plan-scoped role set within one manager. */
     async function persistRoles(manager: EntityManager): Promise<ActivityRole[]> {
+
         // Normalize only the existing scalar/list calling form, then read roles.
         const repo = manager.getRepository(ActivityRole);
         if (!Array.isArray(roleNames)) {
@@ -235,6 +243,7 @@ export async function ensureAssignment(
     itemId: string,
     profileId: string
 ): Promise<number | null> {
+
     // Discover the stored slot-to-plan relationship before locating membership.
     const repo = AppDataSource.getRepository(ActivityAssignment);
     const slot = await AppDataSource.getRepository(ActivitySlot).findOne({
@@ -311,11 +320,13 @@ export async function createActivityPlanTx(
     headerImg?: string | null,
     complete?: ActivityCreationCompletion,
 ) {
+
     // This owner previously inserted before any plain RR read. Prepare only the
     // new identity before checkout/BEGIN so an FK wait cannot pin an older view.
     const id = uuidKey(generateUniqueId());
 
     return await AppDataSource.transaction(
+
         /** Persist generated root/slot identities and prepare optional caller output before this transaction commits. */
         async (manager) => {
             const planRepo = manager.getRepository(ActivityPlan);
@@ -335,6 +346,7 @@ export async function createActivityPlanTx(
             });
 
             if (slots.length) {
+
                 // New slot identities belong to this plan rather than a duplicated
                 // source's existing assignments or transient draft identities.
                 const slotEntities = slots.map((s) =>
@@ -398,6 +410,7 @@ export async function getActivityPlansByParticipant(profileId: string) {
 export function getActivityParticipationQuery(profileId: string, manager: EntityManager = AppDataSource.manager) {
     const query = manager.getRepository(ActivityPlan).createQueryBuilder('plan');
     if (!profileId) return query.where('0');
+
     // EXISTS returns each plan once even when the profile has several assignments.
     // Inspect the raw FKs: a physical CI alias is neither this Profile nor this
     // plan. The shared UUID comparison applies to native and text representations.
@@ -479,6 +492,7 @@ export async function updateHeaderImage(id: string, headerImg?: string | null) {
 }
 
 export async function getManagedPlans(profileId: string) {
+
     // Ownership and explicit administration assignments define overview membership.
     // The permission engine separately decides which actions each member may perform.
     return entityAdminService.createManagedEntityQuery(AppDataSource.getRepository(ActivityPlan), 'activity', profileId).getMany();
@@ -496,8 +510,10 @@ export async function addActivitySlot(planId: string, slot: Partial<ActivitySlot
  * Preserve supplied identifiers, dates and positions; the controller owns their
  * validation and the caller may already own the surrounding transaction. */
 export async function addActivitySlots(planId: string, slots: Partial<ActivitySlot>[], profileId: string, manager?: EntityManager) {
+
     /** Materialize the existing slot projection and save the batch together. */
     async function saveSlots(manager: EntityManager): Promise<void> {
+
         // Map only the established stored fields and creator relationship.
         const repo = manager.getRepository(ActivitySlot);
         const slotEntities: ActivitySlot[] = [];
@@ -515,6 +531,7 @@ export async function addActivitySlots(planId: string, slots: Partial<ActivitySl
                 profile: {id: profileId},
             }));
         }
+
         // Use this same manager for the batch; no additional transaction is added.
         await repo.save(slotEntities);
     }
@@ -541,6 +558,7 @@ export async function getActivitySlotsFlat(planId: string, manager: EntityManage
         .addOrderBy("s.start_time IS NULL", "ASC")
         .addOrderBy("s.start_time", "ASC")
         .addOrderBy("s.pos", "ASC");
+
     // Restrict SQL before hydration; never load a multi-year schedule just to slice its projection.
     if (window) query.andWhere({day: Between(window.startDate, window.endDate)});
     const {entities: slots, raw} = await query.getRawAndEntities();
@@ -550,13 +568,14 @@ export async function getActivitySlotsFlat(planId: string, manager: EntityManage
     return slots.map((slot, i) => ({
         ...slot,
         assignedCount: Number(raw[i].assignedCount),
-    })) as (ActivitySlot & ActivityAssignedCount)[];
+    })) as (ActivitySlot & ItemAssignmentCount)[];
 }
 
 export async function getActivitySlots(planId: string, window?: Pick<CivilDateWindow, 'startDate' | 'endDate'>) {
+
     // Group stored slots by day while preserving their existing query order.
     const typedSlots = await getActivitySlotsFlat(planId, AppDataSource.manager, window);
-    const grouped: Record<string, (ActivitySlot & ActivityAssignedCount)[]> = {};
+    const grouped: Record<string, (ActivitySlot & ItemAssignmentCount)[]> = {};
 
     for (const slot of typedSlots) {
         const day = slot.day;
@@ -594,6 +613,7 @@ export async function updateActivitySlot(slotId: string, fields: Partial<Activit
     if (Object.keys(updateData).length === 0) return repo.existsBy({id: slotId});
 
     const result = await repo.update(slotId, updateData);
+
     // Drivers may report zero changed rows for an identical value. Confirm the
     // row rather than treating an idempotent save as a vanished slot.
     return result.affected === 1 || repo.existsBy({id: slotId});
@@ -607,6 +627,7 @@ export async function deleteActivitySlot(slotId: string) {
  * Preserve concurrent update dispatch and existing partial-failure behavior;
  * validation and any surrounding operation guarantees remain with the caller. */
 export async function reorderActivitySlots(planId: string, order: ActivitySlotPosition[]) {
+
     // Each existing update retains both item and plan predicates before dispatch.
     const repo = AppDataSource.getRepository(ActivitySlot);
     await Promise.all(
@@ -647,6 +668,7 @@ export async function getActivitySlotAssignments(planId: string, profileId: stri
  * Reuse the caller's manager and existing role interpretation; this read makes
  * no eligibility, conflict, fairness or assignment decision. */
 export async function getParticipantAssignmentsWithSlots(planId: string, manager: EntityManager = AppDataSource.manager): Promise<Record<string, AssignmentCandidate[]>> {
+
     // Hydrate the same slot/profile/role graph for this plan's assignments.
     const repo = manager.getRepository(ActivityAssignment);
     const assignments = await repo.find({
@@ -683,6 +705,7 @@ export async function getActivitySlotAssignmentById(assignId: number) {
             item: true
         }
     });
+
     // The joined slot cannot substitute its Root for the assignment's raw FK.
     assertActivityAssignmentReferences(assignment);
     return assignment;
@@ -695,6 +718,7 @@ export async function getActivitySlotAssignmentById(assignId: number) {
 /** Read this plan's raw assignment/profile/role rows on the caller's manager for business projections. */
 export async function getActivitySlotAssigneeRows(planId: string, manager: EntityManager = AppDataSource.manager,
     window?: Pick<CivilDateWindow, 'startDate' | 'endDate'>): Promise<ActivityAssignment[]> {
+
     // Use QueryBuilder to avoid DISTINCT alias issues in MySQL/MariaDB when loading nested relations.
     const query = manager.getRepository(ActivityAssignment)
         .createQueryBuilder('aa')
@@ -716,6 +740,7 @@ export async function getActivitySlotAssigneeRows(planId: string, manager: Entit
  * One scalar query avoids loading names, roles or complete participant records.
  */
 export async function countActivityPlanParticipants(planId: string, eventId: string | null): Promise<number> {
+
     // Project only identity from the two indexed scopes. UNION removes repeated
     // assignments and a registered profile already assigned to this plan.
     const assigned = AppDataSource
@@ -745,6 +770,7 @@ export async function countActivityPlanParticipants(planId: string, eventId: str
  * no identity, and eligibility rules remain outside this projection. */
 export async function getParticipantRolesForPlan(planId: string, manager: EntityManager = AppDataSource.manager,
     window?: Pick<CivilDateWindow, 'startDate' | 'endDate'>): Promise<ActivityParticipantRoleIds[]> {
+
     // Read the selected plan's assignments and their existing role relationships.
     const assignments = await manager
         .getRepository(ActivityAssignment)
@@ -797,10 +823,12 @@ export async function deleteActivitySlotAssignment(assignId: number, manager: En
 /** Read configured slot-role quotas and their distinct named-role assignment counts.
  * The two queries retain their independent read scope; returned rows preserve the
  * quota query's order and the existing zero fallback for absent quantities/counts. */
-export async function getActivitySlotRoles(planId: string, window?: Pick<CivilDateWindow, 'startDate' | 'endDate'>) {
+export async function getActivitySlotRoles(planId: string, window?: Pick<CivilDateWindow, 'startDate' | 'endDate'>,
+    manager: EntityManager = AppDataSource.manager) {
+
     // Avoid TypeORM's DISTINCT subquery on MySQL/MariaDB that can mis-alias primary keys
     // when using Repository.find with nested relations. Use an explicit QueryBuilder instead.
-    const qb = AppDataSource.getRepository(ActivitySlotRole)
+    const qb = manager.getRepository(ActivitySlotRole)
         .createQueryBuilder('sr')
         .innerJoinAndSelect('sr.item', 'slot')
         .innerJoinAndSelect('sr.role', 'role')
@@ -812,7 +840,7 @@ export async function getActivitySlotRoles(planId: string, window?: Pick<CivilDa
 
     // Count distinct assignments per slot/nondefault role separately from quota
     // rows, so repeated role links do not multiply a slot's displayed occupancy.
-    const assignmentQuery = AppDataSource
+    const assignmentQuery = manager
         .getRepository(ActivityAssignmentRole)
         .createQueryBuilder('assignmentRole')
         .innerJoin('assignmentRole.assignment', 'assignment')
@@ -827,6 +855,7 @@ export async function getActivitySlotRoles(planId: string, window?: Pick<CivilDa
         .addGroupBy('assignedRole.id');
     if (window) assignmentQuery.andWhere({assignment: {item: {day: Between(window.startDate, window.endDate)}}});
     const assignedRows: Array<ActivityAssignedQuantityRow> = await assignmentQuery.getRawMany();
+
     // MariaDB counts arrive as text. Key both identifiers before joining these
     // counts to the configured quota rows without loading assignment profiles.
     const assignedBySlotRole = new Map(
@@ -853,6 +882,7 @@ export async function getActivitySlotRoles(planId: string, window?: Pick<CivilDa
  * This persistence helper does not replace old links or decide role admission;
  * the caller owns the operation's surrounding authorization and validation. */
 export async function addActivitySlotRoles(slotId: string, roles: number[]) {
+
     // Materialize only this slot's supplied role relationships before saving.
     const repo = AppDataSource.getRepository(ActivitySlotRole);
     const entries = roles.map((roleId) =>
@@ -866,6 +896,7 @@ export async function addActivitySlotRoles(slotId: string, roles: number[]) {
  * mappings, and new links start with the existing quantity of one. */
 export async function updateActivitySlotRoles(slotId: string, roles: number[]) {
     await AppDataSource.transaction(
+
         /** Compare related role identities for both sides of the replacement. */
         async (manager) => {
             const repo = manager.getRepository(ActivitySlotRole);
@@ -873,6 +904,7 @@ export async function updateActivitySlotRoles(slotId: string, roles: number[]) {
             // Read this slot's current mapping rows and related role IDs before
             // calculating either side of the existing replacement operation.
             const currentRoles = await repo.find({
+
                 // The normal mapping read includes the role foreign key required by
                 // @RelationId. A partial relation selection omits that identity.
                 where: {item: {id: slotId}},

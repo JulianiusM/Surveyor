@@ -5,8 +5,10 @@
  * You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 
-import {normalizeListMetadataPatch as normalizeDriversMetadataPatch} from '../../../controller/entityAdminController';
+/** Adapt Drivers reads and commands to version-one contracts through shared route factories and the existing controller.
+ * Mutations prepare their validated receipts under the existing transaction before delivery; independently granted baselines remain narrow. */
 
+import {normalizeListMetadataPatch as normalizeDriversMetadataPatch} from '../../../controller/entityAdminController';
 
 import {Router} from 'express';
 import type {components} from '../../../../types/api/v1';
@@ -15,12 +17,15 @@ import {createGuestFlowApiRouter, createGuestFlowGuestRouter} from '../../../mid
 import {driversFlow} from '../../driversFlow';
 import {asyncHandler} from '../../../modules/lib/asyncHandler';
 import {requireApiContext} from '../../../modules/api/session';
-import {createEntityAdminApiRouter, createEntityArchiveApiRouter, createEntityPropertyApiRouter,
-    createUserSearchApiRouter} from '../../../middleware/adminApiFactory';
+import {
+    createEntityAdminApiRouter, createEntityArchiveApiRouter, createEntityPropertyApiRouter,
+    createUserSearchApiRouter,
+} from '../../../middleware/adminApiFactory';
 import {attachAssignRoutes} from '../../../middleware/assignFlowFactory';
 import {createEntityHeaderUpdateRouter} from '../../../middleware/entityHeaderUpdateHandler';
-import {executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest} from '../../../modules/api/transport';
-
+import {
+    executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
+} from '../../../modules/api/transport';
 
 const router = Router();
 router.use(createGuestFlowApiRouter(driversFlow));
@@ -32,6 +37,7 @@ createEntityPropertyApiRouter<'drivers'>(router, {
     update: {operation: 'updateDriversMetadata', requireProfile: true, delivery: 'controller',
         normalize: normalizeDriversMetadataPatch,
         async execute({id, body, actor, ifMatch}, prepare) {
+
             // The controller prepares the metadata body under its existing lock;
             // deliver its matching ETag only after that same command completes.
             const result = await driversApi.patchDriversMetadata(id, body, ifMatch, actor, result => prepare(result.data));
@@ -45,14 +51,21 @@ createEntityPropertyApiRouter<'drivers'>(router, {
 
 // The existing description method is publicly grantable. Its separate adapter keeps
 // the mixed root-property endpoint and its event/archive projection profile-only.
-router.get('/:listId/description', asyncHandler(async function getDriversDescription(req, res) {
+router.get('/:listId/description', asyncHandler(
+
+    /** Return only the independently admitted ride-list description and comparison evidence. */
+    async function getDriversDescription(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getDriversDescription');
     const baseline = await driversApi.readDriversDescription(String(req.params.listId), actor);
     sendValidatedJson(req, res, 'getDriversDescription', 200, baseline, baseline.editToken);
 }));
 
-router.patch('/:listId/description', asyncHandler(async function updateDriversDescription(req, res) {
+router.patch('/:listId/description', asyncHandler(
+
+    /** Prepare the validated description receipt inside its existing controller transaction. */
+    async function updateDriversDescription(req, res) {
+
     // Admit the independently granted description command and prepare its narrow receipt under the controller lock.
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'updateDriversDescription', normalizeDriversMetadataPatch);
@@ -66,6 +79,7 @@ router.patch('/:listId/description', asyncHandler(async function updateDriversDe
 attachAssignRoutes(router, {
     path: '/:listId/items/:itemId/self-assignment',
     entityParameter: 'listId', itemParameter: 'itemId', requireProfile: true,
+
     // The existing membership operation invokes preparation before its current
     // transaction commits; the factory then delivers that completed response.
     assign: {operation: 'assignDriversItem', delivery: 'transaction',
@@ -74,19 +88,26 @@ attachAssignRoutes(router, {
         execute: ({entityId, itemId, actor}, prepare) => driversApi.setDriversSelfAssignment(entityId, itemId, false, actor, prepare)},
 });
 
-router.get('/:listId/settings', asyncHandler(async function getDriversSettings(req, res) {
+router.get('/:listId/settings', asyncHandler(
+
+    /** Read the Profile-admitted ride-list settings through their existing controller. */
+    async function getDriversSettings(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'getDriversSettings');
     sendValidatedJson(req, res, 'getDriversSettings', 200, await driversApi.readDriversSettings(String(req.params.listId), actor));
 }));
 
-router.post('/:listId/items', asyncHandler(async function createDriversItem(req, res) {
+router.post('/:listId/items', asyncHandler(
+
+    /** Create an actual ride offer and prepare its validated receipt before its transaction completes. */
+    async function createDriversItem(req, res) {
     const actor = await requireApiContext(req, res, true);
     validateOperationRequest(req, 'createDriversItem');
     const id = String(req.params.listId);
     const {operationResult: result, prepared} = await executePreparedJson(
         (data: components['schemas']['DriversCreated']) => prepareValidatedJson(req, 'createDriversItem', 201, data),
         prepare => driversApi.createDriversItem(id, req.body, actor, prepare));
+
     // The ordered parent representation is authoritative for item reads. The fragment identifies
     // its newly created row without promising an unsupported single-item GET endpoint.
     res.location(`/api/v1/drivers-lists/${encodeURIComponent(id)}#${encodeURIComponent(result.id)}`);
@@ -95,14 +116,21 @@ router.post('/:listId/items', asyncHandler(async function createDriversItem(req,
 
 // Independently granted methods need reviewable baselines without revealing the
 // linked detail page, assignments, parent context or unrelated edit fields.
-router.get('/:listId/items/:itemId/edit-baseline', asyncHandler(async function getDriversItemEditBaseline(req, res) {
+router.get('/:listId/items/:itemId/edit-baseline', asyncHandler(
+
+    /** Return a narrow ride-field baseline without disclosing its linked list or roster. */
+    async function getDriversItemEditBaseline(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getDriversItemEditBaseline');
     const baseline = await driversApi.readDriversItemEditBaseline(String(req.params.listId), String(req.params.itemId), actor);
     sendValidatedJson(req, res, 'getDriversItemEditBaseline', 200, baseline, baseline.editToken);
 }));
 
-router.patch('/:listId/items/:itemId', asyncHandler(async function updateDriversItem(req, res) {
+router.patch('/:listId/items/:itemId', asyncHandler(
+
+    /** Apply reviewed ride fields with receipt preparation inside the existing command transaction. */
+    async function updateDriversItem(req, res) {
+
     // Apply only reviewed ride fields; the controller prepares success before its sparse write commits.
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'updateDriversItem');
@@ -112,7 +140,11 @@ router.patch('/:listId/items/:itemId', asyncHandler(async function updateDrivers
     sendPreparedJson(req, res, prepared!);
 }));
 
-router.delete('/:listId/items/:itemId', asyncHandler(async function deleteDriversItem(req, res) {
+router.delete('/:listId/items/:itemId', asyncHandler(
+
+    /** Remove one actual ride through its existing cleanup and transactional receipt owner. */
+    async function deleteDriversItem(req, res) {
+
     // Remove a currently scoped ride through its existing hard-delete owner and cascade behavior.
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'deleteDriversItem');
@@ -122,14 +154,21 @@ router.delete('/:listId/items/:itemId', asyncHandler(async function deleteDriver
     sendPreparedJson(req, res, prepared!);
 }));
 
-router.get('/:listId/item-order', asyncHandler(async function getDriversItemOrderBaseline(req, res) {
+router.get('/:listId/item-order', asyncHandler(
+
+    /** Return the current complete ride-order comparison baseline. */
+    async function getDriversItemOrderBaseline(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getDriversItemOrderBaseline');
     const baseline = await driversApi.readDriversItemOrderBaseline(String(req.params.listId), actor);
     sendValidatedJson(req, res, 'getDriversItemOrderBaseline', 200, baseline, baseline.orderToken);
 }));
 
-router.put('/:listId/item-order', asyncHandler(async function reorderDriversItems(req, res) {
+router.put('/:listId/item-order', asyncHandler(
+
+    /** Persist the reviewed whole ride order with precommit receipt preparation. */
+    async function reorderDriversItems(req, res) {
+
     // Submit the complete reviewed ride order without replaying an uncertain command.
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'reorderDriversItems');
@@ -139,7 +178,11 @@ router.put('/:listId/item-order', asyncHandler(async function reorderDriversItem
     sendPreparedJson(req, res, prepared!);
 }));
 
-router.delete('/:listId/assignments/:assignmentId', asyncHandler(async function deleteDriversAssignment(req, res) {
+router.delete('/:listId/assignments/:assignmentId', asyncHandler(
+
+    /** Remove one contained passenger assignment with the existing command completion boundary. */
+    async function deleteDriversAssignment(req, res) {
+
     // Remove one scoped passenger handle through the existing assignment owner.
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'deleteDriversAssignment');
@@ -149,14 +192,21 @@ router.delete('/:listId/assignments/:assignmentId', asyncHandler(async function 
     sendPreparedJson(req, res, prepared!);
 }));
 
-router.get('/:listId/default-permissions', asyncHandler(async function getDriversDefaultsBaseline(req, res) {
+router.get('/:listId/default-permissions', asyncHandler(
+
+    /** Return admitted ride-list audience defaults with their current comparison evidence. */
+    async function getDriversDefaultsBaseline(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getDriversDefaultsBaseline');
     const baseline = await driversApi.readDriversDefaultsBaseline(String(req.params.listId), actor);
     sendValidatedJson(req, res, 'getDriversDefaultsBaseline', 200, baseline, baseline.editToken);
 }));
 
-router.put('/:listId/default-permissions', asyncHandler(async function updateDriversDefaults(req, res) {
+router.put('/:listId/default-permissions', asyncHandler(
+
+    /** Prepare the validated sparse-defaults receipt before the existing permission command commits. */
+    async function updateDriversDefaults(req, res) {
+
     // Submit sparse audience masks against their reviewed field hashes before committing shared permission persistence.
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'updateDriversDefaults');
@@ -195,7 +245,10 @@ createUserSearchApiRouter<'drivers'>(router, {
         }},
 });
 
-router.get('/:listId/header/edit-baseline', asyncHandler(async function getDriversHeaderBaseline(req, res) {
+router.get('/:listId/header/edit-baseline', asyncHandler(
+
+    /** Read independent header-edit authority and comparison evidence without granting image bytes. */
+    async function getDriversHeaderBaseline(req, res) {
     const actor = await requireApiContext(req, res);
     validateOperationRequest(req, 'getDriversHeaderBaseline');
     const baseline = await driversApi.readDriversHeaderBaseline(String(req.params.listId), actor);

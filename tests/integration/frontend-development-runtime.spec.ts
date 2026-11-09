@@ -17,6 +17,7 @@ const frontendFixtureBindAttempts = 8;
 
 /** Bind this actual fixture server without a reservation race or closing an initialized Vite owner. */
 async function listenFrontendFixture(server: http.Server): Promise<string> {
+
     // The protocol's dynamic/private range avoids Fetch's restricted service ports.
     // These fixture-only setup choices are neither application settings nor a fixed application port.
     for (let attempt = 0; attempt < frontendFixtureBindAttempts; attempt++) {
@@ -28,6 +29,7 @@ async function listenFrontendFixture(server: http.Server): Promise<string> {
                 try {
                     server.listen(randomInt(49_152, 65_536), '127.0.0.1', listening);
                 } catch (error) {
+
                     // Synchronous setup failures must not leave callbacks attached to this owner.
                     server.off('error', failed);
                     server.off('listening', listening);
@@ -36,6 +38,7 @@ async function listenFrontendFixture(server: http.Server): Promise<string> {
             });
             break;
         } catch (error) {
+
             // A failed native bind emits error, not close. Retry only that unbound port collision;
             // closing/rebinding a successfully started server would destroy its attached Vite/HMR owner.
             if (server.listening || !(error instanceof Error) || !('code' in error) || error.code !== 'EADDRINUSE'
@@ -45,6 +48,7 @@ async function listenFrontendFixture(server: http.Server): Promise<string> {
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('The frontend fixture listener has no port');
     const origin = `http://127.0.0.1:${address.port}`;
+
     // Prove actual Fetch transport on an inert missing route before any tested request.
     // Consume its body; every fetch/response error propagates without retrying application operations.
     const ready = await fetch(origin + '/__frontend-fixture-ready__');
@@ -55,6 +59,7 @@ async function listenFrontendFixture(server: http.Server): Promise<string> {
 
 /** Remove only a fixture's canonical, directly owned temporary directory. */
 async function removeBoundaryFixture(directory: string, prefix: string): Promise<void> {
+
     // Resolve both parents before recursive removal. A junction or an unexpected
     // caller path must not redirect cleanup outside this explicitly named fixture.
     const temporaryRoot = await fs.realpath(os.tmpdir());
@@ -74,6 +79,7 @@ describe('frontend public asset delivery', () => {
         const app = express();
         const server = http.createServer(app);
         try {
+
             // Both real production static owners see junctions that would expose
             // private bytes through plain express.static, including manifest assets.
             await fs.mkdir(path.join(frontendRoot, '.vite'), {recursive: true});
@@ -113,6 +119,7 @@ describe('frontend public asset delivery', () => {
         const app = express();
         const server = http.createServer(app);
         try {
+
             // Vite's ordinary root includes these private files. The production
             // boundary must reject them independently of compiler/plugin routing.
             await fs.mkdir(path.join(directory, 'src/frontend'), {recursive: true});
@@ -133,6 +140,7 @@ describe('frontend public asset delivery', () => {
                 const admitted = await fetch(origin + '/app/src/frontend/entry.ts');
                 expect(admitted.status).toBe(200);
                 expect(await admitted.text()).toContain('public fixture');
+
                 // Absolute Vite URLs must work in ordinary checkouts with spaces
                 // while encoded separators/aliases still cannot widen ownership.
                 const publicFile = path.join(directory, 'src/frontend/entry.ts').split(path.sep).join('/');
@@ -162,12 +170,14 @@ describe('frontend public asset delivery', () => {
         const {build} = await import('vite');
         const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-browser-boundary-'));
         try {
+
             // Compile real imports in a disposable source-shaped checkout. No
             // database, application setup or repository source edits are needed.
             await fs.mkdir(path.join(directory, 'src/frontend'), {recursive: true});
             await fs.mkdir(path.join(directory, 'src/backend'), {recursive: true});
             await fs.writeFile(path.join(directory, 'src/backend/private.ts'), 'export const secret = "private fixture";');
             const input = path.join(directory, 'src/frontend/entry.ts');
+
             // The new shared media owner is explicitly public; importing it
             // must not require broad publication of the common source tree.
             await fs.mkdir(path.join(directory, 'src/common/lib'), {recursive: true});
@@ -180,6 +190,7 @@ describe('frontend public asset delivery', () => {
             await expect(build({configFile: false, root: directory, logLevel: 'silent',
                 plugins: [frontendBoundary(directory)], build: {write: false, rollupOptions: {input}},
             })).rejects.toThrow('Private source cannot enter the browser module graph');
+
             // A junction/symlink inside the public folder cannot make a private
             // target public. Directory junctions also work on unprivileged Windows.
             await fs.symlink(path.join(directory, 'src/backend'), path.join(directory, 'src/frontend/linked'), 'junction');
@@ -199,6 +210,7 @@ describe('frontend public asset delivery', () => {
         const app = express();
         const server = http.createServer(app);
         try {
+
             // This isolated build-shaped directory owns public files and its
             // manifest. The actual Express middleware selects their encodings.
             await fs.mkdir(path.join(directory, 'assets'));
@@ -228,6 +240,7 @@ describe('frontend public asset delivery', () => {
                 expect(response.headers.get('vary')).toContain('Accept-Encoding');
                 expect(await response.text()).toBe(source);
             }
+
             // Actual browsers commonly list gzip first at the same quality as
             // Brotli. That order must not hide the smaller prepared encoding;
             // explicit weights/exclusions still keep their existing semantics.
@@ -249,6 +262,7 @@ describe('frontend public asset delivery', () => {
             expect(head.headers.get('content-length')).toBe(String(brotliCompressSync(scriptBytes).length));
             expect(await head.text()).toBe('');
             const revalidated = await fetch(`${origin}/assets/entry-hash.js`, {
+
                 // Explicit revalidation avoids Fetch adding Cache-Control:no-cache,
                 // which intentionally requests a complete response from Express.
                 headers: {'Accept-Encoding': 'br', 'If-None-Match': head.headers.get('etag')!, 'Cache-Control': 'max-age=0'},
@@ -261,6 +275,7 @@ describe('frontend public asset delivery', () => {
             expect(fallback.headers.get('content-encoding')).toBe('gzip');
             expect(fallback.headers.get('content-type')).toContain('text/css');
             expect(await fallback.text()).toBe(style);
+
             // WOFF2 is already a compressed binary format. The actual public
             // owner must preserve its font MIME, bytes and ordinary HEAD delivery.
             const font = await fetch(`${origin}/assets/icons-hash.woff2`, {headers: {'Accept-Encoding': 'br, gzip'}});
@@ -276,6 +291,7 @@ describe('frontend public asset delivery', () => {
             expect(range.status).toBe(206);
             expect(range.headers.get('content-encoding')).toBeNull();
             expect(await range.text()).toBe(source.slice(0, 6));
+
             // Fetch adds identity to Range requests itself. Use the actual HTTP
             // headers here to exercise a client explicitly forbidding identity.
             const encodedRange = await new Promise<http.IncomingMessage>((resolve, reject) => {
@@ -306,6 +322,7 @@ describe('frontend public asset delivery', () => {
                 expect(() => createFrontendAssets(directory)).toThrow('Invalid frontend asset manifest path');
             }
         } finally {
+
             // Close the owned listener before removing its named temporary root;
             // a failed assertion must not leave streams referencing that fixture.
             if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

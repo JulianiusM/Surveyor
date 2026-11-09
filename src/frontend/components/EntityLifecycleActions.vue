@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type {EntityLifecycleActionsEmits} from '../../types/FrontendEntityDialogTypes';
-import type {EntityLifecycleActionsProps} from '../../types/FrontendEntitySettingsTypes';
+import type {EntityLifecycleActionsEmits, EntityLifecycleActionsProps} from '../../types/FrontendEntityTypes';
+
 import {RouterLink} from 'vue-router';
 import {useFrontend} from '../app/context';
 import ActionButton from './ActionButton.vue';
@@ -13,10 +13,12 @@ const {messages} = useFrontend();
 </script>
 
 <template>
+
     <!-- Inherited archival explains the existing parent action without deleting any data. -->
     <section v-if="manageArchive" class="mb-4" data-entity-section="archival">
         <h3 class="fs-5">{{ messages.t('common.archival') }}</h3>
         <p>{{ inherited || direct ? labels.archivedHint : labels.activeHint }}</p>
+
         <!-- The gap comes from ms-1 alone; adjacent text/link avoids another collapsed space. -->
         <p v-if="inherited">
             {{ labels.inheritedHint }}<RouterLink v-if="eventUrl" class="ms-1" :to="eventUrl">{{ labels.openEvent }}</RouterLink>
@@ -35,6 +37,7 @@ const {messages} = useFrontend();
                 @click="emit('automate', !automation.paused, $event)">{{ automation.paused ? automation.resumeLabel : automation.pauseLabel }}</ActionButton>
         </div>
     </section>
+
     <!-- Preserve ordinary duplicate-link semantics; deletion is a separately confirmed command. -->
     <section v-if="canDuplicate || canRemove || exportLink" data-entity-section="actions">
         <h3 class="fs-5">{{ labels.otherActions }}</h3>

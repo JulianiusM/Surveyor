@@ -1,12 +1,8 @@
 import type {
-    ActivityRecommendationWorkspace as Workspace,
-    ActivityRecommendationDraftInput as Input,
-    ActivityManualRecommendation,
-    ActivityRecommendationDraftRow,
-    ActivityRecommendationRelationship,
-    ActivityRecommendationRow,
-    ActivityRecommendationKeyFactory
-} from '../../../types/FrontendActivityRecommendationTypes';
+    ActivityRecommendationWorkspace as Workspace, ActivityRecommendationDraftInput as Input,
+    ActivityManualRecommendation, ActivityRecommendationDraftRow, ActivityRecommendationRelationship,
+    ActivityRecommendationRow, ActivityRecommendationKeyFactory,
+} from '../../../types/FrontendActivityTypes';
 import type {components} from '../../../types/api/v1';
 import type {FrontendPlainMessageKey} from '../../../types/FrontendUiTypes';
 
@@ -19,6 +15,7 @@ export class RecommendationDraftError extends Error {
  * are canceled intentions; generated rejection rows retain server rejection memory. */
 export function recommendationReview(rows: ActivityRecommendationDraftRow[]): components['schemas']['ActivityRecommendationReview'] {
     const recommendations: Input[] = [];
+
     // Keep provenance and move sources alongside status; reducing this to a
     // participant/slot pair would turn a move or unassignment into an assignment.
     for (const {value, swapGroup} of rows) {
@@ -93,6 +90,7 @@ export function recommendationPartners(rows: ActivityRecommendationDraftRow[], r
 /** Record an explicitly constructed or chosen pair for the complete review serializer. */
 export function pairRecommendationRows(row: ActivityRecommendationDraftRow, partner: ActivityRecommendationDraftRow): boolean {
     if (!reciprocal(row, partner)) return false;
+
     // A group is opaque plan-scoped provenance, never authority over either row.
     const group = reviewedSwapGroup(row);
     row.swapGroup = partner.swapGroup = typeof group === 'string' ? group : 'swap:' + row.key;
@@ -126,11 +124,13 @@ export function reconcileRecommendationRows(values: ActivityRecommendationRow[],
  * Break its local group without replacing the user's statuses or draft rows. */
 export function revalidateRecommendationGroups(rows: ActivityRecommendationDraftRow[], values: ActivityRecommendationRow[]): void {
     const retired = new Set<string>();
+
     // Match the actual saved operation, not merely an ID whose endpoints changed.
     for (const row of rows) {
         if (typeof row.swapGroup === 'string' && row.value.id
             && !values.some(value => sameRecommendationOperation(row.value, value))) retired.add(row.swapGroup);
     }
+
     // Both former legs remain independent; neither may borrow a different move.
     for (const row of rows) {
         if (typeof row.swapGroup === 'string' && retired.has(row.swapGroup)) row.swapGroup = null;
@@ -150,6 +150,7 @@ export function manualRecommendationRows(workspace: Workspace, rows: ActivityRec
     const target = workspace.slots.find(slot => slot.id === input.targetSlotId);
     const participant = workspace.participantOptions.find(person => person.profileId === input.profileId);
     if (!target || !participant) throw new RecommendationDraftError('activity.recommendations.selectParticipant');
+
     // Match the duplicate guard before constructing any new draft row.
     if (hasPlacement(target.id, input.profileId)) throw new RecommendationDraftError('activity.recommendations.duplicate');
     const result: ActivityRecommendationRow[] = [makeRow(target, input.profileId, participant.label, participant.nameIsFallback)];
@@ -172,6 +173,7 @@ export function manualRecommendationRows(workspace: Workspace, rows: ActivityRec
     second.operation = 'REASSIGN';
     second.sourceItem = target;
     result.push(second);
+
     // Construction knows this exact pair. Persist its provenance through the
     // complete review serializer rather than recovering it from slot endpoints.
     result[0]!.swapGroup = second.swapGroup = crypto.randomUUID();
@@ -179,6 +181,7 @@ export function manualRecommendationRows(workspace: Workspace, rows: ActivityRec
 
     /** Both proposed and committed placements participate in the duplicate guard. */
     function hasPlacement(itemId: string, profileId: string): boolean {
+
         // Labels and operation kinds cannot make a duplicate placement eligible.
         return rows.some(row => row.value.item.id === itemId && row.value.profile?.id === profileId)
             || workspace.existingAssignments.some(assignment => assignment.item.id === itemId && assignment.profile.id === profileId);

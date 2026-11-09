@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type {EntityEventEditorEmits} from '../../types/FrontendEntityDialogTypes';
-import type {EntityEventEditorProps} from '../../types/FrontendEntitySettingsTypes';
+import type {EntityEventEditorEmits, EntityEventEditorProps} from '../../types/FrontendEntityTypes';
+
 import {useFrontend} from '../app/context';
 import ActionButton from './ActionButton.vue';
 import EventPicker from './EventPicker.vue';
@@ -25,6 +25,7 @@ function chooseEvent(value: string | null): void {
             :prefix="prefix" inline :active="active" :disabled="disabled" @update:model-value="chooseEvent" />
         <p class="form-text">{{ hint }}</p>
         <p v-if="extraHint" class="form-text">{{ extraHint }}</p>
+
         <!-- Original/local/current values stay distinct until the feature explicitly reviews. -->
         <StatusNotice v-if="conflict" kind="warning"
             ><p>{{ messages.t('draft.readConflict') }}</p>

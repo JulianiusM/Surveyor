@@ -14,14 +14,15 @@
  * limitations under the License.
  */
 
-import type {ImagePathUpdate} from '../../../types/UtilTypes';
+import type {ImagePathUpdate, ImageSwapReceipt, UploadFileAllocation} from '../../../types/UtilTypes';
 import multer from 'multer';
 import fs from 'node:fs';
 import path from 'node:path';
 import {v4 as uuidv4} from 'uuid';
 import {EntityBase} from '../../../types/UserTypes';
-import type {ImageSwapReceipt, UploadFileAllocation} from '../../../types/UtilTypes';
-import {APIError, UploadRejectionError} from './errors';
+
+import {APIError} from './apiError';
+import {UploadRejectionError} from './uploadRejectionError';
 import {isImageMimeType, uploadFileMedia} from '../../../common/lib/fileMedia';
 
 /** Configure the existing disk uploader with its reviewed media switches.
@@ -29,6 +30,7 @@ import {isImageMimeType, uploadFileMedia} from '../../../common/lib/fileMedia';
  * limits and storage timing retain the uploader's established behavior. */
 export function prepareFileUploader(dir: string, allowImg: boolean = true, allowPdf: boolean = false,
     beforeFileWrite?: UploadFileAllocation) {
+
     // Select shared media once for this uploader, without changing its destination
     // creation or original filename extension checks for each received file.
     const media = uploadFileMedia(allowImg, allowPdf);
@@ -38,14 +40,17 @@ export function prepareFileUploader(dir: string, allowImg: boolean = true, allow
             fs.mkdirSync(proofDir, {recursive: true});
             cb(null, proofDir);
         },
+
         /** Keep only a permitted original suffix and generate an opaque basename. */
         filename: function uploadFilename(req, file, cb) {
+
             // Reject the original extension before allocating a stored filename.
             const ext = path.extname(file.originalname).toLowerCase();
             if (!media.extensions.includes(ext)) {
                 return cb(new UploadRejectionError('Invalid file extension'), '');
             }
             const filename = `${Date.now()}-${uuidv4()}${ext}`;
+
             // A feature may reserve durable ownership before storage opens a stream.
             // The generic uploader neither imports DBAL nor decides a file lifecycle.
             if (!beforeFileWrite) return cb(null, filename);
@@ -60,8 +65,10 @@ export function prepareFileUploader(dir: string, allowImg: boolean = true, allow
     return multer({
         storage: proofStorage,
         limits: {fileSize: 10 * 1024 * 1024},
+
         /** Admit the reported MIME independently of filename and byte limits. */
         fileFilter: function uploadMimeType(_req, file, cb) {
+
             // The shared descriptor preserves this uploader's image/PDF switches.
             const ok = media.mimeTypes.includes(file.mimetype);
             if (ok) {
@@ -83,6 +90,7 @@ export async function performImageSwap<T extends void | ImageSwapReceipt>(
     updateFct: ImagePathUpdate<T>,
     file?: Express.Multer.File,
 ): Promise<T> {
+
     // Apply the existing upload-type policy before the persistence callback.
     // The checker owns immediate cleanup when this first admission fails.
     checkNewImage(file);
@@ -111,6 +119,7 @@ export async function performImageSwap<T extends void | ImageSwapReceipt>(
 export function checkNewImage(file?: Express.Multer.File) {
     const isValidImg = file ? isImageMimeType(file.mimetype) : false;
     if (!isValidImg && file) {
+
         // Clean up unexpected uploads immediately to avoid orphan files
         removeImage(file.path);
         throw new APIError('Unsupported image type', {}, 400);
@@ -128,6 +137,7 @@ export function removeImage(path: string) {
  * This lexical check performs no I/O and grants no authority. Callers retain
  * their authorization, status, streaming/read and best-effort deletion behavior. */
 export function resolveStoredFile(directory: string, storedPath: string): string | null {
+
     // Resolve both values in the same working-directory context. Preserve the
     // established '..' prefix rule, including its treatment of sibling names;
     // realpath/symlink policy is a separate recorded decision, not this reuse.

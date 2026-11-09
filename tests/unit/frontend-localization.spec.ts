@@ -1,6 +1,8 @@
 import type {TestFrontendLocalizationRich, TestFrontendLocalizationCall} from '../../src/types/TestFrontendTypes';
 import {describe, expect, it} from 'vitest';
-import {assertRichMessageNodes, createTranslator, isPlainMessageKey, localeManifest, resolveLocale} from '../../src/common/localization/translator';
+import {
+    assertRichMessageNodes, createTranslator, isPlainMessageKey, localeManifest, resolveLocale,
+} from '../../src/common/localization/translator';
 
 describe('shared request-bound localization', () => {
     it('declares and independently translates every retained Profile workflow completion in English and German', () => {
@@ -58,6 +60,7 @@ describe('shared request-bound localization', () => {
         expect(createTranslator('zz-ZZ').t('packing.placeCount', {count: 21})).toBe('21 places');
         expect(createTranslator('de').t('overview.matching', {count: 1})).toBe('1 passender Eintrag');
         expect(createTranslator('de').t('overview.matching', {count: 2})).toBe('2 passende Einträge');
+
         // Preserve the native English overview caption while other localized messages
         // continue selecting their complete cardinal forms from the same catalog owner.
         expect(createTranslator('en').t('overview.matching', {count: 1})).toBe('1 matching entities');
